@@ -1,5 +1,6 @@
 #include "content.hpp"
 #include "omsi.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -66,14 +67,14 @@ fs::path vehicle_file(const fs::path &folder, std::string relative,
   if (shared_scripts && key(allowed.filename().string()) == "vehicles") {
     const auto clean = name.lexically_normal();
     constexpr View prefix = "../../scripts/";
-    if (key(clean.string()).starts_with(prefix)) {
+    if (key(clean.generic_string()).starts_with(prefix)) {
       const auto installation = allowed.parent_path();
       const auto scripts = Content(installation).find("Scripts");
       if (scripts.parent_path() != installation ||
           key(scripts.filename().string()) != "scripts")
         throw std::runtime_error("missing shared script library: " + relative);
       const auto path =
-          Content(scripts).find(clean.string().substr(prefix.size()));
+          Content(scripts).find(clean.generic_string().substr(prefix.size()));
       if (!fs::is_regular_file(path))
         throw std::runtime_error("missing or unsafe shared script: " +
                                  relative);
@@ -85,7 +86,11 @@ fs::path vehicle_file(const fs::path &folder, std::string relative,
     if (part == ".")
       continue;
     auto candidate = result / part;
+#ifdef _WIN32
+    if (part != "..") {
+#else
     if (!fs::exists(candidate)) {
+#endif
       std::optional<fs::path> found;
       for (const auto &entry : fs::directory_iterator(result)) {
         if (key(entry.path().filename().string()) == key(part.string())) {
@@ -99,8 +104,7 @@ fs::path vehicle_file(const fs::path &folder, std::string relative,
       candidate = *found;
     }
     result = fs::canonical(candidate);
-    const auto local = result.lexically_relative(allowed);
-    if (local.empty() || *local.begin() == "..")
+    if (!platform::within(allowed, result))
       throw std::runtime_error("path leaves vehicle library: " + relative);
   }
   if (!fs::is_regular_file(result))

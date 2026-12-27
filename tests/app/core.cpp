@@ -1,3 +1,5 @@
+#include "../platform_fixture.hpp"
+#include "platform/platform.hpp"
 #include "app/camera.hpp"
 #include "input/mouse.hpp"
 #include "app/displays.hpp"
@@ -35,9 +37,7 @@ bool close(Point3 a,Point3 b) {return length(a-b)<.0001f;}
 struct Workspace {
     fs::path root;
     Workspace() {
-        auto s=(fs::temp_directory_path()/"omsi-host-test-XXXXXX").string();
-        if(!mkdtemp(s.data())) throw std::runtime_error("cannot create temporary fixture");
-        root=s;
+        root=platform::temporary_directory(fs::temp_directory_path(), "omsi-host-test-");
     }
     ~Workspace() {std::error_code ec;fs::remove_all(root,ec);}
 };
@@ -205,19 +205,21 @@ void filesystem() {
     fs::create_directories(sub);
     fs::create_directories(out);
     std::ofstream(sub/"LOAD.txt")<<"1";
-    std::ofstream(sub/"load.TXT")<<"2";
+    const bool case_sensitive = !fs::exists(sub/"load.TXT");
+    if (case_sensitive) std::ofstream(sub/"load.TXT")<<"2";
     std::ofstream(sub/"depot.Hof")<<"depot";
     std::ofstream(out/"file.txt")<<"example";
-    fs::create_directory_symlink(out,game/"escape");
-    fs::create_directory_symlink(sub,out/"inside");
+    const bool escape_link = openbus::fixtures::symlink(out,game/"escape",true);
+    const bool inside_link = openbus::fixtures::symlink(sub,out/"inside",true);
     fs::create_hard_link(sub/"LOAD.txt",out/"hard");
-    fs::create_symlink(out/"file.txt",out/"link");
-    fs::create_symlink(out/"missing.txt",out/"broken");
+    const bool link = openbus::fixtures::symlink(out/"file.txt",out/"link");
+    const bool broken = openbus::fixtures::symlink(out/"missing.txt",out/"broken");
     const Content content(game);
     check(content.require("äpfel\\dePot.HOF")==sub/"depot.Hof","case folded path");
     check(content.require("ÄPFEL/LOAD.txt")==sub/"LOAD.txt","exact case wins");
-    check(content.find(sub,"Load.Txt").empty(),"ambiguous spelling");
-    check(content.find("escape/file.txt").empty(),"directory symlink outside root");
+    if (case_sensitive) check(content.find(sub,"Load.Txt").empty(),"ambiguous spelling");
+    else check(content.require(sub,"Load.Txt")==sub/"LOAD.txt","case insensitive filesystem");
+    if (escape_link) check(content.find("escape/file.txt").empty(),"directory symlink outside root");
     check(content.find("../output/file.txt").empty(),"outside root");
     check(content.find(out/"file.txt").empty(),"absolute outside root");
     check(content.find("C:\\test").empty(),"drive path");
@@ -225,8 +227,11 @@ void filesystem() {
     check(content.require(sub,"../ÄPFEL/LOAD.txt")==sub/"LOAD.txt","internal parent");
     verify_output(content,out/"fresh");
     verify_output(content,out/"file.txt");
-    for(auto file:{sub/"new",out/"inside/new",out/"hard",out/"link",out/"broken",
-                   out/"unknown/test",out,out/"../game/NEW"}) {
+    std::vector<fs::path> unsafe{sub/"new",out/"hard",out/"unknown/test",out,out/"../game/NEW"};
+    if (inside_link) unsafe.push_back(out/"inside/new");
+    if (link) unsafe.push_back(out/"link");
+    if (broken) unsafe.push_back(out/"broken");
+    for(auto file:unsafe) {
         fails([&]{verify_output(content,file);},file.string());
     }
 }

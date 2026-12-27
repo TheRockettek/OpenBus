@@ -1,3 +1,5 @@
+#include "../platform_fixture.hpp"
+#include "platform/platform.hpp"
 #include "app/driver_cards.hpp"
 
 #include <algorithm>
@@ -12,11 +14,9 @@ using namespace openbus::app;
 struct Workspace {
     fs::path root;
     Workspace() {
-        std::string dir=(fs::temp_directory_path()/"omsi-cards-XXXXXX").string();
-        if(!mkdtemp(dir.data())) throw std::runtime_error("temporary directory");
-        root=dir;
+        root=platform::temporary_directory(fs::temp_directory_path(), "omsi-cards-");
         fs::create_directory(root/"game");
-        setenv("XDG_STATE_HOME",(root/"state").c_str(),1);
+        platform::set_environment("XDG_STATE_HOME",(root/"state"));
     }
     ~Workspace() {std::error_code ec;fs::remove_all(root,ec);}
 };
@@ -113,14 +113,15 @@ void run() {
     fails([&]{other.save(game);},"corrupt record replaced");
     const auto third=DriverCard::create("Route 3",date);
     auto linked=book.parent_path()/(third.id+".omd");
-    fs::create_symlink(path,linked);
-    fails([&]{DriverCard::find(game,third.id);},"redirected driver");
+    if (openbus::fixtures::symlink(path,linked))
+        fails([&]{DriverCard::find(game,third.id);},"redirected driver");
     check(DriverCard::list(game).empty(),"invalid records listed");
     const auto bad=workspace.root/"redirect";
     fs::create_directories(bad/"omsi-native");
-    fs::create_directory_symlink(game.root(),bad/"omsi-native/drivers");
-    setenv("XDG_STATE_HOME",bad.c_str(),1);
-    fails([&]{DriverCard::create("Test",date).save(game);},"write through linked directory");
+    if (openbus::fixtures::symlink(game.root(),bad/"omsi-native/drivers",true)) {
+        platform::set_environment("XDG_STATE_HOME",bad);
+        fails([&]{DriverCard::create("Test",date).save(game);},"write through linked directory");
+    }
     check(fs::is_empty(game.root()),"installation changed");
 
     auto parse=[](std::initializer_list<std::string_view> args){return Options::parse({args.begin(),args.size()});};

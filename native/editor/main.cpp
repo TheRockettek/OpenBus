@@ -1,4 +1,5 @@
 #include "controller.hpp"
+#include "platform/platform.hpp"
 
 #include "app/options.hpp"
 
@@ -180,6 +181,7 @@ int run(int argc, char **argv) {
 } // namespace openbus::editor
 
 int main(int argc, char **argv) try {
+  openbus::platform::Arguments arguments(argc, argv);
   return openbus::editor::run(argc, argv);
 } catch (const std::exception &e) {
   std::cerr << "omsi-editor: " << e.what() << '\n';

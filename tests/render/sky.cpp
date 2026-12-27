@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "render/plan.hpp"
 #include "render/sky.hpp"
 
@@ -25,9 +26,7 @@ void rejected(F f) {
 struct Workspace {
     fs::path root;
     Workspace() {
-        auto s=(fs::temp_directory_path()/"omsi-sky-test-XXXXXX").string();
-        if(!mkdtemp(s.data())) throw std::runtime_error("cannot create temporary fixture");
-        root=s;
+        root=platform::temporary_directory(fs::temp_directory_path(), "omsi-sky-test-");
     }
     ~Workspace() {std::error_code ec;fs::remove_all(root,ec);}
 };
@@ -142,7 +141,7 @@ void files_test() {
     fs::create_directory(w.root/"Texture");
     const auto zone=map/"TIMEZONE.txt";
     const auto env=w.root/"Envir.cfg";
-    std::ofstream(zone)<<"[timezone]\r\n5.5\r\n[location]\n-20\n32\n[DST]\n19921101\n19930307\n1.5\n2\n.5\n";
+    std::ofstream(zone,std::ios::binary)<<"[timezone]\r\n5.5\r\n[location]\n-20\n32\n[DST]\n19921101\n19930307\n1.5\n2\n.5\n";
     const auto stars=w.root/"helper"/"stars.dat";
     std::ofstream(stars)<<"90 0 .25 F\n180 30 .015625 K\n0 90 1 M\n99 99 1 A\n-20 12 0 B\n";
     std::ofstream(env)<<"[twilight_start_end]\n-12\n7\n"
@@ -172,7 +171,7 @@ void files_test() {
         else dusk|=e.sky_base==sky.textures[1] && e.sky_blend>0 && e.sky_blend<1;
     }
     check(day && night && dusk,"panorama selection");
-    std::ofstream(zone)<<"[timezone]\n0\n[DST]\n19930229\n19930429\n0\n0\n1\n";
+    std::ofstream(zone,std::ios::binary)<<"[timezone]\n0\n[DST]\n19930229\n19930429\n0\n0\n1\n";
     std::ofstream(env)<<"[twilight_start_end]\n-2\n-1\n";
     const auto broken=Sky::load(content,map);
     check(broken.warnings.size()==3 && broken.site.utc_hours==1 && broken.dawn==-18,

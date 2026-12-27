@@ -1,5 +1,6 @@
 #include "ambient.hpp"
 #include "graph.hpp"
+#include "platform/platform.hpp"
 #include "speech.hpp"
 #include "traffic_audio.hpp"
 #include "vehicle/announcement.hpp"
@@ -62,7 +63,7 @@ std::unique_ptr<Clip> decode(const fs::path &file, std::size_t remaining) {
   SDL_AudioSpec source{};
   Uint8 *input = nullptr;
   Uint32 bytes = 0;
-  if (!SDL_LoadWAV(file.c_str(), &source, &input, &bytes))
+  if (!SDL_LoadWAV(platform::utf8(file).c_str(), &source, &input, &bytes))
     return {};
   std::unique_ptr<Uint8, decltype(&SDL_free)> owned_input(input, SDL_free);
   if (!bytes || bytes > file_limit || source.freq < 100 ||

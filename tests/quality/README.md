@@ -26,6 +26,8 @@ Choose scenarios with repeatable regular expression options such as --case weath
 
 The headless and sanitize presets provide display-free and sanitizer builds in independent directories. Run CTest for each preset before releases.
 
+On Windows use the `windows-desktop` preset, pass the `.exe` paths and capture a separate baseline. The runner uses the system SDL video driver and defaults to hardware rendering on Windows. Set a compatible software OpenGL implementation explicitly for software tests.
+
 ## Visual coverage
 
 The manifest covers map and vehicle cameras, lighting, climate, seasons, terrain, roads, texture and effects isolation, traffic, passenger viewpoints, articulation, signs, moving vehicles, menu pages, dashboard tools and selected Berlin rail and historical scenes. Layers are tested by hiding them in a fixed scene. Some layers may be inactive at a given camera or time. Review the scene JSON alongside the image before treating a scenario as proof of feature coverage. Use corresponding scene-specific assertions and additional captures as new features are introduced.

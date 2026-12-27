@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "../app/rig.hpp"
 #include <cstdlib>
 
@@ -13,7 +14,7 @@ void verify_hardware(Options options,SDL_Window* window,const fs::path& path) {
     auto joy=std::unique_ptr<SDL_Joystick,decltype(&SDL_CloseJoystick)>(SDL_OpenJoystick(id),SDL_CloseJoystick);
     check(bool(joy),"open input test wheel");
     const auto folder=fs::absolute(path).string()+"-input-"+std::to_string(SDL_GetTicksNS());
-    check(::setenv("XDG_CONFIG_HOME",folder.c_str(),1)==0,"set temporary profile folder");
+    platform::set_environment("XDG_CONFIG_HOME",folder);
     const auto profile=fs::path(folder)/"omsi-native/controls.conf";
     const auto bus="CW_IVECOBUS_LOWENTRY_FAMILY/0_00_0_busId4.bus";
     if(fs::is_regular_file(options.root/"Vehicles"/bus)) {

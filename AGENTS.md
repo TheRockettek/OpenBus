@@ -84,7 +84,7 @@ When the user requests a durable behavior change, record it here or in the relev
 ## Maintenance requirements
 
 - Preserve a reproducible baseline for visual and behavioral comparisons. Use data-driven regressions, targeted mutation checks and repeatable graphics and AI benchmarks for subsequent development.
-- Root owns build options, launchers, cross-domain integration and release decisions. Keep CMake 3.20+, C++20 and the display-free build working. Preserve public CLI and content formats or document migrations.
+- Root owns build options, launchers, cross-domain integration and release decisions. Keep CMake 3.20+, C++20 and the display-free build working on Linux and Windows. Preserve public CLI and content formats or document migrations.
 - Treat installed game files as read-only. Keep builds, captures and local analysis in ignored output. Never package game data, private recovery exports or user profiles.
 - Scope every change to an observable requirement. Add a regression for changed behavior, run affected tests and the default suite, document compatibility gaps and report skipped checks. Review visual differences before accepting a new baseline. Compare performance on the same machine with matching workloads.
 - Use tests/quality/README.md for the baseline workflow. Root retains ownership of unlisted paths including private build, analysis, recovered and local-baselines trees.
@@ -92,7 +92,9 @@ When the user requests a durable behavior change, record it here or in the relev
 - Keep preserved reference snapshots and comparison captures under ignored build/ or local-baselines/. Maintain source, documentation, test fixtures and the Git index independently of generated outputs.
 
 - Use the existing simulator component boundaries under native/ and test directories under tests/. Keep scenario manifests and quality automation under tests/quality/. Require deterministic reproductions and diagnostics for changes to rendering, physics, traffic or script behavior.
-- Use CMakePresets.json desktop, headless and sanitize configurations to isolate development builds. Build and test both desktop and headless configurations for shared API changes. Performance review uses median and p95 sample times with the matching draw counts and machine configuration.
+- Use CMakePresets.json desktop, headless, sanitize, windows-desktop and windows-headless configurations to isolate development builds. Build and test both desktop and headless configurations for shared API changes. Performance review uses median and p95 sample times with the matching draw counts and machine configuration.
+
+- Keep operating-system differences in native/platform/. Preserve native Linux and Windows CI builds. Treat graphics baselines as platform and renderer specific and exercise native hardware before releases.
 
 ## Child DOX Index
 

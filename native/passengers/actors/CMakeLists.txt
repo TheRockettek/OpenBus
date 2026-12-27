@@ -7,11 +7,8 @@ target_compile_options(omsi_actor_view PRIVATE -Wall -Wextra -Wpedantic -Wconver
 add_executable(omsi-human main.cpp)
 target_link_libraries(omsi-human PRIVATE omsi_actor_view)
 if(OMSI_BUILD_DESKTOP)
-    # This subdirectory is configured before the desktop provider.
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(ACTOR_SDL REQUIRED IMPORTED_TARGET sdl3)
     target_sources(omsi-human PRIVATE desktop.cpp)
-    target_link_libraries(omsi-human PRIVATE PkgConfig::ACTOR_SDL omsi_graphics omsi_capture)
+    target_link_libraries(omsi-human PRIVATE PkgConfig::SDL3 omsi_graphics omsi_capture)
     target_compile_definitions(omsi-human PRIVATE OMSI_ACTOR_DESKTOP=1)
 endif()
 target_compile_options(omsi-human PRIVATE -Wall -Wextra -Wpedantic -Wconversion)

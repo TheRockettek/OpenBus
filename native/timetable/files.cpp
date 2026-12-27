@@ -1,15 +1,12 @@
 #include "files.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
-#include <cerrno>
-#include <fcntl.h>
 #include <fstream>
 #include <iomanip>
 #include <set>
 #include <sstream>
 #include <stdexcept>
-#include <system_error>
-#include <unistd.h>
 
 namespace openbus::timetable {
 namespace detail {
@@ -25,10 +22,8 @@ void require(bool ok, std::string message) {
 
 void outside(const Content &content, const fs::path &path) {
   const auto &root = content.root();
-  require(
-      std::mismatch(root.begin(), root.end(), path.begin(), path.end()).first !=
-          root.end(),
-      "timetable project files must be outside the content installation");
+  require(!platform::within(root, path),
+          "timetable project files must be outside the content installation");
 }
 
 fs::path external(const Content &content, const fs::path &file) {
@@ -203,60 +198,17 @@ std::vector<fs::path> verify_files(const Content &content, const fs::path &path,
 
 namespace {
 
-void commit(const fs::path &source, const fs::path &target,
-            bool replacing = false) {
-  const int status = replacing ? ::rename(source.c_str(), target.c_str())
-                               : ::renameat2(AT_FDCWD, source.c_str(), AT_FDCWD,
-                                             target.c_str(), RENAME_NOREPLACE);
-  if (status < 0)
-    throw std::system_error(errno, std::generic_category(),
-                            "publishing " + target.string());
-}
-
-// Stage beside the destination. New diagrams and exports never overwrite
-// an existing file. Only a validated manifest may be atomically replaced.
+// Stage beside the destination. Only validated manifests may replace files.
 void put(const fs::path &file, std::string_view bytes, bool replacing = false) {
-  auto path = (file.parent_path() / ".omsi-tt.XXXXXX").string();
-  int fd = ::mkstemp(path.data());
-  if (fd < 0)
-    throw std::system_error(errno, std::generic_category(),
-                            "creating timetable file");
-  try {
-    while (!bytes.empty()) {
-      const auto count = ::write(fd, bytes.data(), bytes.size());
-      if (count < 0 && errno == EINTR)
-        continue;
-      if (count <= 0)
-        throw std::system_error(errno, std::generic_category(),
-                                "writing timetable file");
-      bytes.remove_prefix(static_cast<std::size_t>(count));
-    }
-    if (::fsync(fd) < 0)
-      throw std::system_error(errno, std::generic_category(),
-                              "flushing timetable file");
-    const auto status = ::close(fd);
-    fd = -1;
-    if (status < 0)
-      throw std::system_error(errno, std::generic_category(),
-                              "closing timetable file");
-    commit(path, file, replacing);
-  } catch (...) {
-    if (fd >= 0)
-      ::close(fd);
-    ::unlink(path.c_str());
-    throw;
-  }
+  platform::write_atomic(file, bytes, replacing);
 }
 
 void publish(const fs::path &dir, const Files &files) {
-  auto staging = (dir.parent_path() / ".omsi-tt.XXXXXX").string();
-  if (!::mkdtemp(staging.data()))
-    throw std::system_error(errno, std::generic_category(),
-                            "staging timetable");
+  auto staging = platform::temporary_directory(dir.parent_path(), ".omsi-tt-");
   try {
     for (const auto &[name, data] : files)
       put(fs::path(staging) / name, data);
-    commit(staging, dir);
+    platform::publish(staging, dir, false);
   } catch (...) {
     std::error_code ec;
     fs::remove_all(staging, ec);

@@ -12,6 +12,8 @@ Validate journal changes before publishing. Preserve undo/redo and source file i
 
 ## Work Guidance
 
+- Use the shared platform lock and file publication APIs for project journals.
+
 ## Verification
 
 - `ctest --preset desktop -R "editor"`

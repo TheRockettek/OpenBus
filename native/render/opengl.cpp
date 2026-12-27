@@ -462,7 +462,7 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
       surface.set("reflection", b.reflection);
       surface.set("bump", b.bump);
       bind(f, 0, m.texture);
-      int layers = m.texture.native().starts_with(":mirror/") ? 256 : 0;
+      int layers = m.texture.generic_string().starts_with(":mirror/") ? 256 : 0;
       if (b.text_index >= 0)
         layers |= 512;
       if (b.reverse_u)

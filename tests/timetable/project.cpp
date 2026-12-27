@@ -1,3 +1,4 @@
+#include "../platform_fixture.hpp"
 #include "timetable/commands.hpp"
 #include "timetable/view.hpp"
 
@@ -413,10 +414,10 @@ void persistence() {
     CHECK(rejected([&]{copy.export_data(fixture.game/"Side");}));
     CHECK(rejected([&]{copy.save(fixture.tree/"test.omt.data/new.omt");}));
     CHECK(rejected([&]{copy.save(fixture.tree/"unsafe.txt");}));
-    fs::create_directory_symlink(fixture.game,fixture.tree/"alias");
-    CHECK(rejected([&]{copy.save(fixture.tree/"alias/escape.omt");}));
-    fs::create_symlink(file,fixture.tree/"alias.omt");
-    CHECK(rejected([&]{tt::load(content,fixture.map,{},fixture.tree/"alias.omt");}));
+    if (openbus::fixtures::symlink(fixture.game,fixture.tree/"alias",true))
+        CHECK(rejected([&]{copy.save(fixture.tree/"alias/escape.omt");}));
+    if (openbus::fixtures::symlink(file,fixture.tree/"alias.omt"))
+        CHECK(rejected([&]{tt::load(content,fixture.map,{},fixture.tree/"alias.omt");}));
     write(fixture.tree/"unrelated.omt","unrelated");
     CHECK(rejected([&]{copy.save(fixture.tree/"unrelated.omt");}));
     CHECK(openbus::read_text(fixture.tree/"unrelated.omt")=="unrelated");

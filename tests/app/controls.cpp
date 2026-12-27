@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "rig.hpp"
 #include "app/setup.hpp"
 #include "tutorial/course.hpp"
@@ -668,20 +669,19 @@ void verify_lessons(Options options,SDL_Window* window,const fs::path& path) {
 }
 
 void verify_saves(Options o,SDL_Window* window) {
-    auto location=(fs::temp_directory_path()/"omsi-slot-test-XXXXXX").string();
-    check(mkdtemp(location.data())!=nullptr,"create save fixture");
+    auto location=platform::temporary_directory(fs::temp_directory_path(),"omsi-slot-test-");
     const auto original=std::getenv("XDG_STATE_HOME");
     const std::string backup=original?original:"";
     struct Cleanup {
-        std::string where,restore;
+        fs::path where;
+        std::string restore;
         ~Cleanup() {
-            if(!restore.empty()) setenv("XDG_STATE_HOME",restore.c_str(),1);
-            else unsetenv("XDG_STATE_HOME");
+            platform::set_environment("XDG_STATE_HOME",restore);
             std::error_code ec;
             fs::remove_all(where,ec);
         }
     } cleanup{location,backup};
-    setenv("XDG_STATE_HOME",location.c_str(),1);
+    platform::set_environment("XDG_STATE_HOME",location);
     Tester test(o,window);
     auto& panel=test.ui.saves;
     auto shortcut=[&](SDL_Scancode key) {

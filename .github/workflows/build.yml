@@ -1,0 +1,54 @@
+name: Build and test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed git gcc cmake ninja pkgconf sdl3 sdl3_ttf libepoxy fontconfig libpng libjpeg-turbo python python-pillow noto-fonts mesa
+      - uses: actions/checkout@v4
+      - run: cmake --preset desktop
+      - run: cmake --build --preset desktop --parallel 4
+      - run: ctest --preset desktop
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-sdl3-ttf
+            mingw-w64-ucrt-x86_64-libepoxy
+            mingw-w64-ucrt-x86_64-fontconfig
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-python
+      # Hosted Windows runners do not guarantee a desktop OpenGL 3.3 driver.
+      - run: cmake --preset windows-desktop -DOPENBUS_TEST_GRAPHICS=OFF
+      - run: cmake --build --preset windows-desktop --parallel 4
+      - run: ctest --preset windows-desktop
+      - run: cmake --preset windows-headless
+      - run: cmake --build --preset windows-headless --parallel 4
+      - run: ctest --preset windows-headless
+      - name: Stage Windows runtime
+        run: python tools/package_windows.py --build build/windows-desktop --dll-dir /ucrt64/bin --licenses /ucrt64/share/licenses --output build/OpenBus-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenBus-windows-x64
+          path: build/OpenBus-windows-x64.zip

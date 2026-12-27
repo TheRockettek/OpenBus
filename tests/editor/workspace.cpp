@@ -1,3 +1,4 @@
+#include "../platform_fixture.hpp"
 #include "editor/interface.hpp"
 #include "editor/survey.hpp"
 
@@ -927,10 +928,10 @@ void safety(const Fixture& f) {
     write(outside,"unrelated");
     rejected([&]{w.save(outside);},"already exists");
     check(read(outside) == "unrelated","preserve unrelated file");
-    fs::create_directory_symlink(f.folder,f.root/"redirect");
-    rejected([&]{w.save(f.root/"redirect/out");},"content tree");
-    fs::create_symlink(f.journal,f.root/"link");
-    rejected([&]{Project::load(c,f.root/"link");},"unlinked");
+    if (openbus::fixtures::symlink(f.folder,f.root/"redirect",true))
+        rejected([&]{w.save(f.root/"redirect/out");},"content tree");
+    if (openbus::fixtures::symlink(f.journal,f.root/"link"))
+        rejected([&]{Project::load(c,f.root/"link");},"unlinked");
     const auto hard = f.root/"hard";
     fs::create_hard_link(outside,hard);
     rejected([&]{w.save(hard);},"unlinked");

@@ -1,4 +1,5 @@
 #include "depot.hpp"
+#include "platform/platform.hpp"
 #include "terrain.hpp"
 
 #include <algorithm>
@@ -402,6 +403,7 @@ int run(int argc, char **argv) {
 
 int main(int argc, char **argv) {
   try {
+    openbus::platform::Arguments arguments(argc, argv);
     return run(argc, argv);
   } catch (const std::exception &e) {
     std::cerr << "omsi-core: " << e.what() << '\n';

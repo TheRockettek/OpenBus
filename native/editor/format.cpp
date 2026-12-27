@@ -1,4 +1,5 @@
 #include "data.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -21,8 +22,7 @@ void check_text(std::string_view text, std::size_t limit) {
 std::string read_project(const Content &content, const fs::path &path) {
   const auto file = fs::canonical(path);
   const auto &root = content.root();
-  if (std::mismatch(root.begin(), root.end(), file.begin(), file.end()).first ==
-      root.end())
+  if (platform::within(root, file))
     throw std::runtime_error("open a project outside the installed content");
   if (fs::is_symlink(path) || !fs::is_regular_file(file) ||
       fs::hard_link_count(file) != 1)

@@ -1,4 +1,5 @@
 #include "inspector.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -76,9 +77,7 @@ void check_output(const Content &game, const fs::path &file) {
   const auto &root = game.root();
   if (key(file.extension().string()) != ".opose" || fs::exists(file) ||
       fs::is_symlink(file) || !fs::is_directory(canonical.parent_path()) ||
-      std::mismatch(root.begin(), root.end(), canonical.begin(),
-                    canonical.end())
-              .first == root.end())
+      platform::within(root, canonical))
     throw std::invalid_argument(
         "choose a new .opose file outside the installation");
 }
@@ -86,17 +85,12 @@ void check_output(const Content &game, const fs::path &file) {
 void save_pose(const Content &game, const fs::path &file, const Pose &pose) {
   check_output(game, file);
   const auto text = encode(pose);
-  auto *out = std::fopen(file.c_str(), "wbx");
-  if (!out)
-    throw std::runtime_error("could not create " + file.string());
-  const bool written =
-      std::fwrite(text.data(), 1, text.size(), out) == text.size();
-  if (std::fclose(out) != 0 || !written)
-    throw std::runtime_error("incomplete pose write");
+  platform::write_atomic(file, text, false);
 }
 } // namespace
 
 int main(int argc, char **argv) try {
+  openbus::platform::Arguments arguments(argc, argv);
   Options options;
   Actions actions;
   Links links;

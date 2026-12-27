@@ -1,4 +1,5 @@
 #include "audio/audio.hpp"
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
@@ -796,9 +797,8 @@ int main(int argc, char** argv) try {
     traffic_alerts(content);
     doppler(content);
     // The fixture includes a DC step. Require the dummy driver explicitly.
-    const auto* driver = std::getenv("SDL_AUDIO_DRIVER");
-    if (driver && std::string_view(driver) == "dummy") device(content);
-    else throw std::runtime_error("run this test with SDL_AUDIO_DRIVER=dummy");
+    check(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE), "select dummy audio driver");
+    device(content);
     std::cout << "Offline mixer and SDL3 dummy device passed\n";
     return 0;
 } catch (const std::exception& e) {

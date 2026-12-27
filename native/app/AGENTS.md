@@ -12,6 +12,8 @@ Keep simulation ticks independent of render time. Document option defaults in he
 
 ## Work Guidance
 
+- Use native/platform/ for file locks, user folders, clocks and arguments. Preserve save formats and safe publication.
+
 ## Verification
 
 - `ctest --preset desktop -R "host|benchmark|save-slots"`

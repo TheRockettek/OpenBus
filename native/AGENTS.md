@@ -35,3 +35,4 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 - [input/AGENTS.md](input/AGENTS.md) covers Input mapping and device calibration.
 - [driver/AGENTS.md](driver/AGENTS.md) covers Driver identity, logbook and saved records.
 - [tutorial/AGENTS.md](tutorial/AGENTS.md) covers Tutorial course reader and progress.
+- [platform/AGENTS.md](platform/AGENTS.md) covers Operating-system services and portable file operations.

@@ -20,11 +20,14 @@ def main():
     parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--berlin", action="store_true")
     opts = parser.parse_args()
-    tool = opts.build.resolve() / "omsi-timetable"
-    host = opts.build.resolve() / "omsi-native"
+    tool = opts.build.resolve() / ("omsi-timetable.exe" if os.name == "nt" else "omsi-timetable")
+    host = opts.build.resolve() / ("omsi-native.exe" if os.name == "nt" else "omsi-native")
     game = opts.game_dir.resolve(strict=True)
     env = dict(os.environ, OMSI_DIR=str(game), SDL_VIDEO_DRIVER="offscreen",
                LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
+    if os.name == "nt":
+        env.pop("SDL_VIDEO_DRIVER", None)
+        env.pop("LIBGL_ALWAYS_SOFTWARE", None)
     with tempfile.TemporaryDirectory(prefix="omsi-timetable-") as folder:
         def run(*args, executable=tool, expected=0):
             cmd = [str(executable), "--game-dir", str(game), *map(str, args)]

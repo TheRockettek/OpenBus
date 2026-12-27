@@ -4,35 +4,11 @@
 #include "assets/standins.hpp"
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
-#include <fcntl.h>
 #include <limits>
 #include <stdexcept>
-#include <sys/file.h>
-#include <system_error>
-#include <unistd.h>
 
 namespace openbus::editor {
-namespace {
-struct DirectoryLock {
-  int fd;
-  explicit DirectoryLock(const fs::path &directory)
-      : fd(::open(directory.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY)) {
-    if (fd < 0)
-      throw std::system_error(errno, std::generic_category(),
-                              "opening project directory");
-    if (::flock(fd, LOCK_EX | LOCK_NB) < 0) {
-      const int error = errno;
-      ::close(fd);
-      throw std::system_error(error, std::generic_category(),
-                              "another save in the project directory");
-    }
-  }
-  ~DirectoryLock() { ::close(fd); }
-};
-} // namespace
-
 Workspace::Workspace(const Content &content, const fs::path &folder,
                      const fs::path &file)
     : content_(content), assets(content) {
@@ -221,7 +197,7 @@ void Workspace::save(const fs::path &destination) {
     throw std::runtime_error("supply a project destination");
   app::verify_output(content_, destination);
   const auto path = fs::weakly_canonical(fs::absolute(destination));
-  DirectoryLock lock(path.parent_path());
+  platform::DirectoryLock lock(path.parent_path(), false);
   const bool replace = source_ && *source_ == path;
   if (replace) {
     if (!fs::exists(path) || detail::read_project(content_, path) != original_)
@@ -238,8 +214,6 @@ void Workspace::save(const fs::path &destination) {
   source_ = path;
   original_ = saved_ = bytes;
   dirty_ = false;
-  if (::fsync(lock.fd) != 0)
-    throw std::system_error(errno, std::generic_category(),
-                            "saved project but could not sync directory");
+  lock.sync();
 }
 } // namespace openbus::editor

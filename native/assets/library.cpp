@@ -234,7 +234,7 @@ std::shared_ptr<const Model> Library::model(const Path &file) {
 std::shared_ptr<const Image> Library::image(const Path &file) {
   if (file == detail::parking_texture)
     return detail::parking_image();
-  if (file.native().starts_with(":standin/"))
+  if (file.generic_string().starts_with(":standin/"))
     if (auto image = detail::surface_image(file))
       return image;
   auto &cache = *data_->cache;

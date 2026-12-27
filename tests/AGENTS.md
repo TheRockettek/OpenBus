@@ -12,6 +12,8 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 ## Work Guidance
 
+- Run native Linux and Windows presets. Skip only unavailable platform-specific fixtures and record the missing capability.
+
 ## Verification
 
 - `ctest --preset desktop --output-on-failure`

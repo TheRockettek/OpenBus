@@ -1,4 +1,4 @@
-# Building and running on Linux
+# Building and running OpenBus
 
 [Project overview](../README.md) · [Player manual](native.md) · [Validation](validation.md) · [Code map](architecture.md)
 
@@ -33,6 +33,45 @@ fc-match sans-serif
 ```
 
 The desktop packages used in the local build reported SDL 3.4.22, SDL3_ttf 3.2.2, epoxy 1.5.10, libpng 1.6.59 and Fontconfig 2.18.4. These are tested versions. A distributor may package the headers and pkg-config files separately. SDL2 headers and `SDL2_ttf` cannot satisfy the SDL3 APIs. For private installations set `PKG_CONFIG_PATH` and `CMAKE_PREFIX_PATH` in the configuring shell.
+
+## Windows
+
+Target 64-bit Windows 10 or 11 with the MSYS2 UCRT64 GCC toolchain. Install MSYS2, open its UCRT64 shell, bring packages up to date, and install the following dependencies.
+
+```sh
+pacman -Syu
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
+  mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
+  mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-sdl3-ttf \
+  mingw-w64-ucrt-x86_64-libepoxy mingw-w64-ucrt-x86_64-fontconfig \
+  mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libjpeg-turbo \
+  mingw-w64-ucrt-x86_64-python
+cmake --preset windows-desktop
+cmake --build --preset windows-desktop --parallel 4
+ctest --preset windows-desktop
+```
+
+The Windows script decoder uses native Unicode conversion APIs. SDL3 creates the Windows window, input and audio devices, and the same OpenGL renderer supplies graphics. Windows fonts are selected from the system font directory, with Fontconfig fallback. The portable platform layer uses wide Windows file APIs for content paths, user directories, locking, staged writes and file publication.
+
+Launch from the UCRT64 shell with `./build/windows-desktop/omsi-native.exe --menu`. From PowerShell in a packaged installation, use:
+
+```powershell
+.\OpenBus.exe --game-dir "C:\Program Files (x86)\Steam\steamapps\common\OMSI 2" --camera cab
+```
+
+The engine also discovers Steam through Windows installation locations and the Steam registry, and reads additional library locations from its library manifest. `OMSI_DIR` and `--game-dir` take precedence. Config and state use the current user's Local AppData under `OpenBus`, with supported XDG overrides for isolated tests.
+
+A `windows-headless` preset omits the graphics and audio backends. Windows graphics tests require an OpenGL 3.3 core context or better. CI runners without a compatible graphics driver can configure with `-DOPENBUS_TEST_GRAPHICS=OFF` and run the remaining tests. Tests exercise symbolic links when the filesystem and account support their creation. The Linux-specific Proton profile test runs only on Linux.
+
+Create a ZIP containing the five Windows tools and the DLLs they import. Run the packaging utility from the UCRT64 shell with the build directory and the dependency directories:
+
+```sh
+python tools/package_windows.py --build build/windows-desktop \
+  --dll-dir /ucrt64/bin --licenses /ucrt64/share/licenses \
+  --output build/OpenBus-windows-x64.zip
+```
+
+Extract the ZIP to a new folder and run OpenBus.exe. Keep the supplied dependency DLLs and notices alongside it. The archive contains the project's executables and dependencies, with game content supplied from the user's installation. For visual comparisons use a Windows-specific baseline and a consistent renderer, font and driver.
 
 ## Recommended release build
 

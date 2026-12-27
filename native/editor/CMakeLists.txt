@@ -30,7 +30,7 @@ if(BUILD_TESTING)
     set_tests_properties(editor-help PROPERTIES PASS_REGULAR_EXPRESSION "smooth X Z")
     if(OMSI_TEST_GAME_DIR AND Python3_Interpreter_FOUND)
         set(editor_args --game-dir "${OMSI_TEST_GAME_DIR}" --build "${CMAKE_BINARY_DIR}")
-        if(OMSI_BUILD_DESKTOP AND NOT OMSI_BACKEND_DIR)
+        if(OMSI_BUILD_DESKTOP AND NOT OMSI_BACKEND_DIR AND OPENBUS_TEST_GRAPHICS)
             list(APPEND editor_args --desktop)
         endif()
         add_test(NAME installed-editor COMMAND "${Python3_EXECUTABLE}"

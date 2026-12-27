@@ -1,5 +1,6 @@
 #include "daytime.hpp"
 #include "dialog.hpp"
+#include "platform/platform.hpp"
 
 #include <ctime>
 
@@ -125,7 +126,7 @@ Daytime::Result Daytime::enter() {
   } else {
     std::tm local{};
     const auto now = std::time(nullptr);
-    if (!localtime_r(&now, &local))
+    if (!platform::local_time(now, local))
       return Result::Continue;
     if (button == 4) {
       values[0] = local.tm_hour;

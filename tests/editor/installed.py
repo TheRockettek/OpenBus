@@ -22,9 +22,13 @@ def main():
     env = dict(os.environ, SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
                LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
 
+    if os.name == "nt":
+        env.pop("SDL_VIDEO_DRIVER", None)
+        env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+
     def run(binary, *argv, batch=None, reject=None):
-        cmd = [args.build / binary, "--game-dir", root, *argv]
-        proc = subprocess.run(cmd, env=env, input=batch, capture_output=True, text=True, timeout=180)
+        cmd = [args.build / (binary + ".exe" if os.name == "nt" else binary), "--game-dir", root, *argv]
+        proc = subprocess.run(cmd, env=env, input=batch, capture_output=True, text=True, encoding="utf-8", timeout=180)
         log = proc.stdout + proc.stderr
         if reject:
             check(proc.returncode != 0 and reject in log, f"expected rejection {reject}\n{log[-1024:]}")

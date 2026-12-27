@@ -1,5 +1,6 @@
 #include "benchmark.hpp"
 #include "input/profile.hpp"
+#include "platform/platform.hpp"
 #include "session.hpp"
 #include "user_files.hpp"
 #ifdef OMSI_DESKTOP
@@ -228,6 +229,7 @@ int run(Options options) {
 } // namespace openbus::app
 
 int main(int argc, char **argv) try {
+  openbus::platform::Arguments arguments(argc, argv);
   std::vector<std::string_view> args(argv + 1, argv + argc);
 #ifdef OMSI_DESKTOP
   if (args.empty())

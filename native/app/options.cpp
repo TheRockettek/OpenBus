@@ -1,5 +1,6 @@
 #include "options.hpp"
 #include "editor/project.hpp"
+#include "platform/platform.hpp"
 #include "situation/situation.hpp"
 #include "timetable/project.hpp"
 #include "tutorial/course.hpp"
@@ -17,11 +18,6 @@
 
 namespace openbus::app {
 namespace {
-std::string environment(const char *name) {
-  const auto *value = std::getenv(name);
-  return value ? value : "";
-}
-
 template <typename T>
 T parse_number(std::string_view name, std::string_view value, T low, T high) {
   T result{};
@@ -76,13 +72,10 @@ View parse_view(std::string_view value) {
 } // namespace
 
 fs::path discover_game() {
-  if (const auto path = environment("OMSI_DIR"); !path.empty())
+  if (const auto path = platform::environment_path("OMSI_DIR"); !path.empty())
     return path;
-  const fs::path home = environment("HOME");
-  if (!home.empty()) {
-    std::vector<fs::path> roots{
-        home / ".local/share/Steam", home / ".steam/steam",
-        home / ".var/app/com.valvesoftware.Steam/.local/share/Steam"};
+  auto roots = platform::steam_roots();
+  if (!roots.empty()) {
     for (auto &root : std::vector(roots)) {
       std::ifstream file(root / "steamapps/libraryfolders.vdf");
       std::string line;
@@ -94,8 +87,16 @@ fs::path discover_game() {
         if (a == line.npos)
           continue;
         const auto b = line.find('"', a + 1);
-        if (b > a + 1 && b != line.npos)
-          roots.emplace_back(line.substr(a + 1, b - a - 1));
+        if (b > a + 1 && b != line.npos) {
+          auto item = line.substr(a + 1, b - a - 1);
+          std::string decoded;
+          for (std::size_t i = 0; i < item.size(); ++i) {
+            if (item[i] == '\\' && i + 1 < item.size() && item[i + 1] == '\\')
+              ++i;
+            decoded += item[i];
+          }
+          roots.emplace_back(platform::path(decoded));
+        }
       }
     }
     for (const auto &root : roots) {
@@ -1032,8 +1033,7 @@ void verify_output(const Content &content, const fs::path &file) {
     return;
   const auto target = fs::weakly_canonical(fs::absolute(file));
   const auto &root = content.root();
-  if (std::mismatch(root.begin(), root.end(), target.begin(), target.end())
-          .first == root.end())
+  if (platform::within(root, target))
     throw std::runtime_error(
         "output files cannot be placed inside the content tree");
   if (key(target.extension().string()) == ".omt" ||
@@ -1052,7 +1052,7 @@ void verify_output(const Content &content, const fs::path &file) {
 }
 
 std::string_view help() {
-  return R"(OMSI native Linux host
+  return R"(OpenBus native host
 Usage: omsi-native [options]
 
 Content

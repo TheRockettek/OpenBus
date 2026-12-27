@@ -1,3 +1,5 @@
+#include "../platform_fixture.hpp"
+#include "platform/platform.hpp"
 #include "app/save_slots.hpp"
 #include "app/journey.hpp"
 #include "app/save_panel.hpp"
@@ -20,11 +22,9 @@ template<class F> void fails(F f,const char* message) {
 struct Temporary {
     fs::path root;
     Temporary() {
-        std::string name=(fs::temp_directory_path()/"omsi-named-test-XXXXXX").string();
-        if(!mkdtemp(name.data())) throw std::runtime_error("temporary save folder");
-        root=name;
+        root=platform::temporary_directory(fs::temp_directory_path(), "omsi-named-test-");
         fs::create_directory(root/"game");
-        setenv("XDG_STATE_HOME",(root/"state").c_str(),1);
+        platform::set_environment("XDG_STATE_HOME",(root/"state"));
     }
     ~Temporary() {std::error_code ec;fs::remove_all(root,ec);}
 };
@@ -73,19 +73,21 @@ void run() {
     check(entries.size()==9 && std::count_if(entries.begin(),entries.end(),[](const auto& row){return row.valid;})==8,
           "unreadable entry");
     auto path=slot_path(content,"redirect",true);
-    fs::create_symlink(quick,path);
+    if (openbus::fixtures::symlink(quick,path)) {
     check(saved_journeys(content).size()==9,"symlink listing");
     fails([&]{slot_path(content,"redirect",true);},"redirected slot write");
     fails([&]{slot_path(content,"redirect",false);},"redirected slot read");
+    }
     fs::create_hard_link(quick,path.parent_path()/"another.omsi");
     check(saved_journeys(content).size()==8,"hardlink listing");
     fails([&]{slot_path(content,"quick",true);},"hardlink write");
     const auto bad=files.root/"linked";
     fs::create_directories(bad/"omsi-native");
-    fs::create_directory_symlink(files.root/"game",bad/"omsi-native/journeys");
-    setenv("XDG_STATE_HOME",bad.c_str(),1);
-    fails([&]{slot_path(content,"escape",true);},"redirected journey directory");
-    setenv("XDG_STATE_HOME",content.root().c_str(),1);
+    if (openbus::fixtures::symlink(files.root/"game",bad/"omsi-native/journeys",true)) {
+        platform::set_environment("XDG_STATE_HOME",bad);
+        fails([&]{slot_path(content,"escape",true);},"redirected journey directory");
+    }
+    platform::set_environment("XDG_STATE_HOME",content.root());
     fails([&]{slot_path(content,"quick",true);},"state inside installation");
     check(fs::is_empty(content.root()),"installation changed");
     auto parse=[](std::initializer_list<std::string_view> args){return Options::parse({args.begin(),args.size()});};

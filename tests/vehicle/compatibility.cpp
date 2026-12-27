@@ -1,3 +1,4 @@
+#include "../platform_fixture.hpp"
 #include "omsi.hpp"
 
 #include <chrono>
@@ -179,9 +180,10 @@ void test(const fs::path& root) {
     m.run(f.load(),"frame");
     require(m.stack[0]==8,"installed shared AI script");
     f.put(f.base/"Outside/main.osc","{frame} 0 {end}");
-    fs::create_directory_symlink(f.base/"Outside",f.base/"Scripts/link");
-    f.put(f.bus,"[script]\n1\n../../Scripts/link/main.osc\n");
-    rejects([&]{f.load();},"unsafe shared script");
+    if (openbus::fixtures::symlink(f.base/"Outside",f.base/"Scripts/link",true)) {
+        f.put(f.bus,"[script]\n1\n../../Scripts/link/main.osc\n");
+        rejects([&]{f.load();},"unsafe shared script");
+    }
     f.put(f.bus,"[script]\n1\n../../Outside/main.osc\n");
     rejects([&]{f.load();},"leaves vehicle library");
     f.put(f.bus,"[script]\n1\n../../Scripts/../Outside/main.osc\n");

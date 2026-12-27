@@ -1,0 +1,344 @@
+#include "platform.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdlib>
+#include <random>
+#include <stdexcept>
+#include <system_error>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <shellapi.h>
+#include <shlobj.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
+namespace openbus::platform {
+std::string utf8(const fs::path &p) {
+  const auto value = p.generic_u8string();
+  return {reinterpret_cast<const char *>(value.data()), value.size()};
+}
+fs::path path(std::string_view text) {
+  return fs::path(std::u8string(reinterpret_cast<const char8_t *>(text.data()),
+                                text.size()));
+}
+namespace {
+#ifdef _WIN32
+[[noreturn]] void fail(const char *message) {
+  throw std::system_error(static_cast<int>(GetLastError()),
+                          std::system_category(), message);
+}
+HANDLE native(std::intptr_t handle) { return reinterpret_cast<HANDLE>(handle); }
+fs::path known_folder(REFKNOWNFOLDERID id) {
+  PWSTR value = nullptr;
+  if (FAILED(SHGetKnownFolderPath(id, 0, nullptr, &value)))
+    return {};
+  fs::path result(value);
+  CoTaskMemFree(value);
+  return result;
+}
+#else
+[[noreturn]] void fail(const char *message) {
+  throw std::system_error(errno, std::generic_category(), message);
+}
+#endif
+bool equal_part(const fs::path &a, const fs::path &b) {
+#ifdef _WIN32
+  return a == b ||
+         CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+  return a == b;
+#endif
+}
+fs::path unique_name(const fs::path &parent, std::string_view prefix) {
+  std::random_device random;
+  return parent / (std::string(prefix) + std::to_string(random()) + "-" +
+                   std::to_string(random()));
+}
+} // namespace
+
+bool within(const fs::path &root, const fs::path &candidate) {
+  if (root.empty())
+    return false;
+  return std::mismatch(root.begin(), root.end(), candidate.begin(),
+                       candidate.end(), equal_part)
+             .first == root.end();
+}
+fs::path environment_path(const char *name) {
+#ifdef _WIN32
+  const auto key = path(name).wstring();
+  const DWORD length = GetEnvironmentVariableW(key.c_str(), nullptr, 0);
+  if (!length)
+    return {};
+  std::wstring value(length, L'\0');
+  const DWORD written =
+      GetEnvironmentVariableW(key.c_str(), value.data(), length);
+  if (!written || written >= length)
+    return {};
+  value.resize(written);
+  return value;
+#else
+  const auto *value = std::getenv(name);
+  return value ? fs::path(value) : fs::path{};
+#endif
+}
+fs::path user_base(bool config) {
+  auto base = environment_path(config ? "XDG_CONFIG_HOME" : "XDG_STATE_HOME");
+  if (base.is_absolute())
+    return base;
+#ifdef _WIN32
+  base = known_folder(FOLDERID_LocalAppData);
+  return base.empty() ? base : base / "OpenBus" / (config ? "config" : "state");
+#else
+  base = environment_path("HOME");
+  if (!base.is_absolute())
+    return {};
+  return base / (config ? ".config" : ".local/state");
+#endif
+}
+std::vector<fs::path> steam_roots() {
+#ifdef _WIN32
+  std::vector<fs::path> roots;
+  for (auto folder : {FOLDERID_ProgramFilesX86, FOLDERID_ProgramFiles}) {
+    auto base = known_folder(folder);
+    if (!base.empty())
+      roots.push_back(base / "Steam");
+  }
+  for (auto key : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+    wchar_t value[32768]{};
+    DWORD size = sizeof(value);
+    const auto subkey = L"Software\\Valve\\Steam";
+    for (auto name : {L"SteamPath", L"InstallPath"}) {
+      size = sizeof(value);
+      if (RegGetValueW(key, subkey, name, RRF_RT_REG_SZ, nullptr, value,
+                       &size) == ERROR_SUCCESS)
+        roots.emplace_back(value);
+    }
+  }
+  return roots;
+#else
+  const auto home = environment_path("HOME");
+  if (home.empty())
+    return {};
+  return {home / ".local/share/Steam", home / ".steam/steam",
+          home / ".var/app/com.valvesoftware.Steam/.local/share/Steam"};
+#endif
+}
+bool local_time(std::time_t now, std::tm &result) {
+#ifdef _WIN32
+  return localtime_s(&result, &now) == 0;
+#else
+  return localtime_r(&now, &result) != nullptr;
+#endif
+}
+void set_environment(const char *name, const fs::path &value) {
+#ifdef _WIN32
+  // Keep CRT getenv in sync with the Win32 environment for in-process callers.
+  const auto key = path(name).wstring();
+  if (_wputenv_s(key.c_str(), value.c_str()) != 0)
+    throw std::runtime_error("cannot set environment");
+#else
+  if ((value.empty() ? unsetenv(name) : setenv(name, value.c_str(), 1)) != 0)
+    fail("setting environment");
+#endif
+}
+Arguments::Arguments(int &argc, char **&argv) {
+#ifdef _WIN32
+  int count = 0;
+  auto wide = CommandLineToArgvW(GetCommandLineW(), &count);
+  if (!wide)
+    fail("decoding command line");
+  try {
+    strings_.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+      const auto size =
+          WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1,
+                              nullptr, 0, nullptr, nullptr);
+      if (!size)
+        fail("decoding command line argument");
+      std::string text(static_cast<std::size_t>(size), '\0');
+      if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1,
+                               text.data(), size, nullptr, nullptr))
+        fail("decoding command line argument");
+      text.pop_back();
+      strings_.push_back(std::move(text));
+    }
+  } catch (...) {
+    LocalFree(wide);
+    throw;
+  }
+  LocalFree(wide);
+  pointers_.reserve(strings_.size() + 1);
+  for (auto &value : strings_)
+    pointers_.push_back(value.data());
+  pointers_.push_back(nullptr);
+  argc = count;
+  argv = pointers_.data();
+  SetConsoleOutputCP(CP_UTF8);
+#else
+  (void)argc;
+  (void)argv;
+#endif
+}
+fs::path temporary_directory(const fs::path &parent, std::string_view prefix) {
+  for (int i = 0; i < 128; ++i) {
+    auto name = unique_name(parent, prefix);
+    if (fs::create_directory(name))
+      return name;
+  }
+  throw std::runtime_error("cannot create unique temporary directory");
+}
+
+DirectoryLock::DirectoryLock(const fs::path &directory, bool wait) {
+#ifdef _WIN32
+  // The lock file remains in the directory so waiters always lock the same
+  // object.
+  const auto file = directory / ".openbus.lock";
+  HANDLE handle = CreateFileW(
+      file.c_str(), GENERIC_READ | GENERIC_WRITE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+      FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (handle == INVALID_HANDLE_VALUE)
+    fail("opening output directory lock");
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!GetFileInformationByHandle(handle, &info) ||
+      (info.dwFileAttributes &
+       (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) ||
+      info.nNumberOfLinks != 1) {
+    CloseHandle(handle);
+    throw std::runtime_error("invalid output directory lock");
+  }
+  OVERLAPPED offset{};
+  if (!LockFileEx(handle,
+                  LOCKFILE_EXCLUSIVE_LOCK |
+                      (wait ? 0 : LOCKFILE_FAIL_IMMEDIATELY),
+                  0, 1, 0, &offset)) {
+    const auto error = GetLastError();
+    CloseHandle(handle);
+    SetLastError(error);
+    fail("locking output directory");
+  }
+  handle_ = reinterpret_cast<std::intptr_t>(handle);
+#else
+  const int fd = ::open(directory.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+  if (fd < 0)
+    fail("opening output directory");
+  while (::flock(fd, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0) {
+    if (errno == EINTR && wait)
+      continue;
+    const int error = errno;
+    ::close(fd);
+    errno = error;
+    fail("locking output directory");
+  }
+  handle_ = fd;
+#endif
+}
+DirectoryLock::~DirectoryLock() {
+#ifdef _WIN32
+  CloseHandle(native(handle_));
+#else
+  ::close(static_cast<int>(handle_));
+#endif
+}
+void DirectoryLock::sync() const {
+#ifndef _WIN32
+  if (::fsync(static_cast<int>(handle_)) != 0)
+    fail("syncing output directory");
+#endif
+}
+void publish(const fs::path &source, const fs::path &destination,
+             bool replace) {
+#ifdef _WIN32
+  if (!MoveFileExW(source.c_str(), destination.c_str(),
+                   MOVEFILE_WRITE_THROUGH |
+                       (replace ? MOVEFILE_REPLACE_EXISTING : 0)))
+    fail("publishing file");
+#else
+  const int result = replace
+                         ? ::rename(source.c_str(), destination.c_str())
+                         : ::renameat2(AT_FDCWD, source.c_str(), AT_FDCWD,
+                                       destination.c_str(), RENAME_NOREPLACE);
+  if (result != 0)
+    fail("publishing file");
+#endif
+}
+void write_atomic(const fs::path &destination, std::string_view bytes,
+                  bool replace, const std::function<void()> &before_publish) {
+  fs::path staged;
+#ifdef _WIN32
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  for (int i = 0; i < 128; ++i) {
+    staged = unique_name(destination.parent_path(), ".openbus-tmp-");
+    handle = CreateFileW(staged.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle != INVALID_HANDLE_VALUE)
+      break;
+    if (GetLastError() != ERROR_FILE_EXISTS &&
+        GetLastError() != ERROR_ALREADY_EXISTS)
+      fail("creating temporary file");
+  }
+  if (handle == INVALID_HANDLE_VALUE)
+    fail("creating unique temporary file");
+#else
+  auto name = (destination.parent_path() / ".openbus-tmp-XXXXXX").string();
+  int handle = ::mkstemp(name.data());
+  if (handle < 0)
+    fail("creating temporary file");
+  staged = name;
+#endif
+  try {
+    while (!bytes.empty()) {
+#ifdef _WIN32
+      DWORD count = 0;
+      const auto size =
+          static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 1024 * 1024));
+      if (!WriteFile(handle, bytes.data(), size, &count, nullptr) || !count)
+        fail("writing temporary file");
+#else
+      const auto count = ::write(handle, bytes.data(), bytes.size());
+      if (count < 0 && errno == EINTR)
+        continue;
+      if (count <= 0)
+        fail("writing temporary file");
+#endif
+      bytes.remove_prefix(static_cast<std::size_t>(count));
+    }
+#ifdef _WIN32
+    if (!FlushFileBuffers(handle))
+      fail("flushing temporary file");
+    const bool closed = CloseHandle(handle);
+    handle = INVALID_HANDLE_VALUE;
+    if (!closed)
+      fail("closing temporary file");
+#else
+    if (::fsync(handle) != 0)
+      fail("flushing temporary file");
+    const int closed = ::close(handle);
+    handle = -1;
+    if (closed != 0)
+      fail("closing temporary file");
+#endif
+    if (before_publish)
+      before_publish();
+    publish(staged, destination, replace);
+  } catch (...) {
+#ifdef _WIN32
+    if (handle != INVALID_HANDLE_VALUE)
+      CloseHandle(handle);
+#else
+    if (handle >= 0)
+      ::close(handle);
+#endif
+    std::error_code error;
+    fs::remove(staged, error);
+    throw;
+  }
+}
+} // namespace openbus::platform

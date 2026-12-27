@@ -12,6 +12,8 @@ Validate references, operating days and station ordering. Preserve file compatib
 
 ## Work Guidance
 
+- Use shared platform staging and publication for projects and exports.
+
 ## Verification
 
 - `ctest --preset desktop -R "timetable"`

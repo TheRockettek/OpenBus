@@ -1,3 +1,4 @@
+#include "../platform_fixture.hpp"
 #include "tutorial/course.hpp"
 
 #include <chrono>
@@ -48,7 +49,7 @@ int main() try {
     std::ofstream(dir/"DEU/10.html")<<"<h2>Deutsch</h2>";
     std::ofstream(dir/"DEU/11.html")<<"<p>Zwischen</p>";
     std::ofstream(dir/"DEU/0.html")<<"<p>Start</p>";
-    fs::create_symlink(dir/"eng/10000.html",dir/"DEU/9.html");
+    openbus::fixtures::symlink(dir/"eng/10000.html",dir/"DEU/9.html");
     Content c(f.root);
     require(available(c)==std::vector<unsigned>{1},"wrong course list");
     require(languages(c,1)==std::vector<std::string>{"DEU","ENG"},"wrong languages");

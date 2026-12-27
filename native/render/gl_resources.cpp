@@ -1,5 +1,6 @@
 #include "gl_resources.hpp"
 
+#include "platform/platform.hpp"
 #include <fontconfig/fontconfig.h>
 
 #include <cstring>
@@ -144,7 +145,8 @@ Texture &Images::get(const Frame &f, const std::filesystem::path &path,
   if (path.empty())
     return white;
   auto &t =
-      cache[linear ? std::filesystem::path("linear:" + path.native()) : path];
+      cache[linear ? std::filesystem::path("linear:" + path.generic_string())
+                   : path];
   t.last = frame;
   const auto local = f.images.find(path);
   if (local != f.images.end()) {
@@ -179,8 +181,16 @@ void Images::sweep() {
 
 namespace {
 std::string font_file() {
-  if (const auto *file = std::getenv("OMSI_UI_FONT"); file && *file)
-    return file;
+  if (auto file = platform::environment_path("OMSI_UI_FONT"); !file.empty())
+    return platform::utf8(file);
+#ifdef _WIN32
+  const auto windows = platform::environment_path("WINDIR");
+  for (const auto *name : {"arial.ttf", "segoeui.ttf", "tahoma.ttf"}) {
+    const auto file = windows / "Fonts" / name;
+    if (std::filesystem::is_regular_file(file))
+      return platform::utf8(file);
+  }
+#endif
   using FcHandle = std::unique_ptr<FcConfig, decltype(&FcConfigDestroy)>;
   using Pattern = std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)>;
   FcHandle config(FcInitLoadConfigAndFonts(), FcConfigDestroy);

@@ -49,17 +49,22 @@ def png(file, width, height):
 
 
 def test(game, build, out, desktop, berlin):
-    exe = build / "omsi-native"
+    exe = build / ("omsi-native.exe" if os.name == "nt" else "omsi-native")
     env = dict(os.environ, OMSI_DIR=str(game), SDL_VIDEO_DRIVER="offscreen",
                MESA_SHADER_CACHE_DISABLE="true", LIBGL_ALWAYS_SOFTWARE="1", SDL_AUDIO_DRIVER="dummy")
     env["XDG_STATE_HOME"] = str(out / "state")
-    require(exe.read_bytes()[:4] == b"\x7fELF", "a Linux ELF executable is required")
-    deps = subprocess.run(["readelf", "-d", exe], text=True, check=True, capture_output=True).stdout.lower()
-    require(not any(item in deps for item in ("wine", "proton", ".dll")), "compatibility dependency")
+    if os.name == "nt":
+        env.pop("SDL_VIDEO_DRIVER", None)
+        env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+        require(exe.read_bytes()[:2] == b"MZ", "a Windows PE executable is required")
+    else:
+        require(exe.read_bytes()[:4] == b"\x7fELF", "a Linux ELF executable is required")
+        deps = subprocess.run(["readelf", "-d", exe], text=True, check=True, capture_output=True).stdout.lower()
+        require(not any(item in deps for item in ("wine", "proton", ".dll")), "compatibility dependency")
 
     def run(*args, status=0, program=exe):
         cmd = [str(program), *map(str, args)]
-        result = subprocess.run(cmd, cwd=out, env=env, timeout=480, text=True, capture_output=True)
+        result = subprocess.run(cmd, cwd=out, env=env, timeout=480, text=True, encoding="utf-8", capture_output=True)
         require(result.returncode == status, f"{cmd} exited {result.returncode}, expected {status}\n"
                 f"{result.stdout[-1300:]}\n{result.stderr[-1300:]}")
         if status == 1:
@@ -672,7 +677,7 @@ def test(game, build, out, desktop, berlin):
         plain = metrics(run("--inspect-frame", *args, "--no-standins"),
                         vehicle_substitute=0, vehicle_body="partial")
         require(int(plain["interactions"]) == 0, f"{name} original interactive controls were lost")
-    controls = build / "controls-verify"
+    controls = build / ("controls-verify.exe" if os.name == "nt" else "controls-verify")
     require(controls.exists(), "build the controls-verify target first")
     print(run(game, out/"manual.omsi", program=controls).strip().splitlines()[-1])
     print("Offscreen GL captures, mirrors, sound graph, season, menus and sales passed")

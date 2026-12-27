@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "platform/platform.hpp"
 #ifdef OMSI_TIMETABLE_DESKTOP
 #include "desktop.hpp"
 #endif
@@ -388,6 +389,7 @@ int run(int argc, char **argv) {
 
 int main(int argc, char **argv) {
   try {
+    openbus::platform::Arguments arguments(argc, argv);
     return openbus::timetable::run(argc, argv);
   } catch (const std::exception &e) {
     std::cerr << "omsi-timetable   " << e.what() << '\n';

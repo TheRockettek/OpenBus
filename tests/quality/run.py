@@ -33,7 +33,7 @@ def digest(path):
 
 def execute(command, cwd=ROOT, env=None, timeout=180):
     return subprocess.run([str(arg) for arg in command], cwd=cwd, env=env,
-                          capture_output=True, text=True, timeout=timeout)
+                          capture_output=True, text=True, encoding="utf-8", timeout=timeout)
 
 
 def required(command, **kwargs):
@@ -102,10 +102,12 @@ def selected(args, key):
 
 
 def environment(output, renderer):
-    env = dict(os.environ, SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
+    env = dict(os.environ, SDL_AUDIO_DRIVER="dummy",
                
                XDG_CONFIG_HOME=str(output / "config"), XDG_DATA_HOME=str(output / "data"),
                XDG_CACHE_HOME=str(output / "cache"), XDG_STATE_HOME=str(output / "state"))
+    if os.name != "nt":
+        env.setdefault("SDL_VIDEO_DRIVER", "offscreen")
     if renderer == "software":
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     else:
@@ -235,11 +237,11 @@ def mutation(args):
             shutil.copytree(ROOT / name, tree / name, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(ROOT / "CMakeLists.txt", tree)
         build = Path(temp) / "build"
-        required(["cmake", "-S", tree, "-B", build, "-DOMSI_BUILD_DESKTOP=OFF"], timeout=180)
+        required(["cmake", "-S", tree, "-B", build, "-G", "Ninja", "-DOMSI_BUILD_DESKTOP=OFF"], timeout=180)
         command = ["cmake", "--build", build, "--target", "script-test", "omsi-core", "--parallel", args.jobs]
         required(command, timeout=300)
-        required([build / "script-test"])
-        data_tests(build / "omsi-core")
+        required([build / ("script-test.exe" if os.name == "nt" else "script-test")])
+        data_tests(build / ("omsi-core.exe" if os.name == "nt" else "omsi-core"))
         rows = []
         for name, relative, old, new in read_json(HERE / "mutations.json"):
             source = tree / relative
@@ -253,12 +255,12 @@ def mutation(args):
                 status = "build-error"
                 log = compilation.stdout + compilation.stderr
             else:
-                result = execute([build / "script-test"])
+                result = execute([build / ("script-test.exe" if os.name == "nt" else "script-test")])
                 status = "killed" if result.returncode else "survived"
                 log = result.stdout + result.stderr
                 if status == "survived":
                     try:
-                        data_tests(build / "omsi-core")
+                        data_tests(build / ("omsi-core.exe" if os.name == "nt" else "omsi-core"))
                     except (AssertionError, RuntimeError) as error:
                         status = "killed"
                         log += str(error)
@@ -336,7 +338,7 @@ def main():
         if mode != "benchmark":
             p.add_argument("--suite", choices=("visual", "extended"), default="visual")
         p.add_argument("--size", default="640x360")
-        p.add_argument("--renderer", choices=("software", "hardware"), default="software")
+        p.add_argument("--renderer", choices=("software", "hardware"), default="hardware" if os.name == "nt" else "software")
         p.add_argument("--timeout", type=int, default=180)
         p.add_argument("--samples", type=int, default=30)
         p.add_argument("--warmup", type=int, default=8)

@@ -1,4 +1,5 @@
 #include "data.hpp"
+#include "platform/platform.hpp"
 
 #include "world/detail.hpp"
 
@@ -27,8 +28,7 @@ bool repeat(float value) {
 }
 
 bool inside(const fs::path &root, const fs::path &target) {
-  return std::mismatch(root.begin(), root.end(), target.begin(), target.end())
-             .first == root.end();
+  return platform::within(root, target);
 }
 
 void check_target(const Scenery &s, float width) {

@@ -52,7 +52,7 @@ Season Library::season_for_day(const Path &map_directory,
 Library::Path Library::seasonal_texture(const Path &file, Season season) const {
   if (file == detail::parking_texture)
     return file;
-  if (file.native().starts_with(":standin/")) {
+  if (file.generic_string().starts_with(":standin/")) {
     const bool snow =
         season == Season::WinterSnow || season == Season::WinterSnowfall;
     if (auto selected = detail::surface_variant(file, snow); !selected.empty())

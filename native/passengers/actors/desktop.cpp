@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "render/backend.hpp"
 #include "render/capture.hpp"
 #include "viewer.hpp"
@@ -21,9 +22,7 @@ void output(const Content &game, const fs::path &file) {
     return;
   const auto canonical = fs::weakly_canonical(fs::absolute(file));
   const auto &root = game.root();
-  if (std::mismatch(root.begin(), root.end(), canonical.begin(),
-                    canonical.end())
-              .first == root.end() ||
+  if (platform::within(root, canonical) ||
       key(file.extension().string()) != ".png" || fs::is_symlink(file) ||
       (fs::exists(file) &&
        (!fs::is_regular_file(file) || fs::hard_link_count(file) != 1)) ||

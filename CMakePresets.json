@@ -36,6 +36,25 @@
         "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
       }
+    },
+    {
+      "name": "windows-desktop",
+      "displayName": "Windows x64 (MSYS2 UCRT64)",
+      "inherits": "desktop",
+      "binaryDir": "${sourceDir}/build/windows-desktop",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "OPENBUS_TARGET_WINDOWS": "ON"
+      }
+    },
+    {
+      "name": "windows-headless",
+      "displayName": "Windows x64 headless (MSYS2 UCRT64)",
+      "inherits": "windows-desktop",
+      "binaryDir": "${sourceDir}/build/windows-headless",
+      "cacheVariables": {
+        "OMSI_BUILD_DESKTOP": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -50,6 +69,14 @@
     {
       "name": "sanitize",
       "configurePreset": "sanitize"
+    },
+    {
+      "name": "windows-desktop",
+      "configurePreset": "windows-desktop"
+    },
+    {
+      "name": "windows-headless",
+      "configurePreset": "windows-headless"
     }
   ],
   "testPresets": [
@@ -70,6 +97,20 @@
     {
       "name": "sanitize",
       "configurePreset": "sanitize",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-desktop",
+      "configurePreset": "windows-desktop",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-headless",
+      "configurePreset": "windows-headless",
       "output": {
         "outputOnFailure": true
       }

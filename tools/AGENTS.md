@@ -12,6 +12,8 @@ Resolve inputs from explicit paths. Keep generated outputs separate from origina
 
 ## Work Guidance
 
+- tools/package_windows.py packages Windows runtime imports and third-party notices. Supply dependency folders explicitly.
+
 ## Verification
 
 - `python3 tools/omsi_profile.py --help`

@@ -1,8 +1,8 @@
 # OpenBus
 
-OpenBus is an open-source bus simulation engine written in C++20 for Linux. Its goal is to provide a native platform for driving buses, operating scheduled transport services and creating simulation content, with support for existing OMSI 2 maps, vehicles, scripts and timetables.
+OpenBus is an open-source bus simulation engine written in C++20 for Linux and Windows. Its goal is to provide a native platform for driving buses, operating scheduled transport services and creating simulation content, with support for existing OMSI 2 maps, vehicles, scripts and timetables.
 
-The engine runs directly on Linux with SDL3 and OpenGL. A display-free simulation mode supports automated testing, vehicle script development and route validation.
+The engine runs natively on Linux and 64-bit Windows with SDL3 and OpenGL. A display-free simulation mode supports automated testing, vehicle script development and route validation.
 
 ## Features
 
@@ -20,9 +20,9 @@ OpenBus is under active development. Many installed OMSI 2 assets and workflows 
 
 ### Requirements
 
-- Linux and a C++20 compiler.
+- Linux or 64-bit Windows 10/11 and a C++20 compiler.
 - CMake 3.20 or newer and Ninja.
-- Development packages for SDL3, SDL3_ttf, libepoxy, Fontconfig, libpng and iconv.
+- Development packages for SDL3, SDL3_ttf, libepoxy, Fontconfig and libpng. Linux also uses iconv.
 - A locally installed OMSI 2 content directory for driving and installed-content tests.
 
 See the [build guide](docs/build.md) for dependency installation and troubleshooting.
@@ -36,7 +36,7 @@ cmake --preset desktop
 cmake --build --preset desktop --parallel 4
 ```
 
-The desktop executable is created at `build/dev-desktop/omsi-native`. Set the content location if your installation is outside the default Steam library.
+On Linux, the desktop executable is created at `build/dev-desktop/omsi-native`. Set the content location if your installation is outside the default Steam library.
 
 ```sh
 export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
@@ -44,6 +44,19 @@ export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 ```
 
 The content directory should contain the `maps` and `Vehicles` folders. You can also specify it with `--game-dir`. OpenBus uses local game content as input.
+
+### Windows
+
+Use the MSYS2 UCRT64 toolchain and the Windows preset. Install the dependencies listed in the build guide first.
+
+```sh
+cmake --preset windows-desktop
+cmake --build --preset windows-desktop --parallel 4
+ctest --preset windows-desktop
+./build/windows-desktop/omsi-native.exe --menu
+```
+
+The [Windows build and packaging instructions](docs/build.md#windows) cover dependency installation, content discovery and creating a portable ZIP. The Windows build has been exercised through Wine on Linux. Native Windows driver and hardware validation remains a separate release check.
 
 ### Driving
 
@@ -102,6 +115,7 @@ OpenBus has a separate simulation and presentation architecture, with public C++
 | Directory | Purpose |
 | --- | --- |
 | `native/` | Simulator, content readers, rendering and authoring tools |
+| `native/platform/` | OS-specific filesystem, environment and command line services |
 | `tests/` | Unit, integration and installed-content tests |
 | `tests/quality/` | Visual regression tests, mutation tests and benchmark scenarios |
 | `examples/` | Example scripts, control recordings and backend integration |

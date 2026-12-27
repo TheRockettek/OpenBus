@@ -1,4 +1,5 @@
 #include "data.hpp"
+#include "platform/platform.hpp"
 #include "world/chrono.hpp"
 
 #include <algorithm>
@@ -68,8 +69,7 @@ SplineAudit::SplineAudit(const Content &content, const fs::path &folder,
     }
     if (!fs::is_regular_file(path) ||
         key(path.extension().string()) != ".map" ||
-        std::mismatch(folder.begin(), folder.end(), path.begin(), path.end())
-                .first != folder.end())
+        !platform::within(folder, path))
       throw std::runtime_error("unavailable layout for spline audit " +
                                entry.filename);
     world::Tile tile;
