@@ -8,7 +8,7 @@ Owns native/passengers/ and its unlisted descendants.
 
 ## Local Contracts
 
-Preserve stop and path identity, capacity and section-local coordinates.
+Preserve stop and path identity, capacity and section-local coordinates. Track pending doorway crossings separately from interior walking to seats, so automatic services can hold doors safely.
 
 ## Work Guidance
 

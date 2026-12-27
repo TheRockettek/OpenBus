@@ -117,17 +117,17 @@ Start with a parked bus, clear of other traffic. Select **Vehicle → Mouse driv
 ```
 
 1. Select the desired gear with the ordinary controls. Keep the parking brake applied until ready.
-2. Wait for the amber **Mouse ready** strip. Place the pointer on the center cross and click the left button. The pointer target now controls the bus. You can release the button.
+2. The cursor changes to a four-direction pointer. Place it at the window center and click the left button. The pointer target now controls the bus. You can release the button.
 3. Move down to hold the service brake. When ready, release the parking brake. Move toward the center to release the pedal.
 4. Move up for acceleration. Move left or right to steer. Return to the center to request straight steering and no pedal pressure.
 5. Use the keyboard service brake if needed. Brake demand from the keyboard or configured pedals overrides mouse acceleration. Hold the clutch with the usual control on a manual vehicle.
 6. Right click to return to cab interaction. Stopping mouse control releases the pointer's requests. It does **not** apply the brakes. Stop and secure the bus first if you intend to leave it.
 
-The central cross is the neutral point. The small end marker and line show the requested pointer location. With the usual driving information hidden the mode indicator remains visible to distinguish steering from clicking cab equipment. While engaged, an ordinary left click updates the driving target. It cannot also press a nearby switch or rotate the exterior camera. Use right click before interacting with those controls.
+The window center is the neutral point. The changed system cursor indicates mouse driving without drawing an on-screen indicator. While engaged, an ordinary left click updates the driving target. It cannot also press a nearby switch or rotate the exterior camera. Use right click before interacting with those controls.
 
 Leaving the window with the pointer, opening a modal panel or pausing suspends the current request. A suspended mode requires a fresh click to engage again. Losing window focus, entering the free camera, switching to the route driver or right clicking disables mouse driving. During a manual ticket transaction, ticket controls take priority. A physical keyboard or pedal can still brake in mouse mode. With the mouse engaged, its steering and throttle replace the ordinary steering and accelerator axes. The other axes take effect again while the mouse waits for engagement.
 
-The command-line option requires manual desktop driving. The parser rejects a combination with headless operation, a command file, the demo, automatic driving or an initial free camera. A hidden fixed-frame capture can display the initial state. A noninteractive run injects no pointer events. A journal records the combined driving inputs used by the vehicle. It has no need to restore a window size, mouse position or engagement state.
+The command-line option requires manual desktop driving. The parser rejects a combination with headless operation, a command file, the demo, automatic driving or an initial free camera. The system cursor is separate from rendered captures. A noninteractive run injects no pointer events. A journal records the combined driving inputs used by the vehicle. It has no need to restore a window size, mouse position or engagement state.
 
 ### Response function
 

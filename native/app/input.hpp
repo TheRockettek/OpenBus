@@ -16,6 +16,8 @@ class Input {
     Interface& ui;
     SDL_Window* window;
     SDL_Gamepad* gamepad=nullptr;
+    SDL_Cursor* driving_cursor=nullptr;
+    bool cursor_driving=false;
     input::Devices devices;
     std::unique_ptr<DeviceSetup> setup;
     std::string held;
@@ -47,6 +49,7 @@ public:
     Input(Session& s,Presentation& p,Interface& h,SDL_Window* w);
     ~Input();
     void event(const SDL_Event&);
+    void update_cursor();
     void draw_setup(render::Frame&);
     vehicle::Controls controls(float dt);
     const input::Devices& controllers() const {return devices;}

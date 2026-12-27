@@ -112,6 +112,18 @@ fs::path discover_game() {
 }
 
 Options Options::parse(std::span<const std::string_view> args) {
+  if (!args.empty() && args.front() == "--benchmark-kowloon") {
+    std::vector<std::string_view> scenario{
+        "--benchmark-sweep", "600", "--map", "HK West Kowloon",
+        "--bus", "Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus",
+        "--hof", "Vehicles/Dennis_Enviro500MMC/HK West Kowloon.hof",
+        "--livery", "Replay", "--schedule", "5A.ttl", "--tour", "4",
+        "--trip", "0", "--spawn", "3", "--time", "15:30",
+        "--cars", "100", "--walkers", "100", "--buses", "50",
+        "--camera", "cab", "--autodrive"};
+    scenario.insert(scenario.end(), args.begin() + 1, args.end());
+    return parse(scenario);
+  }
   Options o;
   bool changes_history = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
@@ -136,6 +148,10 @@ Options Options::parse(std::span<const std::string_view> args) {
                                                          "--timetable-project",
                                                          "--save-weather",
                                                          "--max-fps",
+                                                         "--max-complexity",
+                                                         "--mirror-min-pixels",
+                                                         "--min-object-size",
+                                                         "--min-mirror-object-size",
                                                          "--mirror-size",
                                                          "--mirror-interval",
                                                          "--mirror-fps",
@@ -398,7 +414,9 @@ Options Options::parse(std::span<const std::string_view> args) {
     else if (k == "--walkers")
       o.walkers = count(500);
     else if (k == "--buses")
-      o.buses = count(64);
+      o.buses = count(100);
+    else if (k == "--traffic-interval")
+      o.traffic_interval = static_cast<unsigned>(parse_number(k, next(), 1, 2));
     else if (k == "--trains")
       o.trains = count(16);
     else if (k == "--date")
@@ -460,6 +478,14 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.volume = scalar();
     else if (k == "--max-fps")
       o.max_fps = static_cast<int>(count(500));
+    else if (k == "--max-complexity")
+      o.max_complexity = parse_number(k, next(), 0, 5);
+    else if (k == "--mirror-min-pixels")
+      o.mirror_min_pixels = parse_number(k, next(), 0, 8);
+    else if (k == "--min-object-size")
+      o.min_object_size = scalar(0, .2f);
+    else if (k == "--min-mirror-object-size")
+      o.min_mirror_object_size = scalar(0, .2f);
     else if (k == "--mirror-size")
       o.mirror_size = parse_number(k, next(), 64, 1024);
     else if (k == "--mirror-interval")
@@ -571,7 +597,9 @@ Options Options::parse(std::span<const std::string_view> args) {
     } else if (k == "--frames") {
       o.frames = parse_number(k, next(), 1, 20000000);
       o.explicit_frames = true;
-    } else if (k == "--benchmark")
+    } else if (k == "--benchmark-sweep")
+      o.benchmark.sweep_seconds = parse_number(k, next(), 5, 3600);
+    else if (k == "--benchmark")
       o.benchmark.samples = parse_number(k, next(), 1, 100000);
     else if (k == "--warmup")
       o.benchmark.warmup = parse_number(k, next(), 0, 10000);
@@ -682,6 +710,12 @@ Options Options::parse(std::span<const std::string_view> args) {
   const bool resuming = !o.resume.empty() || !o.load_slot.empty();
   if (o.list_saves && (resuming || !o.save.empty() || !o.save_slot.empty()))
     throw std::invalid_argument("--list-saves is a separate operation");
+  if (o.benchmark.sweep_seconds &&
+      (o.headless || o.hidden || o.menu || o.explicit_frames ||
+       o.benchmark.samples || resuming || o.input_setup ||
+       o.sheet != Sheet::None || o.terminal || o.start_screen || !o.autodrive ||
+       !o.capture.empty() || !o.scene_report.empty()))
+    throw std::invalid_argument("settings sweep requires a visible automatic drive");
   if (o.benchmark.samples) {
     if (o.explicit_frames || o.verify_trip || !o.capture.empty() ||
         o.input_setup)
@@ -1191,7 +1225,8 @@ Presentation
   --cars N --walkers N       Traffic targets (16,24), also --no-traffic
   --collisions               Sweep against solid scenery, traffic and parked cars
   --parking N                Fraction of parked vehicle markers used (0.65)
-  --buses N                  Scheduled bus target (8, up to 64)
+  --buses N                  Scheduled bus target (8, up to 100)
+  --traffic-interval N       Road traffic solver interval (1=50 Hz, 2=25 Hz)
   --trains N                 Scheduled rail target (4, up to 16)
   --size WIDTHxHEIGHT        Window in pixels (1366x768)
   --list-presets             List installed option presets and current settings
@@ -1200,6 +1235,10 @@ Presentation
   --save-settings FILE       Export resolved preferences to a native .omsp file
   --inspect-settings         Print effective settings and any import limitations
   --max-fps N                Limit interactive frame rate (0 or 5 to 500)
+  --max-complexity N         Maximum scenery detail level (0–4, 5=all)
+  --mirror-min-pixels N      Minimum reflected object diameter (0–8 pixels)
+  --min-object-size R        Minimum object diameter/distance ratio (0 to 0.2)
+  --min-mirror-object-size R Minimum reflected object ratio (0 to 0.2)
   --mirror-size N            Maximum mirror resolution in pixels (64, 128, 256, 512 or 1024)
   --mirror-interval N        Update each mirror every N frames (1-4, default 1)
   --mirror-fps N             Absolute per-mirror FPS cap (0-500, default 0/unlimited)
@@ -1219,6 +1258,8 @@ Testing
   --compare-frames A.csv B.csv  Compare timing CSVs and verify scene counts
   --coupling N               Inspect joint N (1-based, Shift + F3 cycles)
   --frame-chart              Show live frame intervals and ignition (Shift + F9)
+  --benchmark-kowloon        Launch the ten-minute Kowloon automatic-drive sweep (first argument)
+  --benchmark-sweep SECONDS   Sweep five settings phases during a visible automatic drive
   --benchmark N              Measure 1..100000 draws (CPU planner with --headless)
   --warmup N                 Unmeasured draws first (default 8, max 10000)
   --benchmark-step N         Ticks per draw including warmup (0..100, default 1)

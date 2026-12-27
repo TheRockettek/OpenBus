@@ -102,6 +102,7 @@ struct Step {
 struct Motion {
   std::vector<Step> steps;
   std::size_t index = 0;
+  std::size_t entrance_steps = 0; // leading waypoints up to the door sill
   float speed = 1.2f;
   bool outside = false, rear_exit = false;
   std::size_t exit_door = 0;
@@ -271,6 +272,7 @@ struct Cabin::Impl {
   void enter(Rider &rider, Motion &motion, std::size_t lane,
              const std::optional<Rider> &source) {
     const auto entry = layout.points[lane];
+    motion.entrance_steps = 1;
     rider.position = layout.next_vehicle == lane ? entry : sidewalk(entry);
     if (source && layout.next_vehicle != lane) {
       const auto &pose = section_poses[rider.section];
@@ -285,6 +287,7 @@ struct Cabin::Impl {
         motion.steps.insert(motion.steps.begin(),
                             {rider.position, none, rider.section});
         rider.position = local;
+        motion.entrance_steps = 2;
       }
     }
     start(rider, motion.steps.front().target - rider.position);
@@ -439,6 +442,7 @@ struct Cabin::Impl {
       reserve(rider, best);
       motion.steps.clear();
       motion.index = 0;
+      motion.entrance_steps = 0;
       waiting = false;
     }
     std::size_t current = seat.point;
@@ -741,6 +745,15 @@ void Cabin::queue(unsigned waiting, Point3 platform, float heading,
   impl_->platform.plan(waiting, platform, heading, leaving, layout);
 }
 unsigned Cabin::capacity() const { return impl_->capacity(); }
+bool Cabin::crossing_doors() const {
+  for (std::size_t i = 0; i < impl_->riders.size(); ++i) {
+    const auto &rider = impl_->riders[i];
+    const auto &motion = impl_->motions[i];
+    if (rider.alighting || (rider.walking && motion.index < motion.entrance_steps))
+      return true;
+  }
+  return false;
+}
 unsigned Cabin::onboard() const { return impl_->onboard; }
 void Cabin::buyer(bool waiting) { impl_->buyer(waiting); }
 

@@ -18,6 +18,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace openbus::app {
 namespace {
@@ -629,6 +630,7 @@ struct ScheduledTraffic::Data : TimetableRoutes {
   std::set<Id> player_stands;
   double previous_clock{};
   std::vector<ScheduledBus> published;
+  std::unordered_map<std::uint32_t, Mat4> previous_poses;
   RailTimetable rail;
   bool rail_enabled = false;
   std::vector<Agent> bodies;
@@ -1015,6 +1017,10 @@ struct ScheduledTraffic::Data : TimetableRoutes {
       acquire(clock, landscape, observer);
       until_scan = 1;
     }
+    previous_poses.clear();
+    if (dt > 0)
+      for (const auto &bus : published)
+        previous_poses.emplace(bus.id, bus.transform);
     published.clear();
     bodies.clear();
     for (auto &service : active) {
@@ -1078,6 +1084,15 @@ void ScheduledTraffic::release_duty() noexcept {
     run.assigned = false;
   data->player_stands.clear();
   data->until_scan = 0;
+}
+Mat4 ScheduledTraffic::pose(const ScheduledBus &bus, float fraction) const {
+  if (fraction >= 1)
+    return bus.transform;
+  const auto previous = data->previous_poses.find(bus.id);
+  if (previous == data->previous_poses.end() ||
+      length(previous->second.point({}) - bus.transform.point({})) > 5.f)
+    return bus.transform;
+  return world::interpolate_pose(previous->second, bus.transform, fraction);
 }
 const std::vector<ScheduledBus> &ScheduledTraffic::buses() const {
   return data->published;

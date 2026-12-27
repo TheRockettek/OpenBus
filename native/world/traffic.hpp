@@ -20,6 +20,8 @@ struct Agent {
     bool priority_warning=false;
 };
 
+// Presentation-only interpolation of completed authoritative poses.
+Mat4 interpolate_pose(const Mat4& previous,const Mat4& current,float alpha);
 bool footprints_overlap(const Agent& a,const Agent& b,float clearance=0);
 
 struct TrafficStats {
@@ -76,6 +78,13 @@ public:
               std::span<const Agent> trailers);
     const std::vector<Agent>& trailers() const;
     const std::vector<Agent>& agents() const;
+    // The host uses 20 ms ticks. Two ticks select the optional 25 Hz solver.
+    void set_update_interval(unsigned ticks);
+    // Permit serial preparation for deterministic comparisons.
+    void set_parallel_preparation(bool enabled);
+    // Sample completed snapshots using the render fraction of the host tick.
+    // A fraction of one returns the exact current authoritative state.
+    void interpolate(float fraction,std::vector<Agent>& out) const;
     // Sample the current pose and planned lane poses at regular distances.
     // Stop at a red entry, an exit or the end of the actor's planned route.
     std::size_t preview(std::uint32_t id, std::span<Mat4> poses, float spacing=1) const;

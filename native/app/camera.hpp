@@ -21,6 +21,7 @@ render::Camera mirror_camera(const vehicle::Camera&,const Mat4& vehicle,Point3 e
 // Generated side panels need a neutral rearward sight line through the cropped UVs.
 vehicle::Camera fit_side_mirror(const vehicle::Camera&,const vehicle::Camera& driver,float crop);
 bool mirror_reversed(const Mesh&,const Primitive&,const Mat4& placement,Point3 viewer_right);
+// Zero means no glass intersects the primary view.
 int mirror_resolution(const render::Frame&,const render::Draw&,const Primitive&,int maximum);
 // Grow immediately for visible detail, but wait for a stable smaller request
 // before reallocating a live mirror target.

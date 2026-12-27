@@ -28,6 +28,45 @@ The headless and sanitize presets provide display-free and sanitizer builds in i
 
 On Windows use the `windows-desktop` preset, pass the `.exe` paths and capture a separate baseline. The runner uses the system SDL video driver and defaults to hardware rendering on Windows. Set a compatible software OpenGL implementation explicitly for software tests.
 
+## Kowloon automatic-drive benchmark
+
+Run the visible desktop benchmark with installed HK West Kowloon and the Dennis_Eniro500 content.
+
+```sh
+build/dev-desktop/omsi-native --benchmark-kowloon
+```
+
+The scenario starts at 15:30 from entry point 3 (Kowloon City, Shing Tak Street),
+line 5A, zero-based tour 4 and trip 0, using ATE_MKI_voith with Replay
+paint and the installed West Kowloon depot from Dennis_Enviro500MMC. It uses
+the cab camera, automatic driving, and targets of 500 road vehicles, 100
+pedestrians and 50 scheduled buses. Display and simulation settings otherwise
+start from native defaults.
+
+After loading and an initial presentation, five consecutive 120-second phases
+run in the same session. Each variant begins with the baseline settings.
+
+| Phase | Configuration |
+|---|---|
+| 1 | Default (Vanilla road traffic, 50 Hz) |
+| 2 | 250 m render distance |
+| 3 | 128 px mirror maximum, every two frames |
+| 4 | Sun shadows, local lights, flares, headlight projection and ground lighting disabled |
+| 5 | Interpolated 25 Hz road traffic |
+
+Driving and settings input are ignored. Close the window to cancel or dismiss
+the final screen. The live overlay shows elapsed time and FPS, draw calls,
+triangles and resident textures. The final report shows those metrics for each
+phase and the complete run in Avg / P90 / P99 order. FPS average is measured
+throughput, and FPS percentiles rank individual frame rates in ascending order.
+The terminal receives the same report. The simulation follows interactive
+fixed-tick timing, so consecutive phases can visit different scenery. Compare
+matching full runs on the same machine and renderer. Use the fixed-sample
+benchmark for controlled same-tick comparisons.
+
+For a short installed-content smoke run, append `--benchmark-sweep 25`. For
+a different installation append `--game-dir PATH`.
+
 ## Visual coverage
 
 The manifest covers map and vehicle cameras, lighting, climate, seasons, terrain, roads, texture and effects isolation, traffic, passenger viewpoints, articulation, signs, moving vehicles, menu pages, dashboard tools and selected Berlin rail and historical scenes. Layers are tested by hiding them in a fixed scene. Some layers may be inactive at a given camera or time. Review the scene JSON alongside the image before treating a scenario as proof of feature coverage. Use corresponding scene-specific assertions and additional captures as new features are introduced.

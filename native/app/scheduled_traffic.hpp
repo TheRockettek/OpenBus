@@ -62,6 +62,8 @@ public:
     // positive tick, preserving active actors, delay memory and trains.
     void release_duty() noexcept;
     const std::vector<ScheduledBus>& buses() const;
+    // Sample service motion for display without changing its collision pose.
+    Mat4 pose(const ScheduledBus&,float fraction) const;
     std::vector<Duty> duties(const Landscape&,const vehicle::Bus&) const;
     const std::vector<ScheduledTrain>& trains() const;
     const std::vector<std::string>& warnings() const;

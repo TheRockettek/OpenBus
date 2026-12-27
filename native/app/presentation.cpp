@@ -322,7 +322,9 @@ void Presentation::rail(render::Frame &f, float dt) {
     for (std::size_t i = 0; i < train.cars.size(); ++i) {
       const auto &car = train.cars[i];
       const float d = length(car.transform.point({}) - f.camera.position);
-      if (d > sim.options.range + car.length * .5f || car.vehicle.empty())
+      const float shadow_range = f.environment.shadows ? 118 + car.length : 95.f;
+      if (d > sim.options.range + car.length * .5f || car.vehicle.empty() ||
+          (d > shadow_range && !visible_in_views(car.transform.point({}), car.length)))
         continue;
       const auto *visual = stock(car.vehicle, sim.options.standins);
       if (!visual)
@@ -397,17 +399,109 @@ bool Presentation::visible_in_views(Point3 position, float radius) const {
       [&](const auto &view) { return view.visible(position, radius); });
 }
 
-void Presentation::agents(render::Frame &f, float dt) {
+// Sample the most prominent opaque body texture once, using the actual
+// replacement texture selected by the fleet livery.
+render::Color Presentation::paint_color(const Material &material) const {
+  if (material.texture.empty())
+    return material.diffuse;
+  if (const auto found = paint_colors.find(material.texture); found != paint_colors.end())
+    return found->second;
+  auto color = material.diffuse;
+  try {
+    const auto image = sim.library.image(material.texture);
+    if (image && image->width > 0 && image->height > 0) {
+      std::map<unsigned, unsigned> colors;
+      for (int y = 0; y < image->height; y += std::max(1, image->height / 48))
+        for (int x = 0; x < image->width; x += std::max(1, image->width / 48)) {
+          const auto i = 4 * (std::size_t(y) * std::size_t(image->width) + std::size_t(x));
+          const auto *p = image->rgba.data() + i;
+          if (p[3] < 192 || std::max({p[0],p[1],p[2]}) < 45)
+            continue;
+          const unsigned bin = (unsigned(p[0] >> 4) << 8) |
+                               (unsigned(p[1] >> 4) << 4) | unsigned(p[2] >> 4);
+          ++colors[bin];
+        }
+      if (!colors.empty()) {
+        const auto best = std::max_element(colors.begin(), colors.end(),
+            [](const auto &a, const auto &b) {return a.second < b.second;})->first;
+        color = render::rgb(((best >> 8) * 17 << 16) |
+                            (((best >> 4) & 15) * 17 << 8) | ((best & 15) * 17));
+      }
+    }
+  } catch (const std::exception &) {
+    // A missing paint image falls back to the authored material color.
+  }
+  color[3] = 1;
+  paint_colors.emplace(material.texture, color);
+  return color;
+}
+
+render::Color Presentation::body_color(std::span<const assets::Instance> parts,
+                                       const assets::Livery *livery) const {
+  const Material *paint = nullptr;
+  std::size_t largest = 0;
+  bool replacement = false;
+  for (const auto &part : parts)
+    for (const auto &section : part.mesh->parts) {
+      const auto &material = part.material(section.material);
+      if (material.blend || material.diffuse[3] < .95f || material.texture.empty())
+        continue;
+      const bool painted = livery && std::any_of(livery->textures.begin(), livery->textures.end(),
+          [&](const auto &entry) {return entry.second == material.texture;});
+      if ((painted && !replacement) ||
+          (painted == replacement && section.index_count > largest)) {
+        paint = &material;
+        largest = section.index_count;
+        replacement = painted;
+      }
+    }
+  return paint ? paint_color(*paint) : render::rgb(0xb7c6d0);
+}
+
+// Minimap paint sampling is lazy: normal driving with aids hidden never
+// loads an otherwise unneeded exterior or repaint for the marker.
+render::Color Presentation::player_color() const {
+  if (!player_map_color) {
+    auto exterior = vehicle->instances(sim.bus->machine().locals, 1, assets::View::Exterior);
+    if (sim.livery)
+      for (auto &part : exterior)
+        assets::apply_livery(part, *sim.livery);
+    player_map_color = body_color(exterior, sim.livery);
+  }
+  return *player_map_color;
+}
+
+render::Color Presentation::service_color(std::uint32_t id) const {
+  const auto *unit = fleet.unit(id);
+  if (!unit || !unit->model)
+    return render::rgb(0xb7c6d0);
+  if (!unit->map_color) {
+    auto parts = unit->model->instances(unit->variables, 1, assets::View::AI);
+    if (parts.empty())
+      parts = unit->model->instances(unit->variables, 1, assets::View::Exterior);
+    if (unit->paint)
+      for (auto &part : parts)
+        assets::apply_livery(part, *unit->paint);
+    unit->map_color = body_color(parts, unit->paint);
+  }
+  return *unit->map_color;
+}
+
+void Presentation::agents(render::Frame &f, float dt, float fraction) {
   rail(f, dt);
   displayed_services = substitute_services = 0;
   fleet.retain(sim.scheduled.buses());
   for (const auto &bus : sim.scheduled.buses()) {
+    const auto pose = sim.scheduled.pose(bus, fraction);
     render::LayerScope service(f, render::Layer::Services, bus.id);
     auto &unit = fleet.update(bus, dt, f.environment.sun.y < .1f);
     if (!unit.model)
       continue;
-    const float d = length(bus.transform.point({}) - f.camera.position);
-    if (d > sim.options.range)
+    const float d = length(pose.point({}) - f.camera.position);
+    const float shadow_range = f.environment.shadows ? 130.f : 75.f;
+    const bool visible = d <= sim.options.range &&
+                         (d <= shadow_range || visible_in_views(pose.point({}), 12));
+    if (!visible)
       continue;
     const auto ratio = std::clamp(11.5f / std::max(1.f, d), .01f, 1.f);
     auto parts = unit.model->instances(unit.variables, ratio, assets::View::AI);
@@ -415,17 +509,17 @@ void Presentation::agents(render::Frame &f, float dt) {
       parts = unit.model->instances(unit.variables, 1, assets::View::Exterior);
     if (parts.empty())
       continue;
-    ++displayed_services;
-    footprint(f, bus.transform, 2.48f, 11.4f);
-    if (unit.substitute)
-      ++substitute_services;
-    lights(f, bus.transform, *unit.model, unit.variables, assets::View::AI,
-           ratio);
-    const auto id = "service" + std::to_string(bus.id);
-    for (auto &part : parts) {
+    for (auto &part : parts)
       if (unit.paint)
         assets::apply_livery(part, *unit.paint);
-      auto draw = draw_instance(bus.transform, std::move(part));
+    ++displayed_services;
+    footprint(f, pose, 2.48f, 11.4f);
+    if (unit.substitute)
+      ++substitute_services;
+    lights(f, pose, *unit.model, unit.variables, assets::View::AI, ratio);
+    const auto id = "service" + std::to_string(bus.id);
+    for (auto &part : parts) {
+      auto draw = draw_instance(pose, std::move(part));
       displays.apply(f, draw, unit.model->info(), id, unit.signs);
       f.draws.push_back(std::move(draw));
     }
@@ -436,10 +530,15 @@ void Presentation::agents(render::Frame &f, float dt) {
         motion.wheel = *player_wheel;
       render::LayerScope seated(f, render::Layer::Drivers, bus.id,
                                 render::Layer::Services);
-      actor(f, bus.id, bus.transform * unit.driver->transform(), motion);
+      actor(f, bus.id, pose * unit.driver->transform(), motion);
     }
   }
-  for (auto &a : sim.landscape.traffic.agents()) {
+  std::span<const world::Agent> road = sim.landscape.traffic.agents();
+  if (fraction < 1) {
+    sim.landscape.traffic.interpolate(fraction, interpolated_traffic);
+    road = interpolated_traffic;
+  }
+  for (const auto &a : road) {
     render::LayerScope traffic(
         f, a.kind == 1 ? render::Layer::Pedestrians : render::Layer::Cars,
         a.id);
@@ -496,10 +595,14 @@ void Presentation::scenery(render::Frame &f) {
   sim.landscape.render_static(f);
   for (const auto &[tile, region] : sim.landscape.loaded) {
     for (const auto &parked : region.parked_bodies) {
+      if (sim.options.max_complexity < 5 && parked.complexity > sim.options.max_complexity)
+        continue;
       render::LayerScope body_tag(f, render::Layer::Parked, parked.id);
       footprint(f, parked.world, parked.size.x, parked.size.z, parked.centre);
     }
     for (const auto &source : region.particle_sources) {
+      if (sim.options.max_complexity < 5 && source.complexity > sim.options.max_complexity)
+        continue;
       const auto &info = source.model->info();
       if (info.summer_only) {
         Numbers vars;
@@ -511,6 +614,8 @@ void Presentation::scenery(render::Frame &f) {
       particles.emit(info.emitters, {}, source.transform, source.id, {}, true);
     }
     for (const auto &a : region.animated) {
+      if (!a.ground && sim.options.max_complexity < 5 && a.complexity > sim.options.max_complexity)
+        continue;
       render::LayerScope object_tag(
           f, a.ground ? render::Layer::Roads : render::Layer::Scenery, a.id);
       const float d = length(a.transform.point({}) - f.camera.position);
@@ -749,6 +854,9 @@ void Presentation::player(render::Frame &f, float dt) {
         for (std::size_t i = 0; i < cameras_spec.size() && i < 6; ++i) {
           if (name != "reflexion" + std::to_string(i) + ".bmp")
             continue;
+          const auto projected = mirror_resolution(f, draw, section, sim.options.mirror_size);
+          if (!projected)
+            continue;
           auto texture = ":mirror/" + std::to_string(i);
           if (draw.overrides.empty())
             draw.overrides = draw.mesh->materials;
@@ -772,8 +880,7 @@ void Presentation::player(render::Frame &f, float dt) {
           }
           const auto size =
               sim.options.dynamic_mirrors
-                  ? mirror_resolution(f, draw, section, sim.options.mirror_size)
-                  : sim.options.mirror_size;
+                  ? projected : sim.options.mirror_size;
           const auto existing = std::find_if(
               f.mirrors.begin(), f.mirrors.end(),
               [&](const auto &mirror) { return mirror.texture == texture; });
@@ -899,7 +1006,7 @@ void Presentation::player(render::Frame &f, float dt) {
 
 // Assemble the scene once per rendered frame. The simulation clock determines
 // animation and particle advancement, while camera visibility is per view.
-render::Frame Presentation::build(int w, int h) {
+render::Frame Presentation::build(int w, int h, float fraction) {
   const float dt = static_cast<float>(sim.frame - last_frame) * tick;
   last_frame = sim.frame;
   const auto &state = sim.state();
@@ -924,28 +1031,11 @@ render::Frame Presentation::build(int w, int h) {
   f.mirror_settings = {sim.options.mirror_interval, sim.options.mirror_fps,
                        sim.options.stagger_mirrors};
   f.mipmaps = sim.options.mipmaps;
-  // Scene assembly precedes mirror mesh discovery. Treat potential mirror
-  // frusta as part of the visibility union so objects behind the driver
-  // survive until the planner performs exact per-view mesh culling.
+  f.min_object_size = sim.options.min_object_size;
+  f.min_mirror_object_size = sim.options.min_mirror_object_size;
+  f.mirror_min_pixels = static_cast<float>(sim.options.mirror_min_pixels);
   view_frusta.clear();
   view_frusta.emplace_back(f.camera);
-  if (sim.options.mirrors && cameras.inside()) {
-    const auto &spec = sim.bus->spec();
-    for (std::size_t i = 0; i < spec.mirrors.size() && i < 6; ++i) {
-      const auto add = [&](const vehicle::Camera &settings) {
-        auto c = mirror_camera(settings, transform, f.camera.position);
-        c.far_plane = f.camera.far_plane;
-        view_frusta.emplace_back(c);
-      };
-      add(spec.mirrors[i]);
-      if (body && i < 2 && spec.default_camera < spec.driver_cameras.size()) {
-        const auto [width, height] = body->side_mirror_half_size();
-        add(fit_side_mirror(spec.mirrors[i],
-                            spec.driver_cameras[spec.default_camera],
-                            width / height));
-      }
-    }
-  }
   e.snow = sim.snow();
   if (e.rain > .001f)
     e.precipitation_texture = sim.content.find(e.snow ? "Texture/snowflake.tga"
@@ -989,9 +1079,15 @@ render::Frame Presentation::build(int w, int h) {
   }
   const auto player_count =
       std::min(f.contacts.size(), render::max_contact_shadows);
-  scenery(f);
-  agents(f, dt);
+  // Discover actual visible mirror panels before preparing reflected scenery.
   player(f, dt);
+  for (const auto &mirror : f.mirrors)
+    view_frusta.emplace_back(mirror.camera);
+  const auto player_draws = f.draws.size();
+  scenery(f);
+  agents(f, dt, fraction);
+  // Preserve existing submission order for equal-depth authored geometry.
+  std::rotate(f.draws.begin(), f.draws.begin() + player_draws, f.draws.end());
   if (sim.options.dynamic_mirrors) {
     std::erase_if(mirror_scales, [&](const auto &entry) {
       return std::none_of(

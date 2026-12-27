@@ -20,6 +20,12 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
 
+- Traffic regressions compare serial and worker-prepared solver outcomes at high population, and check half-rate motion, interpolation and reset behavior.
+
+- Host option regressions verify the Kowloon sweep scenario, duration override and incompatible execution modes.
+
+- Check projected mirror visibility, independent primary and reflected size culling, passenger doorway completion, and automatic focus-loss behavior in the respective host, planner, passenger and desktop fixtures.
+
 ## Work Guidance
 
 - Run native Linux and Windows presets. Include the Linux headless sanitizer preset in CI, with sanitizer errors treated as test failures. Skip only unavailable platform-specific fixtures and record the missing capability.

@@ -490,7 +490,7 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   if (phase == Phase::loading) {
     message =
         route.layover > 0 ? "Waiting for departure" : "Passenger exchange";
-    if (route.served) {
+    if (route.served && (!session.cabin || !session.cabin->crossing_doors())) {
       if (stop_index + 1 == route.stands.size()) {
         if (!state.manual)
           session.bus->set_gear(Gear::Neutral);

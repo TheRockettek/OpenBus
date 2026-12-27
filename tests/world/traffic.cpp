@@ -597,6 +597,62 @@ void articulated_player() {
     CHECK(traffic.trailers().empty());
 }
 
+// The worker may only change preparation timing, never solver order.
+void parallel_traffic() {
+    Tile tile;
+    for (unsigned i=0;i<32;++i)
+        tile.paths.push_back(lane(i+1,float(i)*8,400));
+    Traffic parallel(42), serial(42);
+    serial.set_parallel_preparation(false);
+    for (auto* traffic : {&parallel,&serial}) {
+        traffic->add(tile,{});
+        traffic->step(0,Mat4::translation({-100,0,0}));
+        traffic->spawn(350,0,{120,0,200},300);
+        CHECK(traffic->agents().size()>=256);
+    }
+    for (int tick=0;tick<20;++tick) {
+        parallel.step(.02f,Mat4::translation({-100,0,0}));
+        serial.step(.02f,Mat4::translation({-100,0,0}));
+        const auto& a=parallel.agents();
+        const auto& b=serial.agents();
+        CHECK(a.size()==b.size());
+        for (std::size_t i=0;i<a.size();++i) {
+            CHECK(a[i].id==b[i].id && a[i].speed==b[i].speed &&
+                  a[i].stopped==b[i].stopped);
+            const auto p=a[i].transform.point({}), q=b[i].transform.point({});
+            CHECK(p.x==q.x && p.y==q.y && p.z==q.z);
+        }
+    }
+}
+
+void interpolated_traffic() {
+    Tile tile;
+    tile.paths.push_back(lane(1,0,200));
+    Traffic traffic(3);
+    traffic.add(tile,{});
+    const auto player=Mat4::translation({100,0,0});
+    traffic.step(0,player);
+    traffic.spawn(1,0,{0,0,40},30);
+    traffic.set_update_interval(2);
+    const auto initial=position(traffic);
+    traffic.step(.02f,player);
+    CHECK(position(traffic).z==initial.z);
+    traffic.step(.02f,player);
+    const auto latest=position(traffic);
+    CHECK(latest.z>initial.z);
+    std::vector<Agent> sample;
+    traffic.interpolate(0,sample);
+    CHECK(sample.front().transform.point({}).z==initial.z);
+    traffic.step(.02f,player);
+    traffic.interpolate(0,sample);
+    CHECK(std::abs(sample.front().transform.point({}).z-(initial.z+latest.z)*.5f)<1e-4f);
+    traffic.interpolate(1,sample);
+    CHECK(sample.front().transform.point({}).z==latest.z);
+    traffic.step(0,player);
+    traffic.interpolate(0,sample);
+    CHECK(sample.front().transform.point({}).z==latest.z);
+}
+
 void closed_lane() {
     Tile tile;
     tile.paths.push_back(lane(310,0,55));
@@ -622,7 +678,7 @@ int main() {
         signals_and_streaming(); avoidance(); warnings(); scheduled_footprints(); crossing_clearance();
         queue_beyond_crossing();
         opposing_turns(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
-        closed_lane(); road_observer(); merging_car(); articulated_player();
+        closed_lane(); parallel_traffic(); interpolated_traffic(); road_observer(); merging_car(); articulated_player();
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Native lane traversal, signals, streaming and avoidance tests passed\n";

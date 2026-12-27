@@ -111,7 +111,7 @@ int mirror_resolution(const render::Frame &frame, const render::Draw &draw,
   // rather than guessing the projected extent of clipped triangles.
   if (!in_front ||
       (!behind && (right < -1 || left > 1 || top < -1 || bottom > 1)))
-    return std::min(64, maximum);
+    return 0;
   if (behind || u1 - u0 < .01f || v1 - v0 < .01f)
     return maximum;
   // Mirror panels often show only a crop of the target. Account for that UV

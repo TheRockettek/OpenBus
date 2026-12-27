@@ -1,5 +1,5 @@
 add_library(omsi_world chrono.cpp collision.cpp geometry.cpp junction.cpp loader.cpp parse.cpp rail.cpp splines.cpp traffic.cpp waiting.cpp)
-target_link_libraries(omsi_world PUBLIC omsi_script)
+target_link_libraries(omsi_world PUBLIC omsi_script PRIVATE Threads::Threads)
 target_compile_options(omsi_world PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 if(BUILD_TESTING)
     add_executable(world-test ../../tests/world/world.cpp)

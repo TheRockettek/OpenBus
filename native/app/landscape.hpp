@@ -18,12 +18,14 @@ struct Placement {
     int signal=-1;
     std::vector<std::string> labels;
     bool ground=false;
+    int complexity=0;
 };
 
 struct ParkedBody {
     std::uint32_t id;
     Mat4 world;
     Point3 size,centre;
+    int complexity=0;
 };
 struct DepotSite {
     std::uint32_t id{};
@@ -43,6 +45,7 @@ struct Region {
         std::shared_ptr<const assets::Model> model;
         Mat4 transform;
         std::uint64_t id;
+        int complexity=0;
     };
     std::vector<ParticleSource> particle_sources;
     std::vector<ParkedBody> parked_bodies;

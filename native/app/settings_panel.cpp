@@ -40,6 +40,10 @@ constexpr Widget widgets[]{
     {1, "shadows", Type::Check, {316, 400, 178, 20}},
     {1, "particle-limit", Type::Spin, {188, 376, 74, 22}},
     {1, "range", Type::Slider, {116, 168, 161, 25}},
+    {1, "max-complexity", Type::Spin, {190, 204, 94, 22}},
+    {1, "mirror-min-pixels", Type::Spin, {472, 204, 94, 22}},
+    {1, "min-object-size", Type::Spin, {190, 112, 94, 22}},
+    {1, "min-mirror-object-size", Type::Spin, {472, 112, 94, 22}},
     {2, "volume", Type::Slider, {180, 40, 161, 25}},
     {2, "traffic-audio", Type::Check, {20, 240, 249, 20}},
     {2, "scenery-audio", Type::Check, {20, 264, 249, 20}},
@@ -47,6 +51,7 @@ constexpr Widget widgets[]{
     {3, "walkers", Type::Slider, {148, 304, 161, 25}},
     {3, "buses", Type::Slider, {372, 56, 161, 25}},
     {3, "trains", Type::Slider, {372, 124, 161, 25}},
+    {3, "traffic-interval", Type::Spin, {372, 218, 161, 22}},
     {3, "parking", Type::Slider, {148, 184, 161, 25}},
     {3, "map-demand", Type::Check, {20, 454, 280, 20}},
     {3, "passenger-factor", Type::Slider, {148, 384, 161, 25}}};
@@ -281,9 +286,13 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   }
   case 1:
     form.label(20, 40, "Target frame rate:");
+    form.label(20, 116, "Minimum object size:");
+    form.label(310, 116, "Min. reflected object:");
     form.label(20, 152, "View distance:");
     form.label(364, 155, "View distance changes on your next drive.", 205,
                dialog::muted);
+    form.label(20, 208, "Scenery complexity:");
+    form.label(310, 208, "Mirror pixel culling:");
     form.label(257, 242, "Maximum resolution:");
     form.label(20, 274, "Mirror update interval:");
     form.label(355, 274, "FPS cap:");
@@ -302,6 +311,7 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     form.label(164, 40, "Unscheduled (cars)");
     form.label(388, 40, "Scheduled (buses)");
     form.label(388, 103, "Train formations");
+    form.label(388, 199, "Road traffic solver");
     form.label(16, 192, "Parked cars:");
     form.label(20, 288, "Maximum pedestrians:");
     form.label(20, 360, "Passenger demand at stops:");

@@ -124,6 +124,7 @@ struct Draw {
     bool ground=false; // terrain, roads and walkable junctions can receive contact shadows
     Point3 tint{1,1,1};
     std::uint32_t placement{};
+    int complexity=0; // optional authored scenery level
     std::shared_ptr<const GroundLight> ground_light{};
     Source source{};
     RenderStage stage=RenderStage::Vehicles;
@@ -235,6 +236,8 @@ struct Frame {
     std::vector<Mirror> mirrors;
     MirrorSettings mirror_settings;
     bool mipmaps=true;
+    float min_object_size=0, min_mirror_object_size=0;
+    float mirror_min_pixels=0;
     // Incremented by the host when the streamed static scene changes.
     std::uint64_t scenery_revision{};
     std::vector<LocalLight> lights;

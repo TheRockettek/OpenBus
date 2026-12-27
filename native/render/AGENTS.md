@@ -10,7 +10,7 @@ Owns native/render/ and its unlisted descendants.
 
 Keep frame plans free of backend handles. Compare affected layers with fixed cameras and review timing alongside draw counts.
 
-- Schedule mirrors per rendered frame and monotonic refresh cap. Skip planning and submission for unselected views while retaining cached color targets. Use independent camera frusta and actual primitive bounds for secondary visibility.
+- Schedule mirrors per rendered frame and monotonic refresh cap. Skip planning and submission for unselected views while retaining cached color targets. Use independent camera frusta and actual primitive bounds for secondary visibility. Apply independent size-to-distance thresholds; derive the mirror pixel threshold using each actual target height. Preserve near-plane geometry, ground, cab and required shadow casters.
 - Keep OpenGL geometry in persistent vertex/index buffers. Ordinary texture uploads and sampler filters honor the live mipmap preference. Mirror targets and glyphs use one texture level. Reuse depth storage by mirror attachment size.
 
 - Keep primary view, mirror view, frame validation, cold texture loads and uploads separately visible in focused traces. Aggregate hot uniform setters, texture cache hits, packet submission, material accessors, scalar validation and per-bound frustum tests into their parent operations.

@@ -18,10 +18,12 @@ constexpr std::string_view v4 = "OMSI_NATIVE_JOURNEY 4";
 constexpr std::string_view v5 = "OMSI_NATIVE_JOURNEY 5";
 constexpr std::string_view v6 = "OMSI_NATIVE_JOURNEY 6";
 constexpr std::string_view v7 = "OMSI_NATIVE_JOURNEY 7";
-constexpr std::string_view version = "OMSI_NATIVE_JOURNEY 8";
+constexpr std::string_view v8 = "OMSI_NATIVE_JOURNEY 8";
+constexpr std::string_view version = "OMSI_NATIVE_JOURNEY 9";
 bool supported(std::string_view header) {
-  return header == version || header == v7 || header == v6 || header == v5 ||
-         header == v4 || header == v3 || header == v2 || header == legacy;
+  return header == version || header == v8 || header == v7 || header == v6 ||
+         header == v5 || header == v4 || header == v3 || header == v2 ||
+         header == legacy;
 }
 constexpr int max_ticks = 20000000;
 constexpr std::size_t max_entries = 1000000, max_size = 128 * 1024 * 1024;
@@ -174,7 +176,8 @@ void prepare_resume(Options &o) {
   std::ifstream file(o.resume);
   const auto header = record(file);
   require(supported(header), "unrecognized native save version");
-  state->format = header == version ? 8
+  state->format = header == version ? 9
+                  : header == v8    ? 8
                   : header == v7    ? 7
                   : header == v6    ? 6
                   : header == v5    ? 5
@@ -218,13 +221,18 @@ void prepare_resume(Options &o) {
           within(o.cloud, 0, 1) && within(o.rain, 0, 1) &&
           within(o.range, 80, 1200) && within(o.parking, 0, 1));
   o.trains = 0;
-  if (state->format >= 5)
+  o.traffic_interval = 1;
+  if (state->format >= 9)
+    parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
+          o.manual_sales, o.trains, o.traffic_interval);
+  else if (state->format >= 5)
     parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
           o.manual_sales, o.trains);
   else
     parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
           o.manual_sales);
-  require(o.cars <= 500 && o.walkers <= 500 && o.buses <= 64 && o.trains <= 16);
+  require(o.cars <= 500 && o.walkers <= 500 && o.buses <= 100 &&
+          o.trains <= 16 && o.traffic_interval >= 1 && o.traffic_interval <= 2);
   o.situation.clear();
   o.weather_file.clear();
   o.user_weather.clear();
@@ -665,7 +673,7 @@ void Journey::save(const fs::path &path) const {
       << fields(o.time, o.temperature, o.cloud, o.rain, o.range, o.parking)
       << '\n'
       << fields(o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
-                o.manual_sales, o.trains)
+                o.manual_sales, o.trains, o.traffic_interval)
       << '\n';
   out << fields(o.strict_scripts, o.collisions, o.pose.has_value(),
                 o.stop ? static_cast<int>(*o.stop) : -1, quote(o.plate))

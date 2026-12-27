@@ -9,6 +9,9 @@
 #include "vehicle/feedback/wheel.hpp"
 
 #include <iostream>
+#include <iomanip>
+#include <numeric>
+#include <sstream>
 
 namespace openbus::app {
 namespace {
@@ -321,6 +324,7 @@ struct Ride {
   SDL_Window *window;
   std::optional<assets::Season> loaded_season;
   std::optional<render::Frame> frozen_frame;
+  std::string sweep_overlay;
 
   bool static_menu() const {
     return ui.frozen() && !ui.configuring && !ui.inspector.open() &&
@@ -510,7 +514,7 @@ struct Ride {
     ui.driver_status = ui.autodrive ? journey.driver.status() : "";
   }
   void render_frame(render::Device &device, bool final,
-                    Benchmark *bench = nullptr) {
+                    Benchmark *bench = nullptr, float fraction = 1) {
     int w = 0, h = 0;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w < 1 || h < 1)
       throw std::runtime_error("drawable size unavailable");
@@ -533,7 +537,7 @@ struct Ride {
         fresh.environment.shadows = fresh.environment.sky_enabled = false;
         fresh.mipmaps = sim.options.mipmaps;
       } else
-        fresh = scene.build(w, h);
+        fresh = scene.build(w, h, fraction);
       if (cache)
         frozen_frame.emplace(std::move(fresh));
     }
@@ -616,6 +620,12 @@ struct Ride {
       if (final && ui.stats && !ui.last.calls)
         ui.last = device.render(frame);
       ui.draw(frame, sim, scene);
+    }
+    if (!sweep_overlay.empty()) {
+      frame.ui.box(8, 8, static_cast<float>(w) - 16, 34,
+                   render::rgb(0x101c28, .9f), 4);
+      frame.ui.text(18, 15, 16, sweep_overlay, render::rgb(0xffffff),
+                    static_cast<float>(w) - 36);
     }
     if (final)
       write_scene_report(sim, scene, frame, sound ? &sound->stats() : nullptr);
@@ -788,6 +798,183 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
   return {};
 }
 
+// Measure complete presented-frame intervals, including input polling and vsync.
+using SweepSample = std::array<double, 4>;
+using SweepRows = std::vector<SweepSample>;
+constexpr std::array<std::string_view, 5> sweep_names{
+    "Default (traffic 50 Hz)", "Range 250m", "Mirrors 128px / 2 frames", "Reduced lighting",
+    "Road traffic 25 Hz interpolated"};
+constexpr std::array<std::string_view, 4> sweep_metrics{
+    "FPS", "Draw calls", "Triangles", "Textures"};
+
+std::string sweep_number(double value, int precision = 1) {
+  std::ostringstream out;
+  out << std::fixed << std::setprecision(precision) << value;
+  return out.str();
+}
+
+std::string sweep_stats(const SweepRows &rows, std::size_t metric) {
+  if (rows.empty())
+    return "No samples";
+  std::vector<double> values;
+  values.reserve(rows.size());
+  for (const auto &row : rows)
+    values.push_back(row[metric]);
+  std::sort(values.begin(), values.end());
+  const auto rank = [&](std::size_t percent) {
+    return values[(percent * values.size() - 1) / 100];
+  };
+  const double mean = std::accumulate(values.begin(), values.end(), 0.) /
+                      static_cast<double>(values.size());
+  // FPS average is throughput (frames divided by total frame duration).
+  const double average = metric == 0
+      ? static_cast<double>(values.size()) /
+            std::accumulate(values.begin(), values.end(), 0.,
+                            [](double sum, double fps) { return sum + 1 / fps; })
+      : mean;
+  const int precision = metric == 0 ? 1 : 0;
+  return sweep_number(average, precision) + " / " +
+         sweep_number(rank(90), precision) + " / " +
+         sweep_number(rank(99), precision);
+}
+
+void settings_sweep(Ride &ride, render::Device &device, SDL_Window *window) {
+  using Clock = std::chrono::steady_clock;
+  auto &options = ride.sim.options;
+  const auto defaults = options;
+  std::array<SweepRows, sweep_names.size() + 1> rows;
+  const double duration = options.benchmark.sweep_seconds;
+  double accumulator = 0;
+  // Finish an initial draw before starting the wall-clock measurement.
+  ride.render_frame(device, false);
+  const auto start = Clock::now();
+  auto last = start;
+  std::size_t active = sweep_names.size();
+  SweepSample latest{};
+  double next_overlay = 0;
+  while (true) {
+    const auto now = Clock::now();
+    SDL_Event event;
+    while (SDL_PollEvent(&event))
+      if (event.type == SDL_EVENT_QUIT ||
+          event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+        throw std::runtime_error("settings sweep cancelled");
+    const double elapsed = std::chrono::duration<double>(now - start).count();
+    if (elapsed >= duration)
+      break;
+    const auto phase = std::min(sweep_names.size() - 1,
+        static_cast<std::size_t>(elapsed * sweep_names.size() / duration));
+    if (phase != active) {
+      active = phase;
+      next_overlay = elapsed;
+      // Restore the baseline before changing one setting group.
+      options.range = defaults.range;
+      options.mirror_size = defaults.mirror_size;
+      options.mirror_interval = defaults.mirror_interval;
+      options.shadows = defaults.shadows;
+      options.hidden_layers = defaults.hidden_layers;
+      options.traffic_interval = defaults.traffic_interval;
+      if (phase == 1)
+        options.range = 250;
+      else if (phase == 2) {
+        options.mirror_size = 128;
+        options.mirror_interval = 2;
+      } else if (phase == 3) {
+        options.shadows = false;
+        options.hidden_layers |= render::parse_layers("lights,flares,headlights,ground-lights");
+      } else if (phase == 4)
+        options.traffic_interval = 2;
+      ride.sim.landscape.traffic.set_update_interval(options.traffic_interval);
+      std::cout << "Sweep phase " << phase + 1 << ": " << sweep_names[phase]
+                << std::endl;
+    }
+    accumulator += std::chrono::duration<double>(now - last).count();
+    last = now;
+    // Match interactive fixed-tick timing, including its catch-up bound.
+    accumulator = std::min(accumulator, .2);
+    while (accumulator >= .02) {
+      ride.step(false);
+      accumulator -= .02;
+    }
+    if (elapsed >= next_overlay) {
+      next_overlay = elapsed + .5;
+      ride.sweep_overlay = std::string(sweep_names[phase]) + " | " +
+          std::to_string(static_cast<int>(elapsed)) + "/" +
+          std::to_string(static_cast<int>(duration)) + "s | FPS " +
+          sweep_number(latest[0]) + " | Draws " + sweep_number(latest[1], 0) +
+          " | Triangles " + sweep_number(latest[2], 0) +
+          " | Textures " + sweep_number(latest[3], 0);
+    }
+    ride.render_frame(device, false, nullptr,
+                      std::clamp(static_cast<float>(accumulator / .02), 0.f, .999999f));
+    if (options.max_fps) {
+      const auto period = std::chrono::duration<double>(1. / options.max_fps);
+      const auto spent = Clock::now() - now;
+      if (spent < period)
+        SDL_DelayNS(static_cast<Uint64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(period - spent).count()));
+    }
+    const double seconds = std::chrono::duration<double>(Clock::now() - now).count();
+    const auto &stats = ride.ui.last;
+    latest = {1 / std::max(seconds, 1e-9), static_cast<double>(stats.calls),
+              static_cast<double>(stats.triangles), static_cast<double>(stats.textures)};
+    rows[phase].push_back(latest);
+    rows.back().push_back(latest);
+  }
+  ride.sim.audio = {};
+  ride.sound.reset();
+  std::array<std::array<std::string, 4>, sweep_names.size() + 1> results;
+  for (std::size_t phase = 0; phase < rows.size(); ++phase) {
+    const auto name = phase < sweep_names.size() ? sweep_names[phase] : "Overall";
+    std::cout << name << " (" << rows[phase].size() << " frames), Avg / P90 / P99\n";
+    for (std::size_t metric = 0; metric < sweep_metrics.size(); ++metric) {
+      results[phase][metric] = sweep_stats(rows[phase], metric);
+      std::cout << "  " << sweep_metrics[metric] << " " << results[phase][metric] << '\n';
+    }
+  }
+  std::cout << std::flush;
+  // Present an immutable report until the operator closes the window.
+  bool quit = false;
+  do {
+    render::Frame frame;
+    SDL_GetWindowSizeInPixels(window, &frame.width, &frame.height);
+    frame.environment.shadows = frame.environment.sky_enabled = false;
+    const float scale = std::min(static_cast<float>(frame.width) / 1366.f,
+                                 static_cast<float>(frame.height) / 768.f);
+    const auto text = [&](float x, float y, float size, std::string value) {
+      frame.ui.text(x * scale, y * scale, size * scale, std::move(value));
+    };
+    frame.ui.box(0, 0, static_cast<float>(frame.width),
+                 static_cast<float>(frame.height), render::rgb(0x10212d));
+    text(32, 40, 30, "Benchmark complete");
+    text(32, 90, 18, "Per-frame metrics  |  Avg / P90 / P99 (nearest rank)");
+    for (std::size_t metric = 0; metric < sweep_metrics.size(); ++metric)
+      text(330.f + 255.f * static_cast<float>(metric), 150, 18, std::string(sweep_metrics[metric]));
+    for (std::size_t phase = 0; phase < rows.size(); ++phase) {
+      const float y = 210.f + 76.f * static_cast<float>(phase);
+      const auto name = phase < sweep_names.size() ? sweep_names[phase] : "Overall";
+      text(32, y, 17, std::string(name));
+      text(32, y + 24, 14, std::to_string(rows[phase].size()) + " frames");
+      for (std::size_t metric = 0; metric < sweep_metrics.size(); ++metric)
+        text(330.f + 255.f * static_cast<float>(metric), y, 16, results[phase][metric]);
+    }
+    text(32, 708, 16, "Close the window to exit.");
+    device.render(frame);
+    device.present();
+    SDL_Event event;
+    if (!SDL_WaitEvent(&event))
+      throw std::runtime_error(SDL_GetError());
+    while (event.type != SDL_EVENT_QUIT &&
+           event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+           event.type != SDL_EVENT_WINDOW_EXPOSED) {
+      if (!SDL_WaitEvent(&event))
+        throw std::runtime_error(SDL_GetError());
+    }
+    quit = event.type == SDL_EVENT_QUIT ||
+           event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+  } while (!quit);
+}
+
 } // namespace
 
 int desktop(Options options) {
@@ -795,6 +982,8 @@ int desktop(Options options) {
   const auto backend = render::desktop_backend();
   auto flags = backend.window_flags | SDL_WINDOW_RESIZABLE |
                SDL_WINDOW_HIGH_PIXEL_DENSITY;
+  if (options.benchmark.sweep_seconds)
+    flags &= ~SDL_WINDOW_RESIZABLE;
   if (options.hidden)
     flags |= SDL_WINDOW_HIDDEN;
   if (options.fullscreen && !options.hidden)
@@ -862,7 +1051,9 @@ int desktop(Options options) {
     ride = std::make_unique<Ride>(options, progress, window.get());
   }
   ride->audio_start();
-  if (options.benchmark.samples) {
+  if (options.benchmark.sweep_seconds) {
+    settings_sweep(*ride, *device, window.get());
+  } else if (options.benchmark.samples) {
     Benchmark run(options.benchmark, backend.name, device.get());
     run.run([&](Benchmark *bench) {
       SDL_Event e;
@@ -1003,8 +1194,9 @@ int desktop(Options options) {
           accumulator -= .02;
         }
       }
+      const auto flags_now = SDL_GetWindowFlags(window.get());
+      const bool drawable = !(flags_now & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
       if (wheel) {
-        const auto flags_now = SDL_GetWindowFlags(window.get());
         const auto &current = ride->sim.options;
         const bool active = (flags_now & SDL_WINDOW_INPUT_FOCUS) &&
                             !(flags_now & SDL_WINDOW_HIDDEN) &&
@@ -1015,8 +1207,19 @@ int desktop(Options options) {
                                               options.wheel_vibration),
                       active, SDL_GetTicks());
       }
-      if (redraw || !ride->static_menu())
-        ride->render_frame(*device, false);
+      ride->input.update_cursor();
+      // The autonomous simulation keeps ticking even when the drawable is unavailable.
+      if (drawable && (redraw || !ride->static_menu()))
+        ride->render_frame(
+            *device, false, nullptr,
+            ride->ui.frozen()
+                ? 1.f
+                : std::clamp(static_cast<float>(accumulator / .02), 0.f,
+                             .999999f));
+      else if (!drawable && ride->sound)
+        // Avoid replaying stale spatial audio while no frame is being assembled.
+        ride->sound->update(ride->sim.bus->machine(), {}, false,
+                            ride->sim.options.volume, true);
       // Bound interactive presentation only. The accumulator measures
       // elapsed time including presentation, vsync and any explicit wait.
       const int limit = ride->sim.options.max_fps;
@@ -1024,7 +1227,7 @@ int desktop(Options options) {
           limit ? Uint64{1000000000} / static_cast<Uint64>(limit) : 0;
       const auto elapsed = SDL_GetTicksNS() - now;
       const Uint64 period =
-          ride->ui.frozen() ? std::max(minimum, Uint64{14000000}) : minimum;
+          (ride->ui.frozen() || !drawable) ? std::max(minimum, Uint64{14000000}) : minimum;
       if (period > elapsed)
         SDL_DelayNS(period - elapsed);
     }

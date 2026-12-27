@@ -61,6 +61,18 @@ constexpr Preference fields[] = {
     {"range", "View distance",
      "How far to stream map tiles. A long range requires more memory.",
      simulation, &O::range, 80, 1200, 50},
+    {"min-object-size", "Minimum object size",
+     "Cull small objects by their diameter-to-distance ratio.", display,
+     &O::min_object_size, 0, .2f, .002},
+    {"min-mirror-object-size", "Minimum mirror object size",
+     "Cull small reflected objects independently of the main view.", display,
+     &O::min_mirror_object_size, 0, .2f, .002},
+    {"max-complexity", "Scenery complexity",
+     "Show authored scenery up to this level; 5 shows all levels.", display,
+     &O::max_complexity, 0, 5, 1},
+    {"mirror-min-pixels", "Mirror pixel culling",
+     "Omit reflected objects smaller than this many target pixels.", display,
+     &O::mirror_min_pixels, 0, 8, 1},
     {"cars", "Road traffic",
      "Target number of moving cars near the player. Requires suitable lanes.",
      simulation, &O::cars, 0, 500, 5},
@@ -69,7 +81,10 @@ constexpr Preference fields[] = {
      simulation, &O::walkers, 0, 500, 5},
     {"buses", "Scheduled buses",
      "Upper limit for road services selected from the active timetable.",
-     simulation, &O::buses, 0, 64, 2},
+     simulation, &O::buses, 0, 100, 2},
+    {"traffic-interval", "Traffic update interval",
+     "Road traffic solver: 1 = 50 Hz, 2 = 25 Hz with interpolated motion.",
+     simulation, &O::traffic_interval, 1, 2, 1},
     {"trains", "Train formations",
      "Maximum number of active scheduled formations, including freight.",
      simulation, &O::trains, 0, 16, 1},
@@ -183,11 +198,22 @@ std::string Preference::display(const Options &o) const {
     constexpr std::array names{"Off", "Easy", "Advanced"};
     return names.at(static_cast<std::size_t>(o.ticket_mode));
   }
+  if (name == "traffic-interval")
+    return o.traffic_interval == 1 ? "Vanilla (50 Hz)" : "Interpolated (25 Hz)";
   if (name == "passenger-factor")
     return std::to_string(o.passenger_factor) + " %";
   if (name == "wear") {
     constexpr std::array names{"Minimal", "0.01 ×", "0.1 ×", "Normal", "10 ×"};
     return names.at(static_cast<std::size_t>(o.wear_lifespan));
+  }
+  if (name == "max-complexity" && o.max_complexity == 5)
+    return "All";
+  if (name == "mirror-min-pixels")
+    return std::to_string(o.mirror_min_pixels) + " px";
+  if (name == "min-object-size" || name == "min-mirror-object-size") {
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(3) << get(o);
+    return out.str();
   }
   if (name == "parking" || name == "volume")
     return std::to_string(std::lround(get(o) * 100)) + " %";
@@ -345,6 +371,12 @@ Preferences Preferences::preset(const Content &content, const fs::path &name) {
       assign("max-fps", cap > 0 ? std::max(cap, 5.) : 0);
     } else if (k == "performance_maxobjdist")
       assign("range", number(value()), " (streaming range)");
+    else if (k == "maxcomplexity")
+      assign("max-complexity", number(value()));
+    else if (k == "performance_minobjsize")
+      assign("min-object-size", number(value()));
+    else if (k == "performance_minobjsizerefl")
+      assign("min-mirror-object-size", number(value()));
     else if (k == "wear_lifespan")
       assign("wear", number(value()));
     else if (k == "ticketselling")

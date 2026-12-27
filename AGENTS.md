@@ -101,6 +101,8 @@ When the user requests a durable behavior change, record it here or in the relev
 
 - Keep operating-system differences in native/platform/. Preserve native Linux and Windows CI builds. Treat graphics baselines as platform and renderer specific and exercise native hardware before releases.
 
+- Design simulation state as authoritative fixed-tick state that can eventually run on a local or remote server. Presentation consumes completed state snapshots, with interpolation independent of collision and gameplay decisions.
+
 ## Child DOX Index
 
 - [native/AGENTS.md](native/AGENTS.md) covers the native simulator, content readers and tools.

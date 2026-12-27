@@ -213,8 +213,10 @@ void queue(const Content& game,vehicle::Config config) {
           cabin.outside()[0].id==approach[1].id && cabin.riders()[0].id==before.id,"queue identity");
     check(length(bus.state().transform().point(cabin.riders()[0].position)-before.position)<.03f,
           "world to cabin jump");
+    check(cabin.crossing_doors(),"accepted passenger still approaching door");
     cabin.queue(0,marker,config.heading,1);
     cabin.update(5,1,bus,1,0);
+    check(!cabin.crossing_doors(),"completed threshold crossing releases automatic departure");
     check(cabin.riders()[0].seated && cabin.outside().empty(),"settle after queue");
     v["door_0"]=0;
     v["door_2"]=1;

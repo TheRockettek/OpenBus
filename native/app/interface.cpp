@@ -20,54 +20,122 @@ std::string metres(float distance) {
   return os.str();
 }
 
-void minimap(Canvas c, const Session &sim) {
+void minimap(Canvas c, const Session &sim, const Presentation &scene) {
   const auto &state = sim.state();
   const float x = c.w - 199, y = c.h - 199, m = x + 88, n = y + 88;
-  c.box(x, y, 176, 176, panel, 12);
+  c.box(x, y, 176, 176, rgb(0xe2e8ec), 12);
   const auto forward = state.transform().vector({0, 0, 1});
-  auto project = [&](Point3 p) {
-    const auto v = p - state.position;
-    return Point3{.74f * (v.x * forward.z - v.z * forward.x), 0,
-                  -.74f * (v.z * forward.z + v.x * forward.x)};
+  const auto direction = [&](Point3 v) {
+    return Point3{v.x * forward.z - v.z * forward.x, 0,
+                  -(v.z * forward.z + v.x * forward.x)};
   };
+  const auto project = [&](Point3 p) {return direction(p - state.position) * .74f;};
   const auto inside = [](Point3 p) {
-    return std::abs(p.x) < 78 && std::abs(p.z) < 78;
+    return std::abs(p.x) < 67 && std::abs(p.z) < 67;
   };
+  // Clip segments at the map border, including roads crossing the entire view.
   auto draw_path = [&](const auto &line, Point3 offset, render::Color color,
                        float thickness) {
     if (line.size() < 2)
       return;
     auto a = project(offset + line.front());
     for (std::size_t i = 1; i < line.size(); ++i) {
-      auto b = project(offset + line[i]);
-      if (inside(a) && inside(b))
-        c.line(m + a.x, n + a.z, m + b.x, n + b.z, color, thickness);
+      const auto b = project(offset + line[i]);
+      const auto d = b - a;
+      float lo = 0, hi = 1;
+      const auto clip = [&](float p, float q) {
+        if (std::abs(p) < 1e-6f)
+          return q >= 0;
+        if (p < 0)
+          lo = std::max(lo, q / p);
+        else
+          hi = std::min(hi, q / p);
+        return lo <= hi;
+      };
+      if (clip(-d.x, a.x + 78) && clip(d.x, 78 - a.x) &&
+          clip(-d.z, a.z + 78) && clip(d.z, 78 - a.z)) {
+        const auto from = a + d * lo, to = a + d * hi;
+        c.line(m + from.x, n + from.z, m + to.x, n + to.z, color, thickness);
+      }
       a = b;
     }
   };
+  struct Road {const world::Path *path; Point3 offset; int tier;};
+  std::vector<Road> roads;
   for (const auto &[id, r] : sim.landscape.loaded)
-    for (auto &p : r.tile.paths)
-      if (p.kind == 0)
-        draw_path(p.points, r.origin, rgb(0x546975), 2.2f);
-  for (auto &path : sim.route.lines)
-    draw_path(path, {}, mint, 2.5f);
-  for (auto &stop : sim.route.stands) {
+    for (const auto &p : r.tile.paths) {
+      if (p.kind != 0 || p.points.size() < 2)
+        continue;
+      float speed = 0;
+      for (const auto &rule : p.rules)
+        if (rule.type == "speedlimit" && rule.value > 0)
+          speed = rule.value;
+      // Width and spline context help classify roads without an explicit limit.
+      const int tier = speed >= 80 ? 3 : speed >= 50 ? 2 :
+                       speed >= 30 ? 1 : speed > 0 ? 0 :
+                       p.width >= 5 ? 2 : p.spline ? 1 : 0;
+      roads.push_back({&p,r.origin,tier});
+    }
+  constexpr std::array colors{rgb(0xffffff),rgb(0xfaf1d5),rgb(0xf8d78d),rgb(0xffb969)};
+  for (int tier = 0; tier < 4; ++tier) {
+    const float width = 4.f + float(tier) * 1.2f;
+    for (const auto &road : roads)
+      if (road.tier == tier)
+        draw_path(road.path->points, road.offset, rgb(0xb3bec8), width + 1.2f);
+    for (const auto &road : roads)
+      if (road.tier == tier)
+        draw_path(road.path->points, road.offset, colors[std::size_t(tier)], width);
+  }
+  for (const auto &path : sim.route.lines)
+    draw_path(path, {}, rgb(0x497cfe), 3.2f);
+  for (const auto &stop : sim.route.stands) {
     if (!stop.located)
       continue;
     auto p = project(stop.position);
     if (!inside(p))
       continue;
-    const bool active = &stop == sim.route.current();
-    const float size = active ? 6.f : 4.f;
+    const float size = &stop == sim.route.current() ? 5.f : 3.f;
     c.box(m + p.x - size, n + p.z - size, size * 2, size * 2,
-          active ? amber : mint, size);
-    c.box(m + p.x - 2, n + p.z - 2, 4, 4, ink, 2);
+          rgb(0x3266d8), size);
+    c.box(m + p.x - 2, n + p.z - 2, 4, 4, white, 2);
   }
-  c.line(m, n + 7, m, n - 9, white, 3);
-  c.line(m, n - 9, m - 6, n + 1, white, 3);
-  c.line(m, n - 9, m + 6, n + 1, white, 3);
-  c.text(x + 13, y + 144, 12, "100 m", gray);
-  c.line(x + 83, y + 154, x + 157, y + 154, gray, 1.5f);
+  const auto marker = [&](const Mat4 &pose, const std::string &line,
+                          render::Color color, bool bus) {
+    const auto p = project(pose.point({}));
+    if (!inside(p))
+      return;
+    const auto facing = normalized(direction(pose.vector({0, 0, 1})), {0,0,-1});
+    const float w = bus ? 24.f : 6.f, h = bus ? 14.f : 6.f;
+    const float px = m + p.x, py = n + p.z;
+    c.box(px-w/2, py-h/2, w, h, rgb(0x101010), 1);
+    c.box(px-w/2+1, py-h/2+1, w-2, h-2, color, 0);
+    const float edge = std::min(w*.5f/std::max(.001f,std::abs(facing.x)),
+                                h*.5f/std::max(.001f,std::abs(facing.z)));
+    const auto tip = facing * (edge + (bus ? 5.f : 3.f));
+    const auto side = Point3{-facing.z,0,facing.x} * (bus ? 3.f : 2.f);
+    const auto back = facing * (edge - 1);
+    // Two filled strokes form a compact arrowhead at the rectangle edge.
+    c.line(px+back.x+side.x,py+back.z+side.z,px+tip.x,py+tip.z,ink,3);
+    c.line(px+back.x-side.x,py+back.z-side.z,px+tip.x,py+tip.z,ink,3);
+    c.line(px+back.x+side.x,py+back.z+side.z,px+tip.x,py+tip.z,white,1.8f);
+    c.line(px+back.x-side.x,py+back.z-side.z,px+tip.x,py+tip.z,white,1.8f);
+    c.line(px+back.x,py+back.z,px+tip.x,py+tip.z,white,2.f);
+    if (bus && !line.empty()) {
+      for (auto shift : {Point3{-1,0,0},Point3{1,0,0},Point3{0,0,-1},Point3{0,0,1}})
+        c.out.text((px-w/2+shift.x)*c.scale,(py-6+shift.z)*c.scale,10*c.scale,line,white,w*c.scale,render::Overlay::Align::Center);
+      c.out.text((px-w/2)*c.scale,(py-6)*c.scale,10*c.scale,line,ink,w*c.scale,render::Overlay::Align::Center);
+    }
+  };
+  for (const auto &vehicle : sim.landscape.traffic.agents())
+    if (vehicle.kind == 0)
+      marker(vehicle.transform, {}, rgb(0x718694), false);
+  for (const auto &bus : sim.scheduled.buses())
+    if (inside(project(bus.transform.point({}))))
+      marker(bus.transform, bus.line, scene.service_color(bus.id), true);
+  marker(state.transform(), state.line, scene.player_color(), true);
+  c.box(x+8,y+142,160,25,rgb(0xe2e8ec),4);
+  c.text(x+13,y+148,11,"100 m",rgb(0x455768));
+  c.line(x+83,y+156,x+157,y+156,rgb(0x455768),1.5f);
 }
 
 std::string tenths(float value) {
@@ -189,7 +257,7 @@ void gauges(Canvas c, const Session &sim, const Presentation &scene) {
          59);
   c.text(c.w - 216, 61, 13, game.friendly_name, gray, 106);
   c.text(c.w - 93, 61, 13, std::to_string(rt.onboard) + " pax", gray, 62);
-  minimap(c, sim);
+  minimap(c, sim, scene);
   if (scene.substitute()) {
     c.box(c.w - 233, 99, 211, 32, panel, 8);
     c.text(c.w - 216, 106, 13,
@@ -810,31 +878,9 @@ void Interface::draw(render::Frame &f, const Session &s,
   }
   if (timings.visible && !menu && !help)
     timings.draw(f, s);
-  if (mouse.enabled() && !menu && !help && !paused && !manual_sale(s)) {
-    const auto mx = c.w / 2, my = c.h / 2;
-    const auto color = mouse.engaged() ? mint : amber;
-    c.box(mx - 166, 21, 332, 56, panel, 10);
-    c.text(mx - 150, 29, 15,
-           mouse.engaged() ? "Mouse driving    •    Right click to stop"
-                           : "Mouse ready    •    Left click to drive",
-           color, 302);
-    c.text(mx - 150, 51, 13, "←  Steer  →        ↑  Throttle        ↓  Brake",
-           gray, 301);
-    c.box(mx - 24, my - 1, 48, 2, ink);
-    c.box(mx - 1, my - 24, 2, 48, ink);
-    c.line(mx - 21, my, mx + 21, my, color, 2);
-    c.line(mx, my - 21, mx, my + 21, color, 2);
-    if (mouse.engaged()) {
-      const auto x = mx * (1 + mouse.horizontal()),
-                 y = my * (1 + mouse.vertical());
-      c.line(mx, my, x, y, rgb(0xe7fcf0, .58f), 1.5f);
-      c.box(x - 6, y - 6, 12, 12, ink, 6);
-      c.box(x - 4, y - 4, 8, 8, mouse.vertical() > .01f ? amber : mint, 4);
-    }
-  }
   if (!menu && !help && !paused && manual_sale(s))
     draw_sale(c, s, *this);
-  else if (!menu && !help && !paused && s.options.ui && aids &&
+  else if (!menu && !help && !paused && s.options.ui && aids && !mouse.enabled() &&
            !hover.empty()) {
     c.box(c.w / 2 - 165, c.h - 108, 330, 35, panel, 7);
     c.text(c.w / 2 - 149, c.h - 100, 14, hover, mint, 296);

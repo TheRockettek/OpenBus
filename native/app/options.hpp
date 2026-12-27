@@ -45,7 +45,7 @@ struct ReferenceView {
     float fov=56;
 };
 struct BenchmarkOptions {
-    int samples=0,warmup=8,steps=1;
+    int samples=0,warmup=8,steps=1,sweep_seconds=0;
     fs::path csv,report;
 };
 struct Checkpoint;
@@ -56,6 +56,8 @@ struct Options {
     fs::path preset,settings_file,export_settings;
     bool list_presets=false,inspect_settings=false;
     int max_fps=0,mirror_size=256,mirror_interval=1,mirror_fps=0,particle_limit=2048;
+    float min_object_size=0, min_mirror_object_size=0;
+    int max_complexity=5, mirror_min_pixels=2;
     bool dynamic_mirrors=true,stagger_mirrors=false,mipmaps=true;
     bool scenery_audio=true,traffic_audio=true;
     fs::path project_file;
@@ -114,7 +116,7 @@ struct Options {
     Sheet sheet=Sheet::None;
     SetupPage setup_page=SetupPage::Service;
     float time=43200,temperature=18,cloud=.39f,rain=0,range=500,volume=.7f,parking=.65f;
-    unsigned seed=1,cars=16,walkers=24,buses=8,trains=4;
+    unsigned seed=1,cars=16,walkers=24,buses=8,trains=4,traffic_interval=1;
     int frames=0;
     std::size_t coupling=0;
     BenchmarkOptions benchmark;

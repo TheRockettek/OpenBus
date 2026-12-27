@@ -25,7 +25,11 @@ struct Tester:Rig {
         key(SDL_SCANCODE_P);
         key(SDL_SCANCODE_F2);
         auto view=draw();
-        check(view.mirrors.size()==3 && scene.interaction_count()>40 && !view.images.empty(),"cab view content");
+        check(!view.mirrors.empty() && view.mirrors.size()<=3 && scene.interaction_count()>40 && !view.images.empty(),"cab view content");
+        const auto yaw=scene.cameras.yaw;
+        scene.cameras.rotate(3.14159265f,0);
+        check(draw().mirrors.empty(),"looking away prepares no mirror camera");
+        scene.cameras.yaw=yaw;
         key(SDL_SCANCODE_F3);
         check(scene.cameras.view==View::Exterior,"exterior");
         key(SDL_SCANCODE_TAB);
@@ -44,7 +48,11 @@ struct Tester:Rig {
         check(scene.cameras.view==View::Free,"free");
         check(!ui.aids && draw().ui.items.empty(),"unobstructed driving view");
         key(SDL_SCANCODE_F8);
-        check(ui.aids && sim.options.ui && !draw().ui.items.empty(),"optional driving aids");
+        const auto aids=draw();
+        check(ui.aids && sim.options.ui && !aids.ui.items.empty(),"optional driving aids");
+        check(std::any_of(aids.ui.items.begin(),aids.ui.items.end(),[&](const auto& item) {
+            return item.text==sim.state().line && item.x>900 && item.y>450;
+        }),"minimap shows player bus line inside marker");
         key(SDL_SCANCODE_F8);
         check(!ui.aids && draw().ui.items.empty(),"hide driving aids");
         key(SDL_SCANCODE_F9);
@@ -1050,6 +1058,10 @@ void verify_commands(Options o,SDL_Window* window) {
     type("mouse driving");
     test.key(SDL_SCANCODE_RETURN);
     check(test.ui.mouse.enabled() && !test.ui.mouse.engaged(),"mouse mode starts neutral");
+    const auto mouse_ui=test.draw();
+    check(std::none_of(mouse_ui.ui.items.begin(),mouse_ui.ui.items.end(),[](const auto& item) {
+        return item.text.starts_with("Mouse ready") || item.text.starts_with("Mouse driving");
+    }),"mouse steering adds no screen indicator");
     test.click(1151,0);
     vehicle::Controls request{};
     for(int n=0;n<50;++n) request=test.input.controls(tick);
@@ -1081,6 +1093,10 @@ void verify_commands(Options o,SDL_Window* window) {
     mouse.button.button=SDL_BUTTON_RIGHT;
     test.input.event(mouse);
     check(!test.ui.mouse.enabled(),"right click restores cab input");
+    test.ui.autodrive=true;
+    test.input.event(focus);
+    check(!test.ui.frozen(),"automatic driving continues on focus loss");
+    test.ui.autodrive=false;
     std::cout<<"Mouse steering and pedals, initial blend, focus and manual takeover passed\n";
     std::cout<<"Action categories, search, pointer, pad, map labels and confirmed placement passed\n";
 }

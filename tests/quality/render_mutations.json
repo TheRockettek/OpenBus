@@ -38,8 +38,8 @@
   [
     "disable-mirror-primitive-cull",
     "native/render/plan.cpp",
-    "if (!frustum.visible_box(box.center, box.half, local_view))\n          continue;\n      }\n      const Packet",
-    "if (false && !frustum.visible_box(box.center, box.half, local_view))\n          continue;\n      }\n      const Packet"
+    "if (!frustum.visible_box(box.center, box.half, local_view) || small_part(box))\n          continue;\n      }\n      const Packet",
+    "if (small_part(box))\n          continue;\n      }\n      const Packet"
   ],
   [
     "disable-primary-primitive-cull",

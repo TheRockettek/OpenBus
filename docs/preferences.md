@@ -28,7 +28,7 @@ To work entirely inside the desktop program, use `./omsi-linux --sheet settings`
 
 ### Panel controls
 
-The Options window has four tabs. **General** covers profiles, ticket sales, wear and collisions. **Graphics** contains frame rate, visibility, mirrors, particle limit and shadows. **Sound** controls volume and the two ambient sources. **AI Traffic** contains vehicle, pedestrian, parking and boarding density settings. The native panel exposes the supported settings listed below. The original includes additional pages and fields. A tab can mix immediate display changes with simulation values that take effect on the next drive.
+The Options window has four tabs. **General** covers profiles, ticket sales, wear and collisions. **Graphics** contains frame rate, visibility, mirrors, main/reflected minimum object size, scenery complexity, particle limit and shadows. **Sound** controls volume and the two ambient sources. **AI Traffic** contains vehicle, pedestrian, parking and boarding density settings and the road traffic solver rate. The native panel exposes the supported settings listed below. The original includes additional pages and fields. A tab can mix immediate display changes with simulation values that take effect on the next drive.
 
 | Input | Effect |
 |---|---|
@@ -53,6 +53,10 @@ Display and sound settings take effect when you apply. A drive launched with `--
 |---|---|---|
 | `--max-fps N` | 0 or 5–500. Default 0 | Interactive frame cap. Zero permits the display and backend to set the pace. Vsync can impose a lower rate. Hidden captures and fixed-length CLI runs have no added wait |
 | `--mirrors`, `--no-mirrors` | Enabled by default | Live, non-recursive cab cameras where supported. Disabling removes their scheduled secondary views |
+| `--min-object-size R` | 0–0.2, default 0 | Main view minimum bound diameter-to-distance ratio |
+| `--min-mirror-object-size R` | 0–0.2, default 0 | Independent reflected object ratio |
+| `--mirror-min-pixels N` | 0–8, default 2 | Minimum projected diameter in the actual mirror attachment; 0 disables this extra threshold |
+| `--max-complexity N` | 0–4 or 5 (all), default 5 | Hide higher-complexity scenery visually while retaining its collision and surface data |
 | `--mirror-size N` | 64, 128, 256, 512, 1024. Default 256 | Maximum square mirror target size. Doubling the edge quadruples its pixel count |
 | `--dynamic-mirrors`, `--no-dynamic-mirrors` | Enabled by default | Select a power-of-two resolution from the projected glass size and UV coverage, up to the maximum. A stable smaller request reduces the target after eight frames. Disable for fixed resolution |
 | `--mirror-interval N` | 1–4. Default 1 | Render each mirror every N drawn frames |
@@ -73,7 +77,8 @@ The interactive loop accounts for time spent processing inputs, rendering and pr
 |---|---|---|
 | `--range` | 80–1,200 m | Tile streaming radius and visibility budget. It affects the set of loaded surfaces as well as rendering |
 | `--cars` and `--walkers` | 0–500 each | Unscheduled traffic and street walkers. Available path length and collision avoidance constrain actual counts |
-| `--buses` | 0–64 | Nearby road services chosen from timetable data |
+| `--buses` | 0–100 | Nearby road services chosen from timetable data |
+| `--traffic-interval` | 1–2 | 1 = 50 Hz (default), 2 = 25 Hz civilian traffic with interpolated motion |
 | `--trains` | 0–16 | Nearby scheduled formations. A train with several coaches uses one formation slot |
 | `--parking` | 0–1 | Occupancy fraction for usable parking markers |
 | `--collisions`, `--no-collisions` | On or off | Extra solid-object, parked and traffic tests. Ground and road sampling always run |
@@ -93,7 +98,7 @@ The interactive loop accounts for time spent processing inputs, rendering and pr
 ./omsi-linux --headless --autodrive --frames 3100 --no-map-demand
 ```
 
-A version 8 journey records the demand and sales policy alongside the other initial settings. Older saves use a flat map factor. Use the same timetable and map edits for a comparison. Display quality and sound gain have no role in selecting riders. See [native replay](architecture.md#version-8-records-in-order).
+Journeys from version 8 onward record the demand and sales policy alongside the other initial settings. Earlier saves use a flat map factor. Version 9 also records the solver interval. The AI Traffic tab offers Vanilla (50 Hz) and Interpolated (25 Hz), which trades more frequent AI decisions for lower CPU cost. Use the same timetable and map edits for a comparison. Display quality and sound gain have no role in selecting riders. See [native replay](architecture.md#version-9-records-in-order).
 
 ## Translation of installed records
 
@@ -108,9 +113,12 @@ The [original load routine](../recovered/index.html#0082f7d0) and [save routine]
 | `[smokesystems]` | `particle-limit` | A disabled first value gives zero. Otherwise take the second value as the count limit. Other system flags have no equivalent in the profile |
 | `[sound_vol_master]` | `volume` | Retain a fraction from zero to one |
 | `[sound_ai]`, `[sound_scenery]` | `traffic-audio`, `scenery-audio` | Presence enables the matching group. When a master volume record exists, missing switches in that profile disable the corresponding groups |
+| `[performance_minObjSize]` | `min-object-size` | Diameter-to-distance ratio, limited to the native supported range |
+| `[performance_minObjSizeRefl]` | `min-mirror-object-size` | Independent reflection ratio |
+| `[maxcomplexity]` | `max-complexity` | Maximum authored scenery level |
 | `[performance_maxObjDist]` | `range` | Use metres, limited to the native streaming range |
 | `[AIMaxCountRandom]` | `cars`, `walkers` | Use the first two counts as targets for moving road traffic and outdoor pedestrians. The remaining original classes have no separate native targets |
-| `[AIMaxCountScheduled]` | `buses` | Bound road services to the native limit. A file that requests 1,000 yields 64. Rail has a distinct cap |
+| `[AIMaxCountScheduled]` | `buses` | Bound road services to the native limit. A file that requests 1,000 yields 100. Rail has a distinct cap |
 | `[AIMaxCountParked]` | `parking` | Convert the percentage to a fraction |
 | `[no_collision]` | `collisions` | Presence disables solid contacts. In a profile containing ticket or wear settings, absence of this flag enables them. The original separate terrain, pedestrian and vehicle-to-vehicle suppression flags are skipped |
 | `[wear_lifespan]` | `wear` | Vehicle lifetime index. Use the table in [the vehicle guide](vehicle.md#wear-setting) |

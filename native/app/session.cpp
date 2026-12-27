@@ -319,6 +319,7 @@ Session::Session(Options o, Progress progress)
       bus->machine().locals[name] = value;
     bus->machine().string_vars[key(livery->group)] = from_utf8(livery->name);
   }
+  landscape.traffic.set_update_interval(options.traffic_interval);
   step_traffic(landscape.traffic, 0, *bus);
   landscape.traffic.spawn(options.cars, options.walkers, state().position,
                           options.range);
@@ -546,6 +547,7 @@ void Session::reset(std::size_t id) {
   if (!state().parking_brake)
     bus->command(Action::ToggleParkingBrake);
   bus->set_gear(Gear::Neutral);
+  landscape.traffic.set_update_interval(options.traffic_interval);
   step_traffic(landscape.traffic, 0, *bus);
   scheduled.step(0, landscape, *bus);
   report.reset(*this);

@@ -2,6 +2,7 @@
 #include "platform/trace_detail.hpp"
 
 #include <limits>
+#include <numbers>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -41,6 +42,10 @@ void check_material(const Material &m) {
 void validate_frame(const Frame &f) {
   require(f.width > 0 && f.height > 0, "invalid viewport");
   check_camera(f.camera);
+  require(finite(f.min_object_size) && f.min_object_size >= 0 &&
+          finite(f.min_mirror_object_size) && f.min_mirror_object_size >= 0 &&
+          finite(f.mirror_min_pixels) && f.mirror_min_pixels >= 0,
+          "invalid object culling thresholds");
   const auto &sky = f.environment;
   if (const auto &curves = sky.light_curves)
     require(finite(curves->primary) && finite(curves->secondary) &&
@@ -220,11 +225,11 @@ const Plan &Planner::prepare(const Frame &f,
   }
   result.casters.clear();
   result.mirrors.resize(f.mirrors.size());
-  view(f, f.camera, result.main, false);
+  view(f, f.camera, result.main, false, f.height);
   for (std::size_t i = 0; i < f.mirrors.size(); ++i) {
     auto &mirror = result.mirrors[i];
     if (mirror_updates.empty() || mirror_updates[i])
-      view(f, f.mirrors[i].camera, mirror, true);
+      view(f, f.mirrors[i].camera, mirror, true, f.mirrors[i].height);
     else {
       mirror.opaque.clear();
       mirror.transparent.clear();
@@ -240,8 +245,15 @@ const Plan &Planner::prepare(const Frame &f,
 // Cull whole draws first, then refine secondary views by primitive bounds.
 // Primary-view shadow casters may lie outside the visible frustum.
 void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
-                   bool secondary) {
+                   bool secondary, int view_height) {
   const Frustum frustum(camera);
+  const float pixel_ratio =
+      2 * std::tan(camera.vertical_fov * std::numbers::pi_v<float> / 360.f) /
+      static_cast<float>(view_height);
+  const float minimum = secondary
+      ? std::max(f.min_mirror_object_size, f.mirror_min_pixels * pixel_ratio)
+      : f.min_object_size;
+  const auto forward = normalized(camera.forward);
   plan.updated = true;
   plan.opaque.clear();
   plan.transparent.clear();
@@ -264,7 +276,14 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
     const auto &draw = f.draws[i];
     const auto &prepared = world[i];
     const auto b = prepared.sphere;
-    const bool visible = frustum.visible(b.center, b.radius);
+    // Use a conservative near edge of the bound; preserve ground and cab geometry.
+    const bool size_culling = minimum > 0 && !draw.ground &&
+                              draw.stage != RenderStage::Cab &&
+                              draw.stage > RenderStage::Surface;
+    const float depth = dot(b.center - camera.position, forward);
+    const bool small = size_culling &&
+                       2 * b.radius < minimum * std::max(0.f, depth - b.radius);
+    const bool visible = !small && frustum.visible(b.center, b.radius);
     const bool may_cast =
         !secondary && f.environment.shadows && draw.casts_shadow;
     if (visible)
@@ -292,6 +311,17 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
         secondary || refine_primary ? &prepared.mesh->parts : nullptr;
     const auto local_view =
         part_bounds ? frustum.local_view(draw.world) : Mat4{};
+    // Reuse the conservative transform scale already computed for the draw.
+    // Tiny submeshes on a large object can disappear in a low-resolution mirror.
+    const float scale = prepared.mesh->local.radius > 0
+                            ? b.radius / prepared.mesh->local.radius : 1.f;
+    const auto small_part = [&](const PartBounds &box) {
+      if (!size_culling)
+        return false;
+      const float radius = length(box.half) * scale;
+      const float depth = local_view.point(box.center).z;
+      return 2 * radius < minimum * std::max(0.f, depth - radius);
+    };
     for (std::size_t part_index = 0; part_index < draw.mesh->parts.size();
          ++part_index) {
       const auto &part = draw.mesh->parts[part_index];
@@ -299,7 +329,7 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
         if (!part.index_count)
           continue;
         const auto &box = (*part_bounds)[part_index];
-        if (!frustum.visible_box(box.center, box.half, local_view))
+        if (!frustum.visible_box(box.center, box.half, local_view) || small_part(box))
           continue;
       }
       const Packet sub{&draw, &part, distance};
@@ -318,7 +348,7 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
         if (!part.index_count)
           continue;
         const auto &box = (*part_bounds)[part_index];
-        if (!frustum.visible_box(box.center, box.half, local_view))
+        if (!frustum.visible_box(box.center, box.half, local_view) || small_part(box))
           continue;
       }
       // Authored models can deliberately alternate glass, an opaque

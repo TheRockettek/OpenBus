@@ -126,6 +126,8 @@ A CSV row marked `0` contains the **result** of the first update. The first comm
 
 ### Terrain and streaming
 
+Traffic maintains separate lane-approach and spatial body indices. For large populations one persistent worker prepares the lane index concurrently with body preparation. Ordered movement commits remain on the simulation thread to preserve crossing and collision decisions. Completed civilian and scheduled bus poses are interpolated by the interactive presenter. Finite captures and benchmarks sample the latest completed tick. This snapshot boundary is intended to support future authoritative local or remote simulation.
+
 Distinct models in each demanded tile are prepared on up to four CPU workers. Placement, collision and traffic publication retain authored order on the session thread. Initial terrain is available before the vehicle starts. After movement, an independent reader can prepare one upcoming installed tile and its models using a projected position 96 m ahead. The live scene receives the result only at the normal streaming boundary. An early demand stops further speculative model work and finishes remaining preparation synchronously. Editor projects use the live reader.
 
 The world stores metres with +X right, +Y up and +Z forward. Terrain sampling in the host is performed in decoded coordinates. The world importer converts the file's axis order once. Do not swap axes again in a GPU vertex shader. See [world geometry](world.md) for spline and tile math.
@@ -150,7 +152,7 @@ Ordinary simulation-only runs omit static render batches. They retain road sampl
 
 ## Native journey format
 
-Implementation and limits are in `native/app/journey.cpp`, with the live event methods in `native/app/session.cpp`. This is an application-level replay format. It reconstructs a running session by repeating the recorded decisions against the same content and compatible runtime. Its purpose is resuming work and reproducing a trip for debugging. An original `.osn` has a separate [import path](situation.md).
+Implementation and limits are in `native/app/journey.cpp`, with the live event methods in `native/app/session.cpp`. This is an application-level replay format. It reconstructs a running session by repeating the recorded decisions against the same content and compatible runtime. Its purpose is resuming work and reproducing a trip for debugging. Automatic driving now waits for visual doorway crossings, which can change the reconstructed tick timing of journeys saved before this behavior change. Replay still checks the saved observations and rejects a divergent reconstruction. An original `.osn` has a separate [import path](situation.md).
 
 The [save browser](saves.md) uses the same format as an explicit `--save` file. Its preview reads a fixed set of initial records and the trailing observation. Only the full parser and replay can confirm a match.
 
@@ -166,20 +168,20 @@ The writer emits line-oriented text. Fields are separated by ASCII spaces. Dates
 
 The reader accepts a trailing CR on a record. It rejects a missing record, an embedded NUL, extra tokens where a record has fixed arity, and trailing data after the observation line. A record must be shorter than 65,536 bytes. The writer limits individual quoted text values to fewer than 8,192 bytes and excludes line breaks. The file limit is 128 MiB. Each event list is limited to 1,000,000 entries and the reconstructed tick count to 20,000,000. Meeting a tick limit does not guarantee the event count or byte length will also fit.
 
-### Version 8 records in order
+### Version 9 records in order
 
 Read one row per line unless the row explicitly repeats. The optional pose line shifts later line numbers, so use the flags and counts to advance a cursor.
 
 | Record | Fields in file order | Notes |
 |---|---|---|
-| Magic | `OMSI_NATIVE_JOURNEY 8` | Literal header |
+| Magic | `OMSI_NATIVE_JOURNEY 9` | Literal header |
 | Extent | `ticks automatic_at_save` | Number of updates already completed and final driver mode |
 | Calendar | `date season` | Initial calendar date and texture selection |
 | Identity | `"map" "bus" "parent" "number"` | Installed paths and vehicle number |
 | Service | `"schedule" "depot" "tickets" "repaint"` | Resolved files and chosen livery name |
 | Selection | `spawn tour trip profile departure` | Zero-based indices. A departure of −1 retains the timetable time |
 | Conditions | `time temperature cloud rain range parking` | Seconds, °C, two fractions, metres and a fraction |
-| Activity | `seed cars walkers buses cold automatic_at_start manual_sales trains` | Initial simulation choices. The rail target is 0–16 |
+| Activity | `seed cars walkers buses cold automatic_at_start manual_sales trains traffic_interval` | Initial simulation choices. The rail target is 0–16. The traffic interval is 1–2 |
 | Extensions | `strict_scripts collisions has_pose next_stop "plate"` | A next stop of −1 means unspecified |
 | Optional pose | `tile_x tile_z x y z qx qy qz qw` | Only when `has_pose` is 1. Overrides spawn, using the imported tile and a nearly unit quaternion |
 | Climate | `visibility lightness wind_x wind_z wetness snow snowy_road precipitation` | Expanded initial weather values |
@@ -202,7 +204,7 @@ Read one row per line unless the row explicitly repeats. The optional pose line 
 | Optional project | `@project bytes` then exactly `bytes` bytes | Canonical serialized map edits, including their final newline. Load the matching `--project FILE` independently |
 | Observations | One generated line described below | Compared exactly after replay |
 
-The reader accepts older saves with no tagged records. When combined, they occur in the order shown. Version 6 supports the sky, lesson and project extension records. Version 7 adds wear, initial fuel and the timetable revision tag. Version 8 enables authored passenger demand by default, has a three-field passenger settings record and can carry a resolved duty change. The loader checks the lesson against the installed inventory. Its page ID and visible state are taken from the **current** panel, while the course's initial vehicle selection is already represented by the identity, pose and service records. The optional project is a comparison payload. The loader serializes a separately chosen project, checks its map and byte count first and then compares the entire saved byte string. Equivalent edits in a different history can produce different canonical bytes. The comparison includes redo history. A missing, unrelated or changed project fails before replay. No path to an external edit file is opened from checkpoint data. These additions keep the observation line last and allow the current reader to accept earlier version 6 files. Older binaries without support for the tagged records cannot read an extended save.
+Version 9 records the civilian traffic update interval. Earlier journals use interval 1 (50 Hz). The reader accepts older saves with no tagged records. When combined, they occur in the order shown. Version 6 supports the sky, lesson and project extension records. Version 7 adds wear, initial fuel and the timetable revision tag. Version 8 enables authored passenger demand by default, has a three-field passenger settings record and can carry a resolved duty change. The loader checks the lesson against the installed inventory. Its page ID and visible state are taken from the **current** panel, while the course's initial vehicle selection is already represented by the identity, pose and service records. The optional project is a comparison payload. The loader serializes a separately chosen project, checks its map and byte count first and then compares the entire saved byte string. Equivalent edits in a different history can produce different canonical bytes. The comparison includes redo history. A missing, unrelated or changed project fails before replay. No path to an external edit file is opened from checkpoint data. These additions keep the observation line last and allow the current reader to accept earlier version 6 files. Older binaries without support for the tagged records cannot read an extended save.
 
 The instrument record stores the initial conditions needed for replay. A `km` of −1 requests a new deterministic reading from the [vehicle's base year and annual mileage](vehicle.md#odometer-wheels). An explicit value must lie within 0–10¹² km. The three glass channels are either all −1 or three values within [0,1]. The light and battery fields are Boolean. Litres must be −1 or a positive quantity no greater than 10,000. Restoring a quantity requires a parked battery start and no explicit fuel override. A target of −1 allows normal route programming. A positive target of up to 999999 requests a destination-only IBIS when the selected terminus agrees. Cold and automatic starts reject the battery-only flag. Thus `@instruments 152207.886 1 1 1 1 1 111 231` records the original Line 5 dashboard even if the driver has since started the engine, changed the sign or operated the wipers.
 

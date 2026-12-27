@@ -35,10 +35,24 @@ Input::Input(Session &s, Presentation &p, Interface &h, SDL_Window *w)
     configure();
 }
 Input::~Input() {
+  if (driving_cursor) {
+    SDL_SetCursor(SDL_GetDefaultCursor());
+    SDL_DestroyCursor(driving_cursor);
+  }
   if (ui.commands.open())
     SDL_StopTextInput(window);
   if (gamepad)
     SDL_CloseGamepad(gamepad);
+}
+void Input::update_cursor() {
+  const bool driving = ui.mouse.enabled() && !ui.frozen() &&
+                       !ui.live_panel() && !ui.manual_sale(sim);
+  if (driving == cursor_driving)
+    return;
+  if (driving && !driving_cursor)
+    driving_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
+  SDL_SetCursor(driving && driving_cursor ? driving_cursor : SDL_GetDefaultCursor());
+  cursor_driving = driving;
 }
 void Input::open_pad(SDL_JoystickID id) {
   if (!gamepad && !devices.claimed(id))
@@ -1266,7 +1280,7 @@ void Input::event(const SDL_Event &e) {
     release();
     ui.menu_pressed = -1;
     ui.close_panels();
-    if (!ui.menu && !ui.help)
+    if (!ui.menu && !ui.help && !ui.autodrive)
       ui.paused = true;
     break;
   case SDL_EVENT_KEY_DOWN:

@@ -9,7 +9,7 @@ namespace openbus::app {
 struct Checkpoint {
     std::vector<Command> commands,history;
     int ticks=0;
-    int format=8;
+    int format=9;
     std::string drive_id,profile;
     bool automatic=false,force_auto=false;
     std::string expected;
@@ -23,7 +23,7 @@ class Journey {
     vehicle::Controls previous{};
     void restore(const Checkpoint&,const Progress&);
     void playback(const Command&);
-    std::string summary(int format=8) const;
+    std::string summary(int format=9) const;
 public:
     Session sim;
     navigation::Driver driver;

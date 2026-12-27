@@ -19,7 +19,7 @@ The default vehicle is the MAN SD202 D92 with fleet number 3899. It starts with 
 1. Hold **S** for the service brake. Press **1** to select drive. The left panel changes to **D**.
 2. Press **Space** once to release the parking brake. Check that the amber **PARK** indication clears and both doors are closed.
 3. Release **S**, then hold **W** to accelerate. Steering builds gradually while **A** or **D** is held and recentres on release. The arrow keys provide an alternative.
-4. Follow the mint line on the minimap. The first marked platform is a short distance from the Grundorf starting point. Reduce speed before reaching the orange marker. Stop close to it, facing in the direction of the route.
+4. Follow the blue line on the minimap. The first marked platform is a short distance from the Grundorf starting point. Reduce speed before reaching the blue marker. Stop close to it, facing in the direction of the route.
 5. Keep the vehicle stationary. Open the front door with **F**. Use **G** for the rear door where the vehicle permits it. Some vehicles require a stop request or the appropriate door interlock. The boarding panel reports people still waiting to board or leave.
 6. Wait for the exchange, then close the doors and watch the next stop change. At the end of the line select **2** for neutral and apply the parking brake.
 
@@ -192,7 +192,7 @@ The VHA325 example has two trailing sections. The host resolves the chain in ord
 
 ## Controls reference
 
-The desktop uses SDL physical scancodes. On a non-US keyboard, punctuation and letter positions can differ from their printed legends. Press **F1** for the compact on-screen controls. Opening controls or the setup dialog pauses the simulation. Losing window focus releases held horn and switch actions and normally pauses driving. Press **P** to resume after refocusing.
+The desktop uses SDL physical scancodes. On a non-US keyboard, punctuation and letter positions can differ from their printed legends. Press **F1** for the compact on-screen controls. Opening controls or the setup dialog pauses the simulation. Losing window focus releases held horn and switch actions and pauses manual driving. Automatic services continue when the window loses focus or is minimized. Minimized windows suspend scene presentation and audio while simulation ticks continue. Press **P** to resume after refocusing.
 
 | Keyboard | Action |
 |---|---|
@@ -333,11 +333,11 @@ Tab switches between the computer and printer. Press **Escape** to close. The cl
 
 The [sky and lighting guide](sky.md) describes local time, map coordinates, the light curves and how to check a date with `--inspect-sky`. The same sun altitude reaches the vehicle's `SunAlt` variable and the graphics frame.
 
-The top-left card shows the line, destination, next platform and approximate distance. The top-right card shows local time, ambient temperature, map and current passenger count. The lower-left panel shows absolute road speed in km/h, gear or parking state, engine speed and a door or camera status. The minimap is aligned with the bus's forward direction. Road paths are gray, the service path is mint, the active stop is amber and the white arrow marks the vehicle. Its scale bar is 100 m. **F5** is a separate 3D view above the bus.
+The top-left card shows the line, destination, next platform and approximate distance. The top-right card shows local time, ambient temperature, map and current passenger count. The lower-left panel shows absolute road speed in km/h, gear or parking state, engine speed and a door or camera status. The minimap is aligned with the bus's forward direction. Roads use light navigation-map colors, with warmer and wider strokes for higher speed tiers. The service path is blue. Cars and buses show directional markers, with bus line numbers and an estimated dominant paint color sampled from the selected body texture when available. Its scale bar is 100 m. **F5** is a separate 3D view above the bus.
 
 The HUD displays the current speed limit and the next matched signal with its distance when the road information is available. Amber speed text indicates a warning. When a kneeling request or retarder is active an additional strip reports the current selection. Compare the selection with measured braking and suspension on **F1**, **Tab**.
 
-The boarding count advances once the platform, orientation, speed and door conditions are satisfied. Wait for both counters to reach zero before leaving. A stop request can operate the automatic rear doors on vehicles whose scripts support it. Use **B** to try that behaviour manually. The displayed passenger count and visible movement inside the cabin have different timing. Riders still have to walk the cabin paths after admission.
+The boarding count advances once the platform, orientation, speed and door conditions are satisfied. Wait for both counters to reach zero before leaving. A stop request can operate the automatic rear doors on vehicles whose scripts support it. Use **B** to try that behaviour manually. The displayed passenger count and visible movement inside the cabin have different timing. Riders still have to walk the cabin paths after admission. The automatic driver holds the door open until accepted boarders have crossed the sill and alighting riders finish exiting.
 
 Ticket sales default to automatic. Try `./omsi-linux --manual-sales --autodrive --camera cab` to drive to a buyer and pause the exchange until you operate the desk. A sale displays the requested ticket, price, amount received and remaining change. Use the arrows beside the action or comma and period to select the fare. Click **Print** or press **Enter**. Allow the printer to finish. Select each denomination and press **Enter** to return a coin. An overpayment attempt can be rejected. **End** completes the outstanding work for that buyer. **T** switches future sales to automatic. Pass holders and stampers may produce no sale panel. Check [ticketing](ticketing.md) for the cash arithmetic and printer rules.
 
@@ -371,7 +371,8 @@ Press **Esc** to pause. The five buttons return to the drive, start a new game, 
 | `--cloud`, `--rain` | Each in [0,1], defaults 0.39 and 0. Rain raises effective cloud cover and fog. |
 | `--cars`, `--walkers` | Moving traffic targets from 0 to 500, defaults 16 and 24. Fulfilment depends on available paths. |
 | `--trains` | Background scheduled rail cap, 0 to 16 formations, default 4. Independent of the bus limit. |
-| `--buses` | Background scheduled bus cap, 0 to 64, default 8. It cannot create a service where no departure is active. |
+| `--traffic-interval` | Civilian road traffic update interval in 20 ms host ticks. Default 1 (50 Hz), optional 2 (25 Hz). |
+| `--buses` | Background scheduled bus cap, 0 to 100, default 8. It cannot create a service where no departure is active. |
 | `--collisions` | Enable contact sweeps against eligible scenery, parked bodies and traffic. Off by default. Contact behavior varies with available geometry. See [collisions](collision.md). |
 | `--parking` | Occupied parking marker fraction from 0 to 1, default 0.65. Independent of moving traffic. |
 | `--no-traffic` | Sets the four moving traffic targets to zero. Passenger exchange and parked cars have their own settings. Later explicit traffic counts take precedence. |

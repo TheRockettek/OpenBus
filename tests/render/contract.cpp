@@ -84,6 +84,19 @@ void mirror_schedule() {
     check(skipped.stats().mirrors==0 && skipped.stats().mirror_triangles==0 &&
           skipped.mirrors[0].passes.empty() && skipped.main.triangles==1,"skip mirror planning and clear borrowed packets");
     check(planner.prepare(f).stats().mirrors==1,"mirror plan restores after skipped pass");
+    f.draws.clear();
+    f.mirrors[0].camera.far_plane=200;
+    f.draws.emplace_back().mesh=mesh;
+    f.draws.back().world=Mat4::translation({0,0,-70});
+    f.mirror_min_pixels=2;
+    f.mirrors[0].height=64;
+    check(planner.prepare(f).mirrors[0].triangles==0,"low resolution mirror omits subpixel bound");
+    f.mirrors[0].height=512;
+    check(planner.prepare(f).mirrors[0].triangles==1,"high resolution retains visible bound");
+    f.draws.back().world=Mat4::translation({0,0,70});
+    f.min_object_size=.1f;
+    check(planner.prepare(f).main.triangles==0,"main view minimum object size");
+    f.min_object_size=f.mirror_min_pixels=0;
     auto split=triangle();
     for(auto v:mesh->vertices) {
         v.position.x+=100;

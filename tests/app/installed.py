@@ -495,7 +495,7 @@ def test(game, build, out, desktop, berlin):
             # The unchanged base selection can be represented in all older
             # journals. Retain only the observation columns each reader knows.
             lines = first.read_text().splitlines()
-            require(lines[0] == "OMSI_NATIVE_JOURNEY 8" and lines[11] == "0", "journal header")
+            require(lines[0] == "OMSI_NATIVE_JOURNEY 9" and lines[11] == "0", "journal header")
             require(lines.pop(-2) == "@instruments -1 -1 -1 -1 0 0 -1 -1", "unexpected initial instruments")
             lines[0] = "OMSI_NATIVE_JOURNEY 7"
             legacy = out / "legacy-7.omsi"

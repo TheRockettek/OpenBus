@@ -153,6 +153,7 @@ void setting_profiles() {
         <<"[maxFPS]\r\n75\r\n[sound_vol_master]\r\n0.25\r\n[sound_scenery]\r\n"
           "[AIMaxCountRandom]\r\n120\r\n64\r\n0\r\n[AImaxCountScheduled]\r\n1000\r\n"
           "[performance_maxObjDist]\n99999\n[performance_reflTexSize]\n9\n[performance_realreflexions]\neconomy\n"
+          "[performance_minObjSize]\n0.013\n[performance_minObjSizeRefl]\n0.046\n[maxcomplexity]\n2\n"
           "[smokesystems]\n1\n345\n1\n0\n[AIPassFactor]\n115\n[ticketselling]\n2\n"
           "[no_collision]\n[wear_lifespan]\n1\n[shadow_stencil]\noff\n"
           "[last_driver]\nprivate label\n[radio]\nprivate location\n";
@@ -161,10 +162,10 @@ void setting_profiles() {
     check(installed_presets(content).size()==2,"installed preferences");
     auto profile=Preferences::preset(content,"city.oop");
     const auto& v=profile.values;
-    check(profile.omitted==2 && v.cars==120 && v.walkers==64 && v.buses==64 && v.max_fps==75 &&
+    check(profile.omitted==2 && v.cars==120 && v.walkers==64 && v.buses==100 && v.max_fps==75 &&
           v.ticket_mode==2 && v.passenger_factor==115 && v.wear_lifespan==1 && !v.collisions,"preset counts");
     check(!v.shadows && v.range==1200 && close(v.volume,.25f) && v.mirror_size==512 &&
-          v.particle_limit==345 && v.scenery_audio && !v.traffic_audio && v.mirror_interval==2,"preset display and audio");
+          v.particle_limit==345 && close(v.min_object_size,.013f) && close(v.min_mirror_object_size,.046f) && v.max_complexity==2 && v.scenery_audio && !v.traffic_audio && v.mirror_interval==2,"preset display and audio");
     profile.save(content,saved);
     check(profile.encode().find("private")==std::string::npos,"stored personal data");
     for(const auto& s:profile.notes) check(s.find("private")==std::string::npos,"printed personal data");
@@ -480,6 +481,19 @@ void parsing() {
                       "--benchmark-csv","test.csv","--benchmark-report","run.svg"});
     check(timed.benchmark.samples==2 && timed.frames==5 && timed.benchmark.steps==0 &&
           timed.benchmark.csv=="test.csv" && timed.needs_scene(),"benchmark flags");
+    const auto kowloon=parse({"--benchmark-kowloon"});
+    check(kowloon.benchmark.sweep_seconds==600 && kowloon.autodrive &&
+          kowloon.map=="HK West Kowloon" && kowloon.bus=="Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus" &&
+          kowloon.livery=="Replay" && kowloon.schedule=="5A.ttl" &&
+          kowloon.selection.tour==4 && kowloon.selection.trip==0 && kowloon.spawn==3 &&
+          kowloon.time==55800 && kowloon.cars==100 && kowloon.walkers==100 &&
+          kowloon.buses==50 && kowloon.view==View::Cab && kowloon.range==500,
+          "Kowloon benchmark scenario defaults");
+    check(parse({"--benchmark-kowloon","--benchmark-sweep","5"}).benchmark.sweep_seconds==5,
+          "short sweep smoke test");
+    fails([&]{parse({"--benchmark-kowloon","--headless"});},"sweep must be visible");
+    fails([&]{parse({"--benchmark-kowloon","--benchmark","1"});},"conflicting benchmarks");
+    fails([&]{parse({"--benchmark-sweep","5"});},"sweep requires automatic driving");
     fails([&]{parse({"--benchmark","0"});},"no samples");
     fails([&]{parse({"--benchmark","1","--frames","10"});},"two frame counts");
     fails([&]{parse({"--benchmark","1","--verify-trip"});},"two stop conditions");
@@ -497,6 +511,12 @@ void parsing() {
     fails([&]{parse({"--weather","in.owt","--user-weather","alt.owt"});},"competing presets");
     fails([&]{parse({"--wind-speed","81"});},"wind bound");
     check(parse({"--sheet","settings"}).sheet==Sheet::Settings,"preferences panel");
+    const auto culling=parse({"--min-object-size","0.013","--min-mirror-object-size","0.046","--mirror-min-pixels","3","--max-complexity","2"});
+    check(close(culling.min_object_size,.013f) && close(culling.min_mirror_object_size,.046f) && culling.mirror_min_pixels==3 && culling.max_complexity==2,"independent graphics culling options");
+    fails([&]{parse({"--min-object-size","0.3"});},"invalid object-size threshold");
+    check(parse({"--traffic-interval","2","--buses","100"}).traffic_interval==2,
+          "half-rate traffic option");
+    fails([&]{parse({"--traffic-interval","0"});},"invalid traffic interval");
     check(parse({"--sheet","pause"}).sheet==Sheet::Pause,"pause capture");
     check(parse({"--menu"}).start_screen && parse({"--menu-page","start"}).start_screen &&
           !parse({"--menu-page","service"}).start_screen,"start screen selection");
@@ -698,7 +718,7 @@ void frame_math() {
     panel.mesh=cropped_mesh;
     check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==1024,"cropped mirror UVs preserve texel density");
     panel.world=Mat4::translation({100,0,2});
-    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==64,"offscreen mirror uses minimum resolution");
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==0,"offscreen mirror is skipped");
     MirrorScale scale;
     check(scale.update(512,1024)==512 && scale.update(1024,1024)==1024,"mirror resolution grows immediately");
     for(int i=0;i<7;++i)
@@ -803,7 +823,7 @@ void streamed_regions() {
     {
         std::ofstream objects(folder/"tile_2.map",std::ios::app);
         for(int i=0;i<2;++i)
-            objects<<"[object]\n0\nScenery/Marker/marker.sco\n"<<10+i
+            objects<<"[object]\n"<<i<<"\nScenery/Marker/marker.sco\n"<<10+i
                    <<"\n"<<10+i<<"\n10\n12\n0\n0\n0\n0\n";
     }
     Content content(w.root);
@@ -840,6 +860,19 @@ void streamed_regions() {
           markers[0]->shared_materials==markers[1]->shared_materials &&
           markers[0]->material(0).alpha_test,
           "repeated streamed models share immutable material snapshots");
+    render::Frame detail;
+    detail.camera.position={605,12,10};
+    options.max_complexity=0;
+    scene.render_static(detail);
+    check(std::count_if(detail.draws.begin(),detail.draws.end(),[](const auto& draw) {
+        return draw.source.layer==render::Layer::Scenery;
+    })==1 && region.geometry.size()>=3,"scenery complexity filters visual draws without unloading region");
+    options.max_complexity=5;
+    detail.draws.clear();
+    scene.render_static(detail);
+    check(std::count_if(detail.draws.begin(),detail.draws.end(),[](const auto& draw) {
+        return draw.source.layer==render::Layer::Scenery;
+    })==2,"all authored complexity levels restored");
     const auto height=scene.sample(605,10);
     check(height && close(height->elevation,12.f),
           "prefetched region retains its terrain");

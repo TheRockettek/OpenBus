@@ -20,6 +20,8 @@ Follow README.md here. Baselines are immutable. Keep actual images, mutants and 
 - Capture with an explicit executable and content root. Review image differences before creating a new baseline.
 - Route every mutation to its relevant CMake targets and CTest cases. Verify unmodified and restored baselines, preserve exact anchors, and report compilation errors, timeouts, stale patches, platform skips and survivors separately. Never count invalid mutations as killed. Compare benchmark timings only with matching workloads.
 
+- Use the installed-content Kowloon desktop sweep for a continuous ten-minute automatic drive with five settings phases. Preserve matching workloads and machine configuration between whole-run comparisons.
+
 ## Verification
 
 - `ctest --preset desktop -R "quality-data|quality-runner|display" --output-on-failure`

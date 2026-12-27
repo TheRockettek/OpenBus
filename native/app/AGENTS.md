@@ -10,7 +10,7 @@ Owns native/app/ and its unlisted descendants.
 
 Keep simulation ticks independent of render time. Document option defaults in help and preserve old journey readers.
 
-- Mirror settings expose maximum resolution, projected-size adaptation, frame interval, absolute FPS cap and optional staggering. Ignore vehicle mirror visibility radii and include secondary camera frusta when assembling visible scenery and traffic. Stabilize smaller resolution requests before reallocating. Persist live display and mipmap settings in preferences.
+- Mirror settings expose maximum resolution, projected-size adaptation, frame interval, absolute FPS cap and optional staggering. Ignore vehicle mirror visibility radii. Discover visible mirror glass before assembling scenery and traffic; include only its secondary frusta. Expose separate main/reflection minimum object ratios, mirror pixel culling and authored scenery complexity in live preferences. Stabilize smaller resolution requests before reallocating. Persist live display and mipmap settings in preferences.
 
 - Interactive startup menus own content, selection and driver/preferences state before creating a Journey. Defer vehicle previews and service catalogues until selection pages require them. Keep menu controls usable without a Session. Explicit finite captures, benchmarks and resumed sessions preserve their scene diagnostics.
 - Wait for SDL events in static menus, redraw after visible changes and release wheel feedback while frozen. Cache frozen scene backgrounds only while the drawable and scene state are valid. Skip spatial audio preparation while paused and restore normal updates on resume.
@@ -19,6 +19,12 @@ Keep simulation ticks independent of render time. Document option defaults in he
 
 - Prepare distinct demanded tile models using up to four CPU workers. Publish model references and place geometry, collision and traffic in authored order on the session thread. Keep initial terrain loading synchronous. For installed maps, predict up to 96 m ahead after movement and prepare at most one upcoming region on an independent reader. Cancel speculative model work on early demand, direction changes or teardown. Publish the region only at the existing streaming boundary. Editor projects use the live synchronous reader.
 - Reuse default model samples within a tile. Share immutable material arrays between repeated static placements and frames, applying supported placement-specific paint to independent copies.
+
+- Interpolate civilian and scheduled bus presentation between completed ticks using the interactive accumulator. Finite captures, fixed-sample benchmarks and collision queries use authoritative poses. The live settings sweep uses the interactive accumulator. Persist the selected road traffic interval in version 9 journeys, with older saves using 50 Hz. Support up to 100 scheduled buses.
+
+- The visible Kowloon benchmark starts the installed 5A afternoon service at entry point 3 with Replay livery, fixed traffic targets and default display settings. Its five wall-clock phases retain one automatic journey, restore baseline settings before each variant, discard driving input and hold an Avg/P90/P99 results screen until closure. Fixed-sample benchmark semantics remain unchanged.
+
+- Mouse driving uses a system cursor alone. Release manual input on focus loss; automatic driving continues unless explicitly paused or a modal panel is open. Skip interactive presentation and suspend spatial audio for a minimized or hidden window while continuing simulation ticks. The driving-aids minimap uses clipped, speed-tiered roads, directional car and bus markers and cached material/livery paint colors with readable route numbers.
 
 ## Work Guidance
 

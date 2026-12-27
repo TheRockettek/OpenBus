@@ -114,6 +114,8 @@ public:
     const std::vector<Rider>& riders() const;
     // People waiting beside the stop or walking away, in world coordinates.
     const std::vector<Rider>& outside() const;
+    // True while an accepted passenger still needs an open doorway.
+    bool crossing_doors() const;
     unsigned onboard() const;
     unsigned capacity() const;
 

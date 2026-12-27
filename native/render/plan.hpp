@@ -80,7 +80,7 @@ public:
     const Plan& prepare(Frame&&)=delete;
     void reset();
 private:
-    void view(const Frame&,const Camera&,ViewPlan&,bool secondary);
+    void view(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height);
 };
 
 // Mirror timing belongs to a consuming renderer, separate from simulation ticks.

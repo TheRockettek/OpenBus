@@ -303,13 +303,14 @@ void Landscape::place(Region &region, const world::Instance &obj,
           }
         const auto size = hi - lo;
         if (size.x > .1f && size.y > .1f && size.z > .1f)
-          region.parked_bodies.push_back({obj.id, pose, size, (hi + lo) * .5f});
+          region.parked_bodies.push_back({obj.id, pose, size, (hi + lo) * .5f, obj.complexity});
       }
       if (options.needs_scene())
         for (auto &part : parts) {
           auto &draw = region.geometry.emplace_back(
               draw_instance(pose, std::move(part)));
           draw.source = {render::Layer::Parked, obj.id};
+          draw.complexity = obj.complexity;
         }
     } catch (const std::exception &ex) {
       warn(std::string("Parking: ") + ex.what());
@@ -341,7 +342,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
       if (dynamic) {
         region.animated.push_back({model, transform, obj.id,
                                    obj.variable_parent, obj.signal, obj.labels,
-                                   obj.surface});
+                                   obj.surface, obj.complexity});
       }
       auto sample = samples.find(obj.file);
       if (sample == samples.end())
@@ -355,6 +356,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
       if (options.needs_scene() && !dynamic) {
         const auto set_placement = [&](render::Draw &draw) {
           draw.placement = obj.id;
+          draw.complexity = obj.surface ? 0 : obj.complexity;
           draw.ground = obj.surface;
           draw.stage = model->info().render_stage;
           draw.source = {obj.surface ? render::Layer::Roads
@@ -420,6 +422,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
                                        : render::Layer::Scenery,
                            obj.id};
             draw.placement = obj.id;
+          draw.complexity = obj.surface ? 0 : obj.complexity;
             draw.bindings =
                 assets::standin_bindings(*draw.mesh, model->info().night_mode);
             draw.world = transform;
@@ -434,7 +437,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
         const auto repeated =
             static_cast<std::uint64_t>(std::max(0, obj.repetition));
         region.particle_sources.push_back(
-            {model, transform, (repeated << 32) | obj.id});
+            {model, transform, (repeated << 32) | obj.id, obj.surface ? 0 : obj.complexity});
       }
     }
   } catch (const std::exception &ex) {
@@ -790,8 +793,12 @@ void Landscape::render_static(render::Frame &f) const {
         options.range + 160)
       continue;
     f.images.insert(region.painted_masks.begin(), region.painted_masks.end());
-    f.draws.insert(f.draws.end(), region.geometry.begin(),
-                   region.geometry.end());
+    if (options.max_complexity == 5)
+      f.draws.insert(f.draws.end(), region.geometry.begin(), region.geometry.end());
+    else
+      for (const auto &draw : region.geometry)
+        if (draw.complexity <= options.max_complexity)
+          f.draws.push_back(draw);
   }
 }
 } // namespace openbus::app

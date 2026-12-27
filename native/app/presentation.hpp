@@ -44,6 +44,10 @@ class Presentation {
     std::map<std::uint32_t,float> rail_travel;
     std::map<fs::path,std::optional<assets::RailVisual>> rolling_stock;
     std::map<fs::path,std::shared_ptr<const Mesh>> cash;
+    mutable std::map<fs::path,render::Color> paint_colors;
+    render::Color paint_color(const Material&) const;
+    render::Color body_color(std::span<const assets::Instance>,const assets::Livery*) const;
+    mutable std::optional<render::Color> player_map_color;
     std::size_t displayed_services=0,substitute_services=0;
     std::size_t displayed_cars=0,substitute_cars=0;
     void fare_pieces(render::Frame&);
@@ -56,14 +60,15 @@ class Presentation {
     int last_frame=0;
     unsigned resets=0;
     void load_traffic();
-    void agents(render::Frame&,float dt);
+    std::vector<world::Agent> interpolated_traffic;
+    void agents(render::Frame&,float dt,float fraction);
     void rail(render::Frame&,float dt);
     void scenery(render::Frame&);
     void player(render::Frame&,float dt);
 public:
     Cameras cameras;
     explicit Presentation(Session&);
-    render::Frame build(int w,int h);
+    render::Frame build(int w,int h,float fraction=1);
     render::LayerCounts source_counts(const render::Frame& f) const {
         return original_layers?*original_layers:render::count_layers(f);
     }
@@ -75,6 +80,8 @@ public:
     std::string_view body_source() const {
         return hybrid?"hybrid":substitute()?"generated":partial?"partial":"complete";
     }
+    render::Color player_color() const;
+    render::Color service_color(std::uint32_t id) const;
     std::size_t service_count() const {return displayed_services;}
     std::size_t service_substitutes() const {return substitute_services;}
     fs::path road_source(std::uint32_t id,bool bus) const;
