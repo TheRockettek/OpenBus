@@ -1,0 +1,37 @@
+name: Mutation testing
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Mutation suite
+        type: choice
+        options:
+          - all
+          - systems
+          - core
+          - render
+          - desktop
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 45
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed git gcc cmake ninja pkgconf sdl3 sdl3_ttf libepoxy fontconfig libpng libjpeg-turbo python python-pillow noto-fonts mesa
+      - uses: actions/checkout@v4
+      - name: Run isolated mutation campaign
+        env:
+          MUTATION_SUITE: ${{ inputs.suite }}
+        run: python3 tests/quality/run.py mutation --suite "$MUTATION_SUITE" --jobs 4 --output build/quality/mutation-ci
+      - name: Preserve reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-results
+          path: build/quality/mutation-ci

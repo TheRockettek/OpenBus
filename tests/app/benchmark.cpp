@@ -1,5 +1,7 @@
 #include "app/benchmark.hpp"
 #include "app/interface.hpp"
+#include "platform/platform.hpp"
+#include <fstream>
 
 #include <cmath>
 #include <iostream>
@@ -93,6 +95,30 @@ void measure(Provider* device) {
     const auto count=Benchmark::summarize(frames,Benchmark::Graphics).count;
     check(count==(delayed?8u:0u),"graphics count");
 }
+void comparison() {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-benchmark-compare-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    const std::string header="sample,tick,width,height,simulation_ms,scene_ms,audio_ms,ui_ms,render_ms,"
+        "present_ms,frame_ms,graphics_ms,draws,visible,culled,calls,triangles,mirrors,mirror_triangles,"
+        "meshes,textures,missing_textures,lights,particles,overlays\n";
+    const auto write=[&](const fs::path& path,const std::string& row) {
+        std::ofstream out(path); out<<header<<row<<'\n';
+        check(bool(out),"write benchmark fixture");
+    };
+    const auto baseline=root/"baseline.csv", candidate=root/"candidate.csv";
+    const std::string row="1,0,800,480,1,2,,3,4,,10,,2,2,0,2,20,0,0,1,1,0,0,0,0";
+    write(baseline,row);
+    write(candidate,row);
+    check(Benchmark::compare(baseline,candidate)==0,"equal benchmark workload");
+    write(candidate,"1,0,800,480,1,2,,3,4,,10,,2,2,0,2,21,0,0,1,1,0,0,0,0");
+    check(Benchmark::compare(baseline,candidate)==2,"changed triangle workload must fail");
+    write(candidate,"1,0,800,480,1,2,,3,4,,11,,2,2,0,2,20,0,0,1,1,0,0,0,0");
+    bool rejected=false;
+    try {(void)Benchmark::compare(baseline,candidate);} catch(const std::invalid_argument&) {rejected=true;}
+    check(rejected,"frame duration must equal its component timings");
+}
+
 }
 
 int main() try {
@@ -101,6 +127,7 @@ int main() try {
     measure(nullptr);
     measure(&fallback);
     measure(&delayed);
+    comparison();
     using B=Benchmark;
     std::array<B::Sample,101> rows;
     for(unsigned i=0;i<rows.size();++i) rows[i].ms[B::Frame]=100.-i;

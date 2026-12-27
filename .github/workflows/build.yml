@@ -8,13 +8,17 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [desktop, headless, sanitize]
     steps:
       - name: Install dependencies
         run: pacman -Syu --noconfirm --needed git gcc cmake ninja pkgconf sdl3 sdl3_ttf libepoxy fontconfig libpng libjpeg-turbo python python-pillow noto-fonts mesa
       - uses: actions/checkout@v4
-      - run: cmake --preset desktop
-      - run: cmake --build --preset desktop --parallel 4
-      - run: ctest --preset desktop
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }} --parallel 4
+      - run: ctest --preset ${{ matrix.preset }}
 
   windows:
     runs-on: windows-latest
@@ -39,6 +43,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libpng
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pillow
       # Hosted Windows runners do not guarantee a desktop OpenGL 3.3 driver.
       - run: cmake --preset windows-desktop -DOPENBUS_TEST_GRAPHICS=OFF
       - run: cmake --build --preset windows-desktop --parallel 4

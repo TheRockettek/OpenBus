@@ -1,0 +1,56 @@
+[
+  [
+    "reverse-stage",
+    "native/render/plan.cpp",
+    "return a.packet.draw->stage < b.packet.draw->stage;",
+    "return a.packet.draw->stage > b.packet.draw->stage;"
+  ],
+  [
+    "near-first",
+    "native/render/plan.cpp",
+    "return a.order > b.order;",
+    "return a.order < b.order;"
+  ],
+  [
+    "sort-authored-parts",
+    "native/render/plan.cpp",
+    "draw.model_origin ? model_distance",
+    "draw.model_origin ? distance"
+  ],
+  [
+    "ignore-no-z-write",
+    "native/render/plan.hpp",
+    "return layers().depth_write &&",
+    "return true &&"
+  ],
+  [
+    "disable-authored-blend-depth",
+    "native/render/plan.hpp",
+    "(!blend || draw->model_origin.has_value())",
+    "(!blend)"
+  ],
+  [
+    "centre-only-side-cull",
+    "native/render/frame.cpp",
+    "std::abs(p.x) <= tx * p.z + radius * std::sqrt(1 + tx * tx)",
+    "std::abs(p.x) <= tx * p.z"
+  ],
+  [
+    "force-depth-write",
+    "native/render/opengl.cpp",
+    "glDepthMask(s.depth_write(blend));",
+    "glDepthMask(GL_TRUE);"
+  ],
+  [
+    "disable-alpha-cutout",
+    "native/render/opengl.cpp",
+    "surface.set(\"cutout\", m.alpha_test);",
+    "surface.set(\"cutout\", false);"
+  ],
+  [
+    "disable-depth-test",
+    "native/render/opengl.cpp",
+    "if (b.depth_test)",
+    "if (false)"
+  ]
+]

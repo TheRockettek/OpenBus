@@ -219,9 +219,18 @@ void filesystem() {
     check(content.require("ÄPFEL/LOAD.txt")==sub/"LOAD.txt","exact case wins");
     if (case_sensitive) check(content.find(sub,"Load.Txt").empty(),"ambiguous spelling");
     else check(content.require(sub,"Load.Txt")==sub/"LOAD.txt","case insensitive filesystem");
-    if (escape_link) check(content.find("escape/file.txt").empty(),"directory symlink outside root");
+    if (escape_link) {
+        check(content.find("escape/file.txt").empty(),"directory symlink outside root");
+        check(content.find("ESCAPE/FILE.TXT").empty(),"case-folded directory symlink outside root");
+    }
     check(content.find("../output/file.txt").empty(),"outside root");
     check(content.find(out/"file.txt").empty(),"absolute outside root");
+    std::ofstream(game/"missing.txt")<<"inside";
+    check(content.find("../output/missing.txt").empty(),"nonexistent escaped path cannot resolve an inside alias");
+#ifndef _WIN32
+    std::ofstream(game/"stream:alias")<<"not an authorised content path";
+    check(content.find("stream:alias").empty(),"colon rejected even if the file exists");
+#endif
     check(content.find("C:\\test").empty(),"drive path");
     check(content.find(std::string("ÄPFEL\0/LOAD.txt"sv)).empty(),"NUL in input");
     check(content.require(sub,"../ÄPFEL/LOAD.txt")==sub/"LOAD.txt","internal parent");

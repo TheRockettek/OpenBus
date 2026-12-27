@@ -1,0 +1,798 @@
+[
+  {
+    "domain": "platform",
+    "targets": [
+      "platform-test"
+    ],
+    "tests": [
+      "platform"
+    ],
+    "mutations": [
+      [
+        "platform-no-replace",
+        "native/platform/platform.cpp",
+        "publish(staged, destination, replace);",
+        "publish(staged, destination, true);"
+      ],
+      [
+        "platform-skip-validation",
+        "native/platform/platform.cpp",
+        "if (before_publish)\n      before_publish();",
+        "if (false && before_publish)\n      before_publish();"
+      ],
+      [
+        "platform-path-containment",
+        "native/platform/platform.cpp",
+        "return std::mismatch(root.begin(), root.end(), candidate.begin(),\n                       candidate.end(), equal_part)\n             .first == root.end();",
+        "return candidate.generic_string().starts_with(root.generic_string());"
+      ]
+    ]
+  },
+  {
+    "domain": "content",
+    "targets": [
+      "host-test"
+    ],
+    "tests": [
+      "host"
+    ],
+    "mutations": [
+      [
+        "content-allow-lexical-escape",
+        "native/content.cpp",
+        "if (!within(root(), path))",
+        "if (false && !within(root(), path))"
+      ],
+      [
+        "content-allow-symlink-escape",
+        "native/content.cpp",
+        "if (ec || !within(root(), next))",
+        "if (ec)"
+      ],
+      [
+        "content-allow-colon",
+        "native/content.cpp",
+        "platform::utf8(requested.relative_path()).find(':') != std::string::npos",
+        "false",
+        [
+          "linux"
+        ]
+      ],
+      [
+        "user-file-ignore-header",
+        "native/app/user_files.cpp",
+        "if (!existing || !accept_header(first))",
+        "if (!existing)"
+      ],
+      [
+        "output-ignore-hardlink",
+        "native/app/options.cpp",
+        "fs::hard_link_count(file) != 1",
+        "false"
+      ]
+    ]
+  },
+  {
+    "domain": "assets",
+    "targets": [
+      "assets-test"
+    ],
+    "tests": [
+      "assets"
+    ],
+    "mutations": [
+      [
+        "o3d-allow-protected",
+        "native/assets/mesh.cpp",
+        "if (version >= 4 && r.u32() != 0xffffffffu)",
+        "if (version >= 4 && r.u32() == 0u)"
+      ],
+      [
+        "o3d-index-off-by-one",
+        "native/assets/mesh.cpp",
+        "if (vertex >= mesh.vertices.size())",
+        "if (vertex > mesh.vertices.size())"
+      ],
+      [
+        "o3d-keep-outlier",
+        "native/assets/mesh.cpp",
+        "> 1.0e7f;",
+        "> 1.0e30f;"
+      ],
+      [
+        "o3d-blend-opaque",
+        "native/assets/mesh.cpp",
+        "material.blend = material.diffuse[3] < 1;",
+        "material.blend = false;"
+      ],
+      [
+        "dds-swap-block-axes",
+        "native/assets/dds.cpp",
+        "block[j * 4 + i]",
+        "block[i * 4 + j]"
+      ],
+      [
+        "dds-ignore-premultiplied",
+        "native/assets/dds.cpp",
+        "if (s.premultiplied) {",
+        "if (false && s.premultiplied) {"
+      ]
+    ]
+  },
+  {
+    "domain": "vehicle",
+    "targets": [
+      "vehicle-test"
+    ],
+    "tests": [
+      "vehicle"
+    ],
+    "mutations": [
+      [
+        "vehicle-invert-slope-normal",
+        "native/vehicle/dynamics.cpp",
+        "if (result->normal.y < 0)",
+        "if (result->normal.y > 0)"
+      ],
+      [
+        "vehicle-ignore-odometer-override",
+        "native/vehicle/dynamics.cpp",
+        "if (config.instruments.odometer_km)",
+        "if (false && config.instruments.odometer_km)"
+      ],
+      [
+        "vehicle-negate-drive-force",
+        "native/vehicle/dynamics.cpp",
+        "state.drive_force += delivered * ratio;",
+        "state.drive_force -= delivered * ratio;"
+      ],
+      [
+        "vehicle-ignore-brake-force",
+        "native/vehicle/dynamics.cpp",
+        "resistance += std::min(available, brake + rolling) * std::abs(ratio);",
+        "resistance += std::min(available, rolling) * std::abs(ratio);"
+      ],
+      [
+        "vehicle-disable-collision",
+        "native/vehicle/dynamics.cpp",
+        "if (collision) {",
+        "if (false && collision) {"
+      ],
+      [
+        "vehicle-signed-odometer",
+        "native/vehicle/dynamics.cpp",
+        "state.distance += std::abs(ds);",
+        "state.distance += ds;"
+      ],
+      [
+        "vehicle-reverse-interlock",
+        "native/vehicle/vehicle.cpp",
+        "(gear == Gear::Reverse && state.speed > 0.2f)",
+        "(gear == Gear::Reverse && state.speed > 200.f)"
+      ],
+      [
+        "vehicle-ignore-ignition-interlock",
+        "native/vehicle/vehicle.cpp",
+        "if (starter_timer >= 0 || shutdown_timer >= 0 || !state.traction_ready)",
+        "if (!state.traction_ready)"
+      ],
+      [
+        "vehicle-door-speed-limit",
+        "native/vehicle/vehicle.cpp",
+        "return std::abs(state.speed) <= .35f &&",
+        "return std::abs(state.speed) <= 35.f &&"
+      ],
+      [
+        "vehicle-climate-rain-linear",
+        "native/vehicle/climate.cpp",
+        ".2f * incoming * amount * amount",
+        ".2f * incoming * amount"
+      ],
+      [
+        "vehicle-climate-humidity-product",
+        "native/vehicle/climate.cpp",
+        "read(\"cabinair_abshum\") / saturation(temp)",
+        "read(\"cabinair_abshum\") * saturation(temp)"
+      ],
+      [
+        "vehicle-kneel-while-moving",
+        "native/vehicle/equipment.cpp",
+        "std::abs(state.speed) > .2f)))",
+        "std::abs(state.speed) > 20.f)))"
+      ],
+      [
+        "vehicle-articulation-yaw-limit",
+        "native/vehicle/articulation.cpp",
+        "std::clamp(std::remainder(next.heading - old - step, tau), -limit, limit)",
+        "std::clamp(std::remainder(next.heading - old - step, tau), -2 * limit, 2 * limit)"
+      ]
+    ]
+  },
+  {
+    "domain": "world",
+    "targets": [
+      "world-test",
+      "chrono-test"
+    ],
+    "tests": [
+      "world",
+      "chrono"
+    ],
+    "mutations": [
+      [
+        "chrono-ignore-removal",
+        "native/world/chrono.cpp",
+        "if (removed_splines.contains(tile.splines[i].id))",
+        "if (false && removed_splines.contains(tile.splines[i].id))"
+      ],
+      [
+        "chrono-keep-hidden",
+        "native/world/chrono.cpp",
+        "return hidden.contains(placement.object.id);",
+        "return false;"
+      ]
+    ]
+  },
+  {
+    "domain": "traffic",
+    "targets": [
+      "traffic-test",
+      "rail-test"
+    ],
+    "tests": [
+      "traffic",
+      "rail"
+    ],
+    "mutations": [
+      [
+        "traffic-ignore-footprint-clearance",
+        "native/world/traffic.cpp",
+        "return Body(a).overlaps(Body(b), clearance);",
+        "return Body(a).overlaps(Body(b), 0);"
+      ],
+      [
+        "traffic-ignore-rail-window",
+        "native/world/traffic.cpp",
+        "if (!(pass.enter <= pass.exit && std::isfinite(pass.enter + pass.exit)))",
+        "if (!std::isfinite(pass.enter + pass.exit))"
+      ],
+      [
+        "traffic-ignore-crossing-red",
+        "native/world/traffic.cpp",
+        "if (aspect < 6)\n",
+        "if (aspect > 6)\n"
+      ],
+      [
+        "traffic-speed-limit-tolerance",
+        "native/world/traffic.cpp",
+        "if (excess > .5f && dt > 0)",
+        "if (excess > 50.f && dt > 0)"
+      ],
+      [
+        "traffic-reverse-lane-match",
+        "native/world/traffic.cpp",
+        "if (alignment < .72f)",
+        "if (alignment > .72f)"
+      ]
+    ]
+  },
+  {
+    "domain": "collision",
+    "targets": [
+      "collision-test",
+      "rail-test"
+    ],
+    "tests": [
+      "collision",
+      "rail"
+    ],
+    "mutations": [
+      [
+        "collision-select-farthest-hit",
+        "native/world/collision.cpp",
+        "contact->fraction < nearest->fraction",
+        "contact->fraction > nearest->fraction"
+      ],
+      [
+        "collision-include-editor-objects",
+        "native/world/collision.cpp",
+        "object.no_collision || object.editor_only || object.tree ||",
+        "object.no_collision || object.tree ||"
+      ],
+      [
+        "collision-ignore-trains",
+        "native/world/collision.cpp",
+        "a.kind != 0 && a.kind != 2 && a.kind != 3",
+        "a.kind != 0 && a.kind != 2"
+      ]
+    ]
+  },
+  {
+    "domain": "rail",
+    "targets": [
+      "rail-test"
+    ],
+    "tests": [
+      "rail"
+    ],
+    "mutations": [
+      [
+        "rail-invert-interpolation",
+        "native/world/rail.cpp",
+        "std::lerp(a.speed, it->speed, t / (it->time - a.time))",
+        "std::lerp(it->speed, a.speed, t / (it->time - a.time))"
+      ],
+      [
+        "rail-door-opening-disabled",
+        "native/world/rail.cpp",
+        "result.doors = std::clamp(open / 1.3f, 0.f, 1.f);",
+        "result.doors = 0;"
+      ],
+      [
+        "rail-advance-double-distance",
+        "native/world/rail.cpp",
+        "a.distance + .5f * (a.speed + result.speed) * t",
+        "a.distance + (a.speed + result.speed) * t"
+      ]
+    ]
+  },
+  {
+    "domain": "passengers",
+    "targets": [
+      "passengers-test"
+    ],
+    "tests": [
+      "passengers"
+    ],
+    "mutations": [
+      [
+        "passenger-link-distance-zero",
+        "native/passengers/layout.cpp",
+        "link.distance = length(layout.points[link.to] - layout.points[link.from]);",
+        "link.distance = 0;"
+      ],
+      [
+        "passenger-boarding-while-moving",
+        "native/passengers/platform.cpp",
+        "std::abs(bus->state().speed) > .35f",
+        "std::abs(bus->state().speed) > 35.f"
+      ],
+      [
+        "passenger-wrong-way-boarding",
+        "native/passengers/platform.cpp",
+        "dot(forward, pose.vector({0, 0, 1})) < .6f",
+        "dot(forward, pose.vector({0, 0, 1})) < -.9f"
+      ],
+      [
+        "passenger-exit-door-threshold",
+        "native/passengers/passenger.cpp",
+        "rear >= 0.60f || front < 0.65f",
+        "rear >= 0.90f || front < 0.95f"
+      ]
+    ]
+  },
+  {
+    "domain": "ticketing",
+    "targets": [
+      "ticketing-test"
+    ],
+    "tests": [
+      "ticketing"
+    ],
+    "mutations": [
+      [
+        "fare-accept-wrong-ticket",
+        "native/ticketing/desk.cpp",
+        "if (ticket != current->ticket) {",
+        "if (false && ticket != current->ticket) {"
+      ],
+      [
+        "fare-inflate-change-cost",
+        "native/ticketing/data.cpp",
+        "const int count = table[n - value].count + 1;",
+        "const int count = table[n - value].count + 2;"
+      ],
+      [
+        "fare-double-returned-amount",
+        "native/ticketing/desk.cpp",
+        "current->returned += piece.value;",
+        "current->returned += 2 * piece.value;"
+      ],
+      [
+        "fare-release-unissued",
+        "native/ticketing/desk.cpp",
+        "if (!sale.issued || sale.due() != 0)",
+        "if (sale.due() != 0)"
+      ]
+    ]
+  },
+  {
+    "domain": "timetable",
+    "targets": [
+      "timetable-test"
+    ],
+    "tests": [
+      "timetable"
+    ],
+    "mutations": [
+      [
+        "timetable-ignore-revision",
+        "native/timetable/files.cpp",
+        "require(revision(manifest, files) == manifest.revision,",
+        "require(true,"
+      ],
+      [
+        "timetable-accept-other-date",
+        "native/timetable/files.cpp",
+        "if (date != manifest.date)",
+        "if (false && date != manifest.date)"
+      ],
+      [
+        "timetable-replace-other-map",
+        "native/timetable/files.cpp",
+        "require(prior.map == meta.map && prior.date == meta.date,",
+        "require(true,"
+      ],
+      [
+        "timetable-duplicate-profile",
+        "native/timetable/project.cpp",
+        "if (!names.insert(key(profile.name)).second)",
+        "if (false && !names.insert(key(profile.name)).second)"
+      ]
+    ]
+  },
+  {
+    "domain": "editor",
+    "targets": [
+      "editor-test"
+    ],
+    "tests": [
+      "editor"
+    ],
+    "mutations": [
+      [
+        "editor-ignore-stale-revision",
+        "native/editor/workspace.cpp",
+        "if (!fs::exists(path) || detail::read_project(content_, path) != original_)",
+        "if (!fs::exists(path))"
+      ],
+      [
+        "editor-swap-transform-axes",
+        "native/editor/workspace.cpp",
+        "item.x = position.x;\n  item.z = position.z;",
+        "item.x = position.z;\n  item.z = position.x;"
+      ],
+      [
+        "editor-invert-visibility",
+        "native/editor/workspace.cpp",
+        "item.hidden = hidden;",
+        "item.hidden = !hidden;"
+      ],
+      [
+        "editor-ignore-seam-gap",
+        "native/editor/seams.cpp",
+        "if (gap <= threshold)",
+        "if (gap >= threshold)"
+      ]
+    ]
+  },
+  {
+    "domain": "persistence",
+    "targets": [
+      "save-test",
+      "card-test",
+      "driver-test"
+    ],
+    "tests": [
+      "save-slots",
+      "driver-cards",
+      "driver"
+    ],
+    "mutations": [
+      [
+        "save-accept-hidden-name",
+        "native/app/save_slots.cpp",
+        "name.front() == '.' ||",
+        "false ||"
+      ],
+      [
+        "save-accept-path-separator",
+        "native/app/save_slots.cpp",
+        "name.find_first_of(\"/\\\\\") != name.npos",
+        "false"
+      ],
+      [
+        "save-allow-linked-slot",
+        "native/app/save_slots.cpp",
+        "if (fs::is_symlink(path) ||\n      (fs::exists(path) &&",
+        "if (false ||\n      (fs::exists(path) &&"
+      ],
+      [
+        "driver-punctuality-late",
+        "native/driver/records.cpp",
+        "if (delay > 180.f)",
+        "if (delay > 1800.f)"
+      ],
+      [
+        "driver-punctuality-early",
+        "native/driver/records.cpp",
+        "if (delay < -60.f)",
+        "if (delay < -600.f)"
+      ],
+      [
+        "driver-allow-stale-record",
+        "native/driver/records.cpp",
+        "if (old == entry || old.ticks > entry.ticks)",
+        "if (old == entry)"
+      ]
+    ]
+  },
+  {
+    "domain": "input",
+    "targets": [
+      "control-profile-test"
+    ],
+    "tests": [
+      "control-profile"
+    ],
+    "mutations": [
+      [
+        "input-no-deadzone",
+        "native/input/profile.cpp",
+        "(linear - deadzone) / (1 - deadzone)",
+        "linear"
+      ],
+      [
+        "input-ignore-exponent",
+        "native/input/profile.cpp",
+        "exponent == 1 ? fraction : std::pow(fraction, exponent)",
+        "fraction"
+      ],
+      [
+        "input-invert-steering",
+        "native/input/profile.cpp",
+        "return negative ? -value : value;",
+        "return negative ? value : -value;"
+      ]
+    ]
+  },
+  {
+    "domain": "situation",
+    "targets": [
+      "situation-test"
+    ],
+    "tests": [
+      "situation"
+    ],
+    "mutations": [
+      [
+        "situation-ignore-selected-vehicle",
+        "native/situation/situation.cpp",
+        "if (!result.vehicles[i].player_marked)",
+        "if (result.vehicles[i].player_marked)"
+      ],
+      [
+        "situation-allow-missing-map",
+        "native/situation/situation.cpp",
+        "if (!map || !clock)",
+        "if (!map && !clock)"
+      ]
+    ]
+  },
+  {
+    "domain": "benchmark",
+    "targets": [
+      "benchmark-test"
+    ],
+    "tests": [
+      "benchmark"
+    ],
+    "mutations": [
+      [
+        "benchmark-ignore-count-change",
+        "native/app/benchmark.cpp",
+        "if (differences)\n    return 2;",
+        "if (differences)\n    return 0;"
+      ],
+      [
+        "benchmark-ignore-frame-sum",
+        "native/app/benchmark.cpp",
+        "if (std::abs(sum - f.ms[B::Frame]) > .000005)",
+        "if (std::abs(sum - f.ms[B::Frame]) > 1000)"
+      ]
+    ]
+  },
+  {
+    "domain": "tutorial",
+    "targets": [
+      "tutorial-test"
+    ],
+    "tests": [
+      "tutorial"
+    ],
+    "mutations": [
+      [
+        "tutorial-ignore-page-id",
+        "native/tutorial/course.cpp",
+        "if (it == pages.end() || it->id != id)",
+        "if (it == pages.end())"
+      ]
+    ]
+  },
+  {
+    "domain": "layers",
+    "targets": [
+      "layer-test"
+    ],
+    "tests": [
+      "render-layers"
+    ],
+    "mutations": [
+      [
+        "layer-ignore-parent",
+        "native/render/layers.cpp",
+        "return hidden(s.layer) || (s.parent != Layer::Other && hidden(s.parent));",
+        "return hidden(s.layer);"
+      ],
+      [
+        "layer-ignore-contacts",
+        "native/render/layers.cpp",
+        "if (hidden(Layer::Contacts))",
+        "if (false && hidden(Layer::Contacts))"
+      ]
+    ]
+  },
+  {
+    "domain": "navigation",
+    "targets": [
+      "catalog-test"
+    ],
+    "tests": [
+      "catalog"
+    ],
+    "mutations": [
+      [
+        "calendar-ignore-holidays",
+        "native/navigation/service_day.hpp",
+        "const unsigned bit=holiday ? 7u : weekday;",
+        "const unsigned bit=weekday;"
+      ],
+      [
+        "calendar-ignore-school-term",
+        "native/navigation/service_day.hpp",
+        "(days&(1u<<bit)) && (!(days&768u) || (days&term))",
+        "(days&(1u<<bit))"
+      ],
+      [
+        "calendar-exclusive-last-day",
+        "native/navigation/service_day.hpp",
+        "range.first<=day && day<=range.second",
+        "range.first<=day && day<range.second"
+      ],
+      [
+        "schedule-truncate-midnight",
+        "native/navigation/service_day.hpp",
+        "std::floor((clock-departure+lead)/86400.)",
+        "std::trunc((clock-departure+lead)/86400.)"
+      ],
+      [
+        "schedule-ignore-expiration",
+        "native/navigation/service_day.hpp",
+        "if (elapsed>arrival-departure+tail) return {};",
+        "if (false && elapsed>arrival-departure+tail) return {};"
+      ]
+    ]
+  },
+  {
+    "domain": "geometry",
+    "targets": [
+      "world-test"
+    ],
+    "tests": [
+      "world"
+    ],
+    "mutations": [
+      [
+        "spline-reverse-cant",
+        "native/world/geometry.cpp",
+        "cant(distance) * std::clamp(x, -width, width)",
+        "-cant(distance) * std::clamp(x, -width, width)"
+      ],
+      [
+        "spline-ignore-curvature",
+        "native/world/geometry.cpp",
+        "if (radius != 0) {",
+        "if (false && radius != 0) {"
+      ],
+      [
+        "surface-prefer-lower-deck",
+        "native/world/geometry.cpp",
+        "(distance == best && result && h <= result->elevation)",
+        "(distance == best && result && h >= result->elevation)"
+      ]
+    ]
+  },
+  {
+    "domain": "driver-cards",
+    "targets": [
+      "card-test"
+    ],
+    "tests": [
+      "driver-cards"
+    ],
+    "mutations": [
+      [
+        "card-ignore-stale-revision",
+        "native/app/driver_cards.cpp",
+        "require(load(path, false).revision == revision,",
+        "require(true,"
+      ],
+      [
+        "card-ignore-portrait-dimensions",
+        "native/app/driver_cards.cpp",
+        "portrait->width == side && portrait->height == side &&",
+        "true &&"
+      ]
+    ]
+  },
+  {
+    "domain": "audio",
+    "targets": [
+      "audio-test"
+    ],
+    "tests": [
+      "audio"
+    ],
+    "mutations": [
+      [
+        "audio-ignore-loop-end",
+        "native/audio/mixer.cpp",
+        "if (!loop) {\n          clip = nullptr;",
+        "if (false && !loop) {\n          clip = nullptr;"
+      ],
+      [
+        "audio-half-pcm-amplitude",
+        "native/audio/mixer.cpp",
+        "static_cast<float>(pcm[at]) / 32768",
+        "static_cast<float>(pcm[at]) / 65536"
+      ],
+      [
+        "audio-invert-less-condition",
+        "native/audio/graph.cpp",
+        "return value < reference;",
+        "return value > reference;"
+      ]
+    ],
+    "desktop": true
+  },
+  {
+    "domain": "wheel",
+    "targets": [
+      "vehicle-wheel-test"
+    ],
+    "tests": [
+      "vehicle-wheel"
+    ],
+    "mutations": [
+      [
+        "wheel-ignore-pause",
+        "native/vehicle/feedback/wheel.cpp",
+        "if (!focused || !active)",
+        "if (!focused)"
+      ],
+      [
+        "wheel-incorrect-period",
+        "native/vehicle/feedback/wheel.cpp",
+        "std::lround(f.period_us / 1000.)",
+        "std::lround(f.period_us / 2000.)"
+      ],
+      [
+        "wheel-ignore-disconnect",
+        "native/vehicle/feedback/wheel.cpp",
+        "if (e.type == SDL_EVENT_JOYSTICK_REMOVED && e.jdevice.which == id)",
+        "if (false && e.type == SDL_EVENT_JOYSTICK_REMOVED && e.jdevice.which == id)"
+      ]
+    ],
+    "desktop": true
+  }
+]

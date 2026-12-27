@@ -17,6 +17,8 @@ int main() try {
     };
     require(platform::utf8(file.filename()) == "Grün 李.txt", "UTF-8 filename");
     require(platform::within(root, file) && !platform::within(root, root.parent_path() / "unrelated"), "path containment");
+    require(!platform::within(root, root.parent_path() / (root.filename().string()+"-sibling") / "file"),
+            "a shared string prefix is not a path component");
     platform::write_atomic(file, "first", false);
     reject([&] { platform::write_atomic(file, "wrong", false); });
     require(read() == "first", "no-replace publication");

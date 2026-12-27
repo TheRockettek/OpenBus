@@ -102,6 +102,8 @@ void synthetic() {
     files.write("Weather/Legacy.owt","[precip]\r\n0\r\n32\r\n\r\n[snow]\r\n");
     files.write("other/unrelated.osn","[map]\n../../outside/global.cfg\n[time]\n1992\n366\n23\n59\n59.9999\n");
     files.write("other/bad.osn",header+vehicle+"[vars]\n1\none\n1\n");
+    files.write("other/no-map.osn","[time]\n1992\n1\n12\n0\n0\n");
+    files.write("other/no-time.osn","[map]\nmaps\\Test\\global.cfg\n");
     files.write("other/badtime.osn","[map]\nabc\n[time]\n1993\n366\n0\n0\n0\n");
     files.write("other/badnumber.osn","[map]\nabc\n[time]\n1992\n4\n0\n0\nnan\n");
     files.write("other/badrotation.osn",header+"[vehicle]\nunknown.bus\n0\n0\n0\n0\n0\n0\n0\n");
@@ -221,6 +223,8 @@ void synthetic() {
     check(missing.vehicle && missing.vehicle->bus.empty() && missing.vehicle->plate=="Fallback",
           "missing bus keeps marker metadata");
     rejected([&] {load(c,"other/bad.osn");},"truncated record");
+    rejected([&] {load(c,"other/no-map.osn");},"missing required map or time");
+    rejected([&] {load(c,"other/no-time.osn");},"missing required map or time");
     rejected([&] {load(c,"other/badtime.osn");},"out of range");
     rejected([&] {load(c,"other/badnumber.osn");},"numeric field");
     rejected([&] {load(c,"other/badrotation.osn");},"quaternion");

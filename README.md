@@ -100,6 +100,7 @@ The [player manual](docs/native.md) covers full controls, vehicle selection, ser
 | Guide | Description |
 | --- | --- |
 | [Offline manual](docs/index.html) | Searchable operator and technical documentation |
+| [Project review](docs/project-review.md) | Security, maintainability and performance findings |
 | [Content developer wiki](wiki/index.html) | Map, vehicle and script authoring, plus a searchable keyword reference |
 | [Map editor](docs/editor.md) | Terrain, scenery and map project workflows |
 | [Timetable workbench](docs/timetable.md) | Services, routes and timetable authoring |

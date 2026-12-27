@@ -66,6 +66,20 @@ void motion_profile() {
     CHECK(run.visits.size()==2 && run.gates.size()==1 && run.stages.size()==1);
     CHECK(std::abs(run.duration-150)<.01f);
     CHECK(run.visits[0].side==-1 && run.visits[1].name=="East");
+    bool checked_midpoint=false;
+    const auto& knots=run.stages.front().knots;
+    for(std::size_t i=1;i<knots.size();++i) {
+        const auto& a=knots[i-1]; const auto& b=knots[i];
+        if(b.time>a.time && b.distance-a.distance>1 && std::abs(b.speed-a.speed)>.1f) {
+            const auto dt=(b.time-a.time)*.5f;
+            const auto acceleration=(b.speed-a.speed)/(b.time-a.time);
+            auto middle=run.at(a.time+dt);
+            CHECK(std::abs(middle.distance-(a.distance+a.speed*dt+.5f*acceleration*dt*dt))<.002f);
+            checked_midpoint=true;
+            break;
+        }
+    }
+    CHECK(checked_midpoint);
     const auto parked=run.at(run.visits[0].arrival+3);
     CHECK(parked.stop==0 && parked.speed==0 && parked.doors==1 && parked.distance==500);
     CHECK(std::abs(run.at(run.gates.front().enter).distance-300)<.01f);
@@ -132,6 +146,10 @@ void crossing() {
     CHECK(traffic.aspect(50,0)==0 && traffic.aspect(50,1)==3);
     request(-24,-8);
     CHECK(traffic.aspect(50,1)==6);
+    bool invalid_passage=false;
+    try {request(10,5);} catch(const std::invalid_argument&) {invalid_passage=true;}
+    CHECK(invalid_passage);
+    CHECK(traffic.aspect(50,1)==6); // rejected passage leaves the crossing unchanged
 
     const std::array cars{Agent{7,3,Mat4::translation({0,0,0}),3,16,2.8f}};
     traffic.set_rail(cars,{});

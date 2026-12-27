@@ -29,7 +29,8 @@ def main(host, game):
                  ("--wheel-feedback", "0", "--wheel-vibration", "nan")):
         run(*args, "--frames", "1", reject=True)
     parked = run("--frames", "5", "--wheel-feedback", "0")
-    assert parked["wheel_signal_port"] == 0 and parked["spring"] == 0 and parked["friction"] == .1328, parked
+    if not (parked["wheel_signal_port"] == 0 and parked["spring"] == 0 and parked["friction"] == .1328):
+        raise AssertionError(parked)
     with tempfile.TemporaryDirectory(prefix="omsi-feedback-") as folder:
         base = Path(folder)
 
@@ -41,12 +42,15 @@ def main(host, game):
         drive("baseline")
         active = drive("active", "--wheel-feedback", "255", "--wheel-gain", "1", "--wheel-vibration", "1")
         muted = drive("muted", "--wheel-feedback", "0", "--wheel-gain", "0", "--wheel-vibration", "0")
-        assert active["wheel_signal_port"] == 255 and active["spring"] == active["saturation"] > 0, active
-        assert all(value == 0 for value in muted.values()), muted
+        if not (active["wheel_signal_port"] == 255 and active["spring"] == active["saturation"] > 0):
+            raise AssertionError(active)
+        if not all(value == 0 for value in muted.values()):
+            raise AssertionError(muted)
         for extension in ("save", "csv"):
             original, observed, silent = [(base / f"{name}.{extension}").read_bytes()
                                           for name in ("baseline", "active", "muted")]
-            assert observed == original == silent and original, extension
+            if not (observed == original == silent and original):
+                raise AssertionError(extension)
         run("--resume", base / "active.save", "--frames", "1")
         run("--resume", base / "baseline.save", "--frames", "1", "--wheel-feedback", "1")
     print("Wheel signal and journal checks passed")

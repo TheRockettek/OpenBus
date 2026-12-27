@@ -1,4 +1,6 @@
 #include "approach.hpp"
+#include "platform/platform.hpp"
+#include <fstream>
 #include "vehicle/vehicle.hpp"
 #include "vehicle/dynamics.hpp"
 #include "vehicle/script_texture.hpp"
@@ -149,6 +151,9 @@ void equipment() {
     v["bremse_p_tank02"]=900000;
     v["elec_busbar_main"]=1;
     detail::EquipmentController strict(program,vm,s,ScriptPolicy::Strict);
+    s.speed=.21f;
+    check(!strict.command("kneel_down") && !strict.snapshot().kneeling_requested,"kneeling inhibited above walking threshold");
+    s.speed=0;
     check(!strict.uses_auxiliary() && strict.command("kneel_down") &&
           !v.contains("vdv_kneeling_man") && !v.contains("bremse_p_tank04") &&
           strict.command("kneel_up"),"strict script must retain unassigned inputs");
@@ -278,6 +283,29 @@ void instruments(Config config) {
     near(fresh.machine().locals.at("lights_stand"),0);
 }
 
+void door_interlock(Config config) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-door-interlock-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    fs::copy_file(config.bus.parent_path()/"test.osc",root/"test.osc");
+    {
+        std::ofstream script(root/"test.osc",std::ios::app);
+        script<<"\n{trigger:bus_doorfront0}\n(L.L.test_door_presses) 1 + (S.L.test_door_presses)\n{end}\n";
+        check(bool(script),"write door fixture");
+    }
+    config.bus=root/"test.bus";
+    Bus bus(config);
+    auto& vars=bus.machine().locals;
+    vars["elec_busbar_main"]=1;
+    check(bus.command(Action::ToggleDoorFront) && vars.at("test_door_presses")==1,
+          "stationary powered door receives its script pulse");
+    drive(bus);
+    bus.step(1,{1});
+    check(bus.state().speed>.35f && bus.state().speed<35.f,"moving door fixture speed");
+    check(!bus.command(Action::ToggleDoorFront) && vars.at("test_door_presses")==1,
+          "moving vehicle cannot pulse the door");
+}
 void forces(Config config) {
     config.instruments.odometer_km=0;
     Bus a(config);
@@ -628,6 +656,9 @@ void weather(const Config& config) {
     near(bus.climate().outside_absolute_humidity,9.076177);
     near(bus.machine().system.at("weather_abshum"),9.076177);
     near(bus.climate().precipitation_rate,.1739564);
+    bus.set_weather(20,.5f,1);
+    near(bus.climate().precipitation_rate,.03044237);
+    bus.set_weather(20,1,1);
     bus.set_wind(0,3);
     near(bus.climate().precipitation_rate,0);
     bus.set_wind(0,-10);
@@ -1280,6 +1311,7 @@ int main(int argc, char** argv) try {
     instruments(c);
     ignition(c);
     equipment();
+    door_interlock(c);
     forces(c);
     steering(c);
     articulation(c);

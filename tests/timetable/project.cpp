@@ -357,6 +357,14 @@ void validation() {
         CHECK(rejected([&]{trial.save(fixture.tree/"rejected.omt");}));
         CHECK(!fs::exists(fixture.tree/"rejected.omt.data"));
     }
+    auto duplicate=fixture.create();
+    tt::apply(duplicate,"import-trip Forward");
+    auto& profiles=duplicate.trip("Forward").profiles;
+    profiles[1].name=profiles[0].name;
+    const auto issues=duplicate.validate();
+    CHECK(std::any_of(issues.begin(),issues.end(),[](const auto& issue){
+        return issue.message.find("repeated profile label")!=std::string::npos;
+    }));
     tt::apply(project,"import-line Line Edited\nimport-trip Old Legacy");
     CHECK(!errors(project));
     CHECK(project.schedule({"Legacy",0,0}).tracks.front().paths.size()==2);
@@ -404,6 +412,19 @@ void persistence() {
     tt::apply(copy,"shift Local 0 30");
     copy.save(file);
     CHECK(tt::descriptor(content,file).revision!=meta.revision);
+    const auto current_revision=tt::descriptor(content,file).revision;
+    auto wrong_date=tt::Project::create(content,fixture.map,tt::parse_date("2026-12-28"));
+    tt::apply(wrong_date,"import-line Line");
+    wrong_date.save(fixture.tree/"other-date.omt");
+    CHECK(rejected([&]{wrong_date.save(file);}));
+    CHECK(tt::descriptor(content,file).revision==current_revision && !tt::descriptor(content,file).date);
+    const auto elsewhere=fixture.game/"Maps/Elsewhere";
+    fs::copy(fixture.data,elsewhere/"TTData",fs::copy_options::recursive);
+    auto wrong_map=tt::Project::create(content,elsewhere);
+    tt::apply(wrong_map,"import-line Line");
+    wrong_map.save(fixture.tree/"other-map.omt");
+    CHECK(rejected([&]{wrong_map.save(file);}));
+    CHECK(tt::descriptor(content,file).revision==current_revision && tt::descriptor(content,file).map=="Town");
     // A running session still names the previous complete revision.
     CHECK(openbus::Schedule::load(overlay->file("Local.ttl"),selection).stops[0].departure==86100);
     selection.timetable=tt::load(content,fixture.map,{},file);

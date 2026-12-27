@@ -41,7 +41,7 @@ GROUPS = [
         ("rail", "Rail and crossings"),
     ]),
     ("Reference", [
-        ("validation", "Validation"), ("forms", "Windows forms and Linux features"), ("recovery", "Ghidra and provenance"),
+        ("validation", "Validation"), ("project-review", "Project review"), ("forms", "Windows forms and Linux features"), ("recovery", "Ghidra and provenance"),
         ("linux", "Windows comparison"),
     ]),
 ]

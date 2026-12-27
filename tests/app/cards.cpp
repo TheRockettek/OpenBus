@@ -52,6 +52,12 @@ void run() {
         for(char y=0;y<2;++y) for(char x=0;x<4;++x) file.put(0).put(y).put(x);
     }
     card.image(image);
+    auto wrong_dimensions=card;
+    auto reshaped=std::make_shared<Image>(*card.portrait);
+    reshaped->width=256;
+    reshaped->height=64; // same payload size, invalid fixed dimensions
+    wrong_dimensions.portrait=reshaped;
+    fails([&]{wrong_dimensions.validate();},"portrait dimensions despite equal byte count");
     const auto& pixels=card.portrait->rgba;
     check(pixels.size()==65536 && pixels[0]==1 && pixels[1]==0 && pixels[3]==255 &&
           pixels[65532]==2 && pixels[65533]==1,"centred portrait crop");

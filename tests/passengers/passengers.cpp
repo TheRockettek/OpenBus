@@ -241,6 +241,44 @@ void queue(const Content& game,vehicle::Config config) {
     check(cabin.outside().empty(),"reset crowd");
 }
 
+void platform_interlocks(const Content& game,vehicle::Config config) {
+    using vehicle::Action;
+    using vehicle::Gear;
+    vehicle::Bus bus(config);
+    bus.machine().locals["door_0"]=1;
+    bus.step(.02f,{});
+    auto check_queue=[&](float heading,bool walking) {
+        Cabin cabin(game,"fixture.bus");
+        const auto marker=bus.state().transform().point({1.65f,.12f,2});
+        cabin.queue(2,marker,heading);
+        cabin.update(.04f,0,bus,0,0);
+        check(cabin.outside().size()==2 && cabin.outside()[0].walking==walking,
+              "queue approach requires stopped, correctly oriented bus");
+    };
+    check_queue(config.heading,true);
+    check_queue(config.heading+1.57079633f,false);
+    check_queue(config.heading+3.14159265f,false);
+    check(bus.set_gear(Gear::Drive) && bus.command(Action::ToggleParkingBrake),"moving queue fixture");
+    bus.step(1,{1});
+    check(bus.state().speed>.35f && bus.state().speed<35.f,"queue fixture is moving");
+    check_queue(bus.state().heading,false);
+}
+
+void partial_exit(const Content& game,vehicle::Config config) {
+    vehicle::Bus bus(config);
+    Cabin cabin(game,"fixture.bus");
+    cabin.reset(3);
+    const auto rear=cabin.riders().back().id;
+    bus.machine().locals["door_0"]=1;
+    bus.machine().locals["door_2"]=.7f;
+    bus.step(.02f,{});
+    check(bus.state().door_front>.95f && bus.state().door_rear>.6f && bus.state().door_rear<.9f,
+          "partially open rear exit fixture");
+    cabin.update(.02f,2,bus,0,1);
+    const auto rider=std::find_if(cabin.riders().begin(),cabin.riders().end(),[](const auto& p){return p.alighting;});
+    check(rider!=cabin.riders().end() && rider->id==rear,"accepted transfer chooses the open rear exit");
+}
+
 void transitions(Cabin& cabin) {
     cabin.update(2, 3, 0, 0);
     check(cabin.riders().empty(), "boarded through closed doors");
@@ -420,6 +458,8 @@ int main(int argc, char** argv) try {
     restored(game,config);
     queue(game,config);
     mapped_queue(game,config);
+    platform_interlocks(game,config);
+    partial_exit(game,config);
     vehicle::Bus bus(config);
     counters(cabin, bus);
     linked(std::filesystem::path(argv[2]).parent_path().parent_path());

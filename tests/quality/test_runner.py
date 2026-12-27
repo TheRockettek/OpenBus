@@ -1,0 +1,158 @@
+"""Regression checks for the quality runner itself, including optimized Python."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import run
+import mutation_runner
+from view_cases import view_cases
+
+
+class RunnerTests(unittest.TestCase):
+    def test_wrong_data_cannot_pass(self):
+        fake = subprocess.CompletedProcess([], 0, "number=0\nelevation_m=0\nnormal=0 1 0\n", "")
+        with patch.object(run, "execute", return_value=fake):
+            with self.assertRaises(RuntimeError):
+                run.data_tests(Path("wrong-core"))
+
+    def test_view_matrix_has_unique_complete_pairs(self):
+        cases = view_cases()
+        by_id = {case["id"]: case for case in cases}
+        self.assertEqual(len(cases), len(by_id))
+        for case in cases:
+            if "control" in case:
+                off = by_id[case["control"]]
+                self.assertEqual(off["control_for"], case["id"])
+                self.assertEqual(off["args"][:len(case["args"])], case["args"])
+                self.assertEqual(off["layer"], case["layer"])
+                self.assertGreater(case["min_effect"], 0)
+        for pattern in ("^d92-d12-a000$", "^d92-d12-a000-control$"):
+            selected = run.selected(argparse.Namespace(case=[pattern]), "views")
+            self.assertEqual([case["id"] for case in selected],
+                             ["d92-d12-a000", "d92-d12-a000-control"])
+
+    def test_scene_layer_and_body_are_required(self):
+        case = {"layer": "player", "expected_body": "complete"}
+        report = {"schema": "omsi-native-scene/v1", "tables": {
+            "summary": {"rows": [[k, v, ""] for k, v in {
+                "body": "complete", "visible": 2, "culled": 0, "opaque": 1,
+                "transparent": 1, "triangles": 3}.items()]},
+            "layers": {"rows": [["player", True, 2, 2, ""]]}}}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scene.json"
+            run.write_json(path, report)
+            self.assertEqual(run.scene_checks(case, path)["layer_kept"], 2)
+            report["tables"]["layers"]["rows"][0][3] = 0
+            run.write_json(path, report)
+            with self.assertRaises(RuntimeError):
+                run.scene_checks(case, path)
+            report["tables"]["layers"]["rows"][0][3] = 2
+            report["tables"]["summary"]["rows"][0][1] = "generated"
+            run.write_json(path, report)
+            with self.assertRaises(RuntimeError):
+                run.scene_checks(case, path)
+
+    def test_asset_inventory_detects_content_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            directory = root / "Vehicles"
+            directory.mkdir()
+            asset = directory / "sample.bus"
+            asset.write_text("initial")
+            first = run.content_signature(root)
+            self.assertEqual(first["files"], 1)
+            self.assertEqual(first, run.content_signature(root))
+            asset.write_text("changed vehicle data")
+            self.assertNotEqual(first, run.content_signature(root))
+
+    def test_mutation_catalog_anchors(self):
+        entries = mutation_runner.catalog(run.ROOT, "all")
+        self.assertEqual(len(entries), len({entry["id"] for entry in entries}))
+        for entry in entries:
+            source = (run.ROOT / entry["file"]).read_bytes()
+            old, new = mutation_runner.patch_bytes(source,entry["old"],entry["new"])
+            self.assertEqual(source.count(old),1,entry["id"])
+            self.assertNotEqual(old,new)
+        self.assertTrue(all(not entry["desktop"] for entry in mutation_runner.catalog(run.ROOT,"systems")))
+        self.assertTrue(all(entry["desktop"] for entry in mutation_runner.catalog(run.ROOT,"desktop")))
+        subset = mutation_runner.select(entries,["^traffic$"])
+        self.assertTrue(subset and all(entry["domain"]=="traffic" for entry in subset))
+
+    def test_mutation_verdict_distinguishes_failures(self):
+        self.assertEqual(mutation_runner.test_verdict(0,"100% tests passed"),("survived",[]))
+        self.assertEqual(mutation_runner.test_verdict(8,"  1 - vehicle (Failed)"),("killed",["vehicle"]))
+        self.assertEqual(mutation_runner.test_verdict(8,"  1 - vehicle (Timeout)"),("test-timeout",["vehicle"]))
+        self.assertEqual(mutation_runner.test_verdict(8,"  1 - vehicle (Not Run)"),("test-error",["vehicle"]))
+        self.assertEqual(mutation_runner.test_verdict(0,"***Skipped\n100% tests passed"),("test-error",[]))
+        self.assertEqual(mutation_runner.test_verdict(8,"No tests were found!!!"),("test-error",[]))
+        self.assertEqual(mutation_runner.test_verdict(None,"killed process"),("test-timeout",[]))
+
+    def test_mutation_campaign_restores_source_and_separates_build_errors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)/"project"
+            for name in ("native","tests/quality","examples"):
+                (root/name).mkdir(parents=True)
+            source=root/"native/fixture.cpp"
+            source.write_text("original")
+            (root/"CMakeLists.txt").write_text("")
+            manifest=[{"domain":"fixture","targets":["fixture-test"],"tests":["fixture"],
+                       "mutations":[["kill","native/fixture.cpp","original","changed"],
+                                    ["compile-error","native/fixture.cpp","original","broken"]]}]
+            run.write_json(root/"tests/quality/system_mutations.json",manifest)
+            output=Path(folder)/"results"
+            def fake(argv,cwd,timeout):
+                text=(cwd/"native/fixture.cpp").read_text()
+                if argv[0]=="cmake" and "--build" in argv:
+                    return (1,"compiler error") if text=="broken" else (0,"built")
+                if argv[0]=="ctest" and "--show-only=json-v1" in argv:
+                    return 0,'{"tests":[{"name":"fixture"}]}'
+                if argv[0]=="ctest":
+                    return (8,"  1 - fixture (Failed)") if text=="changed" else (0,"100% tests passed")
+                return 0,"configured"
+            args=argparse.Namespace(suite="systems",case=None,list=False,output=output,jobs=1,
+                                    build_timeout=30,test_timeout=30)
+            with patch.object(mutation_runner,"command",side_effect=fake):
+                with self.assertRaisesRegex(RuntimeError,"invalid mutations"):
+                    mutation_runner.run_mutations(args,root)
+            self.assertEqual(source.read_text(),"original")
+            rows=run.read_json(output/"results.json")
+            self.assertEqual([row["status"] for row in rows],["killed","build-error"])
+            self.assertEqual(rows[0]["failed_tests"],["fixture"])
+            self.assertEqual(run.read_json(output/"summary.json")["mutation_score"],1)
+            self.assertIn("100% tests passed",(output/"restored.log").read_text())
+
+    def test_mutation_preserves_crlf(self):
+        original=b"first\r\nsecond\r\nthird\r\n"
+        old,new=mutation_runner.patch_bytes(original,"first\nsecond","first\nreplacement")
+        self.assertEqual(original.replace(old,new),b"first\r\nreplacement\r\nthird\r\n")
+
+    def test_mask_rejects_a_vanishing_small_object(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is required for image comparison checks")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            reference, candidate = root / "reference", root / "candidate"
+            reference.mkdir(); candidate.mkdir()
+            case = {"id": "bus", "control": "bus-control", "purpose": "Small bus", "min_effect": .0001}
+            for directory, color in ((reference, (255, 0, 0)), (candidate, (0, 255, 0))):
+                background = Image.new("RGB", (100, 100), "black")
+                background.save(directory / "bus-control.png")
+                picture = background.copy()
+                picture.putpixel((50, 50), color)
+                picture.save(directory / "bus.png")
+                run.effect_masks(directory, [case])
+            result = run.compare_effect(reference, candidate, "bus", 8)
+            self.assertEqual(result["mask_iou"], 1)
+            self.assertEqual(result["subject_changed_fraction"], 1)
+            Image.new("RGB", (100, 100), "black").save(candidate / "bus.png")
+            with self.assertRaises(RuntimeError):
+                run.effect_masks(candidate, [case])
+
+
+if __name__ == "__main__":
+    unittest.main()

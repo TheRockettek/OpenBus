@@ -36,6 +36,12 @@ void boxes() {
     CHECK(deeper && deeper->fraction==0);
     index.remove(0);
     CHECK(!index.sweep({},pose(0,100),size,centre));
+    // Two contacts in the same spatial cell, with the farther registered first.
+    index.add_box(0,100,pose(0,10),{2,2,1},{0,1,0});
+    index.add_box(0,101,pose(0,6),{2,2,1},{0,1,0});
+    const auto nearest=index.sweep({},pose(0,20),size,centre);
+    CHECK(nearest && nearest->id==101 && close(nearest->fraction,.175f));
+    index.remove(0);
     index.add_box(1,20,pose(0,10,quarter),{.4f,5,30},{0,2.5f,0},ContactKind::parked);
     auto lateral=index.sweep({},pose(0,20),size,{0,2,1});
     CHECK(lateral && close(lateral->fraction,.34f) && lateral->kind==ContactKind::parked);

@@ -7,6 +7,7 @@ import html
 import json
 import math
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -17,6 +18,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
+
+from view_cases import view_cases
 
 
 def read_json(path):
@@ -43,19 +46,24 @@ def required(command, **kwargs):
     return result
 
 
+def check(condition, detail):
+    if not condition:
+        raise RuntimeError(detail)
+
+
 def data_tests(core):
     cases = read_json(HERE / "data.json")
     for case in cases:
         result = execute([core, *case["args"]])
         if case.get("error"):
-            assert result.returncode != 0, case
+            check(result.returncode != 0, case)
             continue
-        assert result.returncode == 0, result.stderr
+        check(result.returncode == 0, result.stderr)
         match = re.search(r"^number=(.*)$", result.stdout, re.M)
         if "number" in case:
-            assert match and math.isclose(float(match[1]), case["number"], abs_tol=1e-5), (case, result.stdout)
+            check(match and math.isclose(float(match[1]), case["number"], abs_tol=1e-5), (case, result.stdout))
         if "string" in case:
-            assert "string=" + json.dumps(case["string"], ensure_ascii=False) in result.stdout, (case, result.stdout)
+            check("string=" + json.dumps(case["string"], ensure_ascii=False) in result.stdout, (case, result.stdout))
     # Systematic operand order and signed boundary cases, independent of the VM.
     count = 0
     for a in (-13, -1, 0, 1, 17):
@@ -65,7 +73,7 @@ def data_tests(core):
                                  (">=", int(a>=b)), ("=", int(a==b))):
                 result = required([core, "eval", f"{a} {b} {op}"])
                 value = float(re.search(r"^number=(.*)$", result.stdout, re.M)[1])
-                assert math.isclose(value, expected, rel_tol=1e-5, abs_tol=1e-5), (a,b,op,value)
+                check(math.isclose(value, expected, rel_tol=1e-5, abs_tol=1e-5), (a,b,op,value))
                 count += 1
     # A synthetic plane has an analytic height and normal at every vertex and
     # every position inside a cell, independent of triangle subdivision.
@@ -80,22 +88,26 @@ def data_tests(core):
                 result = required([core, "map", path, "--tile", 0, 0, "--point", x, z])
                 fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
                 expected = 10 + .4*x - .6*z
-                assert math.isclose(float(fields["elevation_m"]), expected, abs_tol=1e-4), (x,z,fields)
+                check(math.isclose(float(fields["elevation_m"]), expected, abs_tol=1e-4), (x,z,fields))
                 normal = list(map(float, fields["normal"].split()))
                 length = math.sqrt(.4**2 + 1 + .6**2)
-                assert all(math.isclose(a, b/length, abs_tol=1e-5)
-                           for a, b in zip(normal, (-.4, 1, .6))), normal
+                check(len(normal) == 3 and all(math.isclose(a, b/length, abs_tol=1e-5)
+                           for a, b in zip(normal, (-.4, 1, .6))), normal)
                 count += 1
         for x, z in ((-1,0), (301,0), (0,-1), (0,301)):
-            assert execute([core, "map", path, "--tile", 0, 0, "--point", x, z]).returncode != 0
+            check(execute([core, "map", path, "--tile", 0, 0, "--point", x, z]).returncode != 0, (x, z))
             count += 1
     print(f"Passed {len(cases) + count} data cases")
 
 
 def selected(args, key):
-    cases = read_json(HERE / "scenarios.json")[key]
+    cases = view_cases() if key == "views" else read_json(HERE / "scenarios.json")[key]
     if args.case:
-        cases = [case for case in cases if any(re.search(pattern, case["id"]) for pattern in args.case)]
+        names = {case["id"] for case in cases if any(re.search(pattern, case["id"]) for pattern in args.case)}
+        for case in cases:
+            if case["id"] in names:
+                names.update(case[k] for k in ("control", "control_for") if k in case)
+        cases = [case for case in cases if case["id"] in names]
     if not cases:
         raise ValueError("No scenarios matched")
     return cases
@@ -103,7 +115,6 @@ def selected(args, key):
 
 def environment(output, renderer):
     env = dict(os.environ, SDL_AUDIO_DRIVER="dummy",
-               
                XDG_CONFIG_HOME=str(output / "config"), XDG_DATA_HOME=str(output / "data"),
                XDG_CACHE_HOME=str(output / "cache"), XDG_STATE_HOME=str(output / "state"))
     if os.name != "nt":
@@ -115,13 +126,124 @@ def environment(output, renderer):
     return env
 
 
+def scene_checks(case, path):
+    report = read_json(path)
+    if report.get("schema") != "omsi-native-scene/v1":
+        raise ValueError("Unknown scene report schema")
+    tables = report["tables"]
+    summary = {row[0]: row[1] for row in tables["summary"]["rows"]}
+    layers = {row[0]: row[1:4] for row in tables["layers"]["rows"]}
+    enabled, source, kept = layers[case["layer"]]
+    if case.get("control_for"):
+        check(not enabled and source > 0 and kept == 0, f"Layer-off control did not hide {case['layer']}")
+    else:
+        check(enabled and kept > 0, f"Missing source layer {case['layer']}")
+    if case.get("expected_body"):
+        check(summary["body"] == case["expected_body"], f"Vehicle body is {summary['body']}, expected {case['expected_body']}")
+    check(summary["visible"] > 0 and summary["triangles"] > 0, "Empty render plan")
+    return {"layer_source": source, "layer_kept": kept,
+            **{k: summary[k] for k in ("visible", "culled", "opaque", "transparent", "triangles")}}
+
+
+def changed_mask(a, b, delta=8):
+    from PIL import ImageChops
+    channels = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).split()
+    largest = ImageChops.lighter(ImageChops.lighter(channels[0], channels[1]), channels[2])
+    return largest.point(lambda value: 255 if value > delta else 0)
+
+
+def effect_masks(output, cases):
+    from PIL import Image
+    rows = []
+    for case in cases:
+        if "control" not in case:
+            continue
+        name = case["id"]
+        with Image.open(output / (name + ".png")) as full, Image.open(output / (case["control"] + ".png")) as off:
+            mask = changed_mask(full, off)
+            fraction = mask.histogram()[255] / (mask.width * mask.height)
+            mask.save(output / (name + "-mask.png"))
+        rows.append({"id": name, "effect_fraction": fraction, "mask_sha256": digest(output / (name + "-mask.png")), "pass": fraction >= case["min_effect"]})
+    write_json(output / "effects.json", rows)
+    cards = []
+    for case in cases:
+        if "control" not in case:
+            continue
+        name = case["id"]
+        row = next(r for r in rows if r["id"] == name)
+        cards.append(f'<section><h2>{html.escape(name)} — {"PASS" if row["pass"] else "FAIL"}</h2>'
+                     f'<p>{html.escape(case["purpose"])}. Layer effect: {row["effect_fraction"]:.3%}</p>'
+                     f'<div><figure><img loading="lazy" src="{name}.png"><figcaption>Full scene</figcaption></figure>'
+                     f'<figure><img loading="lazy" src="{case["control"]}.png"><figcaption>Layer hidden</figcaption></figure>'
+                     f'<figure><img loading="lazy" src="{name}-mask.png"><figcaption>Visible contribution</figcaption></figure></div></section>')
+    (output / "views.html").write_text('<!doctype html><meta charset="utf-8"><title>OpenBus view matrix</title>'
+        '<style>body{font:16px system-ui;margin:24px;color:#222}section{border-top:1px solid #ddd}section div{display:flex;gap:12px}figure{margin:0;flex:1}img{width:100%}</style>'
+        '<h1>OpenBus view matrix</h1>' + "".join(cards), encoding="utf-8")
+    if not all(row["pass"] for row in rows):
+        raise RuntimeError(f"Layer visibility failures: {output / 'effects.json'}")
+
+
+def compare_effect(baseline, actual, name, pixel_delta):
+    from PIL import Image, ImageChops
+    with Image.open(baseline / (name + "-mask.png")) as old_mask, Image.open(actual / (name + "-mask.png")) as new_mask:
+        union = ImageChops.lighter(old_mask, new_mask)
+        intersection = ImageChops.darker(old_mask, new_mask)
+        count = union.histogram()[255]
+        iou = intersection.histogram()[255] / max(1, count)
+    with Image.open(baseline / (name + ".png")) as old, Image.open(actual / (name + ".png")) as new:
+        changed = ImageChops.darker(changed_mask(old, new, pixel_delta), union).histogram()[255]
+    return {"mask_iou": iou, "subject_changed_fraction": changed / max(1, count)}
+
+
+def content_signature(root):
+    """Local metadata fingerprint for the asset trees used by the view matrix."""
+    sha = hashlib.sha256()
+    count = 0
+    # Both maps are included even if --case selects a subset of a full baseline.
+    directories = ("maps/Grundorf", "maps/Berlin-Spandau", "Vehicles", "Sceneryobjects",
+                   "Splines", "Texture", "Fonts", "Humans", "Weather", "Trains", "Money",
+                   "TicketPacks", "Scripts")
+
+    def entry(path):
+        nonlocal count
+        st = path.lstat()
+        link = os.readlink(path) if path.is_symlink() else ""
+        record = (path.relative_to(root).as_posix(), st.st_size, st.st_mtime_ns, link)
+        sha.update(json.dumps(record, ensure_ascii=True).encode("ascii") + b"\n")
+        count += 1
+
+    def walk_error(error):
+        raise error
+
+    for name in directories:
+        folder = root / name
+        if not folder.is_dir():
+            continue
+        for current, dirs, files in os.walk(folder, followlinks=False, onerror=walk_error):
+            dirs.sort()
+            files.sort()
+            for child in dirs:
+                path = Path(current) / child
+                if path.is_symlink():
+                    entry(path)
+            for child in files:
+                entry(Path(current) / child)
+    for name in ("envir.cfg",):
+        path = root / name
+        if path.is_file():
+            entry(path)
+    return {"scheme": "asset-path-size-mtime-v1", "files": count, "sha256": sha.hexdigest()}
+
+
 def run_cases(args, cases, output, benchmark=False):
     output.mkdir(parents=True, exist_ok=False)
     env = environment(output, args.renderer)
     metadata = {"binary": str(args.binary), "sha256": digest(args.binary),
                 "game_dir": str(args.game_dir), "renderer": args.renderer,
                 "cases": cases, "size": args.size, "samples": args.samples,
-                "warmup": args.warmup}
+                "warmup": args.warmup, "platform": platform.platform(), "machine": platform.machine()}
+    if any("control" in case for case in cases):
+        metadata["content_signature"] = content_signature(args.game_dir)
     write_json(output / "manifest.json", metadata)
     rows = []
     for case in cases:
@@ -146,6 +268,12 @@ def run_cases(args, cases, output, benchmark=False):
             if result.returncode or not artifact.is_file():
                 raise RuntimeError(f"exit {result.returncode}, artifact exists={artifact.is_file()}")
             row = {"id": name, "status": "pass", "sha256": digest(artifact)}
+            if "layer" in case:
+                row.update(scene_checks(case, output / (name + ".json")))
+                row["scene_sha256"] = digest(output / (name + ".json"))
+                driver = re.search(r"^(?:OpenGL|Diligent|Graphics device) .+$", log, re.M)
+                check(driver, "Missing graphics device information")
+                row["device"] = driver[0]
             for metric, minimum in case.get("expect_min", {}).items():
                 match = re.search(r"\b" + re.escape(metric) + r"=(\d+)\b", log)
                 if not match or int(match[1]) < minimum:
@@ -171,13 +299,16 @@ def run_cases(args, cases, output, benchmark=False):
                     if all(lo == hi for lo, hi in image.convert("RGB").getextrema()):
                         raise ValueError("Uniform capture")
             print(f"{name}: pass", flush=True)
-        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
             row = {"id": name, "status": "error", "error": str(error)}
             print(f"{name}: {error}", flush=True)
         rows.append(row)
         write_json(output / "results.json", rows)
     if not all(row["status"] == "pass" for row in rows):
         raise RuntimeError(f"Failed scenarios in {output / 'results.json'}")
+    if any("control" in case for case in cases):
+        effect_masks(output, cases)
+        check(content_signature(args.game_dir) == metadata["content_signature"], "Content changed during capture")
     (output / "complete").touch()
 
 
@@ -187,18 +318,34 @@ def compare(args, cases):
     if not (baseline / "complete").is_file():
         raise ValueError("Baseline is incomplete")
     metadata = read_json(baseline / "manifest.json")
-    if (metadata["size"], metadata["renderer"], metadata["game_dir"]) != (args.size, args.renderer, str(args.game_dir)):
-        raise ValueError("Baseline capture settings or content root differ")
+    if (metadata["size"], metadata["game_dir"]) != (args.size, str(args.game_dir)):
+        raise ValueError("Baseline capture size or content root differs")
+    if metadata["renderer"] != args.renderer and not args.allow_device_change:
+        raise ValueError("Baseline renderer differs")
     by_id = {case["id"]: case for case in metadata["cases"]}
     for case in cases:
         if by_id.get(case["id"]) != case:
             raise ValueError(f"Baseline scenario differs: {case['id']}")
-    hashes = {row["id"]: row["sha256"] for row in read_json(baseline / "results.json")}
+    old_rows = {row["id"]: row for row in read_json(baseline / "results.json")}
+    hashes = {name: row["sha256"] for name, row in old_rows.items()}
     for case in cases:
         name = case["id"]
         if digest(baseline / (name + ".png")) != hashes[name]:
             raise ValueError(f"Baseline image changed: {name}")
+    paired = any("control" in case for case in cases)
+    if paired:
+        check(metadata.get("content_signature") == content_signature(args.game_dir), "Installed asset inventory differs")
+        effects = {row["id"]: row for row in read_json(baseline / "effects.json")}
+        for case in cases:
+            if "control" in case:
+                name = case["id"]
+                check(digest(baseline / (name + "-mask.png")) == effects[name]["mask_sha256"], f"Baseline mask changed: {name}")
+        check((metadata.get("platform"), metadata.get("machine")) == (platform.platform(), platform.machine()), "Baseline platform differs")
+        for case in cases:
+            name = case["id"]
+            check(digest(baseline / (name + ".json")) == old_rows[name]["scene_sha256"], f"Baseline scene changed: {name}")
     run_cases(args, cases, actual)
+    new_rows = {row["id"]: row for row in read_json(actual / "results.json")}
     results = []
     cards = []
     for case in cases:
@@ -210,11 +357,23 @@ def compare(args, cases):
             mean = sum(sum(pixel) for pixel in pixels)/(len(pixels)*3)
             difference.point(lambda channel: min(255, channel*4)).save(actual / (name+"-diff.png"))
         passed = changed <= args.changed_fraction and mean <= args.mean_delta
-        results.append({"id": name, "pass": passed, "changed_fraction": changed, "mean_delta": mean})
+        details = {}
+        if paired:
+            previous, current = old_rows[name], new_rows[name]
+            details["device_match"] = previous["device"] == current["device"]
+            if not args.allow_device_change:
+                check(details["device_match"], f"Graphics device differs: {name}")
+            keys = ("layer_source", "layer_kept", "visible", "culled", "opaque", "transparent", "triangles")
+            details["scene_counts_match"] = all(previous[k] == current[k] for k in keys)
+            passed = passed and details["scene_counts_match"]
+            if "control" in case:
+                details.update(compare_effect(baseline, actual, name, args.pixel_delta))
+                passed = passed and details["mask_iou"] >= .97 and details["subject_changed_fraction"] <= .01
+        results.append({"id": name, "pass": passed, "changed_fraction": changed, "mean_delta": mean, **details})
         # Embed relative paths to local baseline and candidate images.
         reference = html.escape(os.path.relpath(baseline / (name+".png"), actual))
         cards.append(f'<section><h2>{name} — {"PASS" if passed else "FAIL"}</h2>'
-                     f'<p>{changed:.4%} changed pixels, mean delta {mean:.4f}</p>'
+                     f'<p>{changed:.4%} changed pixels, mean delta {mean:.4f} {html.escape(str(details))}</p>'
                      f'<div><figure><img src="{reference}"><figcaption>Baseline</figcaption></figure>'
                      f'<figure><img src="{name}.png"><figcaption>Candidate</figcaption></figure>'
                      f'<figure><img src="{name}-diff.png"><figcaption>Difference ×4</figcaption></figure></div></section>')
@@ -227,50 +386,8 @@ def compare(args, cases):
 
 
 def mutation(args):
-    output = args.output.resolve()
-    output.mkdir(parents=True, exist_ok=False)
-    # Copy source and tests into an isolated build tree. Existing source is untouched.
-    with tempfile.TemporaryDirectory(prefix="openbus-mutants-") as temp:
-        tree = Path(temp) / "source"
-        tree.mkdir()
-        for name in ("native", "tests", "examples"):
-            shutil.copytree(ROOT / name, tree / name, ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copy2(ROOT / "CMakeLists.txt", tree)
-        build = Path(temp) / "build"
-        required(["cmake", "-S", tree, "-B", build, "-G", "Ninja", "-DOMSI_BUILD_DESKTOP=OFF"], timeout=180)
-        command = ["cmake", "--build", build, "--target", "script-test", "omsi-core", "--parallel", args.jobs]
-        required(command, timeout=300)
-        required([build / ("script-test.exe" if os.name == "nt" else "script-test")])
-        data_tests(build / ("omsi-core.exe" if os.name == "nt" else "omsi-core"))
-        rows = []
-        for name, relative, old, new in read_json(HERE / "mutations.json"):
-            source = tree / relative
-            original = (ROOT / relative).read_text()
-            if original.count(old) != 1:
-                rows.append({"id": name, "status": "stale"})
-                continue
-            source.write_text(original.replace(old, new))
-            compilation = execute(command, timeout=300)
-            if compilation.returncode:
-                status = "build-error"
-                log = compilation.stdout + compilation.stderr
-            else:
-                result = execute([build / ("script-test.exe" if os.name == "nt" else "script-test")])
-                status = "killed" if result.returncode else "survived"
-                log = result.stdout + result.stderr
-                if status == "survived":
-                    try:
-                        data_tests(build / ("omsi-core.exe" if os.name == "nt" else "omsi-core"))
-                    except (AssertionError, RuntimeError) as error:
-                        status = "killed"
-                        log += str(error)
-            source.write_text(original)
-            (output / (name + ".log")).write_text(log)
-            rows.append({"id": name, "status": status})
-            print(f"{name}: {status}", flush=True)
-        write_json(output / "results.json", rows)
-        if any(row["status"] != "killed" for row in rows):
-            raise RuntimeError("Mutation survivors or invalid mutations")
+    from mutation_runner import run_mutations
+    run_mutations(args, ROOT)
 
 
 def benchmark_compare(args):
@@ -321,8 +438,13 @@ def main():
     data = sub.add_parser("data")
     data.add_argument("--core", type=Path, required=True)
     mut = sub.add_parser("mutation")
-    mut.add_argument("--output", type=Path, required=True)
+    mut.add_argument("--output", type=Path)
     mut.add_argument("--jobs", type=int, default=4)
+    mut.add_argument("--suite", choices=("core", "render", "systems", "desktop", "all"), default="core")
+    mut.add_argument("--case", action="append", help="Select mutation IDs or domains by regex")
+    mut.add_argument("--list", action="store_true", help="List selected mutations without building")
+    mut.add_argument("--build-timeout", type=int, default=600)
+    mut.add_argument("--test-timeout", type=int, default=180)
     bc = sub.add_parser("benchmark-compare")
     bc.add_argument("--binary", type=Path, required=True)
     bc.add_argument("--baseline", type=Path, required=True)
@@ -336,7 +458,7 @@ def main():
         p.add_argument("--output", type=Path, required=True)
         p.add_argument("--case", action="append")
         if mode != "benchmark":
-            p.add_argument("--suite", choices=("visual", "extended"), default="visual")
+            p.add_argument("--suite", choices=("visual", "extended", "views"), default="visual")
         p.add_argument("--size", default="640x360")
         p.add_argument("--renderer", choices=("software", "hardware"), default="hardware" if os.name == "nt" else "software")
         p.add_argument("--timeout", type=int, default=180)
@@ -344,10 +466,19 @@ def main():
         p.add_argument("--warmup", type=int, default=8)
         if mode == "compare":
             p.add_argument("--baseline", type=Path, required=True)
-            p.add_argument("--pixel-delta", type=int, default=8)
-            p.add_argument("--changed-fraction", type=float, default=.005)
-            p.add_argument("--mean-delta", type=float, default=.25)
+            p.add_argument("--pixel-delta", type=int)
+            p.add_argument("--changed-fraction", type=float)
+            p.add_argument("--mean-delta", type=float)
+            p.add_argument("--allow-device-change", action="store_true",
+                           help="deliberately compare across graphics devices or providers on the same platform")
     args = parser.parse_args()
+    if args.mode == "compare":
+        strict = args.suite == "views"
+        for name, default in (("pixel_delta", 8), ("changed_fraction", .005), ("mean_delta", .25)):
+            if getattr(args, name) is None:
+                setattr(args, name, 0 if strict else default)
+        if not (0 <= args.pixel_delta <= 255 and 0 <= args.changed_fraction <= 1 and 0 <= args.mean_delta <= 255):
+            parser.error("Image comparison tolerances are out of range")
     if args.mode == "data":
         data_tests(args.core.resolve())
     elif args.mode == "mutation":

@@ -2,6 +2,8 @@
 
 These tests answer four separate questions. Can a new build run without any installation? Can it use the supplied data? Can it reproduce a journey after a restart? Does running the native code leave the installation unchanged? A test can pass one question and leave the other three open. Read [coverage](coverage.md) alongside this chapter.
 
+For the installed-content distance and rotation matrix, paired layer-off controls and exact screenshot comparisons, see the [quality testing guide](../tests/quality/README.md). The default display test also verifies independently expected depth and material order at multiple camera angles and distances.
+
 For the fixed-camera report, original frame comparisons and the two reported screenshot defects, see [visual parity](visual-parity.md). The [waiting passenger checks](waiting.md) include a tile-by-tile map inventory and independent 3D measurements for London. For the other scene measurements see [road edges](roads.md), [lighting](lighting.md) and [the saved SD84 cab](vehicle.md#saved-cab-verification).
 
 ## Prepare the environment

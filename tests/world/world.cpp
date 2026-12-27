@@ -174,6 +174,15 @@ void test_geometry() {
     CHECK(near(surfaces.sample(-1,-.015f,2)->elevation,1.8f));
     CHECK(!surfaces.sample(-1,-.03f,2));
     CHECK(!surfaces.sample(std::numeric_limits<float>::infinity(),1,2));
+    // Equal distance to overlapping decks selects the higher surface, regardless of registration order.
+    for(bool reversed:{false,true}) {
+        world::SurfaceIndex decks;
+        for(float y:reversed?std::array{6.f,2.f}:std::array{2.f,6.f})
+            decks.add({-5,y,0},{-5,y,10},{5,y,0});
+        CHECK(near(decks.sample(-1,1,3)->elevation,2));
+        CHECK(near(decks.sample(-1,1,4)->elevation,6));
+        CHECK(near(decks.sample(-1,1,5)->elevation,6));
+    }
     Mesh mesh;
     mesh.vertices = {{{0,0,0}},{{0,0,5}},{{5,0,0}}};
     mesh.indices = {0,1,2};

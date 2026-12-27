@@ -251,6 +251,122 @@ void map_priorities(Device& device) {
           "authored blended label writes depth unless suppressed");
 }
 
+// Exercise the same authored ordering at changing world positions, camera
+// axes and projected sizes. These pixel oracles do not depend on an accepted
+// screenshot or installed assets.
+void order_at_distance(Device& device) {
+    using enum RenderStage;
+    Frame f;
+    f.width=480; f.height=300; f.camera.aspect=1.6f;
+    f.environment.ambient={1,1,1};
+    f.environment.light={};
+    f.environment.shadows=false;
+    f.environment.sky_enabled=false;
+    f.environment.fog_density=0;
+    f.images["red"]=solid(255,0,0);
+    f.images["green"]=solid(0,255,0);
+    f.images["yellow"]=solid(255,255,0);
+    f.images["red-glass"]=std::make_shared<Image>(Image{1,1,{255,0,0,128}});
+    f.images["blue-glass"]=std::make_shared<Image>(Image{1,1,{0,0,255,128}});
+    f.images["black-glass"]=std::make_shared<Image>(Image{1,1,{0,0,0,128}});
+    f.images["cutout"]=std::make_shared<Image>(Image{1,1,{255,0,0,0}});
+    const auto center=[&](){
+        device.render(f);
+        const auto image=device.capture();
+        return std::array<int,3>{pixel(image,240,150,0),pixel(image,240,150,1),pixel(image,240,150,2)};
+    };
+    for(float distance:{4.f,12.f,40.f,100.f}) for(int heading=0;heading<360;heading+=45) {
+        const auto rotate=Mat4::rotation({0,1,0},heading*std::numbers::pi_v<float>/180);
+        const auto pose=Mat4::translation({300,10,-600})*rotate;
+        f.camera.position=pose.point({});
+        f.camera.forward=rotate.vector({0,0,1});
+        const auto add=[&](RenderStage stage,const char* name,float depth,bool blend=false)->Draw& {
+            auto mesh=rectangle(name);
+            mesh->materials[0].blend=blend;
+            auto& draw=f.draws.emplace_back();
+            draw.mesh=mesh;
+            draw.stage=stage;
+            draw.world=pose*Mat4::translation({0,0,depth-4});
+            draw.bindings.emplace_back();
+            return draw;
+        };
+        const auto test=[&](bool condition,const char* message){
+            if(!condition) throw std::runtime_error(std::string(message)+" distance="+
+                std::to_string(distance)+" heading="+std::to_string(heading));
+        };
+        // Opaque depth must dominate input order and scenery priority.
+        f.draws.clear();
+        add(Scenery4,"green",distance+2);
+        add(Scenery1,"red",distance);
+        auto color=center();
+        test(color[0]>210 && color[1]<5,"opaque depth");
+        std::reverse(f.draws.begin(),f.draws.end());
+        test(center()==color,"opaque input permutation");
+        // Transparent world instances sort far to near, independently of input order.
+        f.draws.clear();
+        add(Terrain,"green",distance+3);
+        add(Scenery2,"red-glass",distance,true);
+        add(Scenery2,"blue-glass",distance+1,true);
+        color=center();
+        test(color[0]>color[2]+35 && color[2]>40,"back-to-front translucent overlap");
+        std::reverse(f.draws.begin(),f.draws.end());
+        test(center()==color,"transparent input permutation");
+        // Authored vehicle materials preserve their sequence through blend
+        // changes even when their individual mesh centres differ in depth.
+        f.draws.clear();
+        add(Vehicles,"black-glass",distance+2,true);
+        add(Vehicles,"red",distance).bindings[0].depth_write=false;
+        add(Vehicles,"yellow",distance+.03f,true);
+        add(Vehicles,"green",distance+1);
+        for(auto& draw:f.draws) draw.model_origin=pose.point({0,0,distance});
+        color=center();
+        test(color[0]>210 && color[1]>210 && color[2]<5,"authored vehicle label and depth write");
+        // Cutout pixels should leave the more distant opaque surface visible.
+        f.draws.clear();
+        add(Scenery3,"green",distance+1);
+        auto& cut=add(Scenery4,"cutout",distance);
+        cut.mesh=rectangle("cutout");
+        cut.overrides=cut.mesh->materials;
+        cut.overrides[0].alpha_test=true;
+        color=center();
+        test(color[1]>210 && color[0]<5,"transparent cutout does not occlude");
+    }
+    // A distant object must disappear beyond the configured far plane and
+    // return when it re-enters the view, using the same mesh and planner cache.
+    f.draws.clear();
+    f.camera.position={}; f.camera.forward={0,0,1}; f.camera.far_plane=110;
+    f.draws.emplace_back().mesh=rectangle("red");
+    f.draws[0].world=Mat4::translation({0,0,96});
+    check(center()[0]>210,"far object inside frustum");
+    f.draws[0].world=Mat4::translation({0,0,146});
+    check(center()[0]<210,"far object outside frustum");
+    f.draws[0].world=Mat4::translation({0,0,96});
+    check(center()[0]>210,"far object returns after culling");
+    // Partially intersecting the side plane must not disappear simply
+    // because the mesh centre is just outside the view. Move back in using
+    // the same resource, testing both sides of the camera.
+    const auto red_pixels=[&](){
+        device.render(f);
+        const auto image=device.capture();
+        std::size_t count=0;
+        for(std::size_t i=0;i<image.rgba.size();i+=4)
+            if(image.rgba[i]>210 && image.rgba[i+1]<5 && image.rgba[i+2]<5) ++count;
+        return count;
+    };
+    for(float side:{-1.f,1.f}) {
+        f.draws[0].world=Mat4::translation({side*4.f,0,0});
+        check(red_pixels()>100,"partially visible mesh at side plane");
+        f.draws[0].world=Mat4::translation({side*8.f,0,0});
+        check(red_pixels()==0,"mesh outside side plane");
+        f.draws[0].world=Mat4::translation({side*4.f,0,0});
+        check(red_pixels()>100,"mesh returns through side plane");
+    }
+    f.draws[0].world=Mat4::translation({0,0,-3.98f});
+    check(red_pixels()==0,"mesh before near plane");
+    f.draws[0].world=Mat4::translation({0,0,-3.85f});
+    check(center()[0]>210,"mesh beyond near plane");
+}
+
 // Check the offscreen orientation as well as the source glass UV basis.
 void reflections(Device& device) {
     Frame frame;
@@ -577,6 +693,7 @@ int main(int argc,char** argv) try {
     precipitation_sprite(*dev);
     material_lamps(*dev);
     map_priorities(*dev);
+    order_at_distance(*dev);
     reflections(*dev);
     addressing(*dev);
     std::cout<<"OpenGL rendering test passed\n";

@@ -203,6 +203,12 @@ void images(const Fixture& f) {
     f.put("mono.bmp",mono);
     for (auto code : {"DXT3", "DXT5", "ATI1", "ATI2", "DX10", "A8"})
         f.put(std::string(code) + ".dds", dds(code));
+    auto premultiplied = dds("DXT3");
+    premultiplied.replace(84,4,"DXT2");
+    premultiplied[128]=0x18; // alpha 8/15 in the first pixel
+    premultiplied[136]=0;
+    premultiplied[137]=0x40; // 5-bit red = 8, expanded to 66
+    f.put("premultiplied.dds",premultiplied);
     auto short_dds = dds("DXT1");
     short_dds.pop_back();
     f.put("short.dds", short_dds);
@@ -235,6 +241,9 @@ void images(const Fixture& f) {
           bc1->rgba[0] == 255 && bc1->rgba[5] == 255, "partial BC1 edge block");
     check(library.image("cutout.dds")->rgba[3] == 0, "BC1 transparent index");
     check(library.image("DXT3.dds")->rgba[7] == 17, "BC2 explicit alpha");
+    const auto restored=library.image("premultiplied.dds");
+    check(restored->rgba[0]==124 && restored->rgba[1]==0 && restored->rgba[2]==0 &&
+          restored->rgba[3]==136,"DXT2 restores unassociated RGB without changing alpha");
     check(library.image("DXT5.dds")->rgba[7] == 0, "BC3 interpolated alpha");
     check(library.image("ATI1.dds")->rgba[4] == 0, "BC4 channel");
     check(library.image("ATI2.dds")->rgba[1] == 64, "BC5 green channel");
@@ -284,6 +293,9 @@ void meshes(const Fixture& f) {
     f.put("Art/Model/no-faces.o3d", o3d(7, true, false, 1));
     f.put("Art/Model/bad.o3d", o3d(4, false, true));
     f.put("Art/Model/protected.o3d", std::string("\x84\x19\x07\0\0\0\0\0", 8));
+    auto keyed=o3d(7);
+    keyed[4]=0x42;
+    f.put("Art/Model/keyed.o3d",keyed);
     f.put("Art/Model/binary.x", x_binary());
     f.put("Art/Model/text.x", R"(xof 0302txt 0032
         template Demo { STRING value; }
@@ -327,6 +339,7 @@ void meshes(const Fixture& f) {
     rejected([&] { library.mesh("art/model/no-faces.o3d"); }, "no O3D faces");
     rejected([&] { library.mesh("art/model/bad.o3d"); }, "vertex index");
     rejected([&] { library.mesh("art/model/protected.o3d"); }, "protected O3D skipped");
+    rejected([&] { library.mesh("art/model/keyed.o3d"); }, "protected O3D skipped");
     rejected([&] { library.mesh("art/model/bad.x"); }, "bad X count");
     rejected([&] { library.mesh("art/model/compressed.x"); }, "compressed X");
     const auto m = library.mesh("art/model/text.x");

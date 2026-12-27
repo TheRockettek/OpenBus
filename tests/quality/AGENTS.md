@@ -14,13 +14,15 @@ Follow README.md here. Baselines are immutable. Keep actual images, mutants and 
 
 - Use separate immutable capture references for each operating system, graphics driver and renderer.
 
-- Maintain scenario IDs and expected values in the JSON manifests.
+- Maintain scenario IDs and expected values in the JSON manifests and the deterministic view matrix in view_cases.py.
+- Pair distance and rotation captures with layer-off controls. Require nonempty subject contribution, verify scene counts and compare subject masks as well as full images. Keep analytic pixel oracles independent of installed-content screenshots.
+- Use explicit test failures that remain active under optimized Python.
 - Capture with an explicit executable and content root. Review image differences before creating a new baseline.
-- Count mutation compilation failures separately from killed mutants. Compare benchmark timings only with matching workloads.
+- Route every mutation to its relevant CMake targets and CTest cases. Verify unmodified and restored baselines, preserve exact anchors, and report compilation errors, timeouts, stale patches, platform skips and survivors separately. Never count invalid mutations as killed. Compare benchmark timings only with matching workloads.
 
 ## Verification
 
-- `ctest --preset desktop -R quality-data --output-on-failure`
+- `ctest --preset desktop -R "quality-data|quality-runner|display" --output-on-failure`
 - Follow README.md for installed-content visual, mutation and stress checks.
 
 ## Child DOX Index

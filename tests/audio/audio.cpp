@@ -1,4 +1,5 @@
 #include "audio/audio.hpp"
+#include "audio/graph.hpp"
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -19,6 +20,20 @@ namespace fs = std::filesystem;
 
 void check(bool value, const char* reason) {
     if (!value) throw std::runtime_error(reason);
+}
+
+void comparison_conditions() {
+    using openbus::audio::detail::Condition;
+    constexpr std::array<std::array<bool,3>,7> expected{{
+        {{true,false,true}}, {{false,true,false}}, {{true,false,false}},
+        {{false,false,true}}, {{true,true,false}}, {{false,true,true}}, {{false,false,false}}
+    }};
+    for(int op=0;op<static_cast<int>(expected.size());++op) {
+        const Condition condition{"sample",2.f,op};
+        for(std::size_t i=0;i<3;++i)
+            check(condition.accepts(1.f+static_cast<float>(i))==expected[static_cast<std::size_t>(op)][i],
+                  "sound condition below, at and above its threshold");
+    }
 }
 
 // A 100 ms DC step allows exact per-channel mixing checks. Generated
@@ -784,6 +799,7 @@ void device(const Content& content) {
 int main(int argc, char** argv) try {
     if (argc != 2) throw std::runtime_error("expected a writable fixture directory");
     const fs::path directory(argv[1]);
+    comparison_conditions();
     fixture(directory);
     const Content content(directory);
     offline(content);

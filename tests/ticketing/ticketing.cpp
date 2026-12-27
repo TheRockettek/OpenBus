@@ -121,7 +121,18 @@ void sales_modes(const Content& content) {
           !stations.stats().stamped,"missing validator uses unshifted purchase interval");
 }
 
+void change_combinations() {
+    detail::Combinations change({Piece{3,false,{},0},Piece{4,false,{},1}},20);
+    check(change.count(0)==0 && change.count(6)==2 && change.count(7)==2 &&
+          change.count(8)==2 && change.count(2)==detail::Combinations::impossible,
+          "minimum exact change with noncanonical coins");
+    check(change.count(-1)==detail::Combinations::impossible && change.count(21)==detail::Combinations::impossible,
+          "negative and out-of-table change is impossible");
+    const auto coins=change.payment(6);
+    check(coins.size()==2 && coins[0].value==3 && coins[1].value==3,"non-greedy exact change");
+}
 void transactions(const Content& content) {
+    change_combinations();
     Desk desk(content,"currency.cfg","desk.otp");
     vehicle::Config config;
     config.bus = content.require("cash.bus");

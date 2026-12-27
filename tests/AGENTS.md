@@ -8,11 +8,11 @@ Owns tests/ and its unlisted descendants.
 
 ## Local Contracts
 
-Keep default CTest offline with synthetic fixtures. Gate installation tests on explicit local content. Use temporary output directories.
+Keep default CTest offline with synthetic fixtures. Gate installation tests on explicit local content. Use temporary output directories. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
 ## Work Guidance
 
-- Run native Linux and Windows presets. Skip only unavailable platform-specific fixtures and record the missing capability.
+- Run native Linux and Windows presets. Include the Linux headless sanitizer preset in CI, with sanitizer errors treated as test failures. Skip only unavailable platform-specific fixtures and record the missing capability.
 
 ## Verification
 

@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # walked. Restrict non-source formats to the explicit synthetic fixtures.
 TOP = {"README.md", "AGENTS.md", "LICENSE", "CMakeLists.txt", "CMakePresets.json", "omsi-linux", "omsi-proton", ".gitignore"}
 FIXTURES = {
-    "tests/quality/data.json", "tests/quality/mutations.json", "tests/quality/scenarios.json",
+    "tests/quality/data.json", "tests/quality/mutations.json", "tests/quality/render_mutations.json", "tests/quality/system_mutations.json", "tests/quality/scenarios.json",
     "tests/quality/README.md", "tests/quality/AGENTS.md",
     "examples/coupling.drive", "examples/counter.osc", "examples/climate.drive", "examples/maintenance.drive", "examples/doors.drive", "examples/manual.drive", "examples/terminal.drive", "examples/wheel.controls", "tests/app/lamps.drive",
     "tests/passengers/cabin.cfg", "tests/passengers/curve.cfg", "tests/passengers/fixture.bus", "tests/passengers/head.cfg",
