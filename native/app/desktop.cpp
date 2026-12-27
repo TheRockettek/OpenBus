@@ -1,0 +1,701 @@
+#include "audio/audio.hpp"
+#include "benchmark.hpp"
+#include "input.hpp"
+#include "journey.hpp"
+#include "render/backend.hpp"
+#include "render/capture.hpp"
+#include "scene_report.hpp"
+#include "setup.hpp"
+#include "vehicle/feedback/wheel.hpp"
+
+#include <iostream>
+
+namespace openbus::app {
+namespace {
+struct SDL {
+  SDL() {
+    if (!SDL_Init(SDL_INIT_VIDEO))
+      throw std::runtime_error(SDL_GetError());
+    SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+  }
+  ~SDL() { SDL_Quit(); }
+};
+using Window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
+
+// A tile can contain many purely visual placements. Resolve the much
+// smaller set of sound objects only when the streaming set changes.
+// Signal state and listener height can change every frame.
+struct SceneryAudio {
+  struct Light {
+    std::size_t emitter;
+    std::uint32_t parent;
+    int index;
+  };
+  struct LightMode {
+    std::uint32_t placement;
+    int mode;
+  };
+  std::vector<audio::Emitter> emitters;
+  std::vector<LightMode> lighting;
+  std::vector<Light> signals;
+  std::optional<std::size_t> revision;
+
+  void attach(audio::Scene &scene, audio::Player &sound, const Session &sim,
+              Point3 camera, const render::Environment &env) {
+    const auto &land = sim.landscape;
+    if (!sim.options.scenery_audio) {
+      if (auto ground = land.sample(camera.x, camera.z))
+        scene.listener_height = std::max(0.f, camera.y - ground->elevation);
+      return;
+    }
+    if (revision != land.revision) {
+      emitters.clear();
+      signals.clear();
+      lighting.clear();
+      const auto policy = sim.options.strict_scripts ? ScriptPolicy::Strict
+                                                     : ScriptPolicy::Installed;
+      for (const auto &[tile, r] : land.loaded) {
+        const auto origin = Mat4::translation(r.origin);
+        // Repeated scenery pieces can share an object ID. Their indices
+        // in the loaded tile distinguish the individual voices.
+        const auto &objects = r.tile.objects;
+        for (std::size_t i = 0; i < objects.size(); ++i) {
+          const auto &obj = objects[i];
+          if (!obj.sound || obj.file.empty())
+            continue;
+          const auto profile = sound.ambience(obj.file, policy);
+          if (!profile)
+            continue;
+          const auto id = (static_cast<std::uint64_t>(tile) << 32) | (i + 1);
+          if (obj.signal >= 0)
+            signals.push_back(
+                {emitters.size(), obj.variable_parent, obj.signal});
+          emitters.push_back({id, origin * obj.transform, profile});
+          lighting.push_back({obj.id, sound.ambience_mode(profile)});
+        }
+      }
+      revision = land.revision;
+    }
+    for (const auto &signal : signals)
+      emitters[signal.emitter].signal =
+          land.traffic.aspect(signal.parent, signal.index);
+    for (std::size_t i = 0; i < emitters.size(); ++i) {
+      const auto [placement, mode] = lighting[i];
+      emitters[i].in_use = env.in_use(mode, placement);
+      emitters[i].night = env.night_factor(mode, placement);
+    }
+    scene.emitters = emitters;
+    if (auto ground = land.sample(camera.x, camera.z))
+      scene.listener_height = std::max(0.f, camera.y - ground->elevation);
+  }
+};
+
+// One independently owned journey. An invalid replacement can be discarded
+// while the current drive, audio device and camera remain available.
+struct Ride {
+  Journey journey;
+  Session &sim;
+  Presentation scene;
+  Interface ui;
+  Input input;
+  std::unique_ptr<audio::Player> sound;
+  SceneryAudio scenery;
+  std::vector<audio::Mobile> nearby;
+  std::vector<audio::Walker> walkers;
+  std::vector<Mat4> extra_sections;
+  std::unique_ptr<Setup> chooser;
+  std::optional<Options> request;
+  SDL_Window *window;
+  std::optional<assets::Season> loaded_season;
+
+  Ride(const Options &options, const Progress &loading, SDL_Window *w)
+      : journey(options, loading), sim(journey.sim), scene(sim), ui(sim),
+        input(sim, scene, ui, w), window(w) {
+    ui.autodrive = journey.automatic;
+    if (ui.autodrive)
+      ui.driver_status = journey.driver.status();
+    if (ui.setup)
+      open_setup();
+  }
+  ~Ride() { sim.audio = {}; }
+  void audio_start() {
+    if (!sim.options.audio)
+      return;
+    try {
+      sound = std::make_unique<audio::Player>(sim.content,
+                                              sim.selection.vehicle.bus);
+      const auto *trailer = sim.bus->trailer();
+      try {
+        audio::SceneConfig config{
+            trailer ? trailer->bus : fs::path{},
+            sim.options.buses
+                ? sim.content.find("Vehicles/MAN_SD202/MAN_D92.bus")
+                : fs::path{},
+            sim.options.cars != 0};
+        auto sections = sim.bus->trailers();
+        for (std::size_t i = 1; i < sections.size(); ++i)
+          config.additional_trailers.push_back(sections[i].bus);
+        sound->configure(config);
+      } catch (const std::exception &ex) {
+        std::cerr << "Nearby audio unavailable: " << ex.what() << '\n';
+      }
+      if (!sim.selection.vehicle.tickets.empty()) {
+        audio::SpeechConfig actor{
+            sim.selection.map, sim.selection.vehicle.tickets, sim.options.seed};
+        if (sim.cabin) {
+          const auto &l = sim.cabin->layout();
+          if (!l.drivers.empty())
+            actor.driver = l.drivers.front().position + Point3{0, .73f, 0};
+          if (l.ticket_sale)
+            actor.counter = l.ticket_sale->position + Point3{0, .45f, 0};
+          auto anchor = [&](const auto &doors, Point3 fallback) {
+            for (const auto &door : doors)
+              if (door.point < l.points.size() && !l.in_trailer(door.point))
+                return l.points[door.point] + Point3{0, 1.55f, 0};
+            return fallback;
+          };
+          actor.entrance = anchor(l.entries, actor.entrance);
+          actor.exit = anchor(l.exits, actor.exit);
+        }
+        try {
+          sound->speech(actor);
+        } catch (const std::exception &ex) {
+          std::cerr << "Speech unavailable: " << ex.what() << '\n';
+        }
+      }
+      sim.audio = [this](auto kind, auto name) { sound->event(kind, name); };
+    } catch (const std::exception &ex) {
+      std::cerr << "Audio unavailable: " << ex.what() << '\n';
+    }
+  }
+  void open_setup() {
+    ui.help = ui.menu = ui.paused = false;
+    ui.sheet.close();
+    ui.atmosphere.close();
+    ui.maintenance.close();
+    ui.settings.close();
+    ui.saves.close();
+    ui.drivers.close();
+    ui.duties.close();
+    ui.inspector.close();
+    ui.close_panels();
+    ui.setup = true;
+    auto options = sim.options;
+    options.start_screen = ui.new_game;
+    if (!options.start_screen && !sim.options.menu)
+      options.setup_page = SetupPage::Service;
+    ui.new_game = false;
+    ui.settings.apply_next(options);
+    ui.drivers.apply_next(options);
+    options.coupling = 0;
+    options.time = sim.state().time;
+    options.date = sim.state().date;
+    if (options.selection.service_date)
+      options.selection.service_date = options.date;
+    options.spawn = sim.landscape.start;
+    options.view = scene.cameras.view;
+    options.autodrive = ui.autodrive;
+    try {
+      chooser = std::make_unique<Setup>(sim.content, options);
+    } catch (const std::exception &ex) {
+      ui.setup = false;
+      sim.message(ex.what());
+    }
+  }
+  void event(const SDL_Event &e) {
+    if (!chooser && !ui.configuring && !ui.commands.open() &&
+        !ui.saves.open() && !ui.drivers.open() && !ui.duties.open() &&
+        !ui.inspector.open() && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
+        !(e.key.mod & SDL_KMOD_SHIFT) &&
+        (e.key.scancode == SDL_SCANCODE_F7 ||
+         e.key.scancode == SDL_SCANCODE_F12)) {
+      const bool save = e.key.scancode == SDL_SCANCODE_F7;
+      try {
+        auto path = sim.options.save;
+        if (path.empty() && !save)
+          path = sim.options.resume;
+        if (path.empty())
+          path = quick_file(sim.content, save);
+        if (save) {
+          journey.save(path);
+          sim.message("Saved journey");
+        } else
+          request = resume_from(sim.options, path, scene.cameras.view);
+      } catch (const std::exception &ex) {
+        sim.message(ex.what());
+      }
+      return;
+    }
+    if (!chooser) {
+      input.event(e);
+      if (ui.saves.pending())
+        request = ui.saves.apply(journey, scene.cameras.view);
+      if (ui.duties.pending()) {
+        request = ui.duties.apply(sim, scene);
+        if (request) {
+          ui.settings.apply_next(*request);
+          ui.drivers.apply_next(*request);
+        }
+      }
+      if (ui.setup)
+        open_setup();
+      return;
+    }
+    if (ui.drivers.open() || ui.settings.open()) {
+      input.event(e);
+      if (!ui.drivers.open() && !ui.settings.open()) {
+        auto next = sim.options;
+        ui.drivers.apply_next(next);
+        chooser->driver(next);
+      }
+      return;
+    }
+    auto cancel = [&] {
+      if (chooser->leave_page())
+        return;
+      chooser.reset();
+      ui.setup = false;
+    };
+    if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+      ui.quit = true;
+    else if (e.type == SDL_EVENT_KEY_DOWN) {
+      const auto k = e.key.scancode;
+      if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_F10)
+        cancel();
+      else if (k == SDL_SCANCODE_LEFTBRACKET)
+        chooser->vehicle(-1);
+      else if (k == SDL_SCANCODE_RIGHTBRACKET)
+        chooser->vehicle(1);
+      else if (k == SDL_SCANCODE_PAGEUP)
+        chooser->page(-1);
+      else if (k == SDL_SCANCODE_PAGEDOWN)
+        chooser->page(1);
+      else if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W)
+        chooser->move(-1);
+      else if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S)
+        chooser->move(1);
+      else if (k == SDL_SCANCODE_TAB)
+        chooser->tab((e.key.mod & SDL_KMOD_SHIFT) ? -1 : 1);
+      else if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_9)
+        chooser->digit(k - SDL_SCANCODE_1 + 1);
+      else if (k >= SDL_SCANCODE_KP_1 && k <= SDL_SCANCODE_KP_9)
+        chooser->digit(k - SDL_SCANCODE_KP_1 + 1);
+      else if (k == SDL_SCANCODE_0 || k == SDL_SCANCODE_KP_0)
+        chooser->digit(0);
+      else if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A)
+        chooser->change(-1);
+      else if (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D)
+        chooser->change(1);
+      else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER)
+        request = chooser->accept();
+    } else if (e.type == SDL_EVENT_MOUSE_MOTION ||
+               (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                e.button.button == SDL_BUTTON_LEFT)) {
+      int w = 0, h = 0;
+      if (SDL_GetWindowSizeInPixels(window, &w, &h)) {
+        const auto density = SDL_GetWindowPixelDensity(window);
+        if (e.type == SDL_EVENT_MOUSE_MOTION)
+          chooser->hover(e.motion.x * density, e.motion.y * density, w, h);
+        else if (chooser->click(e.button.x * density, e.button.y * density, w,
+                                h))
+          request = chooser->accept();
+      }
+    } else if (e.type == SDL_EVENT_MOUSE_WHEEL)
+      chooser->wheel(e.wheel.y > 0 ? -1 : 1);
+    else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+      switch (e.gbutton.button) {
+      case SDL_GAMEPAD_BUTTON_SOUTH:
+        request = chooser->accept();
+        break;
+      case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        chooser->page(-1);
+        break;
+      case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+        chooser->page(1);
+        break;
+      case SDL_GAMEPAD_BUTTON_EAST:
+      case SDL_GAMEPAD_BUTTON_START:
+        cancel();
+        break;
+      case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+        chooser->change(-1);
+        break;
+      case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+        chooser->change(1);
+        break;
+      case SDL_GAMEPAD_BUTTON_DPAD_UP:
+        chooser->move(-1);
+        break;
+      case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+        chooser->move(1);
+        break;
+      default:
+        break;
+      }
+    } else if (e.type == SDL_EVENT_GAMEPAD_ADDED ||
+               e.type == SDL_EVENT_GAMEPAD_REMOVED ||
+               e.type == SDL_EVENT_JOYSTICK_ADDED ||
+               e.type == SDL_EVENT_JOYSTICK_REMOVED)
+      input.event(e);
+    if (!chooser)
+      return;
+    using A = StartScreen::Action;
+    const auto command = chooser->requested();
+    if (command == A::Quit)
+      ui.quit = true;
+    else if (command == A::Settings)
+      ui.settings.show(sim);
+    else if (command == A::Drivers || command == A::NewDriver) {
+      ui.drivers.show(sim);
+      if (command == A::NewDriver)
+        ui.drivers.action(sim, DriverPanel::Key::New);
+      if (ui.drivers.typing())
+        SDL_StartTextInput(window);
+    }
+    if (request) {
+      ui.drivers.apply_next(*request);
+      ui.settings.apply_next(*request);
+    }
+  }
+  void step(bool interactive) {
+    if (ui.frozen())
+      return;
+    auto controls = interactive ? input.controls(tick) : vehicle::Controls{};
+    journey.step(ui.autodrive, controls);
+    ui.driver_status = ui.autodrive ? journey.driver.status() : "";
+  }
+  void render_frame(render::Device &device, bool final,
+                    Benchmark *bench = nullptr) {
+    int w = 0, h = 0;
+    if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w < 1 || h < 1)
+      throw std::runtime_error("drawable size unavailable");
+    ui.timings.observe(SDL_GetTicksNS());
+    if (loaded_season && *loaded_season != sim.season)
+      device.reset_cache();
+    loaded_season = sim.season;
+    auto frame = scene.build(w, h);
+    if (bench)
+      bench->built();
+    if (sound) {
+      const auto head = sim.state().transform();
+      const auto *trailer = sim.bus->trailer();
+      const auto pos = local_listener(head, frame.camera.position);
+      nearby.clear();
+      walkers.clear();
+      if (sim.cabin)
+        for (const auto &rider : sim.cabin->outside())
+          if (rider.walking)
+            walkers.push_back({(std::uint64_t{1} << 63) | rider.id,
+                               rider.position, rider.cycle});
+      auto profile = [&](const fs::path &file) {
+        return file.empty()
+                   ? std::uint16_t{}
+                   : sound->profile(file, sim.options.strict_scripts
+                                              ? ScriptPolicy::Strict
+                                              : ScriptPolicy::Installed);
+      };
+      for (const auto &a : sim.landscape.traffic.agents())
+        if (a.kind == 0 && sim.options.traffic_audio)
+          nearby.push_back({a.id, false, a.transform, a.speed, 0, a.stopped,
+                            profile(scene.road_source(a.id, false)), false,
+                            false, a.horn_distance, a.priority_warning,
+                            a.blinker});
+        else if (a.kind == 1)
+          walkers.push_back({a.id, a.transform.point({})});
+      if (sim.options.traffic_audio)
+        for (const auto &bus : sim.scheduled.buses())
+          nearby.push_back({bus.id, true, bus.transform, bus.speed, bus.doors,
+                            bus.braking,
+                            profile(scene.road_source(bus.id, true))});
+      // RailTimetable reserves 128 consecutive identifiers per consist.
+      if (sim.options.traffic_audio)
+        for (const auto &train : sim.scheduled.trains()) {
+          auto id = train.id;
+          for (const auto &car : train.cars)
+            nearby.push_back({id++, false, car.transform, train.speed,
+                              train.doors, train.braking, profile(car.vehicle),
+                              true, (train.platform < 0) != car.reversed});
+        }
+      extra_sections.clear();
+      auto sections = sim.bus->trailers();
+      for (std::size_t i = 1; i < sections.size(); ++i)
+        extra_sections.push_back(sections[i].transform());
+      audio::Scene audio_scene{
+          head,
+          trailer ? trailer->transform() : Mat4{},
+          normalized(cross(frame.camera.up, frame.camera.forward)),
+          nearby,
+          extra_sections,
+          walkers};
+      scenery.attach(audio_scene, *sound, sim, frame.camera.position,
+                     frame.environment);
+      sound->update(sim.bus->machine(), pos, scene.cameras.inside(),
+                    sim.options.volume, ui.frozen(), audio_scene);
+    }
+    if (sound && ui.inspector.open())
+      ui.inspector.sound(sound->stats());
+    if (bench)
+      bench->mixed(bool(sound));
+    if (chooser && !ui.drivers.open() && !ui.settings.open())
+      chooser->draw(frame);
+    else if (ui.configuring)
+      input.draw_setup(frame);
+    else {
+      if (final && ui.stats && !ui.last.calls)
+        ui.last = device.render(frame);
+      ui.draw(frame, sim, scene);
+    }
+    if (final)
+      write_scene_report(sim, scene, frame, sound ? &sound->stats() : nullptr);
+    if (bench)
+      bench->prepared(frame);
+    ui.last = device.render(frame);
+    if (bench)
+      bench->rendered(ui.last);
+    if (final && !sim.options.capture.empty()) {
+      verify_output(sim.content, sim.options.capture);
+      render::write_png(sim.options.capture, device.capture());
+      std::cout << "Captured " << sim.options.capture << " (" << w << " x " << h
+                << ")\n";
+    }
+    device.present();
+  }
+  void report() const {
+    const auto &r = ui.last;
+    scene.report_actors(std::cout);
+    std::cout << "visible=" << r.visible << " culled=" << r.culled
+              << " draw_calls=" << r.calls << " triangles=" << r.triangles
+              << " meshes=" << r.resident_meshes << " textures=" << r.textures
+              << " missing_textures=" << r.missing_textures
+              << " service_models=" << scene.service_count()
+              << " service_substitutes=" << scene.service_substitutes()
+              << " rail_models=" << scene.rail_models()
+              << " rail_substitutes=" << scene.rail_substitutes()
+              << " vehicle_substitute=" << scene.substitute()
+              << " vehicle_body=" << scene.body_source()
+              << " interactions=" << scene.interaction_count()
+              << " mirrors=" << r.mirrors
+              << " mirror_triangles=" << r.mirror_triangles << '\n';
+    if (sound) {
+      const auto &a = sound->stats();
+      std::cout << "sound_nodes=" << a.nodes << " clips=" << a.loaded
+                << " active=" << a.active << " events=" << a.events
+                << " spoken=" << a.spoken
+                << " speech_missing=" << a.speech_missing
+                << " announcements=" << a.announcements
+                << " announcement_fallbacks=" << a.announcement_fallbacks
+                << " footsteps=" << a.footsteps
+                << " steps_dropped=" << a.steps_dropped
+                << " trailer_nodes=" << a.trailer_nodes
+                << " traffic_nodes=" << a.traffic_nodes
+                << " nearby=" << a.nearby << " audio_profiles=" << a.profiles
+                << " profile_errors=" << a.profile_errors
+                << " rail_nearby=" << a.rail_nearby
+                << " scripted_nearby=" << a.scripted_nearby
+                << " traffic_active=" << a.traffic_active
+                << " traffic_script_errors=" << a.traffic_script_errors
+                << " walkers_nearby=" << a.walkers_nearby
+                << " outdoor_steps=" << a.outdoor_steps
+                << " traffic_horns=" << a.traffic_horns
+                << " ambient_profiles=" << a.ambient_profiles
+                << " ambient_errors=" << a.ambient_errors
+                << " ambient_replacements=" << a.ambient_replacements
+                << " ambient_skipped=" << a.ambient_skipped
+                << " ambient_nearby=" << a.ambient_nearby
+                << " ambient_scripted=" << a.ambient_scripted
+                << " ambient_script_errors=" << a.ambient_script_errors
+                << " ambient_events=" << a.ambient_events
+                << " ambient_active=" << a.ambient_active
+                << " speech_dropped=" << a.speech_dropped
+                << " audio_frames=" << a.frames
+                << " unavailable_clips=" << a.missing << '\n';
+    }
+    journey.finish();
+  }
+};
+} // namespace
+
+int desktop(Options options) {
+  SDL sdl;
+  const auto backend = render::desktop_backend();
+  auto flags = backend.window_flags | SDL_WINDOW_RESIZABLE |
+               SDL_WINDOW_HIGH_PIXEL_DENSITY;
+  if (options.hidden)
+    flags |= SDL_WINDOW_HIDDEN;
+  if (options.fullscreen && !options.hidden)
+    flags |= SDL_WINDOW_FULLSCREEN;
+  Window window(SDL_CreateWindow("OMSI  ·  Native Linux", options.width,
+                                 options.height, flags),
+                SDL_DestroyWindow);
+  if (!window)
+    throw std::runtime_error(SDL_GetError());
+  SDL_SetWindowMinimumSize(window.get(), 480, 270);
+  std::unique_ptr<Ride> ride;
+  auto device = backend.open(
+      window.get(),
+      [&](const auto &file) {
+        if (!ride)
+          throw std::logic_error(
+              "image requested before content initialization");
+        return ride->sim.library.image(file, ride->sim.season);
+      },
+      options.vsync && options.frames == 0);
+  std::cout << backend.name << " " << device->adapter() << std::endl;
+  std::uint64_t last_load = 0;
+  const auto progress = [&](std::string_view name, float fraction) {
+    if (options.hidden)
+      return;
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+      if (event.type == SDL_EVENT_QUIT ||
+          (event.type == SDL_EVENT_KEY_DOWN &&
+           event.key.scancode == SDL_SCANCODE_ESCAPE))
+        throw std::runtime_error("loading cancelled");
+    }
+    auto now = SDL_GetTicks();
+    if (last_load && now - last_load < 50 && fraction < 1)
+      return;
+    last_load = now;
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(window.get(), &w, &h);
+    if (w > 0 && h > 0) {
+      device->render(loading_screen(w, h, name, fraction));
+      device->present();
+    }
+  };
+  progress("Opening map", 0);
+  ride = std::make_unique<Ride>(options, progress, window.get());
+  ride->audio_start();
+  if (options.benchmark.samples) {
+    Benchmark run(options.benchmark, backend.name, device.get());
+    run.run([&](Benchmark *bench) {
+      SDL_Event e;
+      while (SDL_PollEvent(&e))
+        if (e.type == SDL_EVENT_QUIT ||
+            e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
+            (e.type == SDL_EVENT_KEY_DOWN &&
+             e.key.scancode == SDL_SCANCODE_ESCAPE))
+          throw std::runtime_error("benchmark cancelled");
+      for (int n = 0; n < options.benchmark.steps; ++n)
+        ride->step(false);
+      if (bench)
+        bench->simulated(ride->sim.frame);
+      ride->render_frame(*device, false, bench);
+    });
+    run.report(ride->sim.content);
+  } else if (options.frames > 0) {
+    for (int i = 0; i < options.frames; ++i) {
+      if (options.resume.empty() || options.explicit_frames)
+        ride->step(false);
+      if (i % 20 == 0) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e))
+          if (e.type == SDL_EVENT_QUIT) {
+            ride->ui.quit = true;
+            break;
+          }
+        if (ride->ui.quit)
+          break;
+      }
+      const bool final = i == options.frames - 1;
+      if (final || !options.hidden)
+        ride->render_frame(*device, final);
+    }
+  } else {
+    ride->render_frame(*device, false);
+    std::unique_ptr<vehicle::wheel::Adapter> wheel;
+    if (options.wheel_feedback && !options.hidden)
+      wheel = std::make_unique<vehicle::wheel::Adapter>(
+          ride->input.controllers(), *options.wheel_feedback);
+    std::uint64_t last = SDL_GetTicksNS();
+    double accumulator = 0;
+    while (!ride->ui.quit) {
+      SDL_Event event;
+      while (SDL_PollEvent(&event)) {
+        if (wheel)
+          wheel->event(event);
+        ride->event(event);
+      }
+      if (ride->ui.quit)
+        break;
+      if (ride->request) {
+        if (wheel)
+          wheel->release();
+        auto next = *ride->request;
+        ride->request.reset();
+        try {
+          auto pending = std::make_unique<Ride>(next, progress, window.get());
+          // Force script, model and pose validation before replacing the active
+          // session.
+          pending->scene.build(800, 600);
+          ride->sim.report.commit(ride->sim);
+          pending->sim.report.refresh(pending->sim);
+          ride = std::move(pending);
+          device->reset_cache();
+          ride->audio_start();
+        } catch (const std::exception &ex) {
+          if (ride->chooser)
+            ride->chooser->error(ex.what());
+          else if (ride->ui.duties.open())
+            ride->ui.duties.error(ex.what());
+          else if (ride->ui.saves.open())
+            ride->ui.saves.error(ex.what());
+          else
+            ride->sim.message(ex.what());
+        }
+        last = SDL_GetTicksNS();
+        accumulator = 0;
+      }
+      if (SDL_GetWindowFlags(window.get()) & SDL_WINDOW_MINIMIZED) {
+        if (wheel)
+          wheel->release();
+        ride->ui.timings.previous = 0;
+        SDL_Delay(50);
+        last = SDL_GetTicksNS();
+        continue;
+      }
+      const auto now = SDL_GetTicksNS();
+      const double seconds =
+          std::min(.2, static_cast<double>(now - last) * 1e-9);
+      last = now;
+      if (seconds > .001) {
+        const auto instant = static_cast<float>(1 / seconds);
+        auto &fps = ride->ui.fps;
+        fps = fps > 0 ? .92f * fps + .08f * instant : instant;
+      }
+      if (!ride->ui.frozen()) {
+        accumulator += seconds;
+        while (accumulator >= .02) {
+          ride->step(true);
+          accumulator -= .02;
+        }
+      }
+      if (wheel) {
+        const auto flags_now = SDL_GetWindowFlags(window.get());
+        const auto &current = ride->sim.options;
+        const bool active = (flags_now & SDL_WINDOW_INPUT_FOCUS) &&
+                            !(flags_now & SDL_WINDOW_HIDDEN) &&
+                            !ride->ui.frozen() && !ride->ui.autodrive &&
+                            !current.demo && current.drive.empty();
+        wheel->update(ride->input.controllers(),
+                      ride->sim.bus->feedback(options.wheel_gain,
+                                              options.wheel_vibration),
+                      active, SDL_GetTicks());
+      }
+      ride->render_frame(*device, false);
+      // Bound interactive presentation only. The accumulator measures
+      // elapsed time including presentation, vsync and any explicit wait.
+      const int limit = ride->sim.options.max_fps;
+      const Uint64 minimum =
+          limit ? Uint64{1000000000} / static_cast<Uint64>(limit) : 0;
+      const auto elapsed = SDL_GetTicksNS() - now;
+      const Uint64 period =
+          ride->ui.frozen() ? std::max(minimum, Uint64{14000000}) : minimum;
+      if (period > elapsed)
+        SDL_DelayNS(period - elapsed);
+    }
+  }
+  ride->report();
+  return 0;
+}
+} // namespace openbus::app

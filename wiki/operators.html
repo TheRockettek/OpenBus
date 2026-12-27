@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Script operators | OMSI Developer Wiki</title><meta name="description" content="Complete table of 48 numeric and string operations."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html" aria-current="page">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Script operators</div><h1>Script operators</h1><p class="lead">Complete table of 48 numeric and string operations.</p><p>Try the expressions below with the native standalone interpreter, protecting the shell expression with single quotes.</p>
+<pre><code class="language-sh">./build/omsi-core eval '6 7 *'
+./build/omsi-core eval '12 4 / 2 + d *'
+./build/omsi-core eval '23 &quot;04&quot; $IntToStrEnh'
+</code></pre>
+<p>Expected results are 42, 25 and "0023".</p>
+<h3 id="all-48-built-in-operators">All 48 built-in operators</h3>
+<p>The integer in the first column is the executable's operator ordinal. <a href="../native/program.cpp">program.cpp</a> maps the case-sensitive token array to <a href="../native/omsi.hpp">Op</a>. <a href="../native/machine.cpp">Machine::operate</a> snapshots <code>t</code> and <code>b</code>, applies the numeric movement masks, then assigns the result. The recovered routine starts at <code>005d4b00</code>. The movement masks are at <code>005d5c5c</code> and <code>005d5c64</code>. They are also checked by the <a href="../docs/recovery.md#trace-a-script-token">recovery procedure</a>.</p>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Token</th>
+<th>Numeric effect and definition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td><code>d</code></td>
+<td><code>t → t t</code>, duplicate</td>
+</tr>
+<tr>
+<td>1</td>
+<td><code>+</code></td>
+<td><code>b t → b + t</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>-</code></td>
+<td><code>b t → b − t</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>/</code></td>
+<td><code>b t → b / t</code>. Zero divisor returns zero</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>%</code></td>
+<td><code>b t → fmod(b,t)</code>. Zero divisor returns zero</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>*</code></td>
+<td><code>b t → b × t</code></td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>sin</code></td>
+<td>Replace <code>t</code> with its sine in radians</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>arcsin</code></td>
+<td>Replace <code>t</code> with its inverse sine in radians</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>arctan</code></td>
+<td>Replace <code>t</code> with its inverse tangent in radians</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>pi</code></td>
+<td>Push binary32 π</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>random</code></td>
+<td>Replace <code>t</code> with a draw in <code>[0, abs(round(t)))</code> for a positive range. A zero range yields zero and advances the seed</td>
+</tr>
+<tr>
+<td>11</td>
+<td><code>abs</code></td>
+<td>Replace <code>t</code> with its magnitude</td>
+</tr>
+<tr>
+<td>12–16</td>
+<td><code>=</code>, <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>, <code>&gt;=</code></td>
+<td>Compare <code>b</code> with <code>t</code>, replace both by 1 or 0</td>
+</tr>
+<tr>
+<td>17</td>
+<td><code>&amp;&amp;</code></td>
+<td>Replace both by 1 if both are nonzero, else 0</td>
+</tr>
+<tr>
+<td>18</td>
+<td>&#124;&#124;</td>
+<td>Replace both by 1 if either is nonzero, else 0</td>
+</tr>
+<tr>
+<td>19</td>
+<td><code>!</code></td>
+<td>Replace <code>t</code> by 1 if exactly zero, else 0</td>
+</tr>
+<tr>
+<td>20</td>
+<td><code>/-/</code></td>
+<td>Replace <code>t</code> by its arithmetic negative</td>
+</tr>
+<tr>
+<td>21–22</td>
+<td><code>min</code>, <code>max</code></td>
+<td>Replace both by their smaller or larger value</td>
+</tr>
+<tr>
+<td>23</td>
+<td><code>exp</code></td>
+<td>Replace <code>t</code> by e raised to <code>t</code></td>
+</tr>
+<tr>
+<td>24</td>
+<td><code>sqr</code></td>
+<td>Replace <code>t</code> by <code>t × t</code></td>
+</tr>
+<tr>
+<td>25</td>
+<td><code>sqrt</code></td>
+<td>Replace <code>t</code> by its square root</td>
+</tr>
+<tr>
+<td>26</td>
+<td><code>sgn</code></td>
+<td>Replace <code>t</code> by 1, 0 or −1 according to its sign</td>
+</tr>
+<tr>
+<td>27</td>
+<td><code>trunc</code></td>
+<td>Discard the fractional part toward zero</td>
+</tr>
+</tbody>
+</table>
+<p>Logical OR consists of two vertical bar characters. The math library can return non-finite results for invalid domains or overflow. The core instruction evaluator preserves those results. The driving session separately checks finite pose, speed and engine state.</p>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Token</th>
+<th>Number stack</th>
+<th>String stack and side effects</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>28</td>
+<td><code>$msg</code></td>
+<td>unchanged</td>
+<td>Emit <code>message</code> from <code>s</code>, retain <code>s</code></td>
+</tr>
+<tr>
+<td>29</td>
+<td><code>$IntToStr</code></td>
+<td>Pop <code>t</code></td>
+<td>Push its integer decimal text, truncated toward zero. Out-of-range values give <code>ERROR</code></td>
+</tr>
+<tr>
+<td>30</td>
+<td><code>$StrToFloat</code></td>
+<td>Push converted number</td>
+<td>Pop <code>s</code>. Trim spaces and tabs at both ends. Invalid or empty input yields zero</td>
+</tr>
+<tr>
+<td>31</td>
+<td><code>$IntToStrEnh</code></td>
+<td>Pop <code>t</code></td>
+<td>Replace <code>s</code>, a format string, with a filled or clipped decimal value</td>
+</tr>
+<tr>
+<td>32</td>
+<td><code>$+</code></td>
+<td>unchanged</td>
+<td><code>u s → u + s</code>, concatenate in push order</td>
+</tr>
+<tr>
+<td>33</td>
+<td><code>$*</code></td>
+<td>Pop <code>t</code></td>
+<td>Repeat or shorten <code>s</code> to exactly <code>t</code> code units. An empty input stays empty for widths below 1,000. At or above 1,000 return <code>ERROR</code></td>
+</tr>
+<tr>
+<td>34</td>
+<td><code>$length</code></td>
+<td>Push UTF-16 unit count</td>
+<td>Retain <code>s</code></td>
+</tr>
+<tr>
+<td>35–36</td>
+<td><code>$cutBegin</code>, <code>$cutEnd</code></td>
+<td>Pop <code>t</code></td>
+<td>Remove up to <code>t</code> units from the start or end of <code>s</code>. A nonpositive count has no effect</td>
+</tr>
+<tr>
+<td>37</td>
+<td><code>$SetLengthR</code></td>
+<td>Retain <code>t</code></td>
+<td>Right align <code>s</code> at width <code>t</code>, padding or dropping characters on the left</td>
+</tr>
+<tr>
+<td>38</td>
+<td><code>$SetLengthL</code></td>
+<td>Retain <code>t</code></td>
+<td>Left align <code>s</code> at width <code>t</code>, padding or dropping characters on the right</td>
+</tr>
+<tr>
+<td>39</td>
+<td><code>$SetLengthC</code></td>
+<td>Retain <code>t</code></td>
+<td>Centre <code>s</code> at width <code>t</code>. For odd differences, apply the extra change on the right</td>
+</tr>
+<tr>
+<td>40</td>
+<td><code>$=</code></td>
+<td>Push 1 or 0</td>
+<td>Compare <code>u</code> and <code>s</code> for exact equality and pop both</td>
+</tr>
+<tr>
+<td>41</td>
+<td><code>$d</code></td>
+<td>unchanged</td>
+<td><code>s → s s</code></td>
+</tr>
+<tr>
+<td>42–45</td>
+<td><code>$&lt;</code>, <code>$&gt;</code>, <code>$&lt;=</code>, <code>$&gt;=</code></td>
+<td>Push 1 or 0</td>
+<td>Compare UTF-16 sequences in lexical order, then pop both</td>
+</tr>
+<tr>
+<td>46</td>
+<td><code>$RemoveSpaces</code></td>
+<td>unchanged</td>
+<td>Trim spaces, tabs, CR, LF and double quotes from both ends of <code>s</code></td>
+</tr>
+<tr>
+<td>47</td>
+<td><code>%stackdump%</code></td>
+<td>unchanged</td>
+<td>Emit <code>stackdump</code> containing all eight numbers in top-first order</td>
+</tr>
+</tbody>
+</table>
+<p>The length operators preserve their numeric width. That distinction matters if the very next instruction reuses the top number. Widths use <code>nearbyint</code> in the process floating-point environment. Under the usual rounding mode halfway values round to even. The limit for a stack string, format width or concatenation is 65,536 UTF-16 units. These are code units, so cutting a supplementary Unicode character between its two units can leave text that cannot be encoded as UTF-8.</p>
+<p>For <code>$IntToStrEnh</code> the first character is the fill, all following characters are decimal width digits. A short format yields <code>ERROR</code>, a nondigit in the width yields empty text, and width zero yields <code>#</code>. If the number is too long, the final kept character is replaced with <code>#</code>. The ordinary minus sign counts toward width.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../native/machine.cpp">Interpreter implementation</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

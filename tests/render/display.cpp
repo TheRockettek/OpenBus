@@ -1,0 +1,587 @@
+#include "render/opengl.hpp"
+#include "render/capture.hpp"
+
+#include <SDL3/SDL.h>
+#include <iostream>
+#include <stdexcept>
+
+using namespace openbus;
+using namespace openbus::render;
+namespace {
+void check(bool pass,const char* msg){if(!pass) throw std::runtime_error(msg);}
+std::shared_ptr<Mesh> rectangle(std::filesystem::path tex){
+    auto shape=std::make_shared<Mesh>();
+    shape->materials.emplace_back().texture=std::move(tex);
+    shape->vertices={
+        {{-1,-1,4},{0,0,-1},0,1},{{-1,1,4},{0,0,-1},0,0},
+        {{1,1,4},{0,0,-1},1,0},{{1,-1,4},{0,0,-1},1,1}};
+    shape->indices={0,1,2,0,2,3};
+    shape->parts={{0,6,0}};
+    return shape;
+}
+std::shared_ptr<Image> solid(std::uint8_t r,std::uint8_t g,std::uint8_t b) {
+    return std::make_shared<Image>(Image{1,1,{r,g,b,255}});
+}
+std::uint8_t pixel(const Image& image,int x,int y,int channel) {
+    return image.rgba.at((std::size_t(y)*image.width+x)*4+channel);
+}
+
+void material_lamps(Device& device) {
+    Frame f;
+    f.width=480;
+    f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.ambient={.25f,.25f,.25f};
+    f.environment.light_curves.emplace();
+    f.environment.light={};
+    f.environment.shadows=false;
+    f.environment.fog_density=0;
+    f.images["dial"]=solid(255,255,255);
+    f.images["panel"]=solid(128,0,0);
+    f.images["deck"]=solid(0,255,0);
+    f.images["cab"]=solid(0,0,128);
+    auto& d=f.draws.emplace_back();
+    d.mesh=rectangle("dial");
+    auto& b=d.bindings.emplace_back();
+    b.light_map="panel";
+    b.light=.499f;
+    auto sample=[&](int r,int g,int blue,const char* what) {
+        device.render(f);
+        const auto image=device.capture();
+        check(std::abs(pixel(image,240,150,0)-r)<=2 && std::abs(pixel(image,240,150,1)-g)<=2 &&
+              std::abs(pixel(image,240,150,2)-blue)<=2,what);
+    };
+    sample(64,64,64,"light switch below threshold");
+    b.light=.5f;
+    sample(160,64,64,"smooth addition of panel light before albedo");
+    b.light=.9f;
+    sample(160,64,64,"light switch independent of voltage above threshold");
+    b.extra_light_maps={"deck","cab","panel"};
+    sample(208,255,160,"four independent light maps");
+    b.light=0;
+    b.extra_light_maps={"deck"};
+    sample(64,255,64,"second map active with first off");
+    f.images["dial"]=solid(0,0,0);
+    sample(0,0,0,"lamp tint respects unlit ink");
+}
+
+void precipitation_sprite(Device& device) {
+    Frame frame;
+    frame.width=480;
+    frame.height=300;
+    frame.camera.aspect=1.6f;
+    auto& env=frame.environment;
+    env.sky_enabled=false;
+    env.shadows=false;
+    env.ambient={1,1,1};
+    frame.images["drop"]=solid(255,0,0);
+    auto empty=solid(0,255,0);
+    empty->rgba[3]=0;
+    frame.images["empty"]=empty;
+    device.render(frame);
+    const auto dry=device.capture();
+    env.rain=1;
+    env.precipitation_texture="empty";
+    device.render(frame);
+    check(device.capture().rgba==dry.rgba,"transparent weather sprite");
+    env.precipitation_texture="drop";
+    auto coverage=[&] {
+        device.render(frame);
+        const auto image=device.capture();
+        std::size_t red=0;
+        for(std::size_t i=0;i<image.rgba.size();i+=4)
+            if(image.rgba[i]>image.rgba[i+1]+100 && image.rgba[i]>image.rgba[i+2]+100) ++red;
+        return red;
+    };
+    const auto drops=coverage();
+    check(drops>20 && drops<dry.rgba.size()/80,"authored rain sprite color and projected size");
+    env.snow=true;
+    check(coverage()>drops*4,"larger projected snow sprites");
+    env.vehicle_half_size={100,100,100};
+    device.render(frame);
+    check(device.capture().rgba==dry.rgba,"precipitation excluded from vehicle interior");
+}
+
+void night_lighting(Device& device) {
+    Frame frame;
+    frame.width=480;
+    frame.height=300;
+    frame.camera.aspect=1.6f;
+    auto& e=frame.environment;
+    e.sun={0,-1,0};
+    e.light_curves.emplace();
+    e.light={};
+    e.shadows=false;
+    e.fog_density=0;
+    e.cloud=0;
+    e.sky_base=e.sky_overlay="dark";
+    frame.images["dark"]=solid(0,0,24);
+    auto sample=[&](int r,int g,int b,const char* why) {
+        device.render(frame);
+        auto view=device.capture();
+        check(std::abs(pixel(view,240,150,0)-r)<=1 && std::abs(pixel(view,240,150,1)-g)<=1 &&
+              std::abs(pixel(view,240,150,2)-b)<=1,why);
+    };
+    sample(0,0,24,"preserve authored night sky including black channels at horizon");
+    auto mesh=rectangle("");
+    for(auto& v:mesh->vertices) v.normal={0,1,0};
+    auto& surface=frame.draws.emplace_back();
+    surface.ground=true;
+    surface.mesh=mesh;
+    e.ambient={.05f,.05f,.08f};
+    e.overhead={.01f,.01f,.02f};
+    sample(15,15,26,"apply night coefficients in display space");
+    surface.ground_light=std::make_shared<GroundLight>("street",Point3{},300.f);
+    frame.images["street"]=solid(30,25,20);
+    sample(45,40,46,"add baked lamp energy before light transfer");
+    surface.receives_map_light=false;
+    sample(15,15,26,"night surface can opt out of map light");
+}
+
+void terrain_layers(Device& device) {
+    Frame f;
+    f.width=480;
+    f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.ambient={1,1,1};
+    f.environment.light={};
+    f.environment.shadows=false;
+    f.environment.fog_density=0;
+    auto paint=rectangle("soil");
+    // Sample the left albedo texel (2.25), right detail texel (.75)
+    // and the unwrapped left paint texel (.1875) on the same triangle.
+    for(auto& v:paint->vertices) v.u=.1875f;
+    paint->materials.front().blend=true;
+    auto& layer=f.draws.emplace_back();
+    layer.mesh=paint;
+    layer.ground=true;
+    auto& materials=layer.bindings.emplace_back();
+    materials.detail_map="detail";
+    materials.coverage_mask="coverage";
+    materials.texture_scale=12;
+    materials.detail_scale=4;
+    f.images["soil"]=std::make_shared<Image>(Image{2,1,{255,255,255,0,255,0,0,0}});
+    f.images["detail"]=std::make_shared<Image>(Image{2,1,{255,0,0,0,0,128,255,0}});
+    f.images["coverage"]=std::make_shared<Image>(Image{2,1,{0,0,0,255,0,0,0,0}});
+    auto& background=f.draws.emplace_back();
+    background.mesh=rectangle("reference");
+    background.world=Mat4::translation({0,0,1});
+    f.images["reference"]=solid(255,0,0);
+    device.render(f);
+    const auto frame=device.capture();
+    // Black detail suppresses a channel, white retains it. The half
+    // value is decoded from sRGB and re-encoded after the ambient term.
+    check(pixel(frame,240,150,0)<5 && pixel(frame,240,150,1)>100 &&
+          pixel(frame,240,150,1)<125 && pixel(frame,240,150,2)>210,
+          "terrain detail modulation and independent coverage");
+    auto half=solid(0,0,0);
+    half->rgba[3]=128;
+    f.images["coverage"]=half;
+    device.render(f);
+    const auto blended=device.capture();
+    check(pixel(blended,240,150,0)>95 && pixel(blended,240,150,0)<125 &&
+          pixel(blended,240,150,2)>95 && pixel(blended,240,150,2)<125,
+          "terrain coverage paints with straight source alpha");
+    auto transparent=solid(255,255,255);
+    transparent->rgba[3]=0;
+    f.images["coverage"]=transparent;
+    device.render(f);
+    const auto underlying=device.capture();
+    check(pixel(underlying,240,150,0)>210 && pixel(underlying,240,150,2)<5,
+          "unpainted terrain reveals underlying base");
+}
+
+void map_priorities(Device& device) {
+    Frame frame;
+    frame.width=480;
+    frame.height=300;
+    frame.camera.aspect=1.6f;
+    frame.environment.ambient={1,1,1};
+    frame.environment.light={};
+    frame.environment.shadows=false;
+    frame.environment.fog_density=0;
+    frame.images["coating"]=solid(255,0,0);
+    frame.images["label"]=solid(255,255,0);
+    frame.images["road"]=solid(0,255,0);
+    frame.images["paint"]=solid(0,0,255);
+    frame.images["mask"]=solid(0,0,0);
+    const auto add=[&](RenderStage stage,const char* name,float z,float width,bool blend=false)->Draw& {
+        auto mesh=rectangle(name);
+        mesh->materials[0].blend=blend;
+        auto& draw=frame.draws.emplace_back();
+        draw.stage=stage;
+        draw.mesh=mesh;
+        draw.world=Mat4::translation({0,0,z-4})*Mat4::scale({width,1,1});
+        draw.bindings.emplace_back();
+        return draw;
+    };
+    // Narrow label sits slightly behind its no-Z-write backing. An early
+    // paint pass leaves the backing intact and permits the label to show.
+    add(RenderStage::Vehicles,"label",3.03f,.1f,true);
+    add(RenderStage::Vehicles,"coating",3,.5f).bindings[0].depth_write=false;
+    add(RenderStage::Splines,"road",4,1).bindings[0].depth_write=false;
+    add(RenderStage::Terrain,"paint",5,2,true).bindings[0].coverage_mask="mask";
+    device.render(frame);
+    const auto view=device.capture();
+    check(pixel(view,240,150,0)>210 && pixel(view,240,150,1)>210 && pixel(view,240,150,2)<5,
+          "registration visible over a non-writing backing");
+    check(pixel(view,270,150,0)>210 && pixel(view,270,150,1)<5 && pixel(view,270,150,2)<5,
+          "masked terrain cannot overwrite an opaque no-Z-write panel");
+    check(pixel(view,295,150,1)>210 && pixel(view,295,150,2)<5,
+          "masked terrain cannot overwrite a non-writing road");
+    check(pixel(view,325,150,0)<5 && pixel(view,325,150,2)>210,
+          "paint remains visible outside the road and panel");
+
+    // A bus with a distant tinted window, then a body panel and a label.
+    // Reordering all translucent materials after the body would let the
+    // window darken the paint wherever the cabin has no opaque geometry.
+    frame.draws.clear();
+    frame.images["glass"]=std::make_shared<Image>(Image{1,1,{0,0,0,128}});
+    add(RenderStage::Vehicles,"glass",6,2,true);
+    add(RenderStage::Vehicles,"coating",3,.5f).bindings[0].depth_write=false;
+    add(RenderStage::Vehicles,"label",3.03f,.1f,true);
+    // A later, more distant opaque surface tests the label's depth write.
+    add(RenderStage::Vehicles,"road",5,.1f);
+    for(auto& draw:frame.draws) draw.model_origin=Point3{0,0,4};
+    device.render(frame);
+    const auto panel=device.capture();
+    check(pixel(panel,270,150,0)>210 && pixel(panel,270,150,1)<5,
+          "inner glass must precede the outer panel");
+    check(pixel(panel,240,150,0)>210 && pixel(panel,240,150,1)>210,
+          "authored blended label writes depth unless suppressed");
+}
+
+// Check the offscreen orientation as well as the source glass UV basis.
+void reflections(Device& device) {
+    Frame frame;
+    frame.width=480;
+    frame.height=300;
+    frame.camera.aspect=1.6f;
+    frame.environment.ambient={1,1,1};
+    frame.environment.light={};
+    frame.environment.shadows=false;
+    frame.environment.fog_density=0;
+    auto mirror=frame.camera;
+    mirror.position={0,0,4};
+    mirror.forward={0,0,-1};
+    frame.mirrors.push_back({":mirror/0",mirror,256,256});
+    auto normal=rectangle(":mirror/0");
+    frame.draws.emplace_back().mesh=normal;
+    // Only the mirror sees the two panels behind the driver.
+    for (int side:{-1,1}) {
+        const auto name=side>0?"right-panel":"left-panel";
+        frame.images[name]=side>0?solid(255,0,0):solid(0,255,0);
+        auto& draw=frame.draws.emplace_back();
+        auto panel=rectangle(name);
+        panel->materials[0].double_sided=true;
+        draw.mesh=panel;
+        draw.world=Mat4::translation({static_cast<float>(side),1,-4.5f});
+    }
+    auto check_orientation=[&](const char* message) {
+        device.render(frame);
+        const auto image=device.capture();
+        check(pixel(image,256,126,0)>180 && pixel(image,256,126,1)<80 &&
+              pixel(image,224,126,1)>180 && pixel(image,224,126,0)<80,message);
+    };
+    check_orientation("mirror keeps right marker on the right");
+    auto reversed=rectangle(":mirror/0");
+    for (auto& vertex:reversed->vertices) vertex.u=1-vertex.u;
+    frame.draws[0].mesh=reversed;
+    frame.draws[0].bindings.emplace_back().reverse_u=true;
+    check_orientation("authored reflection stays upright and correctly handed");
+}
+
+// All draws use the same mesh and pixel data. Only per-draw addressing
+// changes. The last draw exercises the handover to an unsampled UI pass.
+void addressing(Device& device) {
+    Frame frame;
+    frame.width=480;frame.height=300;frame.camera.aspect=1.6f;
+    frame.environment.light={};
+    frame.environment.ambient={1,1,1};
+    frame.environment.shadows=false;
+    const auto tile=rectangle("paint");
+    tile->materials[0].alpha_test=true;
+    frame.images["paint"]=solid(0,255,0);
+    frame.images["alpha"]=solid(255,255,255);
+    using RGBA=std::array<std::uint8_t,4>;
+    const auto panel=[&](float x,std::optional<RGBA> border) {
+        auto& d=frame.draws.emplace_back();
+        d.mesh=tile;
+        d.world=Mat4::translation({x,0,0});
+        auto& binding=d.bindings.emplace_back();
+        binding.transparency="alpha";
+        binding.u_offset=2;
+        binding.border=border;
+    };
+    panel(-2.1f,RGBA{255,0,0,255});
+    panel(0,RGBA{0,0,255,255});
+    panel(2.1f,{});
+    frame.ui.picture(15,16,30,32,"paint");
+    device.render(frame);
+    auto image=device.capture();
+    check(pixel(image,104,150,0)>150 && pixel(image,104,150,1)<50,"red border sampler");
+    check(pixel(image,240,150,2)>150 && pixel(image,240,150,0)<50,"distinct blue border sampler");
+    check(pixel(image,376,150,1)>150 && pixel(image,376,150,2)<50,"repeat after border");
+    auto& binding=frame.draws.back().bindings.front();
+    frame.images["paint"]=std::make_shared<Image>(Image{2,1,{0,255,0,255,255,0,0,255}});
+    binding.clamp=true;
+    device.render(frame);
+    check(pixel(device.capture(),376,150,0)>150,"edge clamp after shared border texture");
+    binding.border=RGBA{0,0,255,255};
+    device.render(frame);
+    image=device.capture();
+    check(pixel(image,376,150,2)>150 && pixel(image,376,150,0)<50,"explicit border beats clamp");
+    check(pixel(image,20,32,1)>130 && pixel(image,20,32,2)<50,"UI uses image's own sampler");
+    frame.environment.zenith={};
+    frame.environment.horizon={};
+    for (auto a : std::array<std::uint8_t,2>{128,129}) {
+        binding.border=RGBA{0,0,255,a};
+        device.render(frame);
+        check((pixel(device.capture(),376,150,2)>150)==(a>128),"border alpha and explicit mask");
+    }
+
+    // Oblique camera sees the floor under an overhead card. The sun is
+    // directly above it, so only the shadow pass can darken this pixel.
+    frame.draws.clear();
+    frame.ui.items.clear();
+    frame.environment.shadows=true;
+    frame.environment.ambient={.05f,.05f,.05f};
+    frame.environment.light={.9f,.9f,.9f};
+    frame.environment.sun={0,1,0};
+    frame.camera.position={0,2,0};
+    frame.camera.forward=normalized({0,-2,4});
+    auto horizontal=[](float extent,float y) {
+        auto mesh=rectangle("");
+        mesh->materials[0].double_sided=true;
+        for (auto& v : mesh->vertices) {
+            v.position={v.position.x*extent,y,4-v.position.y*extent};
+            v.normal={0,1,0};
+        }
+        return mesh;
+    };
+    frame.draws.emplace_back().mesh=horizontal(3,0);
+    frame.draws.back().casts_shadow=false;
+    auto caster=horizontal(.9f,1);
+    caster->materials[0].alpha_test=true;
+    caster->materials[0].texture="paint";
+    frame.draws.emplace_back().mesh=caster;
+    auto& shade=frame.draws.back().bindings.emplace_back();
+    shade.transparency="alpha";
+    shade.u_offset=-2;
+    shade.border=RGBA{255,255,255,0};
+    device.render(frame);
+    const int clear=pixel(device.capture(),240,150,0);
+    shade.border=RGBA{255,255,255,255};
+    device.render(frame);
+    check(clear>pixel(device.capture(),240,150,0)+75,"border alpha matches shadow pass");
+
+    // The centre of the floor is at (0,0,4) with local X and Z both 1.
+    // The recovered 3-by-3 projection therefore addresses column 12, row 20.
+    frame.draws.resize(1);
+    auto& ground=frame.draws.front();
+    ground.ground=true;
+    ground.ground_light=std::make_shared<GroundLight>("baked",Point3{-1,0,3},8.f);
+    auto baked=std::make_shared<Image>();
+    baked->width=baked->height=32;
+    for(int y=0;y<32;++y) for(int x=0;x<32;++x) {
+        const bool lit=std::abs(x-12)<2 && std::abs(y-20)<2;
+        baked->rgba.insert(baked->rgba.end(),{std::uint8_t(lit?0:255),std::uint8_t(lit?255:0),0,255});
+    }
+    frame.images["baked"]=baked;
+    frame.environment.ambient={};
+    frame.environment.overhead={};
+    frame.environment.shadows=false;
+    frame.environment.light={};
+    frame.environment.sun={0,-1,0};
+    frame.environment.fog_density=0;
+    frame.lights={{{0,2,4},{1,0,0},12,true}};
+    device.render(frame);
+    image=device.capture();
+    check(pixel(image,240,150,1)>215 && pixel(image,240,150,0)<20,"ground-map alignment and no duplicate lamp");
+    frame.lights.push_back({{0,2,4},{0,0,1},12,false});
+    device.render(frame);
+    check(pixel(device.capture(),240,150,2)>170,"vehicle light still affects baked ground");
+    frame.lights.clear();
+    ground.receives_map_light=false;
+    device.render(frame);
+    check(pixel(device.capture(),240,150,1)<20,"maplight opt out");
+    ground.receives_map_light=true;
+    frame.environment.sun={0,1,0};
+    device.render(frame);
+    check(pixel(device.capture(),240,150,1)<20,"ground-map daylight suppression");
+}
+}
+int main(int argc,char** argv) try {
+    struct SDLStart {
+        SDLStart() { if(!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError()); }
+        ~SDLStart(){SDL_Quit();}
+    } sdl;
+    setup_gl();
+    std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Test",480,300,SDL_WINDOW_OPENGL|SDL_WINDOW_HIDDEN),SDL_DestroyWindow);
+    check(!!window,SDL_GetError());
+    int loads=0;
+    auto dev=opengl(window.get(),[&](const auto&){++loads;return solid(235,40,37);},false);
+    std::cout<<dev->adapter()<<'\n';
+    Frame f;
+    f.width=480;f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment=Environment::outdoor(43200,.35f,0);
+    f.images["generated"]=solid(30,230,120);
+    f.draws.emplace_back().mesh=rectangle("generated");
+    f.draws.emplace_back().mesh=rectangle("authored");
+    f.draws.back().world=Mat4::translation({1,0,1});
+    f.draws.push_back(f.draws.at(0));
+    f.draws.back().world=Mat4::translation({0,0,-30});
+    f.ui.box(10,10,260,44,rgb(0x102334),10);
+    f.ui.text(25,15,21,"Native test • Straße");
+    f.ui.line(14,75,110,75,rgb(0xe6bf6a),5);
+    f.ui.picture(385,25,44,44,"generated");
+    auto stats=dev->render(f);
+    check(stats.visible==2 && stats.calls==2 && stats.triangles==4 && stats.culled==1,"frustum counts");
+    check(stats.resident_meshes==2 && stats.textures==2 && stats.missing_textures==0,"resource counts");
+    const auto first=dev->capture();
+    check(first.width==480 && first.height==300,"readback resolution");
+    check(pixel(first,240,150,1)>130 && pixel(first,240,150,0)<65,"near opaque occludes far");
+    check(pixel(first,330,150,0)>130 && pixel(first,330,150,1)<90,"far visible at right");
+    check(pixel(first,400,40,1)>190 && pixel(first,400,40,0)<50,"overlay image origin");
+    check(pixel(first,20,75,0)>190 && pixel(first,20,75,2)<140,"overlay line");
+    if(argc>1) write_png(argv[1],first);
+    dev->present();
+    f.images["generated"]=solid(36,45,250);
+    f.environment.shadows=false;
+    dev->render(f);
+    check(pixel(dev->capture(),240,150,2)>160,"texture invalidation");
+    check(loads==1,"image reuse");
+    dev->reset_cache();
+    dev->render(f);
+    check(loads==2,"reset re-uploads assets");
+    auto glass=rectangle("generated");
+    glass->materials.front().blend=true;
+    f.draws.front().mesh=glass;
+    f.draws.front().bindings.emplace_back().transparency="mask";
+    auto color=solid(30,224,24);
+    color->rgba[3]=0;
+    f.images["generated"]=color;
+    f.images["mask"]=solid(0,0,0);
+    dev->render(f);
+    check(pixel(dev->capture(),240,150,1)>140,"transparency map replaces paint alpha");
+    // An explicit mask overrides the transparent albedo. Compare to
+    // the original byte reference with GREATER (equality must fail).
+    auto cut=rectangle("generated");
+    cut->materials.front().alpha_test=true;
+    f.draws.front().mesh=cut;
+    f.environment.shadows=true;
+    for(auto value:{127,128,129,255}) {
+        auto mask=solid(0,0,0);
+        mask->rgba[3]=static_cast<std::uint8_t>(value);
+        f.images["mask"]=mask;
+        dev->render(f);
+        check((pixel(dev->capture(),240,150,1)>130)==(value>128),"alpha-test boundary");
+    }
+    // A single-tile mask with one completely painted edge. Extension
+    // past a boundary must never pull coverage from the opposite edge.
+    f.draws.front().bindings.front().coverage_mask="coverage";
+    f.images["coverage"]=std::make_shared<Image>(Image{2,1,{0,0,0,255,0,0,0,0}});
+    for(float u:{-.25f,1.25f}) {
+        auto border=rectangle("generated");
+        border->materials.front().alpha_test=true;
+        for(auto& v:border->vertices) v.u=u;
+        f.draws.front().mesh=border;
+        dev->render(f);
+        check((pixel(dev->capture(),240,150,1)>130)==(u<0),"tile coverage wrap");
+    }
+    f.draws.front().bindings.front().coverage_mask.clear();
+    f.environment.shadows=false;
+    f.draws.front().mesh=glass;
+    cut.reset();
+    f.particles={{{0,0,2},{1,0,0},.55f,.88f},{{0,0,3},{0,0,1},.55f,1}};
+    dev->render(f);
+    auto mist=dev->capture();
+    check(pixel(mist,240,150,0)>200 && pixel(mist,240,150,2)<58,"alpha particle sorting");
+    check(pixel(mist,300,150,1)>80,"particle edge falloff");
+    f.particles.clear();
+    glass.reset();
+    f.draws.clear();f.ui.items.clear();
+    check(dev->render(f).resident_meshes==0,"expired geometry released");
+    // No installation needed. Use a solid plate for each panorama and
+    // move one star in and out of the camera's optical axis.
+    Frame sky;
+    sky.width=480;sky.height=300;sky.camera.aspect=1.6f;
+    sky.camera.forward=normalized({0,.6f,1});
+    auto& env=sky.environment;
+    env.sun={0,-1,0};env.light={};env.cloud=0;
+    env.zenith={};env.horizon={};
+    env.sky_base="base";env.sky_overlay="over";
+    sky.images["base"]=solid(255,0,0);
+    sky.images["over"]=solid(0,0,255);
+    env.sky_blend=.5f;
+    dev->render(sky);
+    const auto blended=dev->capture();
+    check(pixel(blended,240,150,0)>120 && pixel(blended,240,150,2)>120 &&
+          pixel(blended,240,150,1)==0,"sky texture blend");
+    env.sky_base.clear();env.sky_overlay.clear();
+    env.starlight=1;
+    env.stars=std::make_shared<StarCatalog>(1,Star{sky.camera.forward,{0,1,0},2});
+    dev->render(sky);
+    auto star=dev->capture();
+    check(pixel(star,240,150,1)>105 && pixel(star,240,150,3)==255,"catalogue projection");
+    env.cloud=1;
+    env.cloud_texture="cloud";
+    sky.images["cloud"]=solid(255,255,255);
+    dev->render(sky);
+    check(pixel(dev->capture(),240,150,1)<15,"opaque cloud transmits stars");
+    auto opening=solid(255,255,255);
+    opening->rgba[3]=0;
+    sky.images["cloud"]=opening;
+    dev->render(sky);
+    check(pixel(dev->capture(),240,150,1)>105,"scattered cloud opening");
+    env.overcast_texture=true;
+    dev->render(sky);
+    check(pixel(dev->capture(),240,150,1)<15,"overcast cloud respects alpha hole");
+    env.cloud_texture.clear();
+    env.cloud=0;
+    env.equator_to_world=Mat4::rotation({0,1,0},1.f);
+    dev->render(sky);
+    check(pixel(dev->capture(),240,150,1)==0,"sidereal rotation");
+    env.moon_to_world=Mat4::rotation({1,0,0},std::numbers::pi_v<float>-std::atan(.6f));
+    env.moon=env.moon_to_world.vector({0,0,-1});
+    env.sun=-env.moon;
+    dev->render(sky);
+    check(pixel(dev->capture(),240,150,1)>220,"full moon");
+    env.sun=env.moon;
+    dev->render(sky);
+    check(pixel(dev->capture(),240,150,1)<40,"new moon");
+    auto floor=rectangle("");
+    floor->materials[0].double_sided=true;
+    for(auto& v:floor->vertices) {
+        v.position={v.position.x*3,0,4-v.position.y*3};
+        v.normal={0,1,0};
+    }
+    sky.camera.position={0,2,0};
+    sky.camera.forward=normalized({0,-2,4});
+    env.ambient={.75f,.75f,.75f};
+    sky.draws.emplace_back().mesh=floor;
+    sky.contacts.push_back({{0,0,4},{0,0,1},1,2,.85f});
+    dev->render(sky);
+    check(pixel(dev->capture(),240,150,0)>210,"non-receiving ground");
+    sky.draws.back().ground=true;
+    dev->render(sky);
+    const auto shadowed=dev->capture();
+    check(pixel(shadowed,240,150,0)<120 && pixel(shadowed,368,150,0)>210,"contact shadow footprint");
+    sky.contacts[0].position.y=3;
+    dev->render(sky);
+    check(pixel(dev->capture(),240,150,0)>210,"contact excludes bridge deck");
+    night_lighting(*dev);
+    terrain_layers(*dev);
+    precipitation_sprite(*dev);
+    material_lamps(*dev);
+    map_priorities(*dev);
+    reflections(*dev);
+    addressing(*dev);
+    std::cout<<"OpenGL rendering test passed\n";
+    return 0;
+} catch(const std::exception& ex) {
+    std::cerr<<ex.what()<<'\n';
+    return 1;
+}

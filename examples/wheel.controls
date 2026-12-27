@@ -1,0 +1,31 @@
+OMSI_NATIVE_CONTROLS 1
+# Example only. Press Ctrl+F1 to measure your own hardware.
+# Remove key entries to retain the default physical keyboard actions.
+key "F" front
+key "G" rear
+device wheel 0
+# Axis format for steering: index, left, center, right, dead zone, exponent.
+axis steer 0 -32768 0 32767 0.025 1.0
+# Pedal axes: index, released, pressed, dead zone, exponent.
+axis throttle 1 32767 -32768 0.03 1
+axis brake 2 32767 -32768 0.035 1.2
+axis clutch 3 32767 -32768 0.02 1
+button 0 horn
+button 1 parking
+button 2 front
+button 3 rear
+button 4 left
+button 5 right
+button 6 off
+button 7 view
+button 8 gear1
+button 9 gear2
+button 10 gear3
+button 11 gear4
+button 12 gear5
+button 13 gear6
+button 14 gearR
+hat 0 up next
+hat 0 down previous
+hat 0 right terminal
+hat 0 left timetable

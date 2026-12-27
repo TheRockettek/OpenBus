@@ -1,0 +1,36 @@
+{init}
+    1 (S.L.engine_on)
+{end}
+{frame}
+    (L.L.ticketprinter_druckt)
+    {if}
+        (L.L.timer) (L.S.Timegap) + (S.L.timer) 0.2 >
+        {if}
+            (L.L.fare) (S.L.GivenTicket)
+            0 (S.L.ticketprinter_druckt)
+        {endif}
+    {endif}
+{end}
+{trigger:ticketprinter_button_ticket_0}
+    0 (S.L.fare)
+{end}
+{trigger:ticketprinter_button_ticket_1}
+    1 (S.L.fare)
+{end}
+{trigger:ticketprinter_button_enter}
+    0 (S.L.timer)
+    1 (S.L.ticketprinter_druckt)
+    (T.L.printing)
+{end}
+{trigger:ticketprinter_getticket}
+    -1 (S.L.GivenTicket)
+    (T.L.picked_up)
+{end}
+{trigger:cashdesk_changer_small}
+    1 (M.V.GiveChangeCoin)
+    (T.L.coin)
+{end}
+{trigger:cashdesk_changer_pair}
+    1 (M.V.GiveChangeCoin)
+    1 (M.V.GiveChangeCoin)
+{end}

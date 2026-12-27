@@ -1,0 +1,4 @@
+# Physical door four on VanHool_A3xx/VHA32598_Main.bus.
+# Use the doors page to observe the actual measured opening.
+10 trigger vehicle_door_4
+240 trigger vehicle_door_4

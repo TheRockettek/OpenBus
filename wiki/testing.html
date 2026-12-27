@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Testing and troubleshooting | OMSI Developer Wiki</title><meta name="description" content="Use the native script probe and integrated driving runtime."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html" aria-current="page">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Testing and troubleshooting</div><h1>Testing and troubleshooting</h1><p class="lead">Use the native script probe and integrated driving runtime.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#quick-tests">Quick tests</a></li><li><a href="#troubleshooting-by-symptom">Troubleshooting by symptom</a></li><li><a href="#compatibility">Compatibility</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li></ul></nav><h2 id="quick-tests">Quick tests</h2>
+<p>From the repository root with a built native application:</p>
+<pre><code class="language-sh">./build/omsi-core eval '10 3 -'
+./build/omsi-core run examples/counter.osc --list
+./build/omsi-core run examples/counter.osc --frames 4 --at 2:double --events --strict --get count
+</code></pre>
+<p>Set OMSI_DIR to the installed content folder with maps and Vehicles. Then:</p>
+<pre><code class="language-sh">./build/omsi-core map &quot;$OMSI_DIR/maps/Grundorf/global.cfg&quot; --check-terrain
+./build/omsi-core run &quot;$OMSI_DIR/Vehicles/MAN_SD202/MAN_D92.bus&quot; --list
+./build/omsi-core timetable &quot;$OMSI_DIR/maps/Grundorf/TTData/76.ttl&quot; --tour 0 --trip 0
+./omsi-linux --map Grundorf --headless --frames 60 --verbose
+./omsi-linux --verify-trip --match-trip
+</code></pre>
+<h2 id="troubleshooting-by-symptom">Troubleshooting by symptom</h2>
+<table>
+<thead>
+<tr>
+<th>Issue</th>
+<th>Check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Missing mesh</td>
+<td>Filename casing, dependencies, supported dialect</td>
+</tr>
+<tr>
+<td>Empty map</td>
+<td>Tile list, missing terrain, malformed records</td>
+</tr>
+<tr>
+<td>Vehicle falls through a bridge</td>
+<td>Contact profile and surface mesh</td>
+</tr>
+<tr>
+<td>Incorrect script result</td>
+<td>Operand order, stack reuse, declaration</td>
+</tr>
+<tr>
+<td>Missing trigger</td>
+<td>Block list, model mouse event, event name</td>
+</tr>
+<tr>
+<td>Passenger cannot board</td>
+<td>Door state, path direction, threshold, cabin records</td>
+</tr>
+<tr>
+<td>Wrong sign</td>
+<td>HOF code vs index, route and display variables</td>
+</tr>
+<tr>
+<td>AI cannot finish</td>
+<td>Path direction, stop offset, time profile and date</td>
+</tr>
+<tr>
+<td>Silent sound</td>
+<td>Name, file, gain, conditions and camera</td>
+</tr>
+</tbody>
+</table>
+<h2 id="compatibility">Compatibility</h2>
+<p>Native tests establish behavior for the tested paths. Protected assets, Windows DLL extensions and some editor features remain unavailable. Always validate third-party add-ons and original OMSI compatibility using the intended versions.</p>
+<h3 id="commands-clocks-and-diagnostics">Commands, clocks and diagnostics</h3>
+<p>The command parser is in <a href="../native/main.cpp">native/main.cpp</a>. <code>eval</code> wraps the expression in an <code>{init}</code> block and defaults to zero frames. <code>run</code> defaults to one frame. A file ending in <code>.osc</code> is treated as an independent script. A vehicle file supplies its own script and constant lists.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--list</code></td>
+<td>Print the sorted block keys and exit before executing a block</td>
+</tr>
+<tr>
+<td><code>--entry NAME</code></td>
+<td>Execute only this exact block key, such as <code>init</code>, <code>frame</code>, <code>macro:increment</code> or <code>trigger:double</code>. No automatic initialization precedes it</td>
+</tr>
+<tr>
+<td><code>--frames N</code></td>
+<td>Execute this number of frames after initialization. Zero is useful for inspecting initialization</td>
+</tr>
+<tr>
+<td><code>--ai</code></td>
+<td>Use <code>frame_ai</code> as the frame key. A missing block is diagnosed</td>
+</tr>
+<tr>
+<td><code>--trigger ID</code></td>
+<td>Append a trigger to the post-init sequence. Use its name without the <code>trigger:</code> prefix</td>
+</tr>
+<tr>
+<td><code>--at N:ID</code></td>
+<td>Fire the trigger just before frame <code>N</code>, starting at zero. Multiple entries at the same tick preserve insertion order. The tick must exist and the option conflicts with <code>--entry</code></td>
+</tr>
+<tr>
+<td><code>--dt SECONDS</code></td>
+<td>Set a positive <code>timegap</code>. Default 0.02. This command changes the probe step only</td>
+</tr>
+<tr>
+<td><code>--sys ID=NUMBER</code></td>
+<td>Initialize a system variable, for example <code>time</code> or <code>gettime</code></td>
+</tr>
+<tr>
+<td><code>--set ID=NUMBER</code> and <code>--text ID=TEXT</code></td>
+<td>Seed numeric and string locals before initialization. A script can overwrite either</td>
+</tr>
+<tr>
+<td><code>--seed N</code> and <code>--number TEXT</code></td>
+<td>Set the 32-bit simulation seed and the host's vehicle number for <code>NrSpecRandom</code></td>
+</tr>
+<tr>
+<td><code>--events</code></td>
+<td>Print each sound, soundfile, message, change or stack request at the time it is emitted</td>
+</tr>
+<tr>
+<td><code>--get ID</code></td>
+<td>Print a numeric local. Use <code>--get '$name'</code> for a string. A variable never read or assigned is an error</td>
+</tr>
+<tr>
+<td><code>--parent FILE</code></td>
+<td>For a <code>[scriptshare]</code> trailer, verify the selected front section lists that exact trailer</td>
+</tr>
+<tr>
+<td><code>--strict-scripts</code></td>
+<td>Enforce strict vehicle script parsing. Standalone scripts and expressions already use strict loading</td>
+</tr>
+<tr>
+<td><code>--strict</code></td>
+<td>Return code 3 if the host received any unsupported callback. This test happens after execution</td>
+</tr>
+</tbody>
+</table>
+<p>Normal order is <code>init</code> when present, followed by <code>--trigger</code> entries. Frame <code>i</code> receives <code>time = fmod(start + i × dt, 86400)</code> and <code>gettime = initial_gettime + i × dt</code>. Scheduled triggers execute next, then <code>frame</code> or <code>frame_ai</code>. For an ordinary positive start, <code>time</code> wraps at midnight and <code>gettime</code> remains monotonic. The core probe does not change calendar fields at midnight. The driving host updates day, month, year and day of year.</p>
+<p>With no <code>--get</code> request, the report includes the top number and string. <code>eval</code> always shows them. Known callbacks with a missing lookup and unknown callback names are different cases. An unknown name increments its own counter and execution continues without a synthesized value. The final list is sorted by callback name. Treat downstream results as suspect until a missing callback's stack contract is known.</p>
+<table>
+<thead>
+<tr>
+<th>Core exit code</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Completed, requested help or listed blocks. Without <code>--strict</code>, check the callback summary</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Input, configuration, lookup, budget or runtime failure. Read stderr for file and block context</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Unknown command or missing main command argument</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Execution completed with at least one unsupported host callback under <code>--strict</code></td>
+</tr>
+</tbody>
+</table>
+<p>The driving host uses a separate <a href="../docs/native.md">exit code contract</a>. In particular <code>--verify-trip</code> can return 2 for incomplete service.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../docs/coverage.md">Coverage matrix</a></li>
+<li><a href="../docs/validation.md">Validation</a></li>
+<li><a href="../docs/compatibility.md">Compatibility</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

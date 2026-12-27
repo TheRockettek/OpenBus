@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HOF and destination data | OMSI Developer Wiki</title><meta name="description" content="Route computer strings, destination codes and stop lists."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html" aria-current="page">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / HOF and destination data</div><h1>HOF and destination data</h1><p class="lead">Route computer strings, destination codes and stop lists.</p><h2 id="depot-structure">Depot structure</h2>
+<table>
+<thead>
+<tr>
+<th>Keyword</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>[name]</td>
+<td>Depot name</td>
+</tr>
+<tr>
+<td>[servicetrip]</td>
+<td>Service trip identifier</td>
+</tr>
+<tr>
+<td>stringcount_terminus</td>
+<td>Number of strings per target</td>
+</tr>
+<tr>
+<td>stringcount_busstop</td>
+<td>Number of strings per stop</td>
+</tr>
+<tr>
+<td>[global_strings]</td>
+<td>Count then strings</td>
+</tr>
+<tr>
+<td>[addterminus]</td>
+<td>Code, identifier, configured string fields</td>
+</tr>
+<tr>
+<td>[addterminus_allexit]</td>
+<td>Same with all-exit marker</td>
+</tr>
+<tr>
+<td>[addbusstop]</td>
+<td>Identifier followed by string fields</td>
+</tr>
+<tr>
+<td>[addterminus_list] / [addbusstop_list]</td>
+<td>Tab-separated table terminated by [end]</td>
+</tr>
+<tr>
+<td>[infosystem_trip]</td>
+<td>Route code, description, terminus code, line string</td>
+</tr>
+<tr>
+<td>[infosystem_busstop_list]</td>
+<td>Count then stop identifiers for preceding route</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-text">[name]
+Example Depot
+stringcount_terminus
+2
+stringcount_busstop
+1
+[addterminus]
+101
+Town Centre
+TOWN CENTRE
+Town Centre
+[addbusstop]
+Market Street
+Market Street
+[infosystem_trip]
+10101
+Line 101 outbound
+101
+101
+[infosystem_busstop_list]
+1
+Market Street
+</code></pre>
+<p>String slots depend on the vehicle's display scripts. Match the count and meaning expected by the bus. A timetable defines physical service and timing separately. Keep identifiers consistent.</p>
+<p>Use ./omsi-linux --list-destinations with the selected bus and depot to inspect codes.</p>
+<h3 id="depot-queries">Depot queries</h3>
+<p>Read a <code>.hof</code> with <code>--hof FILE</code> or <code>Depot::load</code>. A depot stores a display name, service-trip identifier, global strings, termini, stops and routes. <code>stringcount_terminus</code> and <code>stringcount_busstop</code> specify the width of the field arrays. The reader accepts individual <code>[addterminus]</code> and <code>[addbusstop]</code> records and tab-separated <code>[addterminus_list]</code> and <code>[addbusstop_list]</code> tables. It retains blank cells, alignment spaces and the all-exit bit. A <code>[infosystem_trip]</code> can own a following <code>[infosystem_busstop_list]</code>. See <a href="../native/depot.cpp">the native reader</a> and the recovered <code>THof.LoadFromFile</code> at <code>007e9700</code>.</p>
+<p>A code identifies an entry in a particular depot. An index is a zero-based position in its arrays. The conversion from script number to an index rounds using <code>nearbyint</code> and rejects values outside the nonnegative signed 32-bit range. Name and stop-identifier comparisons use the retained UTF-16 values. Out-of-range indices produce −1 for numeric lookups and an empty string for text lookups. An absent depot behaves as an empty table in the script host, including consumption of the original arguments.</p>
+<table>
+<thead>
+<tr>
+<th>Callback</th>
+<th>Inputs</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GetRouteIndex</code></td>
+<td>Route code</td>
+<td>Route index</td>
+</tr>
+<tr>
+<td><code>GetTerminusIndex</code></td>
+<td>Terminus code</td>
+<td>Terminus index</td>
+</tr>
+<tr>
+<td><code>GetTerminusCode</code></td>
+<td>Terminus index</td>
+<td>Terminus code</td>
+</tr>
+<tr>
+<td><code>GetRouteTerminusIndex</code></td>
+<td>Route index</td>
+<td>Terminus index found through the route's code</td>
+</tr>
+<tr>
+<td><code>GetBusstopCount</code></td>
+<td>Route index</td>
+<td>Number of stop identifiers in the route</td>
+</tr>
+<tr>
+<td><code>GetBusstopIndex</code></td>
+<td>One string identifier</td>
+<td>Consume text, push corresponding stop index</td>
+</tr>
+<tr>
+<td><code>GetDepotStringGlobal</code></td>
+<td>Global field index</td>
+<td>Consume index, push global text</td>
+</tr>
+<tr>
+<td><code>GetBusstopString</code></td>
+<td>Stop index, field</td>
+<td>Consume two numbers, push stop text</td>
+</tr>
+<tr>
+<td><code>GetTerminusString</code></td>
+<td>Terminus index, field</td>
+<td>Consume two numbers, push destination text</td>
+</tr>
+<tr>
+<td><code>GetRouteBusstopIdent</code></td>
+<td>Route index, stop position</td>
+<td>Consume two numbers, push identifier</td>
+</tr>
+</tbody>
+</table>
+<p>Use <code>./omsi-linux --list-destinations</code> to inspect the active depot's codes. A route and its display are separate values. A driver can set a different display code while preserving every scheduled stop.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../native/depot.cpp">HOF parser</a></li>
+<li><a href="../docs/terminal.md">On-board controller</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

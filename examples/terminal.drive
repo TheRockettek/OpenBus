@@ -1,0 +1,13 @@
+# The supplied D92 and Grundorf depot accept line/course 07600 and route 02.
+# This changes the front sign. The dispatched service keeps its own route.
+40 trigger terminal_line
+47 trigger terminal_0
+54 trigger terminal_7
+61 trigger terminal_6
+68 trigger terminal_0
+75 trigger terminal_0
+82 trigger terminal_enter
+112 trigger terminal_route
+119 trigger terminal_0
+126 trigger terminal_2
+133 trigger terminal_enter

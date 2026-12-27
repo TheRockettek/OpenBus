@@ -1,0 +1,581 @@
+#include "device_setup.hpp"
+#include "canvas.hpp"
+#include "user_files.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace openbus::app {
+namespace {
+using namespace input;
+using render::rgb;
+constexpr auto ink = rgb(0x10202a), white = rgb(0xf5f8f3), gray = rgb(0xb9c6cb),
+               mint = rgb(0x76edbc);
+constexpr auto amber = rgb(0xffc768), slate = rgb(0x293f4b),
+               dark = rgb(0x182c37);
+constexpr float width = 1000, height = 622;
+constexpr std::size_t row_count = 8;
+constexpr std::array<const char *, 4> axis_names{"Steering", "Accelerator",
+                                                 "Brake", "Clutch"};
+std::string decimal(float v) {
+  char buffer[32]{};
+  std::snprintf(buffer, sizeof buffer, "%.2f", v);
+  return buffer;
+}
+std::string label(std::string_view text) {
+  std::string value(text);
+  if (!value.empty() && value[0] >= 'a' && value[0] <= 'z')
+    value[0] = static_cast<char>(value[0] - 'a' + 'A');
+  std::replace(value.begin(), value.end(), '-', ' ');
+  return value;
+}
+std::string binding(const Binding &b) {
+  if (!b.hat_mask)
+    return "Button " + std::to_string(b.button);
+  return "Hat " + std::to_string(b.button) + " " +
+         (b.hat_mask == 1   ? "up"
+          : b.hat_mask == 2 ? "right"
+          : b.hat_mask == 4 ? "down"
+                            : "left");
+}
+const Calibration *calibration(const Device *d, std::size_t i) {
+  if (d)
+    for (auto &a : d->axes)
+      if (static_cast<std::size_t>(a.axis) == i)
+        return &a;
+  return nullptr;
+}
+} // namespace
+
+DeviceSetup::DeviceSetup(Session &s, Devices &d)
+    : sim(s), devices(d), draft(d.profile()) {
+  if (!devices.warnings().empty())
+    message(devices.warnings().front(), true);
+}
+void DeviceSetup::message(std::string text, bool error) {
+  note = std::move(text);
+  warning = error;
+}
+const Port *DeviceSetup::current() const {
+  return port < devices.ports().size() ? &devices.ports().at(port) : nullptr;
+}
+const Device *DeviceSetup::mapping() const {
+  const auto *p = current();
+  if (!p)
+    return nullptr;
+  for (auto &d : draft.devices) {
+    if (d.selector == p->guid && d.ordinal == p->ordinal)
+      return &d;
+    if (d.selector == "any" && static_cast<std::size_t>(d.ordinal) == port)
+      return &d;
+    if (d.selector == "wheel" && p->wheel) {
+      int wheel = 0;
+      for (std::size_t i = 0; i < port; ++i)
+        if (devices.ports()[i].wheel)
+          ++wheel;
+      if (wheel == d.ordinal)
+        return &d;
+    }
+  }
+  return nullptr;
+}
+std::size_t DeviceSetup::total() const {
+  return buttons ? actions().size() : axis_names.size();
+}
+std::size_t DeviceSetup::top() const {
+  return total() <= row_count || item < 3
+             ? 0
+             : std::min(item - 3, total() - row_count);
+}
+void DeviceSetup::select(int dir) {
+  item = static_cast<std::size_t>(
+      (static_cast<int>(item) + dir + static_cast<int>(total())) %
+      static_cast<int>(total()));
+  message("");
+}
+void DeviceSetup::device(int dir) {
+  if (!current())
+    return;
+  const auto n = devices.ports().size();
+  port = (port + (dir > 0 ? 1 : n - 1)) % n;
+  message("");
+}
+void DeviceSetup::cancel() {
+  step = Step::Choose;
+  rest.clear();
+  measured_axis = -1;
+  message("");
+}
+void DeviceSetup::page(bool keys) {
+  if (step != Step::Choose || keys == buttons)
+    return;
+  buttons = keys;
+  item = 0;
+  message("");
+}
+void DeviceSetup::disconnected() {
+  port = 0;
+  cancel();
+  message("Device list changed. Select the device again.", true);
+}
+
+void DeviceSetup::confirm() {
+  const auto *p = current();
+  if (!p) {
+    message(
+        "Connect a controller or press Tab and K to assign keyboard controls",
+        true);
+    return;
+  }
+  if (buttons) {
+    step = Step::Button;
+    message("");
+    return;
+  }
+  if (p->axes == 0) {
+    message("No axes reported by this device", true);
+    return;
+  }
+  const auto axis = static_cast<Axis>(item);
+  if (step == Step::Choose) {
+    rest.clear();
+    for (int i = 0; i < p->axes; ++i)
+      rest.push_back(p->axis(i));
+    step = Step::First;
+    message("");
+    return;
+  }
+  if (step == Step::First) {
+    int best = 0;
+    for (int i = 0; i < p->axes; ++i) {
+      const auto delta =
+          std::abs(p->axis(i) - rest.at(static_cast<std::size_t>(i)));
+      if (delta > best) {
+        measured_axis = i;
+        best = delta;
+      }
+    }
+    if (best < 512) {
+      message("Travel is too short. Move the control farther and press Enter.",
+              true);
+      return;
+    }
+    if (axis == Axis::Steering) {
+      left = p->axis(measured_axis);
+      step = Step::Right;
+      message("");
+      return;
+    }
+  }
+  Calibration cal{axis,
+                  measured_axis,
+                  axis == Axis::Steering ? left : -32768,
+                  rest.at(static_cast<std::size_t>(measured_axis)),
+                  p->axis(measured_axis),
+                  .025f,
+                  1};
+  if (!cal.valid()) {
+    message("Check the opposite endpoint or press Esc to start over", true);
+    return;
+  }
+  auto &d = draft.devices.at(devices.edit_device(port, draft));
+  std::erase_if(d.axes, [&](const auto &a) { return a.axis == axis; });
+  d.axes.push_back(cal);
+  modified = true;
+  cancel();
+  message(std::string(axis_names[item]) + " measured on axis " +
+          std::to_string(cal.index) + ". Release the control.");
+}
+void DeviceSetup::bind(Binding b) {
+  auto &d = draft.devices.at(devices.edit_device(port, draft));
+  std::erase_if(d.buttons, [&](const auto &x) {
+    return (x.button == b.button && x.hat_mask == b.hat_mask) ||
+           x.action == b.action;
+  });
+  d.buttons.push_back(b);
+  modified = true;
+  cancel();
+  message(binding(b) + " now controls " + label(b.action));
+}
+void DeviceSetup::bind(SDL_Scancode keycode) {
+  std::string key = SDL_GetScancodeName(keycode);
+  if (reserved(keycode) || key.empty()) {
+    message("This key is reserved for the host. Choose another key.", true);
+    return;
+  }
+  const auto action = actions()[item];
+  std::erase_if(draft.keys, [&](const auto &k) {
+    return SDL_GetScancodeFromName(k.scancode.c_str()) == keycode;
+  });
+  draft.keys.push_back({key, std::string(action)});
+  modified = true;
+  cancel();
+  message("Keyboard " + key + " now controls " + label(action));
+}
+void DeviceSetup::clear() {
+  if (buttons)
+    std::erase_if(draft.keys,
+                  [&](const auto &k) { return k.action == actions()[item]; });
+  if (mapping()) {
+    auto index = devices.edit_device(port, draft);
+    auto &d = draft.devices[index];
+    if (buttons)
+      std::erase_if(d.buttons,
+                    [&](const auto &b) { return b.action == actions()[item]; });
+    else
+      std::erase_if(d.axes, [&](const auto &c) {
+        return c.axis == static_cast<Axis>(item);
+      });
+    if (d.axes.empty() && d.buttons.empty())
+      draft.devices.erase(draft.devices.begin() +
+                          static_cast<std::ptrdiff_t>(index));
+  }
+  modified = true;
+  message("Custom binding cleared. Keyboard defaults apply where no override "
+          "remains.");
+}
+void DeviceSetup::adjust(bool curve, int direction) {
+  if (buttons || !calibration(mapping(), item))
+    return;
+  const auto index = devices.edit_device(port, draft);
+  for (auto &a : draft.devices[index].axes)
+    if (a.axis == static_cast<Axis>(item)) {
+      if (curve)
+        a.exponent = std::clamp(
+            a.exponent + static_cast<float>(direction) * .05f, .25f, 4.f);
+      else
+        a.deadzone = std::clamp(
+            a.deadzone + static_cast<float>(direction) * .005f, 0.f, .8f);
+      modified = true;
+    }
+}
+
+bool DeviceSetup::apply(bool save) {
+  try {
+    const auto bytes = draft.encode();
+    auto checked = Profile::parse(bytes);
+    auto previous = devices.profile();
+    devices.configure(std::move(checked));
+    if (save) {
+      try {
+        auto path = sim.options.controls;
+        if (path.empty() || path == "none")
+          path = user_folder(sim.content, true, true) / "controls.conf";
+        write_user_file(sim.content, path, bytes, [](std::string_view first) {
+          return first == input::magic;
+        });
+        sim.options.controls = path;
+      } catch (...) {
+        devices.configure(std::move(previous));
+        throw;
+      }
+    }
+    sim.message(save ? "Controls saved" : "Controls active for this drive");
+    return true;
+  } catch (const std::exception &ex) {
+    message(ex.what(), true);
+    return false;
+  }
+}
+bool DeviceSetup::key(SDL_Scancode k) {
+  if (k == SDL_SCANCODE_ESCAPE) {
+    if (step == Step::Choose)
+      return true;
+    cancel();
+  } else if (step == Step::Key)
+    bind(k);
+  else if (step == Step::Button) {
+    if (k == SDL_SCANCODE_K) {
+      step = Step::Key;
+      message("");
+    }
+  } else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER)
+    confirm();
+  else if (step == Step::Choose)
+    switch (k) {
+    case SDL_SCANCODE_TAB:
+      page(!buttons);
+      break;
+    case SDL_SCANCODE_UP:
+      select(-1);
+      break;
+    case SDL_SCANCODE_DOWN:
+      select(1);
+      break;
+    case SDL_SCANCODE_PAGEUP:
+      device(-1);
+      break;
+    case SDL_SCANCODE_PAGEDOWN:
+      device(1);
+      break;
+    case SDL_SCANCODE_LEFT:
+      adjust(false, -1);
+      break;
+    case SDL_SCANCODE_RIGHT:
+      adjust(false, 1);
+      break;
+    case SDL_SCANCODE_LEFTBRACKET:
+      adjust(true, -1);
+      break;
+    case SDL_SCANCODE_RIGHTBRACKET:
+      adjust(true, 1);
+      break;
+    case SDL_SCANCODE_K:
+      if (buttons) {
+        message("");
+        step = Step::Key;
+      }
+      break;
+    case SDL_SCANCODE_DELETE:
+      clear();
+      break;
+    case SDL_SCANCODE_HOME:
+      item = 0;
+      break;
+    case SDL_SCANCODE_END:
+      item = total() - 1;
+      break;
+    case SDL_SCANCODE_S:
+      return apply(true);
+    case SDL_SCANCODE_A:
+      return apply(false);
+    case SDL_SCANCODE_KP_MULTIPLY:
+      return true;
+    default:
+      break;
+    }
+  return false;
+}
+bool DeviceSetup::click(float x, float y) {
+  x += width / 2;
+  y += height / 2;
+  if (x < 0 || x > width || y < 0 || y > height)
+    return false;
+  if (x > 885 && y <= 66)
+    return key(SDL_SCANCODE_ESCAPE);
+  if (step != Step::Choose) {
+    if (y >= 496 && y < 552 && (step == Step::First || step == Step::Right))
+      confirm();
+    return false;
+  }
+  if (y >= 554 && y < 602) {
+    if (x >= 814 && x <= 973)
+      return apply(true);
+    if (x >= 628 && x <= 808)
+      return apply(false);
+    if (x >= 467 && x <= 616)
+      return key(SDL_SCANCODE_RETURN);
+  }
+  if (y >= 83 && y < 125) {
+    if (x < 160)
+      page(false);
+    else if (x < 420)
+      page(true);
+    else
+      device(x < 487 ? -1 : 1);
+  }
+  if (x >= 27 && x < 497 && y >= 144 && y < 480) {
+    auto i = top() + static_cast<std::size_t>((y - 144) / 42);
+    if (i < total()) {
+      item = i;
+      message("");
+    }
+  }
+  return false;
+}
+bool DeviceSetup::event(const SDL_Event &e, SDL_Window *w) {
+  if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat)
+    return key(e.key.scancode);
+  if (e.type == SDL_EVENT_MOUSE_WHEEL && step == Step::Choose)
+    select(e.wheel.y > 0 ? -1 : 1);
+  if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+      e.button.button == SDL_BUTTON_LEFT) {
+    int width_px = 0, height_px = 0;
+    if (SDL_GetWindowSize(w, &width_px, &height_px) && width_px > 0 &&
+        height_px > 0) {
+      const float scale = Canvas::factor(width_px, height_px);
+      return click((e.button.x - static_cast<float>(width_px) / 2) / scale,
+                   (e.button.y - static_cast<float>(height_px) / 2) / scale);
+    }
+  }
+  if (step == Step::Button && current()) {
+    const auto id = current()->id;
+    if (e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN && e.jbutton.which == id)
+      bind({e.jbutton.button, 0, std::string(actions()[item])});
+    else if (e.type == SDL_EVENT_JOYSTICK_HAT_MOTION && e.jhat.which == id) {
+      const int bit = e.jhat.value;
+      if (bit && !(bit & (bit - 1)))
+        bind({e.jhat.hat, bit, std::string(actions()[item])});
+    }
+  }
+  return false;
+}
+
+void DeviceSetup::draw(render::Frame &frame) const {
+  Canvas c(frame);
+  const float x = (c.w - width) / 2, y = (c.h - height) / 2;
+  const auto *p = current();
+  const auto *d = mapping();
+  auto button = [&](float left, float up, float w, std::string text,
+                    bool selected = false) {
+    c.box(x + left, y + up, w, 39, selected ? mint : slate, 7);
+    c.text(x + left + 14, y + up + 9, 15, text, selected ? ink : white, w - 27);
+  };
+  c.box(0, 0, c.w, c.h, rgb(0x03131b, .55f));
+  c.box(x, y, width, height, ink, 16);
+  c.text(x + 28, y + 17, 26, "Input devices");
+  if (modified)
+    c.text(x + 237, y + 27, 13, "Unsaved changes", amber, 142);
+  c.text(x + 431, y + 27, 13, "SETUP    /    SIMULATION PAUSED", gray);
+  button(885, 17, 88, "Esc   Back");
+  c.line(x + 27, y + 68, x + 973, y + 68, slate);
+  button(27, 84, 126, "Axes", !buttons);
+  button(161, 84, 259, "Buttons and keyboard", buttons);
+  button(431, 84, 48, "‹");
+  button(487, 84, 48, "›");
+  c.text(x + 550, y + 90, 16, p ? p->name : "No controller detected",
+         p ? white : amber, 410);
+  const auto start = top();
+  for (std::size_t i = start; i < total() && i < start + row_count; ++i) {
+    const float top_y = y + 144 + static_cast<float>(i - start) * 42;
+    const bool selected = i == item;
+    c.box(x + 27, top_y, 470, 38, selected ? mint : dark, 6);
+    const auto title =
+        buttons ? label(actions()[i]) : std::string(axis_names[i]);
+    c.text(x + 40, top_y + 8, 16, title, selected ? ink : white, 164);
+    std::string value;
+    if (buttons) {
+      if (d)
+        for (const auto &b : d->buttons)
+          if (b.action == actions()[i]) {
+            value = binding(b);
+            break;
+          }
+      for (const auto &k : draft.keys)
+        if (k.action == actions()[i]) {
+          if (!value.empty())
+            value += "   /   ";
+          value += k.scancode;
+        }
+    } else if (const auto *cal = calibration(d, i)) {
+      value = "Axis " + std::to_string(cal->index) + "    " +
+              decimal(cal->deadzone * 100) + "%    × " + decimal(cal->exponent);
+    }
+    c.text(x + 223, top_y + 10, 14, value.empty() ? "—" : value,
+           selected ? ink : gray, 256);
+  }
+  if (!buttons) {
+    c.text(x + 30, y + 329, 13, "CALIBRATION", gray);
+    c.text(x + 30, y + 355, 15, "1    Center the wheel and lift all pedals.",
+           white, 448);
+    c.text(x + 30, y + 381, 15,
+           "2    Select an axis. Press Enter to store its rest position.",
+           white, 448);
+    c.text(x + 30, y + 407, 15,
+           "3    Hold each requested position and press Enter.", white, 448);
+    c.text(x + 30, y + 445, 13,
+           "← →   Dead zone      [ ]   Response curve      Del   Clear", mint,
+           460);
+  }
+  c.box(x + 517, y + 144, 456, 332, dark, 9);
+  if (p) {
+    c.text(x + 534, y + 159, 13,
+           "DEVICE " + std::to_string(port + 1) + " OF " +
+               std::to_string(devices.ports().size()) + "    •    " +
+               std::to_string(p->axes) + " axes    " +
+               std::to_string(p->buttons) + " buttons    " +
+               std::to_string(p->hats) + " hats",
+           mint, 417);
+    c.text(x + 534, y + 183, 13,
+           p->guid + "   /   " + std::to_string(p->ordinal), gray, 414);
+    int first = 0;
+    if (!buttons)
+      if (const auto *cal = calibration(d, item))
+        first = std::max(0, std::min(cal->index - 3, p->axes - 7));
+    for (int i = first; i < std::min(p->axes, first + 7); ++i) {
+      const float at = y + 216 + static_cast<float>(i - first) * 31;
+      const int raw = p->axis(i);
+      float fraction = static_cast<float>(raw + 32768) / 65535;
+      std::string title = "Axis " + std::to_string(i),
+                  reading = std::to_string(raw);
+      auto color = gray;
+      if (d)
+        for (auto &a : d->axes)
+          if (a.index == i) {
+            title = label(name(a.axis));
+            const auto mapped = a.convert(raw);
+            fraction = a.axis == Axis::Steering ? .5f + .5f * mapped : mapped;
+            reading = std::to_string(raw) + "   " + decimal(mapped);
+            color = mint;
+            if (!buttons && a.axis == static_cast<Axis>(item))
+              break;
+          }
+      c.text(x + 534, at, 14, title, color, 80);
+      c.box(x + 628, at + 6, 190, 7, slate, 3);
+      if (fraction > .001f)
+        c.box(x + 628, at + 6, 190 * fraction, 7, color, 3);
+      c.text(x + 832, at, 13, reading, white, 124);
+    }
+    std::string active;
+    for (int i = 0; i < p->buttons; ++i)
+      if (p->held({i, 0, {}}))
+        active += " " + std::to_string(i);
+    for (int i = 0; i < p->hats; ++i)
+      for (int bit : {1, 2, 4, 8})
+        if (p->held({i, bit, {}}))
+          active += " " + binding({i, bit, {}});
+    c.text(x + 534, y + 441, 14,
+           active.empty() ? "No button pressed" : "Pressed  " + active,
+           active.empty() ? gray : amber, 418);
+  } else {
+    c.text(x + 543, y + 180, 20, "Keyboard controls are available", white, 397);
+    c.text(x + 543, y + 229, 15, "Press Tab to select Buttons and keyboard.",
+           gray, 399);
+    c.text(x + 543, y + 258, 15,
+           "Select an action and press K, then your new key.", gray, 399);
+    c.text(x + 543, y + 301, 15,
+           "Plug in a steering wheel or joystick to measure", gray, 399);
+    c.text(x + 543, y + 328, 15,
+           "steering, brake, accelerator and clutch travel.", gray, 399);
+    c.text(x + 543, y + 403, 14,
+           "Run --list-inputs for device IDs and axis counts.", mint, 399);
+  }
+  auto prompt = note;
+  if (prompt.empty())
+    switch (step) {
+    case Step::Choose:
+      prompt = buttons ? "Enter   Bind button     K   Bind keyboard     Del   "
+                         "Clear action     Home / End   First / last"
+                       : "Only steering is active on a new wheel. Calibrate "
+                         "your own pedals before driving.";
+      break;
+    case Step::First:
+      prompt = item == 0 ? "Turn the wheel fully left and press Enter."
+                         : "Press the selected pedal fully and press Enter.";
+      break;
+    case Step::Right:
+      prompt = "Turn the wheel fully right and press Enter.";
+      break;
+    case Step::Button:
+      prompt = "Press a button or a single hat direction on the selected "
+               "device. Esc to cancel.";
+      break;
+    case Step::Key:
+      prompt = "Press the physical key to bind. Esc cancels.";
+      break;
+    }
+  c.box(x + 27, y + 493, 946, 49, slate, 7);
+  c.text(x + 43, y + 507, 16, prompt, warning ? amber : white, 911);
+  if (step == Step::Choose) {
+    c.text(x + 28, y + 566, 14,
+           "Tab   Section     ↑ ↓   Select     PgUp / PgDn   Device", gray,
+           427);
+    button(467, 557, 150, "Enter   Set");
+    button(628, 557, 178, "A   Apply once");
+    button(814, 557, 159, "S   Save profile", true);
+  } else
+    c.text(x + 28, y + 566, 14,
+           "Esc    Cancel this binding and retain other changes", gray);
+}
+} // namespace openbus::app

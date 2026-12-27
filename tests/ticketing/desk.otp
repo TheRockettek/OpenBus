@@ -1,0 +1,23 @@
+[ticketpack]
+0
+1
+0.4
+0.1
+[ticket]
+Local
+Short trip
+4
+0
+200
+0.05
+Local fare
+[ticket_2]
+Test
+Day pass
+0
+0
+200
+0.09
+Day fare
+1
+0

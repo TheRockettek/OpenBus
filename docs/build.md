@@ -1,0 +1,217 @@
+# Building and running on Linux
+
+[Project overview](../README.md) · [Player manual](native.md) · [Validation](validation.md) · [Code map](architecture.md)
+
+## What is required at each stage
+
+The compiler consumes the files under `native/` and the CMake target definitions. A fresh build requires no Windows SDK, Delphi compiler, Ghidra, Java, Python-based launcher or copy of the game. CMake can register the Python integration tests if it finds a sufficiently recent interpreter. The executable needs a content tree only when a command actually selects a map, bus or external data file.
+
+| Component | Build dependency | Runtime role |
+|---|---|---|
+| C++20 and platform headers | Compiler with library support for floating `from_chars`, `span`, `numbers`, `filesystem` and `erase_if` | Native host, simulation and loaders |
+| CMake and a build tool | CMake 3.20+, Ninja or Make | Build only |
+| iconv | CMake `FindIconv`, included with glibc on this machine | Text conversions |
+| SDL3 | `sdl3` in pkg-config | Window, events, controllers and sound device |
+| SDL3_ttf | `sdl3-ttf` | UTF-8 HUD text |
+| Fontconfig | `fontconfig` and a usable system sans-serif font | Resolves the HUD font only |
+| libepoxy | `epoxy` | Desktop OpenGL symbol dispatch |
+| OpenGL | A working desktop 3.3 core context or newer | Renders meshes, shadows, mirrors and overlays |
+| libpng | `libpng` for the desktop, CMake `PNG` for the optional texture decoder | Frame captures and optional PNG source textures |
+| libjpeg-turbo | Optional `libturbojpeg` via pkg-config | Some add-on JPEG textures |
+| Python | Optional Python 3.10+ | Integration tests and recovery tools |
+| Local content | A readable installation of the files selected at runtime | Maps, models, audio, timetables, scripts and fonts |
+
+The simulation-only build removes the SDL, OpenGL, libepoxy, Fontconfig and screenshot requirements. The core model and terrain readers still build. The image library can use PNG or turbojpeg if already installed. To diagnose missing modules, run these commands in the same environment used to configure CMake.
+
+```sh
+c++ --version
+cmake --version
+ninja --version
+pkg-config --modversion sdl3 sdl3-ttf epoxy libpng fontconfig
+pkg-config --modversion libturbojpeg
+fc-match sans-serif
+```
+
+The desktop packages used in the local build reported SDL 3.4.22, SDL3_ttf 3.2.2, epoxy 1.5.10, libpng 1.6.59 and Fontconfig 2.18.4. These are tested versions. A distributor may package the headers and pkg-config files separately. SDL2 headers and `SDL2_ttf` cannot satisfy the SDL3 APIs. For private installations set `PKG_CONFIG_PATH` and `CMAKE_PREFIX_PATH` in the configuring shell.
+
+## Recommended release build
+
+Use the repository root as the current working directory throughout this guide. `build/` is the path used by `./omsi-linux`. Alternate build directories have their own executables. A fresh build directory avoids accidentally reusing flags from an earlier compiler or a different graphics configuration.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+./build/omsi-native --help
+./build/omsi-core eval '6 7 *'
+```
+
+The last command should print `number=42`. The native entry point is a short shell script that resolves its own location and executes `build/omsi-native`, forwarding its arguments unchanged. It leaves the working directory alone so relative output paths are interpreted where the program was invoked. The binary runs directly as well.
+
+For an optimized build with symbols, configure `-DCMAKE_BUILD_TYPE=RelWithDebInfo`. A lower parallelism is useful when many debug C++ compilation units consume memory. Run `cmake --build build --target help` to see the configured targets. Run `ctest --test-dir build -N` to list registered tests.
+
+## Simulation-only build
+
+```sh
+cmake -S . -B build/cpu -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DOMSI_BUILD_DESKTOP=OFF
+cmake --build build/cpu --parallel 4
+ctest --test-dir build/cpu --output-on-failure
+./build/cpu/omsi-native --headless --autodrive
+```
+
+`--headless` bypasses the desktop loop at runtime. `OMSI_BUILD_DESKTOP=OFF` excludes it at link time. Both execute the same vehicle and route code. A simulation-only executable rejects requests to create a window. `--hidden` needs the desktop build since it creates an actual OpenGL context.
+
+A minimal build of just the script inspection program can be requested with `cmake --build build/cpu --target omsi-core`. To configure without any test targets use `-DBUILD_TESTING=OFF`. Recovery products in `recovered/` do not enter any link line.
+
+## Pointing the program at the content
+
+```sh
+export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+test -d "$OMSI_DIR/maps"
+test -d "$OMSI_DIR/Vehicles"
+./build/omsi-native --game-dir "$OMSI_DIR" --map Grundorf --list
+./build/omsi-native --headless --frames 700 --demo
+```
+
+The explicit argument takes precedence over `OMSI_DIR`. Without either, the resolver checks the home directory's `.local/share/Steam`, `.steam/steam` and Flatpak Steam folder, then the library paths found in their `steamapps/libraryfolders.vdf` text files. It looks for `steamapps/common/OMSI 2` with `maps` and `Vehicles` present. The client can be closed. A manually maintained content directory is equally usable if it has the same relative tree.
+
+For a D92 drive in Grundorf the runtime resolves the selected `.bus`, its script and constants lists, model and cabin files, mesh and texture directories, sound pack and WAVs, `Fonts`, `Grundorf.hof`, `maps/Grundorf/global.cfg`, tile and elevation files, scenery definitions, splines and timetable data. Missing or protected visual files can lead to incomplete scenes even when the simulation starts. Check `--verbose` for the exact failed reference.
+
+The shared resolver normalizes backslashes, tries exact names first, and builds a case-folded directory index for absent spellings. Ambiguous folded names, paths with drive specifiers and links that resolve outside the selected root fail resolution. File format readers apply their own additional checks. This is a compatibility aid for trusted local content. Do not use arbitrary untrusted add-ons as a security boundary.
+
+## Display and audio checks
+
+A desktop session normally needs no SDL overrides. For reproducible testing on a Linux host with Mesa's offscreen support, the following makes all outputs explicit.
+
+```sh
+mkdir -p build/validation
+env SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy \
+  LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true \
+  ./build/omsi-native --hidden --camera cab --size 1152x675 \
+  --capture build/validation/cab-native.png
+```
+
+The command creates a real hidden GL drawable and saves a top-down RGBA PNG. A reported `llvmpipe` adapter means software rendering. It exercises GLSL compilation, texture uploads and readback, while the dummy audio device consumes the mixer without playing through the speakers. Some Mesa configurations log a device-enumeration warning before successfully choosing the software device. Check the adapter line, exit code, final counters and actual PNG. A successful run on llvmpipe does not measure frame rate or driver behaviour on a physical GPU.
+
+For a visible window omit `--hidden`, `--frames`, `--capture` and the test-only environment overrides. `--no-audio` avoids opening an audio device altogether. `--no-mirrors`, `--no-shadows` and a shorter `--range` help isolate graphics costs. The private font override `OMSI_UI_FONT` accepts an absolute TTF file path. It changes the HUD, while the destination sign and instrument fonts still come from the installed content.
+
+## Confirming the native boundary
+
+```sh
+file build/omsi-native build/omsi-core
+readelf -h build/omsi-native
+readelf -d build/omsi-native | grep NEEDED
+readelf -d build/cpu/omsi-native | grep NEEDED
+```
+
+On this machine the executables are x86-64 Linux ELF files. Check the dynamic dependency list for native libraries. The CPU build has no windowing or GL linkage. The ordinary executable takes no runtime dependency on Ghidra, the Python recovery utilities or the compatibility launcher. To audit files accessed at runtime, the validation guide describes the separate content inventory check. The runtime outputs only explicit captures, traces and native state files. Font, display and shader libraries can manage their own normal per-user caches.
+
+## Troubleshooting by symptom
+
+| Symptom | What to check |
+|---|---|
+| `Could NOT find Iconv` | Install C library development headers or an iconv development package and check the toolchain file. |
+| A missing pkg-config module | Compare package names with the exact identifiers in the table. Use the desktop-free build on machines without a display stack. |
+| A target links against a library built with old headers | Configure a new directory and build all targets there. Avoid mixing a CMake cache and manually compiled objects. |
+| No video device available | Test from the graphical login, check `DISPLAY` or `WAYLAND_DISPLAY`, and remove inherited test driver overrides. For automated captures use a working offscreen provider. |
+| GL context creation or shader compile fails | Confirm desktop OpenGL 3.3 core support, the correct GL loader and working Mesa/proprietary driver. Compare with the software test. |
+| Missing text or unsupported characters | Run `fc-match sans-serif`. Select a local font covering the needed symbols. Destination font availability is reported separately by the asset reader. |
+| No audio | Check the selected SDL device and master volume. Review reported graph nodes, active voices, clip counts and missing files. Remove `SDL_AUDIO_DRIVER=dummy` before listening. |
+| No content installation | Set the root that directly contains `maps` and `Vehicles`. Quote spaces in both commands and environment assignments. |
+| Missing spawn or timetable entry | Use `--list` and inspect the exact timetable with `omsi-core timetable`. All numeric selectors are zero based. |
+| A scene seems blank or parts are absent | Read `--verbose`, try the D92 reference case, compare `--no-standins` and review [coverage](coverage.md). |
+| A capture or trace path is refused | Create the output directory first. Choose a regular file outside the content tree. Symlinks, multiply linked files and collisions between input and output are rejected. |
+| The program exits after one frame | A capture path or hidden rendering implies a bounded run. Leave those options out to drive interactively. |
+
+## CMake switches, installation and offline distribution
+
+Use a separate directory per build type or provider. The generated build system records the compiler and package paths. A desktop build, a simulation-only build and a Diligent experiment can coexist next to one another. Avoid using the same binary directory with multiple independent build processes.
+
+| Cache variable | Default | Effect |
+|---|---|---|
+| `CMAKE_BUILD_TYPE` | Generator specific | For a single-configuration generator choose `Release`, `Debug` or `RelWithDebInfo`. With a multi-configuration generator also pass `--config` to the build and install commands |
+| `BUILD_TESTING` | `ON` | Enable the unit and component tests. The opt-in installed checks below depend on this switch |
+| `OMSI_BUILD_DESKTOP` | `ON` | Build the SDL3 device host, real-time input and audio, PNG capture and desktop graphics. Turning it off retains CPU presentation, inspection and journal support |
+| `OMSI_BACKEND_DIR` | Empty | Use the bundled OpenGL provider when empty. An absolute directory containing a `CMakeLists.txt` can supply a replacement `omsi_graphics` target in a desktop build |
+| `OMSI_TEST_GAME_DIR` | Empty | Register `installed-host` with an explicit content directory and the current build directory. Needs Python 3.10+. Enabling it can exercise a large content tree |
+| `OMSI_TEST_BERLIN` | `OFF` | Add the Berlin service to that installed-content test. Select it when the relevant map and roster are available |
+| `CMAKE_INSTALL_PREFIX` | System dependent | Destination used for installation. An explicit `--prefix` on the install command is convenient for staging in the project |
+
+### Register an installed-content check
+
+Use the full path to a game directory containing the map folders. Quote the value as one argument to preserve spaces. The registered test has the `installed` label and a 1,800 second limit. The desktop version builds the SDL controls harness as part of the default target when using the reference graphics provider. The simulation-only and alternate provider configurations run the applicable display-free checks.
+
+```sh
+cmake -S . -B build/check-install -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DOMSI_TEST_GAME_DIR="$OMSI_DIR" -DOMSI_TEST_BERLIN=ON
+cmake --build build/check-install --parallel 4
+ctest --test-dir build/check-install --output-on-failure -L installed
+ctest --test-dir build/check-install --output-on-failure -LE installed
+```
+
+The first invocation of CTest selects the installed checks. The second selects everything else. To remove this opt-in, reconfigure with `-DOMSI_TEST_GAME_DIR=` or use a fresh directory. A nonempty CMake cache variable persists across invocations. The normal game executable still locates data at runtime. CMake does not compile the test path into the player.
+
+### Stage the native binaries
+
+```sh
+cmake --install build --prefix "$PWD/build/stage"
+build/stage/bin/omsi-core eval '6 7 *'
+build/stage/bin/omsi-native --headless --game-dir "$OMSI_DIR" --frames 50
+find build/stage -type f -print
+```
+
+A default GNUInstallDirs layout places the two ELF programs in `bin`. The project overview and `docs` directory go under `share/doc/omsi_linux`. Open `docs/index.html` there for source references that stay available without the source checkout. The original Markdown remains useful for editing. Direct relative links from Markdown to C++ files require the checkout. CMake also writes an `install_manifest.txt` inside the build directory. It lists install destinations for this configuration.
+
+The staged executables share the system's C++ runtime and selected Linux libraries. The stage does not copy the content, private Ghidra database, journals, generated captures, test programs or Windows comparison launcher. Keep the content path separate, with read access for the player. A staged installation is specific to its architecture and shared-library ABI. For another distribution, build from source on that distribution or in its target environment.
+
+### Compile a different provider
+
+The smallest migration exercise uses the self-contained CPU normals provider in [examples/normals](../examples/normals/). It draws triangle orientations into a software image. This makes dropped draw packets, mirrored winding and divergent camera projections easier to isolate. It has its own short diagnostic test. The integration takes place at CMake configuration and link time.
+
+```sh
+cmake -S . -B build/normals -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DOMSI_BACKEND_DIR="$PWD/examples/normals"
+cmake --build build/normals --parallel 4
+ctest --test-dir build/normals --output-on-failure
+SDL_VIDEO_DRIVER=dummy build/normals/omsi-native --hidden --frames 1 \
+  --camera cab --no-audio --capture build/normals/cab.png
+```
+
+See [the renderer contract](rendering.md) for the frame lifetime, clip space, depth and resource rules and the Diligent integration sequence. An alternate provider still needs a desktop build. Its dependency list can omit libepoxy and OpenGL if its CMake target does not need them.
+
+## Offline reference and rebuildable source package
+
+Open [the manual](index.html) directly as a local file. All chapter text, navigation, styling, scripts and source files are embedded. The book makes no remote requests when it opens or searches. Links to external project references open only when selected. Links marked with a small arrow refer to local outputs. The file details dialog shows the expected workspace-relative destination before opening it. A standalone copy of the book cannot manufacture those outputs.
+
+- Press **/** or **Ctrl K** to search. **Manual** searches a heading and its following text. **Source** searches file names and individual code lines. Search is case-insensitive. All words must match. A matching source path can supply part of a query such as `route.cpp served_count`. Try `Journey::restore` or `desktop_backend`.
+- **Up** and **Down** change the selected result. **Enter** follows it. **Escape** closes the search. Clicking a heading's number sign or a source line sets a shareable fragment. For example, `#src/native/app/session.cpp:L1` opens the first line of the native session. A filename survives edits more reliably than a number.
+- Use the menu at the top on a narrow screen. A separate table of contents on wide screens follows the current heading. The theme button switches light and dark. The browser can retain that choice if it supports storage for local pages.
+- Print the selected chapter from a browser. Disabling JavaScript exposes all chapters in one long document. Code search and the bundled source viewer require JavaScript.
+
+The Markdown files, the overview and the explicit inventory in [project_files.py](../tools/project_files.py) are the inputs. [manual.py](../tools/manual.py) requires Python, Python-Markdown and Beautiful Soup 4 for regeneration. The checked-in HTML has no Python dependency when viewed. The generator validates chapter coverage, cross-references, section identifiers, explicitly linked paths and line numbers. It also rejects symbolic links in the file inventory. Add each new chapter to `GROUPS` and each new non-code synthetic fixture to `FIXTURES`. A stale generated file fails `--check`, including after a change to the embedded C++.
+
+```sh
+python3 -c 'import markdown, bs4; print(markdown.__version__, bs4.__version__)'
+python3 tools/manual.py
+python3 tools/manual.py --check
+python3 tests/manual_test.py --screenshots build/validation
+python3 tools/package.py
+```
+
+The optional browser test uses matching Chromium and ChromeDriver executables with a disposable profile and one loopback socket. It exercises the file URL, navigation, search results, local output warnings, line highlighting, source folders and narrow layout. It checks each chapter at a 390-pixel viewport and confirms no remote resource loaded. The code and documentation build does not need a browser.
+
+[package.py](../tools/package.py) creates a gzip-compressed tar archive and prints its exact path and SHA-256 hash. The inventory consists of the entry scripts, CMake sources, project code, tests, synthetic fixtures, analysis tools, documentation and HTML manual. It excludes the installed content, decompiled listings, Ghidra database, build tree and captures. The early-write inventory contains path and metadata evidence. Review project-specific information before sharing any source archive. File order, time stamps, archive ownership and executable permissions are normalized. Within the same packaging environment unchanged inputs produce identical bytes. An existing output is accepted only when it already has the expected bytes.
+
+To check and unpack a bundle use its printed absolute path for `BUNDLE` and an empty destination. The example creates a fresh directory on each run. The checksum list covers every source entry and omits its own digest. This verifies internal consistency. To establish provenance compare the archive itself with a trusted copy of its printed digest.
+
+```sh
+python3 tools/package.py --check "$BUNDLE"
+unpack=$(mktemp -d)
+tar -xzf "$BUNDLE" -C "$unpack"
+cd "$unpack/omsi-linux-source"
+sha256sum --check --quiet SHA256SUMS
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+```

@@ -1,0 +1,7 @@
+# Parked D92. The repair uses the bus's own estimate. At a workshop
+# the clock skips 75 minutes and no travel delay. At a roadside stop
+# the map's callout delay also applies. Start at a low tank level.
+0 trigger vehicle_refuel
+350 trigger vehicle_refuel_stop
+360 trigger vehicle_fault_engine
+400 trigger vehicle_repair

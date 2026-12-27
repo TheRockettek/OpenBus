@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Passengers, doors and fares | OMSI Developer Wiki</title><meta name="description" content="Cabin topology, seating, boarding and ticket products."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html" aria-current="page">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Passengers, doors and fares</div><h1>Passengers, doors and fares</h1><p class="lead">Cabin topology, seating, boarding and ticket products.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#design-the-cabin">Design the cabin</a></li><li><a href="#testing">Testing</a></li><li><a href="#layout-reader">Layout reader</a></li><li><a href="#file-readers-and-units">File readers and units</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li></ul></nav><h2 id="design-the-cabin">Design the cabin</h2>
+<p>Passenger geometry and routing are separate. [paths] points to the network of waypoints and links. [passengercabin] points to entrances, exits and seating definitions.</p>
+<div class="diagram"><svg viewBox="0 0 600 220" role="img" aria-label="Bus layout showing aisle, seat rows, entry and exit"><rect x="45" y="25" width="510" height="160" rx="15" fill="#edf1e9" stroke="#44664c" stroke-width="2"/><g fill="#bacbd0" stroke="#507781"><rect x="152" y="42" width="42" height="36"/><rect x="216" y="42" width="42" height="36"/><rect x="280" y="42" width="42" height="36"/><rect x="344" y="42" width="42" height="36"/><rect x="408" y="42" width="42" height="36"/><rect x="216" y="130" width="42" height="36"/><rect x="280" y="130" width="42" height="36"/><rect x="408" y="130" width="42" height="36"/></g><path d="M100 185V105H500M360 105V185M173 105V78M237 105V78M301 105V78M429 105V78" stroke="#44664c" stroke-width="3" fill="none"/><g font-size="15" fill="#24392e"><text x="70" y="207">Entry</text><text x="343" y="207">Exit</text><text x="80" y="60">Front</text><text x="460" y="95">Aisle</text></g></svg><p>Illustrative cabin path layout.</p></div>
+
+<pre><code class="language-text">[pathpnt]
+0
+2
+0.4
+[pathpnt]
+0
+1
+0.4
+[pathlink]
+0
+1
+</code></pre>
+<p>Coordinates are X, Z, Y in the path file. Links use zero-based point indices. Verify thresholds against the vehicle mesh.</p>
+<h2 id="testing">Testing</h2>
+<p>Open every door, board several passengers, check seating and allow them to alight. Check one-way links, gangways, ticket-selling lanes and price/denomination compatibility.</p>
+<h2 id="layout-reader">Layout reader</h2>
+<p><a href="../native/passengers/layout.cpp">layout.cpp</a> resolves <code>[paths]</code> and <code>[passengercabin]</code> relative to the selected <code>.bus</code> directory through the read-only <code>Content</code> resolver. This includes Windows-style separators and case differences. The loader reads only column-zero directives and accepts decimal comma or point notation. Indented examples in the introductory notes remain inactive.</p>
+<table>
+<thead>
+<tr>
+<th>Record</th>
+<th>Meaning and stored data</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[pathpnt]</code></td>
+<td>One waypoint with file coordinates X, Z, Y converted to scene X, Y, Z</td>
+</tr>
+<tr>
+<td><code>[pathlink]</code></td>
+<td>Two path point indices traversable in both directions</td>
+</tr>
+<tr>
+<td><code>[pathlink_oneway]</code></td>
+<td>A directed link from the first point to the second</td>
+</tr>
+<tr>
+<td><code>[next_roomheight]</code>, <code>[next_stepsound]</code></td>
+<td>Room clearance and step sound pack assignment for subsequent links</td>
+</tr>
+<tr>
+<td><code>[stepsoundpack]</code></td>
+<td>Counted list of authored footstep filenames</td>
+</tr>
+<tr>
+<td><code>[entry]</code>, <code>[exit]</code></td>
+<td>A door threshold identified by path point index</td>
+</tr>
+<tr>
+<td><code>{noticketsale}</code></td>
+<td>Flags the preceding entry as a lane without ticket sale</td>
+</tr>
+<tr>
+<td><code>[passpos]</code>, <code>[drivpos]</code></td>
+<td>Attachment position, cushion height and heading in degrees. Height zero means a standing position</td>
+</tr>
+<tr>
+<td><code>[illumination_interior]</code></td>
+<td>Four interior lighting references on the previous seat</td>
+</tr>
+<tr>
+<td><code>[stamper]</code>, <code>[ticket_sale]</code></td>
+<td>Validator and ticket handover point with adjacent path index</td>
+</tr>
+<tr>
+<td><code>[ticket_sale_money_point]</code>, <code>[ticket_sale_change_point]</code></td>
+<td>Counter positions and horizontal spread. The <code>_2</code> forms include an attachment name</td>
+</tr>
+<tr>
+<td><code>[linkToPrevVeh]</code>, <code>[linkToNextVeh]</code></td>
+<td>Path node at the boundary with the adjacent vehicle section</td>
+</tr>
+</tbody>
+</table>
+<p>The original seat list includes driver records. Each native passenger seat retains its original <code>script_index</code> while the public driver and passenger lists are separate. Invalid point references fail during layout construction. The reader limits the layout to 4,096 path points, 16,384 links, 64 entries and 64 exits, and 1,000 positions per seat list. Recognized malformed records produce diagnostics containing the filename and line number.</p>
+<p>A seat's floor point is its attachment lowered by the cushion height. For the final aisle connector, the loader chooses the closest waypoint using squared horizontal distance plus nine times squared vertical distance, with an extra cost for door thresholds. This keeps most upper-deck destinations on the upper aisle while permitting raised seats over wheel arches.</p>
+<h2 id="file-readers-and-units">File readers and units</h2>
+<p>See <a href="../native/ticketing/ticketing.hpp">ticketing.hpp</a> for the value types and <a href="../native/ticketing/data.cpp">data.cpp</a> for parsing and payment planning.</p>
+<table>
+<thead>
+<tr>
+<th>Record</th>
+<th>Following values in order</th>
+<th>Validation and use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[currency]</code></td>
+<td>Name and decimal count</td>
+<td>One named header, precision from zero to four</td>
+</tr>
+<tr>
+<td><code>[coin]</code> or <code>[bill]</code></td>
+<td>Mesh reference and amount</td>
+<td>Up to 64 combined, positive amount. Retain the absolute local mesh path when found and the record's original zero-based slot</td>
+</tr>
+<tr>
+<td><code>[ticketpack]</code></td>
+<td>Stamping, purchase, chatter and complaint probabilities</td>
+<td>Each in the closed interval from zero to one</td>
+</tr>
+<tr>
+<td><code>[ticket]</code></td>
+<td>Name, English name, maximum stops, minimum and maximum age, price and display text</td>
+<td>At most 255 fares, nonnegative stop count, ordered nonnegative age bounds, default weight one</td>
+</tr>
+<tr>
+<td><code>[ticket_2]</code></td>
+<td>Same fields followed by day-ticket flag and weight</td>
+<td>Nonzero flag selects time weighting. Weight ranges from zero through one million</td>
+</tr>
+</tbody>
+</table>
+<p>All <code>Piece::value</code>, <code>Fare::price</code> and <code>Sale</code> amounts are integers in minor currency units. <code>Stats::revenue</code> uses a signed 64-bit accumulator. Given precision two, <code>2.70</code>, <code>2,7</code> and <code>2.700</code> each give 270. Excess nonzero fractional digits fail loading, as do negative values and values above 200,000 minor units. Zero-price fares have an empty tender. A zero-decimal currency requires no decimal rounding. <code>Desk::format</code> inserts a period, pads the fractional portion and appends the currency name. Its negative-value handling also covers the smallest signed 64-bit value.</p>
+<p><code>Currency::coins</code> and <code>Currency::bills</code> are separate vectors. Their <code>Piece::slot</code> values count all denomination records in source order, including interleaved bills. This distinction matters for <code>GiveChangeCoin</code>. The coin index passed to <code>Desk::coin</code> selects a vector element, while the script callback carries its original slot. Missing cash meshes leave an empty path and do not change prices. The renderer can position available meshes using the sale's ordered tender and change vectors. The counter itself creates no GPU objects.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../native/passengers/layout.cpp">Layout reader</a></li>
+<li><a href="../native/ticketing/data.cpp">Ticket reader</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

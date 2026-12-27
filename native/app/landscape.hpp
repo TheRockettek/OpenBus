@@ -1,0 +1,98 @@
+#pragma once
+
+#include "options.hpp"
+#include "assets/assets.hpp"
+#include "render/frame.hpp"
+#include "world/traffic.hpp"
+#include "world/collision.hpp"
+
+#include <set>
+
+namespace openbus::app {
+using Progress=std::function<void(std::string_view phase,float fraction)>;
+
+struct Placement {
+    std::shared_ptr<const assets::Model> model;
+    Mat4 transform;
+    std::uint32_t id{},parent{};
+    int signal=-1;
+    std::vector<std::string> labels;
+    bool ground=false;
+};
+
+struct ParkedBody {
+    std::uint32_t id;
+    Mat4 world;
+    Point3 size,centre;
+};
+struct DepotSite {
+    std::uint32_t id{};
+    fs::path file;
+    Mat4 world;
+    Point3 size{},centre{}; // full dimensions and centre in model-local metres
+    bool petrolstation{},depot{},approximate{};
+};
+struct Region {
+    Point3 origin{};
+    float width{};
+    world::Tile tile;
+    std::vector<render::Draw> geometry;
+    std::map<fs::path,std::shared_ptr<const Image>> painted_masks;
+    std::vector<Placement> animated;
+    struct ParticleSource {
+        std::shared_ptr<const assets::Model> model;
+        Mat4 transform;
+        std::uint64_t id;
+    };
+    std::vector<ParticleSource> particle_sources;
+    std::vector<ParkedBody> parked_bodies;
+    std::vector<DepotSite> depots;
+    std::shared_ptr<const render::GroundLight> ground_light() const {
+        // Terrain is the first static draw of every scene-enabled region.
+        return geometry.empty()?nullptr:geometry.front().ground_light;
+    }
+    std::size_t unresolved{},substitutes{},junctions{},parked{};
+};
+
+struct Spawn {
+    Point3 position;
+    float heading;
+};
+
+struct Landscape {
+    const Options& options;
+    assets::Library& assets;
+    assets::ParkingLot parking;
+    TerrainMap map;
+    world::Loader loader;
+    world::Traffic traffic;
+    world::CollisionIndex collision;
+    std::vector<Point3> origins;
+    std::map<std::size_t,Region> loaded;
+    std::set<std::size_t> unavailable;
+    std::map<fs::path,std::shared_ptr<const assets::Model>> models;
+    std::map<fs::path,std::shared_ptr<const Mesh>> substitutes;
+    std::set<std::string> warnings;
+    Point3 observer{};
+    std::size_t start{}, revision{};
+    float repair_time_min=10;
+    Landscape(const Content&,const Selection&,const Options&,assets::Library&);
+    Spawn spawn(std::size_t index) const;
+    void stream(Point3 focus,const Progress& progress={});
+    std::optional<Surface> sample(float x,float z) const;
+    std::optional<std::size_t> tile_at(Point3 point) const;
+    std::vector<DepotSite> service_sites(std::size_t tile_index);
+    bool on_depot(const Mat4& body,Point3 size,Point3 centre) const;
+    void render_static(render::Frame&) const;
+    void warn(const std::string&);
+private:
+    std::vector<DepotSite> sites(const world::Tile&,Point3 origin);
+    void refresh_ground_lights();
+    Region load(std::size_t index);
+    void place(Region&,const world::Instance&);
+};
+
+render::Draw draw_instance(const Mat4& pose,assets::Instance part);
+render::Draw terrain(const TerrainGrid&,const std::vector<world::GroundLayer>&,Point3 origin,float width);
+std::vector<Point3> tile_origins(const TerrainMap&,std::size_t reference);
+} // namespace openbus::app

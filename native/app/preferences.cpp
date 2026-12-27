@@ -1,0 +1,406 @@
+#include "preferences.hpp"
+#include "user_files.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+
+namespace openbus::app {
+namespace {
+using O = Options;
+constexpr std::string_view signature = "OMSI_NATIVE_SETTINGS 1";
+constexpr auto display = Page::Display, sound = Page::Sound,
+               simulation = Page::Simulation;
+constexpr Preference fields[] = {
+    {"max-fps", "Frame rate",
+     "Limit interactive drawing. Zero leaves pacing to the display and "
+     "renderer.",
+     display, &O::max_fps, 0, 500, 5},
+    {"mirrors", "Live mirrors",
+     "Render the vehicle's mirror cameras when looking through the cab.",
+     display, &O::mirrors, 0, 1, 1},
+    {"mirror-size", "Mirror resolution",
+     "Each mirror is a separate square render target. Larger textures cost "
+     "more.",
+     display, &O::mirror_size, 64, 1024, 1},
+    {"shadows", "Shadows",
+     "Directional shadows and nearby contact patches under vehicles and "
+     "people.",
+     display, &O::shadows, 0, 1, 1},
+    {"particle-limit", "Smoke and spray",
+     "Maximum number of particles submitted for drawing. Zero hides them.",
+     display, &O::particle_limit, 0, 2048, 100},
+    {"volume", "Master volume",
+     "Change master output. No sound is opened when starting with --no-audio.",
+     sound, &O::volume, 0, 1, .05},
+    {"traffic-audio", "Vehicle sounds",
+     "Include nearby road vehicles, buses and trains in the sound mix.", sound,
+     &O::traffic_audio, 0, 1, 1},
+    {"scenery-audio", "Scenery sounds",
+     "Include scripted map emitters such as birds, crossings and public "
+     "places.",
+     sound, &O::scenery_audio, 0, 1, 1},
+    {"range", "View distance",
+     "How far to stream map tiles. A long range requires more memory.",
+     simulation, &O::range, 80, 1200, 50},
+    {"cars", "Road traffic",
+     "Target number of moving cars near the player. Requires suitable lanes.",
+     simulation, &O::cars, 0, 500, 5},
+    {"walkers", "Pedestrians",
+     "Target number of walkers on the map. Cabin passengers are separate.",
+     simulation, &O::walkers, 0, 500, 5},
+    {"buses", "Scheduled buses",
+     "Upper limit for road services selected from the active timetable.",
+     simulation, &O::buses, 0, 64, 2},
+    {"trains", "Train formations",
+     "Maximum number of active scheduled formations, including freight.",
+     simulation, &O::trains, 0, 16, 1},
+    {"parking", "Parked cars",
+     "Share of eligible parking positions that should have a vehicle.",
+     simulation, &O::parking, 0, 1, .05},
+    {"collisions", "Solid contacts",
+     "Sweep against eligible traffic and nearby scenery. Surface contact stays "
+     "on.",
+     simulation, &O::collisions, 0, 1, 1},
+    {"ticket-mode", "Ticket selling",
+     "Select the sale workflow. Manual fare assistance is a separate switch.",
+     simulation, &O::ticket_mode, 0, 2, 1},
+    {"map-demand", "Demand by time",
+     "Use this map's passenger density curve when evaluating arrivals.",
+     simulation, &O::map_demand, 0, 1, 1},
+    {"passenger-factor", "Passenger demand",
+     "Percentage of normal demand at stations. The bus capacity stays the "
+     "same.",
+     simulation, &O::passenger_factor, 0, 500, 10},
+    {"wear", "Vehicle lifetime",
+     "Controls the wear factor passed to the vehicle's own scripts.",
+     simulation, &O::wear_lifespan, 0, 4, 1},
+};
+const Preference &field(std::string_view name) {
+  for (const auto &f : fields)
+    if (f.name == name)
+      return f;
+  throw std::invalid_argument("unknown setting '" + std::string(name) + "'");
+}
+double number(std::string_view text) {
+  double value{};
+  const auto [end, ec] =
+      std::from_chars(text.data(), text.data() + text.size(), value);
+  if (ec != std::errc{} || end != text.data() + text.size() ||
+      !std::isfinite(value))
+    throw std::invalid_argument("expected a finite numeric setting");
+  return value;
+}
+void check_file(const fs::path &path) {
+  if (fs::is_symlink(path) || !fs::is_regular_file(path) ||
+      fs::file_size(path) > 256 * 1024)
+    throw std::invalid_argument(
+        "expected a regular settings file up to 256 KiB");
+}
+std::string trimmed(std::string text) {
+  const auto start = text.find_first_not_of(" \t\r");
+  return start == std::string::npos
+             ? std::string{}
+             : text.substr(start, text.find_last_not_of(" \t\r") - start + 1);
+}
+fs::path preset_file(const Content &content, const fs::path &name) {
+  if (key(name.string()) == "current" || key(name.string()) == "options.cfg")
+    return content.require("options.cfg");
+  if (name.empty() || name.has_parent_path() ||
+      name.string().find_first_of("\\:\r\n") != std::string::npos ||
+      key(name.extension().string()) != ".oop")
+    throw std::invalid_argument(
+        "choose a listed preset name with --list-presets");
+  return content.require("option_presets", name);
+}
+} // namespace
+
+std::span<const Preference> preferences() { return fields; }
+double Preference::get(const Options &o) const {
+  return std::visit([&](auto ptr) { return static_cast<double>(o.*ptr); },
+                    member);
+}
+void Preference::set(Options &o, double value) const {
+  if (!std::isfinite(value) || value < minimum || value > maximum ||
+      (!std::holds_alternative<float Options::*>(member) &&
+       value != std::trunc(value)) ||
+      (name == "max-fps" && value > 0 && value < 5) ||
+      (name == "mirror-size" &&
+       (static_cast<int>(value) & (static_cast<int>(value) - 1))))
+    throw std::invalid_argument("out-of-range value for " + std::string(name));
+  std::visit(
+      [&](auto ptr) {
+        using T = std::remove_cvref_t<decltype(o.*ptr)>;
+        o.*ptr = static_cast<T>(value);
+      },
+      member);
+}
+bool Preference::explicit_value(const Options &o) const {
+  if (o.specified.contains("--no-traffic") &&
+      (name == "cars" || name == "walkers" || name == "buses" ||
+       name == "trains"))
+    return true;
+  return o.specified.contains("--" + std::string(name)) ||
+         o.specified.contains("--no-" + std::string(name));
+}
+void Preference::change(Options &o, int direction) const {
+  double next = get(o);
+  if (std::holds_alternative<bool Options::*>(member))
+    next = next == 0 ? 1 : 0;
+  else if (name == "mirror-size")
+    next *= direction < 0 ? .5 : 2;
+  else {
+    next += step * direction;
+    if (name == "max-fps" && next < 5)
+      next = 0;
+    if (std::abs(next) < .000001)
+      next = 0;
+  }
+  set(o, std::clamp(next, minimum, maximum));
+}
+std::string Preference::display(const Options &o) const {
+  if (std::holds_alternative<bool Options::*>(member))
+    return get(o) > 0 ? "On" : "Off";
+  if (name == "ticket-mode") {
+    constexpr std::array names{"Off", "Easy", "Advanced"};
+    return names.at(static_cast<std::size_t>(o.ticket_mode));
+  }
+  if (name == "passenger-factor")
+    return std::to_string(o.passenger_factor) + " %";
+  if (name == "wear") {
+    constexpr std::array names{"Minimal", "0.01 ×", "0.1 ×", "Normal", "10 ×"};
+    return names.at(static_cast<std::size_t>(o.wear_lifespan));
+  }
+  if (name == "parking" || name == "volume")
+    return std::to_string(std::lround(get(o) * 100)) + " %";
+  if (name == "max-fps" && get(o) == 0)
+    return "Unlimited";
+  const auto suffix = name == "range"         ? " m"
+                      : name == "max-fps"     ? " fps"
+                      : name == "mirror-size" ? " px"
+                                              : "";
+  return std::to_string(std::lround(get(o))) + suffix;
+}
+
+std::vector<fs::path> installed_presets(const Content &content) {
+  std::vector<fs::path> files;
+  if (!content.find("options.cfg").empty())
+    files.emplace_back("current");
+  auto folder = content.find("option_presets");
+  if (!folder.empty())
+    for (const auto &entry : fs::directory_iterator(folder)) {
+      const auto name = entry.path().filename();
+      if (entry.is_regular_file() && key(name.extension().string()) == ".oop" &&
+          !content.find(folder, name).empty())
+        files.push_back(name);
+    }
+  std::sort(files.begin(), files.end());
+  return files;
+}
+
+Preferences Preferences::current(const Options &o) {
+  Preferences result;
+  for (const auto &f : fields)
+    f.set(result.values, f.get(o));
+  return result;
+}
+std::string Preferences::encode() const {
+  std::ostringstream out;
+  out << signature << '\n' << std::setprecision(9);
+  for (const auto &f : fields)
+    out << f.name << ' ' << f.get(values) << '\n';
+  return out.str();
+}
+void Preferences::save(const Content &content, const fs::path &path) const {
+  if (key(path.extension().string()) != ".omsp")
+    throw std::invalid_argument("use the .omsp settings extension");
+  write_user_file(content, path, encode(),
+                  [](std::string_view line) { return line == signature; });
+}
+Preferences Preferences::read(const fs::path &path) {
+  check_file(path);
+  std::ifstream file(path);
+  std::string line;
+  if (!std::getline(file, line) || trimmed(line) != signature)
+    throw std::invalid_argument("unrecognized native settings file");
+  Preferences result;
+  std::set<std::string> seen;
+  while (std::getline(file, line)) {
+    std::istringstream in(line);
+    std::string name, value, extra;
+    if (!(in >> name) || name.starts_with('#'))
+      continue;
+    if (!(in >> value) || in >> extra || !seen.insert(name).second)
+      throw std::invalid_argument(
+          "settings require one unique name and value per line");
+    field(name).set(result.values, number(value));
+  }
+  if (!file.eof() || seen.empty())
+    throw std::invalid_argument("incomplete settings file");
+  result.imported = seen.size();
+  return result;
+}
+void Preferences::copy_page(Options &o, Page page) const {
+  for (const auto &f : fields)
+    if (f.page == page)
+      f.set(o, f.get(values));
+}
+void Preferences::apply(Options &o, bool respect_cli) const {
+  for (const auto &f : fields)
+    if (!respect_cli || !f.explicit_value(o))
+      f.set(o, f.get(values));
+}
+
+Preferences Preferences::preset(const Content &content, const fs::path &name) {
+  const auto path = preset_file(content, name);
+  check_file(path);
+  std::istringstream in(read_text(path));
+  std::map<std::string, std::vector<std::string>> source;
+  std::string line, tag;
+  while (std::getline(in, line)) {
+    if (line.empty() || line.front() == ' ' || line.front() == '\t')
+      continue;
+    line = trimmed(line);
+    if (line.size() > 2 && line.front() == '[' && line.back() == ']') {
+      tag = key(line.substr(1, line.size() - 2));
+      source[tag].clear();
+    } else if (!tag.empty() && !line.empty() && source[tag].size() < 16)
+      source[tag].push_back(line);
+  }
+  if (source.empty())
+    throw std::invalid_argument("no options in installed preset");
+  Preferences result;
+  auto &v = result.values;
+  // The absent form of these four presence-only flags has meaning in a
+  // complete original profile. Keep conservative defaults for partial files.
+  if (source.contains("sound_vol_master")) {
+    v.scenery_audio = source.contains("sound_scenery");
+    v.traffic_audio = source.contains("sound_ai");
+  }
+  if (source.contains("wear_lifespan") || source.contains("ticketselling"))
+    v.collisions = !source.contains("no_collision");
+  for (const auto &[k, values] : source) {
+    auto report = [&](std::string text) {
+      result.notes.push_back("[" + k + "] " + text);
+    };
+    auto value = [&](std::size_t i = 0) -> const std::string & {
+      if (i >= values.size())
+        throw std::invalid_argument("missing value in [" + k + "]");
+      return values[i];
+    };
+    auto assign = [&](std::string_view id, double x, std::string note = {}) {
+      const auto &f = field(id);
+      const double limited = std::clamp(x, f.minimum, f.maximum);
+      if (limited != x)
+        note += " (limited to native range)";
+      f.set(v, limited);
+      report(std::string(id) + " = " + f.display(v) + note);
+    };
+    if (k == "sound_vol_master")
+      assign("volume", number(value()));
+    else if (k == "sound_ai")
+      assign("traffic-audio", 1);
+    else if (k == "sound_scenery")
+      assign("scenery-audio", 1);
+    else if (k == "shadow_stencil") {
+      if (key(value()) != "on" && key(value()) != "off")
+        throw std::invalid_argument("invalid shadow toggle");
+      assign("shadows", key(value()) == "on", " (native shadows)");
+    } else if (k == "performance_realreflexions") {
+      const auto mode = key(value());
+      if (mode != "off" && mode != "economy" && mode != "full")
+        throw std::invalid_argument("invalid mirror mode");
+      assign("mirrors", mode != "off",
+             mode == "economy" ? " (full update cadence)" : "");
+    } else if (k == "performance_refltexsize") {
+      const auto n = number(value());
+      if (n < 0 || n > 30 || std::floor(n) != n)
+        throw std::invalid_argument("invalid mirror resolution");
+      assign("mirror-size", std::ldexp(1., static_cast<int>(n)));
+    } else if (k == "maxfps") {
+      const auto cap = number(value());
+      assign("max-fps", cap > 0 ? std::max(cap, 5.) : 0);
+    } else if (k == "performance_maxobjdist")
+      assign("range", number(value()), " (streaming range)");
+    else if (k == "wear_lifespan")
+      assign("wear", number(value()));
+    else if (k == "ticketselling")
+      assign("ticket-mode", number(value()));
+    else if (k == "aipassfactor")
+      assign("passenger-factor", number(value()));
+    else if (k == "no_collision")
+      assign("collisions", 0);
+    else if (k == "aimaxcountparked")
+      assign("parking", number(value()) / 100);
+    else if (k == "aimaxcountscheduled")
+      assign("buses", number(value()), " (road services only)");
+    else if (k == "aimaxcountrandom") {
+      assign("cars", number(value()), " (nearby moving target)");
+      assign("walkers", number(value(1)), " (outdoor walkers only)");
+      if (values.size() > 2)
+        report("additional traffic classes have no target");
+    } else if (k == "smokesystems") {
+      assign("particle-limit", number(value()) > 0 ? number(value(1)) : 0,
+             " (particle count only)");
+    } else {
+      // Do not print names, URLs, weather codes or paths stored in the
+      // original profile, or pass them through to downstream readers.
+      report("skipped");
+      ++result.omitted;
+      continue;
+    }
+    ++result.imported;
+  }
+  return result;
+}
+
+bool resolve_preferences(const Content &content, Options &o) {
+  if (o.list_presets) {
+    std::cout << "preset\tsettings\tunmapped\trange_m\tfps\tmirror_"
+                 "size\tcars\twalkers\tbuses\n";
+    for (const auto &name : installed_presets(content)) {
+      try {
+        const auto p = Preferences::preset(content, name);
+        const auto &v = p.values;
+        std::cout << name.string() << '\t' << p.imported << '\t' << p.omitted
+                  << '\t' << v.range << '\t' << v.max_fps << '\t'
+                  << v.mirror_size << '\t' << v.cars << '\t' << v.walkers
+                  << '\t' << v.buses << '\n';
+      } catch (const std::exception &e) {
+        std::cerr << name << ": " << e.what() << '\n';
+      }
+    }
+    return true;
+  }
+  std::optional<Preferences> preference;
+  if (!o.preset.empty())
+    preference = Preferences::preset(content, o.preset);
+  if (!o.settings_file.empty()) {
+    if (o.settings_file == "saved")
+      o.settings_file = user_folder(content, true, false) / "preferences.omsp";
+    preference = Preferences::read(o.settings_file);
+  }
+  if (preference)
+    preference->apply(o);
+  if (o.inspect_settings) {
+    if (preference) {
+      std::cout << "settings_mapped=" << preference->imported
+                << " settings_skipped=" << preference->omitted << '\n';
+      for (const auto &note : preference->notes)
+        std::cout << note << '\n';
+    }
+    std::cout << "Effective native settings\n";
+    for (const auto &f : fields)
+      std::cout << f.name << '=' << f.get(o)
+                << (f.explicit_value(o) ? " (command line)" : "") << '\n';
+    if (!o.export_settings.empty())
+      Preferences::current(o).save(content, o.export_settings);
+    return true;
+  }
+  return false;
+}
+} // namespace openbus::app

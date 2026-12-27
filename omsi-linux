@@ -1,0 +1,12 @@
+#!/bin/sh
+# Native entry point. The optional comparison launcher is a separate program.
+set -eu
+base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+app="$base/build/omsi-native"
+if [ ! -x "$app" ]; then
+    printf '%s\n' "Build the native application first" \
+        "  cmake -S \"$base\" -B \"$base/build\" -DCMAKE_BUILD_TYPE=Release" \
+        "  cmake --build \"$base/build\" --parallel 4" >&2
+    exit 1
+fi
+exec "$app" "$@"

@@ -1,0 +1,28 @@
+' Independent script example. No game data is required.
+{init}
+    0 (S.L.count)
+    "Ready" (S.$.status)
+{end}
+
+{trigger:double}
+    (L.L.count) 2 * (S.L.count)
+    "Doubled" (S.$.status)
+    (T.L.counter_updated)
+{end}
+
+{macro:increment}
+    (L.L.count) 1 + (S.L.count)
+{end}
+
+{frame}
+    (M.L.increment)
+    (L.L.count) 5 >=
+    {if}
+        "Threshold reached" (S.$.status)
+    {endif}
+{end}
+
+{frame_ai}
+    (M.L.increment)
+    (M.L.increment)
+{end}

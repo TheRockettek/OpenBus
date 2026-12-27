@@ -1,0 +1,297 @@
+#include "data.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
+#include <stdexcept>
+
+namespace openbus::editor::detail {
+void check_text(std::string_view text, std::size_t limit) {
+  if (text.size() > limit ||
+      std::any_of(text.begin(), text.end(),
+                  [](unsigned char c) { return c < 32 || c == 127; }))
+    throw std::runtime_error(
+        "invalid project text length or control character");
+  (void)from_utf8(text);
+}
+
+std::string read_project(const Content &content, const fs::path &path) {
+  const auto file = fs::canonical(path);
+  const auto &root = content.root();
+  if (std::mismatch(root.begin(), root.end(), file.begin(), file.end()).first ==
+      root.end())
+    throw std::runtime_error("open a project outside the installed content");
+  if (fs::is_symlink(path) || !fs::is_regular_file(file) ||
+      fs::hard_link_count(file) != 1)
+    throw std::runtime_error("open a regular, unlinked project file");
+  const auto size = fs::file_size(file);
+  if (!size || size > max_bytes)
+    throw std::runtime_error("empty or oversized project");
+  std::ifstream in(file, std::ios::binary);
+  std::string bytes(static_cast<std::size_t>(size), '\0');
+  if (!in.read(bytes.data(), static_cast<std::streamsize>(size)) ||
+      in.peek() != EOF)
+    throw std::runtime_error("unable to read project consistently");
+  return bytes;
+}
+
+namespace {
+void finish(std::istream &row) {
+  if (!row)
+    throw std::runtime_error("missing or invalid project argument");
+  row >> std::ws;
+  if (!row.eof())
+    throw std::runtime_error("unexpected trailing project data");
+}
+std::string quoted(std::istream &row, std::size_t max) {
+  std::string s;
+  row >> std::ws;
+  if (row.peek() != '"' || !(row >> std::quoted(s)))
+    throw std::runtime_error("expected quoted text");
+  check_text(s, max);
+  return s;
+}
+void read_scenery(std::istream &row, Step &step, bool added) {
+  Site k;
+  Scenery item;
+  item.added = added;
+  int hidden = 0, count = 0;
+  std::int64_t id{};
+  row >> k.tile.x >> k.tile.z >> id >> k.repetition >> item.source_x >>
+      item.source_z >> item.x >> item.z >> item.lift >> item.yaw >> hidden;
+  if (id < 1 || id > std::numeric_limits<std::uint32_t>::max() ||
+      (hidden != 0 && hidden != 1))
+    throw std::runtime_error("invalid scenery key or hidden flag");
+  k.id = static_cast<std::uint32_t>(id);
+  item.hidden = hidden != 0;
+  item.file = quoted(row, 1024);
+  if (!(row >> count) || count < 0 || count > 64)
+    throw std::runtime_error("invalid label count");
+  for (int i = 0; i < count; ++i) {
+    int slot{};
+    row >> slot;
+    if (!item.labels.emplace(slot, quoted(row, 512)).second)
+      throw std::runtime_error("duplicate label slot");
+  }
+  if (!step.scenery.emplace(k, std::move(item)).second)
+    throw std::runtime_error("duplicate object in edit");
+}
+} // namespace
+
+std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
+  if (bytes.size() > max_bytes || !bytes.ends_with('\n'))
+    throw std::runtime_error("oversized or incomplete edit journal");
+  std::istringstream stream(bytes);
+  std::string line;
+  std::shared_ptr<Data> data;
+  bool open = false, complete = false;
+  std::size_t n = 0, edits = 0;
+  try {
+    while (std::getline(stream, line)) {
+      ++n;
+      if (line.ends_with('\r'))
+        line.pop_back();
+      if (complete || line.size() > 68000 ||
+          line.find('\0') != std::string::npos)
+        throw std::runtime_error("unexpected data in edit journal");
+      if (n == 1) {
+        if (line != magic)
+          throw std::runtime_error("unrecognized editor format");
+        continue;
+      }
+      std::istringstream row(line);
+      row.imbue(std::locale::classic());
+      std::string cmd;
+      row >> cmd;
+      if (n == 2 && cmd == "map") {
+        auto name = quoted(row, 255);
+        if (name.empty() || name == "." || name == ".." ||
+            name.find_first_of("/\\:") != std::string::npos)
+          throw std::runtime_error("expected an installed map directory name");
+        data = std::make_shared<Data>(content, fs::path("maps") / name);
+        row >> data->cursor;
+      } else if (!data)
+        throw std::runtime_error("missing map header");
+      else if (cmd == "begin" && !open) {
+        if (data->steps.size() >= max_steps)
+          throw std::runtime_error("too many steps");
+        data->steps.emplace_back().title = quoted(row, 128);
+        open = true;
+      } else if (cmd == "end" && open)
+        open = false;
+      else if (cmd == "finish" && !open) {
+        std::size_t total{}, operations{};
+        row >> total >> operations;
+        if (total != data->steps.size() || operations != edits)
+          throw std::runtime_error("journal count mismatch");
+        complete = true;
+      } else if (!open)
+        throw std::runtime_error("expected edit group or finish");
+      else {
+        if (++edits > max_edits)
+          throw std::runtime_error("too many edits");
+        auto &step = data->steps.back();
+        if (cmd == "origin" || cmd == "clear-origin") {
+          if (step.origin || step.clear_origin)
+            throw std::runtime_error("duplicate map origin");
+          if (cmd == "clear-origin")
+            step.clear_origin = true;
+          else {
+            auto &geo = step.origin.emplace();
+            row >> geo.latitude >> geo.longitude >> geo.elevation;
+          }
+        } else if (cmd == "title") {
+          if (step.display)
+            throw std::runtime_error("duplicate map title");
+          step.display = quoted(row, 256);
+        } else if (cmd == "description") {
+          if (step.description)
+            throw std::runtime_error("duplicate description");
+          int count{};
+          if (!(row >> count) || count < 0 || count > 128)
+            throw std::runtime_error("invalid description line count");
+          auto &lines = step.description.emplace();
+          for (int i = 0; i < count; ++i)
+            lines.push_back(quoted(row, 2048));
+        } else if (cmd == "tile") {
+          if (!step.tiles.empty())
+            throw std::runtime_error("duplicate new tile");
+          auto &fresh = step.tiles.emplace_back();
+          row >> fresh.id.x >> fresh.id.z >> fresh.height;
+        } else if (cmd == "layer" || cmd == "replace") {
+          if (!step.ground.empty())
+            throw std::runtime_error("duplicate layer change");
+          auto &layer = step.ground.emplace_back();
+          layer.added = cmd == "layer";
+          row >> layer.index;
+          if (!layer.added)
+            layer.previous = quoted(row, 1024);
+          auto &v = layer.value;
+          v.texture = quoted(row, 1024);
+          v.detail = quoted(row, 1024);
+          row >> v.scale >> v.detail_scale >> v.resolution;
+        } else if (cmd == "detach") {
+          LinkKey k;
+          std::string side;
+          std::int64_t id{}, expected{};
+          if (!(row >> k.tile.x >> k.tile.z >> id >> side >> expected) ||
+              (side != "previous" && side != "next") || id < 1 ||
+              expected < 1 || id > std::numeric_limits<std::uint32_t>::max() ||
+              expected > std::numeric_limits<std::uint32_t>::max())
+            throw std::runtime_error("invalid spline detach fields");
+          k.id = static_cast<std::uint32_t>(id);
+          k.previous = side == "previous";
+          if (!step.detach.emplace(k, static_cast<std::uint32_t>(expected))
+                   .second)
+            throw std::runtime_error("duplicate spline detach");
+        } else if (cmd == "vertex") {
+          VertexKey k;
+          Height h;
+          row >> k.tile.x >> k.tile.z >> k.x >> k.z >> h.source >> h.value;
+          if (!step.terrain.emplace(k, h).second)
+            throw std::runtime_error("duplicate vertex in edit");
+        } else if (cmd == "paint") {
+          auto &stroke = step.paint.emplace_back();
+          row >> stroke.tile.x >> stroke.tile.z >> stroke.layer >>
+              stroke.radius >> stroke.strength;
+          stroke.texture = quoted(row, 1024);
+          int count{};
+          if (!(row >> count) || count < 1 || count > 512)
+            throw std::runtime_error("invalid paint sample count");
+          stroke.points.resize(static_cast<std::size_t>(count));
+          for (auto &p : stroke.points)
+            row >> p.x >> p.z;
+        } else if (cmd == "add" || cmd == "set")
+          read_scenery(row, step, cmd == "add");
+        else
+          throw std::runtime_error("unknown journal record");
+      }
+      finish(row);
+    }
+    if (!complete || !data)
+      throw std::runtime_error("truncated project");
+  } catch (const std::exception &error) {
+    throw std::runtime_error("project line " + std::to_string(n) + ": " +
+                             error.what());
+  }
+  const auto map = TerrainMap::load(data->folder);
+  data->compile(map);
+  return data;
+}
+
+std::string serialize(const Data &data) {
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(std::numeric_limits<float>::max_digits10);
+  out << magic << "\nmap " << std::quoted(data.folder.filename().string())
+      << ' ' << data.cursor << '\n';
+  std::size_t edits = 0;
+  for (const auto &step : data.steps) {
+    out << "begin " << std::quoted(step.title) << '\n';
+    edits += step.size();
+    if (step.origin) {
+      const auto &geo = *step.origin;
+      out << std::setprecision(std::numeric_limits<double>::max_digits10)
+          << "origin " << geo.latitude << ' ' << geo.longitude << ' '
+          << geo.elevation << '\n'
+          << std::setprecision(std::numeric_limits<float>::max_digits10);
+    } else if (step.clear_origin)
+      out << "clear-origin\n";
+    if (step.display)
+      out << "title " << std::quoted(*step.display) << '\n';
+    if (step.description) {
+      out << "description " << step.description->size();
+      for (const auto &line : *step.description)
+        out << ' ' << std::quoted(line);
+      out << '\n';
+    }
+    for (const auto &t : step.tiles)
+      out << "tile " << t.id.x << ' ' << t.id.z << ' ' << t.height << '\n';
+    for (const auto &layer : step.ground) {
+      out << (layer.added ? "layer " : "replace ") << layer.index << ' ';
+      if (!layer.added)
+        out << std::quoted(layer.previous.generic_string()) << ' ';
+      const auto &v = layer.value;
+      out << std::quoted(v.texture.generic_string()) << ' '
+          << std::quoted(v.detail.generic_string()) << ' ' << v.scale << ' '
+          << v.detail_scale << ' ' << v.resolution << '\n';
+    }
+    for (const auto &[k, v] : step.detach)
+      out << "detach " << k.tile.x << ' ' << k.tile.z << ' ' << k.id
+          << (k.previous ? " previous " : " next ") << v << '\n';
+    for (const auto &[k, v] : step.terrain)
+      out << "vertex " << k.tile.x << ' ' << k.tile.z << ' ' << k.x << ' '
+          << k.z << ' ' << v.source << ' ' << v.value << '\n';
+    for (const auto &stroke : step.paint) {
+      out << "paint " << stroke.tile.x << ' ' << stroke.tile.z << ' '
+          << stroke.layer << ' ' << stroke.radius << ' ' << stroke.strength
+          << ' ' << std::quoted(stroke.texture.generic_string()) << ' '
+          << stroke.points.size();
+      for (auto p : stroke.points)
+        out << ' ' << p.x << ' ' << p.z;
+      out << '\n';
+    }
+    for (const auto &[k, v] : step.scenery) {
+      out << (v.added ? "add " : "set ") << k.tile.x << ' ' << k.tile.z << ' '
+          << k.id << ' ' << k.repetition << ' ' << v.source_x << ' '
+          << v.source_z << ' ' << v.x << ' ' << v.z << ' ' << v.lift << ' '
+          << v.yaw << ' ' << v.hidden << ' '
+          << std::quoted(v.file.generic_string()) << ' ' << v.labels.size();
+      for (const auto &[slot, text] : v.labels)
+        out << ' ' << slot << ' ' << std::quoted(text);
+      out << '\n';
+    }
+    out << "end\n";
+    if (out.tellp() > static_cast<std::streamoff>(max_bytes))
+      throw std::runtime_error("edit journal too large");
+  }
+  out << "finish " << data.steps.size() << ' ' << edits << '\n';
+  auto result = std::move(out).str();
+  if (result.size() > max_bytes)
+    throw std::runtime_error("edit journal too large");
+  return result;
+}
+} // namespace openbus::editor::detail

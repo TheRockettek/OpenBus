@@ -1,0 +1,89 @@
+#pragma once
+
+#include "frame.hpp"
+#include "sampling.hpp"
+
+#include <unordered_map>
+
+namespace openbus::render {
+
+// Every packet borrows its draw and primitive from the input Frame. Keep the
+// frame immutable until recording has finished. No graphics or window headers.
+struct Packet {
+    const Draw* draw;
+    const Primitive* part;
+    float distance;
+    const Material& material() const {return draw->material(part->material);}
+    const MaterialBinding& layers() const;
+    SamplerKey sampler() const {return sampler_key(layers());}
+    bool night_enabled(const Environment&) const;
+    // TMaterialMan.LoadMaterial treats noZwrite independently of alpha
+    // for authored meshes. Generated overlays use non-writing transparency.
+    bool depth_write(bool blend) const {
+        return layers().depth_write && (!blend || draw->model_origin.has_value());
+    }
+};
+
+struct ViewPlan {
+    // Execute in passes order. A range belongs to exactly one packet list.
+    // In particular all terrain paint must finish before any road or vehicle.
+    struct Pass {
+        RenderStage stage;
+        bool blend;
+        std::size_t first, count;
+    };
+    std::vector<Packet> opaque, transparent;
+    std::vector<Pass> passes;
+    std::span<const Packet> packets(const Pass& pass) const {
+        return std::span(pass.blend?transparent:opaque).subspan(pass.first,pass.count);
+    }
+    std::vector<const Particle*> particles; // sorted per view, back to front
+    std::size_t visible{}, culled{}, triangles{};
+};
+
+struct Plan {
+    ViewPlan main;
+    // The i'th entry corresponds to Frame::mirrors[i]. No mirror recursion.
+    std::vector<ViewPlan> mirrors;
+    std::vector<Packet> casters;
+    Stats stats() const;
+};
+
+// A planner is local to one consumer. A plan borrows the caller's frame and
+// is valid until the next call or reset. Cached bounds do not retain meshes.
+class Planner {
+    struct Submission {
+        Packet packet;
+        float order;
+        bool blend;
+    };
+    struct Entry {
+        std::weak_ptr<const Mesh> owner;
+        Bounds local{};
+    };
+    std::unordered_map<const Mesh*,Entry> cache;
+    Plan result;
+    std::vector<Bounds> world;
+    std::vector<Submission> submissions;
+public:
+    const Plan& prepare(const Frame&);
+    const Plan& prepare(Frame&&)=delete;
+    void reset();
+private:
+    void view(const Frame&,const Camera&,ViewPlan&,bool secondary);
+};
+
+// Orthographic, texel-stabilized shadow transform for the reference pass.
+// Set zero_to_one for APIs using a [0,1] normalized clip depth.
+inline constexpr int shadow_extent=2048;
+Mat4 sun_matrix(const Frame&,bool zero_to_one=false,int resolution=shadow_extent);
+
+// Additional CPU diagnostics. Counts indexed resources once by pointer within
+// a frame, independently of visibility and backend cache residency.
+struct Report {
+    std::size_t meshes{},vertices{},indices{},mesh_bytes{},primitives{};
+    std::size_t images{},image_bytes{},external_textures{};
+    std::size_t shadow_triangles{},mirror_calls{},night_surfaces{};
+};
+Report inspect(const Frame&,const Plan&);
+} // namespace openbus::render

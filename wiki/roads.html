@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Roads, splines and traffic | OMSI Developer Wiki</title><meta name="description" content="Visible geometry, contact surfaces, lanes and signals."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html" aria-current="page">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Roads, splines and traffic</div><h1>Roads, splines and traffic</h1><p class="lead">Visible geometry, contact surfaces, lanes and signals.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#three-components-of-a-road">Three components of a road</a></li><li><a href="#common-issues">Common issues</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li><li><a href="#scenery-helper-directives">Scenery helper directives</a></li></ul></nav><h2 id="three-components-of-a-road">Three components of a road</h2>
+<p>A spline describes its visual profile, physical height profile and traffic path independently. A road that looks correct can still have missing physical support or an unconnected lane.</p>
+<div class="diagram"><svg viewBox="0 0 600 210" role="img" aria-label="Road cross section showing physical surface and two lanes"><rect x="45" y="130" width="510" height="42" fill="#deddd5"/><path d="M45 130H145V105H455V130H555" fill="none" stroke="#24392e" stroke-width="4"/><path d="M145 105H455" stroke="#bd6f30" stroke-width="5"/><circle cx="225" cy="98" r="7" fill="#3675a5"/><circle cx="375" cy="98" r="7" fill="#3675a5"/><path d="M225 90V48M375 90V48" stroke="#3675a5" stroke-dasharray="4 4"/><g font-size="16" fill="#24392e"><text x="175" y="36">Lane centres / [path]</text><text x="170" y="196">Physical [heightprofile]</text><text x="48" y="96">Pavement</text></g><path d="M300 180V111" stroke="#bd6f30"/></svg><p>Illustrative road cross-section.</p></div>
+
+<pre><code class="language-text">[heightprofile]
+-3.5
+3.5
+0
+0
+[path]
+0
+-1.75
+0
+3.5
+0
+[path]
+0
+1.75
+0
+3.5
+1
+</code></pre>
+<p>A seven-metre physical strip with opposed motor lanes. A complete SLI also needs texture and visual profile records.</p>
+<figure><img src="images/platform.jpg" alt="A stop platform and shelter in the native simulation. Check road contact, curb and boarding area together." loading="lazy"><figcaption>A stop platform and shelter in the native simulation. Check road contact, curb and boarding area together.</figcaption></figure>
+<h2 id="common-issues">Common issues</h2>
+<ul>
+<li>AI stops at a junction: inspect path endpoints, direction, height and kind.</li>
+<li>Vehicle sinks into a bridge: check the height profiles and approach surfaces.</li>
+<li>Traffic enters a pavement: verify the lane kind and path width.</li>
+<li>Signal animation differs from traffic behavior: check the group, lamp index and phase.</li>
+</ul>
+<h3 id="centreline-and-elevation">Centreline and elevation</h3>
+<p>A segment has a start point, heading, signed radius <code>R</code> and positive projected length <code>L</code>. The evaluator accepts a physical lateral displacement <code>x</code>, local height <code>y</code> and longitudinal station <code>s</code> in metres. With zero radius the plan position is <code>(x, s)</code>. For a circular segment define <code>a = s / R</code> in radians. The local horizontal position is</p>
+<pre><code class="language-text">dx = R + (x - R) cos(a)
+dz = (R - x) sin(a)
+</code></pre>
+<p>The implementation computes <code>dx = x + 2 (R - x) sin²(a / 2)</code> to preserve precision on large radii. A positive radius bends toward positive X. Rotating this position by the segment heading and adding the tile-relative start gives the final horizontal coordinates. A lane displaced toward the centre of a turn has a shorter actual arc than the centreline.</p>
+<p>Vertical height follows <code>h(s) = B s + A s² + C s³</code>. Let <code>g₀</code> and <code>g₁</code> be the start and end grade ratios and <code>D = g₁ − g₀</code>. For a normal segment, <code>B = g₀</code>, <code>A = D / (2 L)</code> and <code>C = 0</code>. The <code>[spline_h]</code> variant specifies an end elevation difference <code>H</code>. The following coefficients enforce both endpoint slopes and the elevation constraint.</p>
+<pre><code class="language-text">B = g₀
+Q = H - B L
+A = (3 Q / L - D) / L
+C = (D - 2 Q / L) / L²
+h'(s) = B + 2 A s + 3 C s²
+</code></pre>
+<p>A 50 m segment starting at a 10 percent grade and ending level rises 2.5 m with the ordinary formula. Supplying <code>H = 1.2</code> preserves those endpoint grades while reducing the rise to 1.2 m. The synthetic tests exercise both cases and a quarter-circle in each direction.</p>
+<p>Cant varies linearly between the two supplied ratios. A positive cant lowers the right side. For half-width <code>w</code>, the final local elevation is <code>h(s) + y - cant(s) × clamp(x, -w, w)</code>. The <code>[halfcantwidth]</code> directive sets <code>w</code>. Otherwise it derives from the furthest signed extent of the physical height profiles. A tangential attachment uses heading plus <code>a</code>, pitch <code>−atan(h'(s))</code> and roll <code>−atan(cant(s))</code> inside the cant width. Upright attachments follow only the horizontal direction. Their origins still use the full elevation formula.</p>
+<p>Skew displaces a cross-section longitudinally. At fraction <code>t</code> in <code>[0, 1]</code>, the profile vertex uses station <code>tL + x × lerp(skewStart, skewEnd, t)</code>. Start and end vertices can therefore extend beyond the nominal interval. The traffic paths are sampled at their declared chain stations. A shared world surface query should search all nearby loaded tiles because many segments extend outside their owner.</p>
+<h3 id="spline-definition-records">Spline definition records</h3>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>Parameters</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[heightprofile]</code></td>
+<td>Left X, right X, left height, right height</td>
+<td>A physical cross-section interval used for wheel contact</td>
+</tr>
+<tr>
+<td><code>[halfcantwidth]</code></td>
+<td>Half-width in metres</td>
+<td>Limits the cross-slope's vertical displacement</td>
+</tr>
+<tr>
+<td><code>[texture]</code></td>
+<td>Texture filename</td>
+<td>Creates one material, searched in the spline's <code>texture</code> directory then the installation's <code>Texture</code> directory</td>
+</tr>
+<tr>
+<td><code>[matl_alpha]</code></td>
+<td>Mode</td>
+<td>1 selects alpha testing, 2 enables blending</td>
+</tr>
+<tr>
+<td><code>[scaleTexByLength]</code></td>
+<td>No value</td>
+<td>Scales the last texture by segment fraction</td>
+</tr>
+<tr>
+<td><code>[patchwork_chain]</code></td>
+<td>Segment size, transition letters, digit weights, reverse flags</td>
+<td>A vertically packed strip atlas with compatible neighbours</td>
+</tr>
+<tr>
+<td><code>[profile]</code></td>
+<td>Zero-based texture number</td>
+<td>Starts an independent visual cross-section</td>
+</tr>
+<tr>
+<td><code>[profilepnt]</code></td>
+<td>X, Y, U, longitudinal V multiplier</td>
+<td>Adds a vertex to the current cross-section</td>
+</tr>
+<tr>
+<td><code>[path]</code></td>
+<td>Kind, lateral X, vertical Y, width, direction</td>
+<td>Produces a centreline sampled along the parent spline</td>
+</tr>
+<tr>
+<td><code>[path_2]</code></td>
+<td>Previous fields plus cant offset</td>
+<td>Preserves the additional cross-slope metadata</td>
+</tr>
+<tr>
+<td><code>[onlyeditor]</code></td>
+<td>No value</td>
+<td>Suppresses visual and height-profile extrusion while preserving paths</td>
+</tr>
+</tbody>
+</table>
+<p>Height and visual profiles are separate. A decorative wall can have visible faces with no road surface. A sidewalk may carry a raised physical interval beside a lower strip for traffic. The ordinary contact surface comes from the height intervals. The <a href="#missing-contact-surfaces-on-expanded-roads">additional contact checks</a> can also use an existing visual cross-section supported by traffic paths.</p>
+<p>Subdivision uses the largest of one interval, one per three metres of length, one per 0.06 radian of turn and one per 0.015 change in grade. The count is rounded upward. The explicit-height case samples the middle derivative as well as the endpoints. This deterministic tessellation is a native approximation. Splines and lane geometry share the same evaluator. An ordinary profile with <code>m</code> points and <code>n</code> intervals produces <code>(n + 1)m</code> vertices and <code>2n(m − 1)</code> triangles. Separate profiles retain independent edge normals. Cross products of adjacent triangles accumulate area-weighted normals before normalization. A zero-area neighbourhood falls back to positive Y.</p>
+<p>Longitudinal V ordinarily equals <code>(station + start_z) × v_per_m</code>. A typical multiplier of 0.2 tiles once every 5 m. The length-scaled variant uses <code>t × v_per_m</code>. Each adjacent pair of patchwork transition letters describes a compatible atlas strip. The loader chooses a weighted successor matching the previous end letter. An allowed reverse traverses the same strip with the V endpoints swapped. The generator is seeded by the spline ID, so unrelated streaming operations cannot change the chosen sequence. Exact visual parity of patch choices with the original implementation has not been established.</p>
+<h4 id="missing-contact-surfaces-on-expanded-roads">Missing contact surfaces on expanded roads</h4>
+<p>Some add-ons retain the physical cross-section of an earlier narrow street after widening the visible road. In other layouts the visible spline and all of its traffic lanes live in separate files. A missing interval can briefly put a wheel on the ground beneath a bridge. The <a href="../native/world/splines.cpp">spline builder</a> uses the following additional evidence before adding a wheel-contact strip.</p>
+<ol>
+<li>Require a non-editor spline with at least one authored <code>[heightprofile]</code>. Adjacent visual profile points must span 1.8 to 22 m horizontally with an elevation change no greater than 0.12 m.</li>
+<li>Test the visual segment at 10%, 50% and 90% of its width. At each sample, linearly interpolate every covering height interval. If any matching interval is within 0.12 m of the visible strip at each of the three samples, leave the strip alone.</li>
+<li>For a spline with local traffic, require a motor lane at least 1 m wide with its centre inside the visual span and less than 0.12 m vertically from the interpolated profile. The material may blend with adjoining asphalt.</li>
+<li>For a spline with no paths, the <a href="../native/world/loader.cpp">tile loader</a> collects motor lanes from absolute-height editor-only scenery helpers on the same tile. This branch accepts opaque strips only. Probe the strip centreline a quarter and three quarters along its length, including skew and mirroring. Each cross-plane must intersect a lane segment of width at least 1 m, within half a strip width of the centre. Require vertical agreement within 0.06 m and an absolute tangent dot product of at least 0.98. Either direction of traffic qualifies.</li>
+<li>Extrude the corroborated segment using the same station count as the generated road. The visible material and all authored contact layers remain in place. Height selection still uses the nearest vertical layer at the query position.</li>
+</ol>
+<p>The Express 91.06 elevated busway near the 906 m point of the tested trip illustrates the external-helper case. A routing object and the visible carriageway agreed around −10.30 m. The ground was near −17 m and a partial contact profile on one side lay about half a metre high. Extending the measured strip restores support across the lane. Similar local-profile discrepancies occurred on the Hong Kong flyovers, BRT Berlin and Project Numazu. Synthetic tests in <a href="../tests/world/world.cpp">world.cpp</a> also cover the cases where vertical separation, crossing angle, transparency or missing supporting paths must leave a gap intact. The extra strip is a geometric inference. A coincident service road or independently authored verge at almost exactly the same elevation can remain ambiguous.</p>
+<h3 id="scenery-paths-and-signals">Scenery paths and signals</h3>
+<p>An object path record contains local X, Z, Y, heading, radius, length, start and end grade ratios, kind, width, direction and indicator code. <code>[path_2]</code> appends start and end cant. Object grades are already ratios, unlike the percentage rows in a map spline. The path evaluator first constructs the curve in local coordinates and then applies the complete object transform. <code>Path::index</code> is the declaration order within the owner, starting at zero. <code>Path::object_id</code> identifies the parent spline or scenery object. <code>Path::spline</code> distinguishes the two sources.</p>
+<p><code>Path::points</code> always follows the declared geometric order. Direction 0 uses that order, 1 traverses it in reverse and 2 permits both directions. Consumers that create travel lanes must interpret this field. Code 0 denotes road traffic and 1 denotes walking. Code 2 denotes rail and supplies the track geometry for <a href="../docs/rail.md">scheduled rail traffic</a>. The local population simulator creates car and walking agents. Scheduled buses and trains have separate timetable controllers.</p>
+<p>A <code>[traffic_lights_group]</code> starts a cycle with the given period in seconds. Each <code>[traffic_light]</code> supplies a name, followed by <code>[phase]</code> pairs of aspect and duration. A zero-duration terminal phase occupies the remainder of the cycle. A <code>[use_traffic_light]</code> following a path assigns that path a local lamp index. To render an independent signal head, resolve its <code>[trafficlight]</code> marker, <code>[varparent]</code> ID and first numeric label. The result is available as <code>Instance::variable_parent</code> and <code>Instance::signal</code>. Calling <code>traffic.aspect(instance.variable_parent, instance.signal)</code> gives the current integer code. Missing groups, invalid indices and empty cycles return −1.</p>
+<table>
+<thead>
+<tr>
+<th>Aspect</th>
+<th>Usual vehicle lamp</th>
+<th>Native follower interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0–2</td>
+<td>Red</td>
+<td>Stop before entering</td>
+</tr>
+<tr>
+<td>3–5</td>
+<td>Red and yellow</td>
+<td>Hold</td>
+</tr>
+<tr>
+<td>6–8</td>
+<td>Green</td>
+<td>Proceed when clear</td>
+</tr>
+<tr>
+<td>9–11</td>
+<td>Yellow</td>
+<td>Stop before entering</td>
+</tr>
+<tr>
+<td>12 and higher</td>
+<td>Special or flashing modes, depending on script</td>
+<td>No fixed-cycle stop imposed</td>
+</tr>
+</tbody>
+</table>
+<p>Pedestrian scripts ordinarily use green for codes 6–8 and red otherwise. Some lamp types add a directional arrow or use a different transition code. The world runtime supplies the aspect. A particular model's own visible-part logic remains a rendering concern. General demand-driven jumps, arbitrary detector scripts and exact historic timing remain outside this simulation. Rail approach requests have a separate controller.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../docs/world.md">Road implementation</a></li>
+<li><a href="../native/world/parse.cpp">Path parser</a></li>
+<li><a href="../docs/rail.md">Rail and crossings</a></li>
+</ul>
+<h2 id="scenery-helper-directives">Scenery helper directives</h2>
+<table>
+<thead>
+<tr>
+<th>Keyword</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>[surface]</td>
+<td>Drivable surface marker</td>
+</tr>
+<tr>
+<td>[busstop]</td>
+<td>Passenger stop helper</td>
+</tr>
+<tr>
+<td>[trafficlight]</td>
+<td>Independent signal head</td>
+</tr>
+<tr>
+<td>[traffic_lights_group]</td>
+<td>Period in seconds</td>
+</tr>
+<tr>
+<td>[traffic_light]</td>
+<td>Signal name</td>
+</tr>
+<tr>
+<td>[phase]</td>
+<td>Aspect and duration</td>
+</tr>
+<tr>
+<td>[use_traffic_light]</td>
+<td>Local lamp index attached to preceding path</td>
+</tr>
+<tr>
+<td>[carpark_p]</td>
+<td>Parking marker</td>
+</tr>
+<tr>
+<td>[absheight]</td>
+<td>Absolute placement height</td>
+</tr>
+<tr>
+<td>[nocollision]</td>
+<td>Disables object collision</td>
+</tr>
+<tr>
+<td>[collision_mesh]</td>
+<td>Collision mesh reference</td>
+</tr>
+<tr>
+<td>[fixed]</td>
+<td>Fixed object flag</td>
+</tr>
+</tbody>
+</table><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

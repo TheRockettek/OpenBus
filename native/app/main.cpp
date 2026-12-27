@@ -1,0 +1,246 @@
+#include "benchmark.hpp"
+#include "input/profile.hpp"
+#include "session.hpp"
+#include "user_files.hpp"
+#ifdef OMSI_DESKTOP
+#include "input/devices.hpp"
+#endif
+#include "driver_cards.hpp"
+#include "interface.hpp"
+#include "journey.hpp"
+#include "render/plan.hpp"
+#include "save_slots.hpp"
+#include "scene_report.hpp"
+#include "setup.hpp"
+
+#include <iostream>
+
+namespace openbus::app {
+int desktop(Options);
+
+namespace {
+void inspect_scene(Journey &journey) {
+  auto &sim = journey.sim;
+  Presentation scene(sim);
+  auto frame = scene.build(sim.options.width, sim.options.height);
+  render::Planner planner;
+  const auto &plan = planner.prepare(frame);
+  const auto stats = plan.stats();
+  if (sim.options.menu)
+    Setup(sim.content, sim.options).draw(frame);
+  else {
+    Interface ui(sim);
+    ui.last = stats;
+    ui.autodrive = journey.automatic;
+    ui.driver_status = journey.driver.status();
+    ui.draw(frame, sim, scene);
+  }
+  const auto report = render::inspect(frame, plan);
+  write_scene_report(sim, scene, frame);
+  scene.report_actors(std::cout);
+  if (sim.options.hidden_layers.any())
+    std::cout << "hidden_layers="
+              << render::layer_names(sim.options.hidden_layers) << '\n';
+  std::cout << "frame_check=passed viewport=" << frame.width << "x"
+            << frame.height << " draws=" << frame.draws.size()
+            << " visible=" << stats.visible << " culled=" << stats.culled
+            << " draw_calls=" << stats.calls << " triangles=" << stats.triangles
+            << " opaque=" << plan.main.opaque.size()
+            << " transparent=" << plan.main.transparent.size()
+            << " shadow_calls=" << plan.casters.size()
+            << " shadow_triangles=" << report.shadow_triangles
+            << " mirrors=" << stats.mirrors
+            << " mirror_calls=" << report.mirror_calls
+            << " mirror_triangles=" << stats.mirror_triangles << '\n'
+            << "unique_meshes=" << report.meshes
+            << " primitives=" << report.primitives
+            << " vertices=" << report.vertices << " indices=" << report.indices
+            << " mesh_bytes=" << report.mesh_bytes
+            << " generated_images=" << report.images
+            << " image_bytes=" << report.image_bytes
+            << " external_textures=" << report.external_textures
+            << " overlays=" << frame.ui.items.size()
+            << " lights=" << frame.lights.size()
+            << " flares=" << frame.flares.size()
+            << " particles=" << frame.particles.size()
+            << " night_surfaces=" << report.night_surfaces
+            << " contact_shadows=" << frame.contacts.size()
+            << " vehicle_substitute=" << scene.substitute()
+            << " vehicle_body=" << scene.body_source()
+            << " interactions=" << scene.interaction_count()
+            << " service_models=" << scene.service_count()
+            << " service_substitutes=" << scene.service_substitutes()
+            << " rail_models=" << scene.rail_models()
+            << " rail_substitutes=" << scene.rail_substitutes() << '\n';
+}
+
+void benchmark_scene(Journey &journey) {
+  auto &sim = journey.sim;
+  const auto &o = sim.options;
+  Presentation scene(sim);
+  Interface ui(sim);
+  ui.autodrive = journey.automatic;
+  std::optional<Setup> menu;
+  if (o.menu)
+    menu.emplace(sim.content, o);
+  render::Planner planner;
+  Benchmark run(o.benchmark, "CPU planner");
+  run.run([&](Benchmark *bench) {
+    if (!ui.frozen())
+      for (int n = 0; n < o.benchmark.steps; ++n)
+        journey.step(ui.autodrive);
+    ui.driver_status = ui.autodrive ? journey.driver.status() : "";
+    if (bench)
+      bench->simulated(sim.frame);
+    auto frame = scene.build(o.width, o.height);
+    if (bench)
+      bench->built();
+    if (menu)
+      menu->draw(frame);
+    else
+      ui.draw(frame, sim, scene);
+    if (bench)
+      bench->prepared(frame);
+    ui.last = planner.prepare(frame).stats();
+    if (bench)
+      bench->rendered(ui.last);
+  });
+  run.report(sim.content);
+}
+
+bool parked(const Session &s) {
+  const auto &bus = s.state();
+  return s.route.complete && bus.parking_brake &&
+         bus.gear == vehicle::Gear::Neutral && std::abs(bus.speed) < .02f &&
+         bus.door_front < .05f && bus.door_rear < .05f;
+}
+
+bool passed(const Session &s) {
+  return parked(s) && s.completed_itinerary() && !s.route.onboard &&
+         s.route.boarded + (s.resets ? 0 : s.initial_load) ==
+             s.route.alighted &&
+         !s.missing_surface_ticks && !s.impacts &&
+         s.bus->machine().unhandled.empty();
+}
+} // namespace
+
+int run(Options options) {
+  if (!options.help && options.list_layers) {
+    std::cout << "key\tlayer\tdescription\n";
+    for (const auto &item : render::layers)
+      std::cout << item.key << '\t' << item.label << '\t' << item.description
+                << '\n';
+    return 0;
+  }
+  if (!options.help && !options.check_controls.empty()) {
+    std::cout << input::Profile::load(options.check_controls).encode();
+    return 0;
+  }
+  if (!options.help && (options.list_inputs || options.monitor_inputs)) {
+#ifdef OMSI_DESKTOP
+    if (options.controls.empty()) {
+      auto path = default_config_file("controls.conf");
+      if (fs::is_regular_file(path))
+        options.controls = path;
+    }
+    return input::list_devices(
+        options.controls, options.monitor_inputs
+                              ? (options.explicit_frames ? options.frames : 500)
+                              : 0);
+#else
+    throw std::runtime_error(
+        "input enumeration requires OMSI_BUILD_DESKTOP=ON");
+#endif
+  }
+  if (!options.help && resolve_cards(options))
+    return 0;
+  if (!options.help && resolve_slots(options))
+    return 0;
+  if (!options.resume.empty() && !options.help)
+    prepare_resume(options);
+  else if (inspect_or_prepare(options))
+    return 0;
+  if (!options.headless) {
+#ifdef OMSI_DESKTOP
+    return desktop(std::move(options));
+#else
+    throw std::runtime_error("this build is simulation-only, use --headless or "
+                             "rebuild with OMSI_BUILD_DESKTOP=ON");
+#endif
+  }
+  Journey journey(std::move(options));
+  auto &sim = journey.sim;
+  if (sim.options.benchmark.samples) {
+    benchmark_scene(journey);
+    if (sim.options.inspect_frame)
+      inspect_scene(journey);
+    journey.finish();
+    return 0;
+  }
+  const bool until_parked = journey.automatic && !sim.options.explicit_frames;
+  auto last_distance = sim.state().distance;
+  int last_move = sim.frame;
+  auto frames = sim.options.frames;
+  if (until_parked && frames > 0 && sim.options.trip_count > 1)
+    frames =
+        std::min(20000000, frames * static_cast<int>(sim.options.trip_count));
+  const auto end = sim.frame + frames;
+  const bool frozen =
+      (sim.options.inspect_frame && sim.options.reading_lesson) ||
+      sim.options.menu ||
+      (sim.options.sheet != Sheet::None &&
+       sim.options.sheet != Sheet::Climate &&
+       sim.options.sheet != Sheet::Doors);
+  while (sim.frame < end && !frozen) {
+    journey.step(journey.automatic);
+    if (!until_parked)
+      continue;
+    if (parked(sim) || sim.route.stands.size() < 2)
+      break;
+    if (sim.route.layover > 0 || sim.state().distance - last_distance > 1) {
+      last_move = sim.frame;
+      last_distance = sim.state().distance;
+    }
+    // A broken guide or an incompatible door script must not keep a
+    // validator waiting indefinitely. Fixed-length runs always finish.
+    if (sim.frame - last_move > 9000) {
+      std::cerr << "No movement for 180 simulated seconds near stop "
+                << sim.route.index << '\n';
+      break;
+    }
+  }
+  if (journey.automatic)
+    std::cout << "driver=" << journey.driver.status()
+              << " completed=" << sim.route.complete
+              << " expected_stops=" << sim.expected_stops()
+              << " parked=" << parked(sim) << '\n';
+  if (sim.options.inspect_frame)
+    inspect_scene(journey);
+  journey.finish();
+  if (sim.options.verify_trip) {
+    std::cout << "trip_verification=" << (passed(sim) ? "passed" : "failed")
+              << '\n';
+    if (!passed(sim))
+      return 2;
+  }
+  return 0;
+}
+} // namespace openbus::app
+
+int main(int argc, char **argv) try {
+  std::vector<std::string_view> args(argv + 1, argv + argc);
+#ifdef OMSI_DESKTOP
+  if (args.empty())
+    args.emplace_back("--menu");
+#endif
+  if (!args.empty() && args.front() == "--compare-frames") {
+    if (args.size() != 3)
+      throw std::invalid_argument(
+          "--compare-frames requires exactly two CSV files");
+    return openbus::app::Benchmark::compare(args[1], args[2]);
+  }
+  return openbus::app::run(openbus::app::Options::parse(args));
+} catch (const std::exception &ex) {
+  std::cerr << "omsi-native: " << ex.what() << '\n';
+  return 1;
+}

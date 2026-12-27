@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Script development | OMSI Developer Wiki</title><meta name="description" content="OSC syntax, reverse Polish notation, variables, events and macros."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html" aria-current="page">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Script development</div><h1>Script development</h1><p class="lead">OSC syntax, reverse Polish notation, variables, events and macros.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#reverse-polish-notation">Reverse Polish notation</a></li><li><a href="#complete-runnable-example">Complete runnable example</a></li><li><a href="#frame-independent-movement">Frame-independent movement</a></li><li><a href="#constants-and-curves">Constants and curves</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li></ul></nav><h2 id="reverse-polish-notation">Reverse Polish notation</h2>
+<p>Push operands first, then execute an operator. The expression 10 3 - produces 7.</p>
+<div class="diagram"><svg viewBox="0 0 600 145" role="img" aria-label="Stack operations pushing ten, pushing three and subtracting"><g fill="#e8eee6" stroke="#44664c"><rect x="50" y="65" width="115" height="42"/><rect x="243" y="65" width="115" height="42"/><rect x="243" y="23" width="115" height="42"/><rect x="437" y="65" width="115" height="42"/></g><g font-size="19" fill="#24392e" text-anchor="middle"><text x="107" y="92">10</text><text x="300" y="92">10</text><text x="300" y="50">3</text><text x="494" y="92">7</text><text x="202" y="85">→</text><text x="397" y="85">→</text><text x="107" y="137">10</text><text x="300" y="137">3</text><text x="494" y="137">-</text></g></svg><p>The top value is the right-hand operand for subtraction, division and comparisons.</p></div>
+
+<h2 id="complete-runnable-example">Complete runnable example</h2>
+<pre><code class="language-text">' Independent script example. No game data is required.
+{init}
+    0 (S.L.count)
+    &quot;Ready&quot; (S.$.status)
+{end}
+
+{trigger:double}
+    (L.L.count) 2 * (S.L.count)
+    &quot;Doubled&quot; (S.$.status)
+    (T.L.counter_updated)
+{end}
+
+{macro:increment}
+    (L.L.count) 1 + (S.L.count)
+{end}
+
+{frame}
+    (M.L.increment)
+    (L.L.count) 5 &gt;=
+    {if}
+        &quot;Threshold reached&quot; (S.$.status)
+    {endif}
+{end}
+
+{frame_ai}
+    (M.L.increment)
+    (M.L.increment)
+{end}
+</code></pre>
+<pre><code class="language-sh">./build/omsi-core run examples/counter.osc --frames 4 --at 2:double --events --strict --get count --get '$status'
+</code></pre>
+<p>Expected result is count 6 and status "Threshold reached", with one sound event. The trigger fires just before frame 2.</p>
+<h2 id="frame-independent-movement">Frame-independent movement</h2>
+<p>Multiply a rate by the frame duration to accumulate a quantity consistently across frame rates.</p>
+<pre><code class="language-text">(L.L.counter) 3 (L.S.timegap) * + (S.L.counter)
+</code></pre>
+<p>This adds three units per second. Declare custom numeric and string names in the relevant vehicle variable-list files for the original simulator. Keep variable names in model and sound records consistent.</p>
+<h2 id="constants-and-curves">Constants and curves</h2>
+<pre><code class="language-text">[const]
+max_speed
+50
+[newcurve]
+pedal_to_gain
+[pnt]
+0
+0
+[pnt]
+1
+0.8
+</code></pre>
+<p>(C.L.max_speed) loads the named constant. (F.L.pedal_to_gain) replaces the top value with the interpolated curve output. Use ascending x coordinates.</p>
+<p>Continue with <a href="operators.html">Operators</a>, <a href="callbacks.html">Host callbacks</a> and <a href="testing.html">Testing</a>.</p>
+<h3 id="storage-and-control-flow">Storage and control flow</h3>
+<p>Machine state persists across blocks. Initial numeric fields and registers are zero, strings are empty, and the default seed is one. A new <code>run</code> invocation starts a new instruction budget. It leaves the previous stack contents, cache, variables, seed, event count, instruction count and callback counts in place.</p>
+<ul>
+<li>The numeric stack is eight binary32 values. The string stack is eight UTF-16 strings. Index 0 is the top in both. A push shifts positions 0 through 6 to 1 through 7 and discards the old position 7. A pop moves positions 1 through 7 down by one and <strong>leaves the last value in position 7</strong>. Neither stack tracks an explicit depth.</li>
+<li>In the tables, <code>b t → r</code> describes the top two numbers in push order, with <code>t</code> on top. <code>u s → v</code> describes the corresponding string positions. <code>+n</code> denotes a push onto that stack, <code>−n</code> a pop, and <code>t → r</code> replacement in place. A blank effect in the other stack means it is unchanged.</li>
+<li>Ten numeric registers are available. <code>s0</code> copies the top number into register 0, <code>sp0</code> stores and pops it, and <code>l0</code> pushes the register. Substitute any single decimal digit for 0. The cache is shared across macros.</li>
+<li><code>{if}</code> tests whether the current top number is zero. It leaves the condition on the stack. The linked false edge points to the alternative or continuation. An executed true arm skips its alternative. Neither <code>{else}</code> nor <code>{endif}</code> executes as an instruction.</li>
+<li>A macro shares both stacks, registers, variables, callbacks and the caller's remaining budget. Depth 0 is the outer entry. Depth 64 fails. The default limit is 1,000,000 dispatched instructions across the entry and all of its nested calls. The host may choose another budget when calling <code>run</code>.</li>
+<li>A missing block, unknown constant, empty curve, invalid conversion range or exhausted budget raises an exception. The interpreter annotates the error with the active source path, line and block as it returns through nested calls. A program can already have changed locals or issued events before the failure.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Syntax</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>(L.L.x)</code> / <code>(S.L.x)</code></td>
+<td>Push a numeric local / copy the numeric top into that local</td>
+</tr>
+<tr>
+<td><code>(L.$.x)</code> / <code>(S.$.x)</code></td>
+<td>Push a string local / copy the string top into that local</td>
+</tr>
+<tr>
+<td><code>(L.S.x)</code></td>
+<td>Push a numeric system value. The embedding host writes the system map</td>
+</tr>
+<tr>
+<td><code>(C.L.x)</code></td>
+<td>Push a required named constant</td>
+</tr>
+<tr>
+<td><code>(F.L.x)</code></td>
+<td>Replace the numeric top with the interpolated ordinate of curve x</td>
+</tr>
+<tr>
+<td><code>(M.L.x)</code></td>
+<td>Execute <code>macro:x</code> with shared state</td>
+</tr>
+<tr>
+<td><code>(M.V.x)</code></td>
+<td>Invoke the host callback with the normalized name and this machine</td>
+</tr>
+<tr>
+<td><code>(T.L.x)</code></td>
+<td>Emit a <code>sound</code> event named x</td>
+</tr>
+<tr>
+<td><code>(T.F.x)</code></td>
+<td>Emit <code>soundfile</code> with the normalized name, a space and the current string top. The string remains on its stack</td>
+</tr>
+</tbody>
+</table>
+<p>Reading a missing local or system variable creates an entry initialized to zero or the empty string. A store leaves its source on the stack. A host callback has its own contract, so a callback name alone is insufficient to infer how many operands it consumes.</p>
+<h3 id="program-construction">Program construction</h3>
+<p><a href="../native/omsi.hpp">Program</a> holds immutable-by-convention block, constant and curve tables. Each instruction carries source line, kind, operands and a successor. Each block keeps the original path and the index of its first executable instruction. <a href="../native/omsi.hpp">Machine</a> owns all mutable script state. Several buses can share a read-only <code>Program</code> if their <code>Machine</code> objects and callbacks are independent.</p>
+<ol>
+<li>Canonicalize the chosen vehicle. For a shared section, require the declared <code>[couple_back]</code> file to match before using the front section's program.</li>
+<li>Read <code>[script]</code> and <code>[constfile]</code> lists in file order. Each count is limited to 2,048 and must fit in the remaining records. File references can use Windows slashes and case variations. Installed mode also resolves the stock relative path to the root <code>Scripts</code> library within that directory. Vehicle coupling does not use this exception.</li>
+<li>Load <code>[const]</code> values and <code>[newcurve]</code> / <code>[pnt]</code> pairs. The public <code>add_constants</code> entry point is strict. Duplicate x coordinates can describe a step. Strict mode rejects descending coordinates. Installed mode records a note and evaluates the authored order.</li>
+<li>Tokenize quoted strings, brace tags, parenthesized instructions, register operations, operators and numeric literals. An apostrophe outside a quoted literal ends the line's executable text. Use whitespace between ordinary tokens. An unterminated quote is an error.</li>
+<li>Recognize block labels and <code>{end}</code> boundaries. Consecutive labels may share the following suffix. Later assignments to the same block key replace the earlier mapping. Resolve branch markers by scanning backwards and link the two possible successors directly. No conditional stack is needed at execution time.</li>
+<li>Keep notes with file and line references. An extra unlinked <code>{endif}</code> can be reported even by the strict parser. Installed mode implements additional narrow compatibility rules documented in <a href="../docs/compatibility.md">the compatibility guide</a>. It never modifies the installed script.</li>
+</ol>
+<p><code>key()</code> lowercases ASCII letters in identifiers. Built-in tokens use the spellings in the operator table below. Quoted string contents preserve case. Numeric conversion accepts a leading plus sign, requires the whole token to parse and rejects non-finite input. It uses locale-independent decimal syntax.</p>
+<p>A curve holds its first value below the lower endpoint and its last value at or above the last endpoint. Otherwise it scans for the first following x strictly greater than the query, then interpolates from the previous pair. At a duplicated breakpoint the final matching ordinate wins for an ascending curve. Empty curves raise an error. The order is significant for descending segments in compatible files.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../native/machine.cpp">Interpreter</a></li>
+<li><a href="../native/program.cpp">Program parser</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

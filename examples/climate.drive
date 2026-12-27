@@ -1,0 +1,9 @@
+# D92 demonstration. Use --rain .6 --temperature 20 --dewpoint 10.
+0 trigger vehicle_wiper_more
+30 trigger vehicle_wiper_more
+60 trigger vehicle_washer
+120 trigger vehicle_heater
+150 trigger vehicle_fan_more
+185 trigger vehicle_temp_more
+220 trigger vehicle_defrost
+300 trigger vehicle_wiper_off

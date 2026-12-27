@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Run the installed OMSI 2 through Steam's Proton with separate settings and saves."""
+
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+from tools.omsi_profile import (command, environment, file_hash, find_install, find_situation, prepare,
+                                situation_files, steam_running)
+
+
+def main():
+    data = Path(os.getenv('XDG_DATA_HOME') or Path.home() / '.local/share')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['check', 'prepare', 'play'], nargs='?', default='check',
+                        help='check dependencies (default), create a play profile, or launch')
+    parser.add_argument('--profile', type=Path, help='separate folder for saves, settings and Proton')
+    parser.add_argument('--situation', help='start a separate profile with an installed scenario, e.g. "Linie 5"')
+    parser.add_argument('--list-situations', action='store_true', help='list installed scenario names and exit')
+    parser.add_argument('--game-dir', type=Path, help='Steam OMSI 2 folder, also read from OMSI_DIR')
+    parser.add_argument('--steam-root', type=Path, help='Steam client folder containing steamapps')
+    parser.add_argument('--proton', type=Path, help='Proton folder (default Proton - Experimental)')
+    parser.add_argument('--runtime', type=Path, help='Steam Linux Runtime folder with run')
+    parser.add_argument('--dxvk', action='store_true', help='use Vulkan instead of WineD3D/OpenGL')
+    parser.add_argument('--no-mesh-fix', action='store_true',
+                        help='keep unmodified private scenery copies in a new profile')
+    parser.add_argument('--dry-run', action='store_true', help='show the command without writing or launching')
+    args = parser.parse_args()
+    install = find_install(args.steam_root, args.game_dir, args.proton, args.runtime)
+    if args.list_situations:
+        for path in situation_files(install.game):
+            print(path.stem)
+        return 0
+    situation = find_situation(install.game, args.situation) if args.situation else None
+    default = data / 'omsi-linux'
+    if situation:
+        if situation.file.stem in {'.', '..'}:
+            parser.error('Invalid situation name.')
+        default = data / 'omsi-linux-situations' / situation.file.stem
+        print(f'Situation  {situation.file.stem} ({situation.map_name})')
+    profile = (args.profile or default).expanduser().resolve()
+    if ':' in str(profile):
+        parser.error('Choose a profile path without a colon for Steam runtime path lists.')
+    running = steam_running()
+    print(f'Game       {install.game}\nSHA-256    {file_hash(install.game / "Omsi.exe")}')
+    print(f'Proton     {install.proton}\nRuntime    {install.runtime}')
+    print(f'Profile    {profile}\nRenderer   {"DXVK / Vulkan" if args.dxvk else "WineD3D / OpenGL"}')
+    print('Steam      ' + ('running' if running else 'not detected, start Steam before playing'))
+    argv = command(install, profile)
+    if args.dry_run:
+        print(shlex.join(argv))
+        return 0
+    if args.action == 'check':
+        return 0
+    if args.action == 'play':
+        if not running:
+            parser.error('Start Steam and sign in with the account that owns OMSI 2 first.')
+        if not os.getenv('DISPLAY') and not os.getenv('WAYLAND_DISPLAY'):
+            parser.error('Launch from a desktop session with a display.')
+    if not (profile / "omsi-profile.json").is_file():
+        print('Creating a private copy of the installed game using copy-on-write when available.', flush=True)
+    state = prepare(install, profile, not args.no_mesh_fix, situation)
+    print(f"Profile ready. Adapted {len(state['adjusted'])} local text meshes.", flush=True)
+    if args.action == 'prepare':
+        return 0
+    with (profile / 'play.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error('This profile is already running.')
+        return subprocess.call(argv, cwd=profile / 'game', env=environment(install, profile, args.dxvk))
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (ValueError, OSError) as error:
+        sys.exit(f'omsi-linux: {error}')
+    except KeyboardInterrupt:
+        sys.exit(130)

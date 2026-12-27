@@ -1,0 +1,31 @@
+# Six-speed manual exercise for the IVECO 0_00_0_busId4.bus.
+# Hold both pedals before selecting first, then launch.
+0 brake 1
+0 clutch 1
+15 shift 1
+30 parking
+30 brake 0
+30 clutch 0
+30 throttle 0.60
+# Clutch in, lift, select second and re-engage.
+180 throttle 0
+180 clutch 1
+193 shift 2
+193 clutch 0
+193 throttle 0.60
+# Stop before engaging reverse.
+293 throttle 0
+293 brake 1
+293 clutch 1
+313 shift 0
+463 shift -1
+463 brake 0
+463 clutch 0
+463 throttle 0.45
+613 throttle 0
+613 brake 1
+613 clutch 1
+633 shift 0
+735 parking
+740 brake 0
+740 clutch 0

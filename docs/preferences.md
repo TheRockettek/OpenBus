@@ -1,0 +1,153 @@
+# Preferences, installed options and native profiles
+
+[Driving guide](native.md) · [Input hardware](controls.md) · [Vehicle wear](vehicle.md#wear-setting) · [Weather](conditions.md) · [Original form](../recovered/forms.html#Tform_options)
+
+**Shift + F2** opens Preferences during a drive. The same panel is available under Esc → Options or at startup with `--sheet settings`. It pauses simulation. Start by changing the frame cap, mirror resolution or volume. Press Enter to apply the preview or Esc to discard it.
+
+There are three independent settings sources. A normal launch uses the native defaults. With `--preset` the host imports selected controls from an installed configuration. With `--settings` it reads a native profile you chose. Specify only one input source. Individual command-line switches override that source in either argument order.
+
+## Make a portable profile
+
+```sh
+mkdir -p build
+./omsi-linux --list-presets
+./omsi-linux --preset current --inspect-settings
+./omsi-linux --preset current --range 350 --cars 12 --walkers 15 \
+  --buses 5 --trains 2 --mirror-size 256 --volume .4 \
+  --inspect-settings --save-settings build/laptop.omsp
+
+./omsi-linux --settings build/laptop.omsp --camera cab
+./omsi-linux --settings build/laptop.omsp --no-traffic --camera exterior
+```
+
+A preset called `current` means `options.cfg` in the active content directory. The host reads it on request. A listed `.oop` selects a file under `option_presets`. Quote a name that contains spaces. For example, if your list contains the Chicago profile, use `./omsi-linux --preset 'Chicago Recommended.oop' --inspect-settings`. Paths outside that preset directory cannot be supplied through `--preset`.
+
+The first line of an import report gives the number of recognized source **records** and the number skipped. One record can configure several values. Each recognized value shows how the native host interpreted it. A note identifies approximations and caps. The list under **Effective native settings** includes the command-line overrides. Use that last section to check the values that the program will actually use. No graphics device, sound device or vehicle is required for this operation.
+
+To work entirely inside the desktop program, use `./omsi-linux --sheet settings`. Preview a profile, adjust values and press **Ctrl + S**. The default native file is `$XDG_CONFIG_HOME/omsi-native/preferences.omsp`, normally `~/.config/omsi-native/preferences.omsp`. Start the next run with `./omsi-linux --settings saved`. Loading the local profile is explicit, so a new test with no arguments remains reproducible.
+
+### Panel controls
+
+The Options window has four tabs. **General** covers profiles, ticket sales, wear and collisions. **Graphics** contains frame rate, visibility, mirrors, particle limit and shadows. **Sound** controls volume and the two ambient sources. **AI Traffic** contains vehicle, pedestrian, parking and boarding density settings. The Linux panel exposes 19 supported controls. The original includes additional pages and fields. A tab can mix immediate display changes with simulation values that take effect on the next drive.
+
+| Input | Effect |
+|---|---|
+| Tab or Page Down | Move to the next page. Page Up moves back |
+| Up and Down or mouse wheel | Change the selected control |
+| Left and Right | Adjust the selected value. With a pointer use its slider, checkbox or arrows |
+| [ and ] | Cycle the current values and installed profiles. The profile strip can also be clicked on the left or right |
+| Home | Preview native defaults on all four tabs |
+| Ctrl + L | Preview the locally saved profile |
+| Ctrl + S | Write the preview to the local profile. Esc afterwards cancels the live changes while keeping that file |
+| Enter | Apply display and sound values and retain simulation changes for F10 |
+| Esc | Discard unapplied changes and close |
+| Controller | D-pad to select and adjust, shoulder buttons for pages, South to apply and East to cancel |
+
+Changing profiles replaces the entire preview. To keep a hand adjustment, apply it after choosing the profile. The **Current drive** entry restores the active display and sound values and any pending next-service choices.
+
+Display and sound settings take effect when you apply. A drive launched with `--no-audio` keeps its audio device closed. Simulation changes are staged. Open F10 to inspect the new service settings and start it. Choices in F10 can change the staged values again, especially a named traffic density level. A fresh drive constructs its own route, traffic pools, vehicle scripts, ticket controller and terrain cache. That separation prevents changing the passenger count midway through an existing sale. Resuming a journey follows its own initial simulation choices.
+
+### Display and sound
+
+| Switch | Accepted values | Native behavior |
+|---|---|---|
+| `--max-fps N` | 0 or 5–500. Default 0 | Interactive frame cap. Zero permits the display and backend to set the pace. Vsync can impose a lower rate. Hidden captures and fixed-length CLI runs have no added wait |
+| `--mirrors`, `--no-mirrors` | Enabled by default | Live, non-recursive cab cameras where supported. Disabling removes their scheduled secondary views |
+| `--mirror-size N` | 64, 128, 256, 512, 1024. Default 256 | Width and height in pixels of each mirror texture. Doubling the edge quadruples the number of pixels on each surface |
+| `--shadows`, `--no-shadows` | Enabled by default | Controls the shadow pass and nearby contact patches. Map view has separate lighting rules |
+| `--particle-limit N` | 0–2,048. Default 2,048 | Submission cap for billboard particles such as exhaust. Zero hides these draws. Emission simulation, rain and snowfall have separate controls |
+| `--volume FRACTION` | 0–1. Default 0.7 | Master gain. Zero keeps the mixer running. `--no-audio` disables audio initialization |
+| `--traffic-audio`, `--no-traffic-audio` | Enabled by default | Moving road vehicles, scheduled buses and trains. Pedestrians and the player bus have separate sources |
+| `--scenery-audio`, `--no-scenery-audio` | Enabled by default | Sound emitters on map objects, including editor-only audio markers. Cabin and weather tracks are independent |
+
+The interactive loop accounts for time spent processing inputs, rendering and presenting before deciding how much of the frame period is left. The limit uses a monotonic SDL clock in nanoseconds. The simulator advances in 20 ms ticks. Lowering the frame cap changes the number of fixed updates collected per frame. A sustained stall beyond the catch-up bound can slow simulated time. The [benchmark procedure](validation.md) should use the same camera, frame count and backend settings when comparing builds.
+
+### Next service
+
+| Switch | Accepted values | What changes |
+|---|---|---|
+| `--range` | 80–1,200 m | Tile streaming radius and visibility budget. It affects the set of loaded surfaces as well as rendering |
+| `--cars` and `--walkers` | 0–500 each | Unscheduled traffic and street walkers. Available path length and collision avoidance constrain actual counts |
+| `--buses` | 0–64 | Nearby road services chosen from timetable data |
+| `--trains` | 0–16 | Nearby scheduled formations. A train with several coaches uses one formation slot |
+| `--parking` | 0–1 | Occupancy fraction for usable parking markers |
+| `--collisions`, `--no-collisions` | On or off | Extra solid-object, parked and traffic tests. Ground and road sampling always run |
+| `--ticket-mode` | 0, 1 or 2 | Disable ticket purchases, enable easy sales or require advanced operation. See below |
+| `--passenger-factor` | 0–500 percent | Scale requests for boarding. A value of 0 lets an empty bus run the timetable without new riders |
+| `--map-demand`, `--no-map-demand` | On by default | Read the selected map's passenger-demand curve at the current time, or use 1 as the map factor |
+| `--wear` | 0–4 | Script lifetime index. See [vehicle wear](vehicle.md#wear-setting) for the multipliers |
+
+**Passenger demand** is evaluated before admission and capacity checks. The original control allowed percentages up to 200. The larger native range is useful for stress testing. Actual passenger counts depend on the stand, direction, time, seed, boarding state, remaining route and room. The host prints `passenger_factor`, `map_demand` and the current `demand_multiplier`. The last value is a snapshot. Each stop can have a different multiplier. For example, the Grundorf curve evaluated to 1.2 at 07:00 and approximately 0.68 at noon.
+
+**Ticket mode** and **manual assistance** are different. At level 0 a passenger can already have a ticket or need a stamp. New purchases are suppressed. Level 1 is the native default. It allows automatic service or interactive operation with `--manual-sales`. At level 2 the operator needs to issue the selected product and handle change. The automatic trip verifier rejects level 2 because there is no operator to make those choices. Choose `--ticket-mode 1` when checking an installed preset that requests advanced sales. A finite headless test can inspect a pending sale with `fare_pending=1`. See [Ticketing](ticketing.md).
+
+```sh
+./omsi-linux --ticket-mode 2 --autodrive --camera cab
+./omsi-linux --verify-trip --ticket-mode 0 --passenger-factor 0
+./omsi-linux --headless --autodrive --frames 3100 --passenger-factor 150
+./omsi-linux --headless --autodrive --frames 3100 --no-map-demand
+```
+
+A version 8 journey records the demand and sales policy alongside the other initial settings. Older saves use a flat map factor. Use the same timetable and map edits for a comparison. Display quality and sound gain have no role in selecting riders. See [native replay](architecture.md#version-8-records-in-order).
+
+## Translation of installed records
+
+The [original load routine](../recovered/index.html#0082f7d0) and [save routine](../recovered/index.html#0082cec0) identify the field names, value order and the presence-only switches. The [original settings form](../recovered/forms.html#Tform_options) supplies additional control names, captions and event wiring. Conversions below describe the Linux policy. A successful import does not imply identical GPU work, traffic population, or original engine limits.
+
+| Original record | Native field | Interpretation |
+|---|---|---|
+| `[maxFPS]` | `max-fps` | Zero disables the added cap. Positive inputs use at least 5 and at most 500 |
+| `[performance_realreflexions]` | `mirrors` | `off` disables. Both `full` and `economy` request the live cameras. The native renderer updates them each drawn frame |
+| `[performance_reflTexSize]` | `mirror-size` | Raise 2 to the integer exponent. Limit the resulting square side to 64–1,024 pixels |
+| `[shadow_stencil]` | `shadows` | `on` or `off` requests the native shadow implementation |
+| `[smokesystems]` | `particle-limit` | A disabled first value gives zero. Otherwise take the second value as the count limit. Other system flags have no equivalent in the profile |
+| `[sound_vol_master]` | `volume` | Retain a fraction from zero to one |
+| `[sound_ai]`, `[sound_scenery]` | `traffic-audio`, `scenery-audio` | Presence enables the matching group. When a master volume record exists, missing switches in that profile disable the corresponding groups |
+| `[performance_maxObjDist]` | `range` | Use metres, limited to the native streaming range |
+| `[AIMaxCountRandom]` | `cars`, `walkers` | Use the first two counts as targets for moving road traffic and outdoor pedestrians. The remaining original classes have no separate native targets |
+| `[AIMaxCountScheduled]` | `buses` | Bound road services to the native limit. A file that requests 1,000 yields 64. Rail has a distinct cap |
+| `[AIMaxCountParked]` | `parking` | Convert the percentage to a fraction |
+| `[no_collision]` | `collisions` | Presence disables solid contacts. In a profile containing ticket or wear settings, absence of this flag enables them. The original separate terrain, pedestrian and vehicle-to-vehicle suppression flags are skipped |
+| `[wear_lifespan]` | `wear` | Vehicle lifetime index. Use the table in [the vehicle guide](vehicle.md#wear-setting) |
+| `[ticketselling]` | `ticket-mode` | The original 0, 1 and 2 correspond to off, easy and advanced |
+| `[AIPassFactor]` | `passenger-factor` | Integer percentage of normal demand |
+
+One important difference concerns `--no-traffic`. It forces the four moving traffic targets to zero. It leaves passenger demand and parked markers alone. If you add a new explicit count after it, the later switch takes effect for that category.
+
+Only the mapped controls are copied. Original personal records, prior map paths, language, radio addresses, aerial image URLs, weather station codes, input device identifiers and Windows-specific texture or stencil limits have their own semantics. The importer never opens these values. The inspection report names unsupported tags and omits their contents. The supplied installation had 30 option files plus the current settings. Each had 12–16 recognized source records. After conversion the observed streaming range ran from 300 to 1,200 m, frame caps from 30 to 200 and mirror sizes from 128 to 1,024. Treat high traffic and mirror settings as performance experiments on software rendering.
+
+## Native file contract
+
+A native profile is a small text file with a fixed first line. The extension for output is `.omsp`. Each subsequent setting uses the exact lowercase switch name without the two leading hyphens. Values are finite numbers. Booleans are 0 or 1. The reader accepts blank lines and whole comment lines beginning with `#` after the signature. Native values must be in range. Duplicate names, unknown names, trailing fields, invalid powers of two and non-finite values fail. Missing fields take native defaults. The writer emits all fields in registry order.
+
+```text
+OMSI_NATIVE_SETTINGS 1
+max-fps 60
+mirrors 1
+mirror-size 256
+shadows 1
+particle-limit 1000
+volume 0.4
+traffic-audio 1
+scenery-audio 1
+range 350
+cars 12
+walkers 15
+buses 5
+trains 2
+parking 0.35
+collisions 0
+ticket-mode 1
+map-demand 1
+passenger-factor 100
+wear 3
+```
+
+Settings files must be regular files of at most 256 KiB. The native writer checks the output against the content directory, timetable projects and unrelated existing files. The input cannot double as a trace, screenshot or logbook. Rewriting a native preferences file with the same output path is permitted. The writer uses a temporary sibling, synchronizes it and renames it into place. Run the inspection command by itself to export without opening a vehicle. During a normal drive, `--save-settings` is evaluated on a successful journey finish. The Ctrl + S action writes the preview immediately, including pending simulation settings.
+
+## Porting and verification notes
+
+- The [preference registry](../native/app/preferences.cpp) stores member pointers, numeric ranges, labels, adjustment steps and page assignment. The same validation applies to each file field and panel change. [Option parsing](../native/app/options.cpp) distinguishes explicit flags, including disabling flags. [Inspection](../native/app/inspect.cpp) resolves a selected profile before building a vehicle.
+- [The panel](../native/app/settings_panel.cpp) keeps current, pending and editable state separate. [The host](../native/app/desktop.cpp) supplies the future values to the service chooser. [The presentation layer](../native/app/presentation.cpp) writes dimensions into each mirror description and limits submitted particles. Backend code should consume those descriptions directly.
+- The native renderer must resize its mirror attachments when the dimensions change. When a texture key persists across sizes, caching the texture name alone is insufficient. Test repeated changes between 128 and 512 with more than one camera active and check color and depth target dimensions.
+- [Host tests](../tests/app/core.cpp) use synthetic configurations, invalid profiles, explicit precedence and an unrelated file. [Input tests](../tests/app/controls.cpp) cover cancellation, staged traffic settings, live changes, restoring defaults and the fixed simulation frame. [Installed tests](../tests/app/installed.py) cover enumeration, conversion, export, muted groups, a pending advanced sale, zero demand and split replay.

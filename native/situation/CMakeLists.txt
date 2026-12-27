@@ -1,0 +1,13 @@
+add_library(omsi_situation situation.cpp)
+target_link_libraries(omsi_situation PUBLIC omsi_script)
+target_compile_options(omsi_situation PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+
+if(BUILD_TESTING)
+    add_executable(situation-test ../../tests/situation/situation.cpp)
+    target_link_libraries(situation-test PRIVATE omsi_situation)
+    target_compile_options(situation-test PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+    add_test(NAME situation COMMAND situation-test)
+    add_executable(situation-installed EXCLUDE_FROM_ALL ../../tests/situation/installed.cpp)
+    target_link_libraries(situation-installed PRIVATE omsi_situation)
+    target_compile_options(situation-installed PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()

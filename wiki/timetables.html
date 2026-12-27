@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Timetables, routes and AI | OMSI Developer Wiki</title><meta name="description" content="Stops, directed tracks, trips, profiles and service days."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html" aria-current="page">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Timetables, routes and AI</div><h1>Timetables, routes and AI</h1><p class="lead">Stops, directed tracks, trips, profiles and service days.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#service-structure">Service structure</a></li><li><a href="#build-a-service">Build a service</a></li><li><a href="#native-workbench">Native workbench</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li></ul></nav><h2 id="service-structure">Service structure</h2>
+<div class="flow"><div>Road paths and stop markers</div><i>↓</i><div>Track / station links</div><i>↓</i><div>Trip and time profile</div><i>↓</i><div>Line / tour / departure</div><i>↓</i><div>AI roster and service day</div></div>
+
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>.ttl</td>
+<td>Line, tours and departures</td>
+</tr>
+<tr>
+<td>.ttp</td>
+<td>Trip, stations and profiles</td>
+</tr>
+<tr>
+<td>.ttr</td>
+<td>Physical track path entries</td>
+</tr>
+<tr>
+<td>Busstops.cfg</td>
+<td>Station ID and name data</td>
+</tr>
+<tr>
+<td>StnLinks.cfg</td>
+<td>Directed legacy station links</td>
+</tr>
+<tr>
+<td>ailists.cfg</td>
+<td>AI vehicle groups and fleet selection</td>
+</tr>
+</tbody>
+</table>
+<figure><img src="images/timetable.jpg" alt="In-game timetable shows a stop sequence and its scheduled times." loading="lazy"><figcaption>In-game timetable shows a stop sequence and its scheduled times.</figcaption></figure>
+<h2 id="build-a-service">Build a service</h2>
+<ol>
+<li>Place stop markers and verify each can be reached by a motor lane.</li>
+<li>Build the directed track and inspect gaps and turn clearance.</li>
+<li>Define a trip with stops in travel order and its destination.</li>
+<li>Add realistic running-time and dwell profiles.</li>
+<li>Add departures to a tour and set operating days and vehicle group.</li>
+<li>Drive both directions and complete a round trip.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Keyword</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>[trip]</td>
+<td>Track name, destination and displayed line</td>
+</tr>
+<tr>
+<td>[station_typ2]</td>
+<td>Station ID resolved through the stop and link tables</td>
+</tr>
+<tr>
+<td>[station]</td>
+<td>ID, track entry, name, tile, lateral offset, cumulative distance and along-path offset</td>
+</tr>
+<tr>
+<td>[profile]</td>
+<td>Name and duration</td>
+</tr>
+<tr>
+<td>[profile_man_arr_time]</td>
+<td>Stop index and arrival time</td>
+</tr>
+<tr>
+<td>[profile_man_dep_time]</td>
+<td>Stop index and departure time</td>
+</tr>
+<tr>
+<td>[profile_otherstopping]</td>
+<td>Stop index and stopping mode</td>
+</tr>
+<tr>
+<td>[newtour]</td>
+<td>Begins tour</td>
+</tr>
+<tr>
+<td>[addtrip]</td>
+<td>Adds a departure to a tour</td>
+</tr>
+</tbody>
+</table>
+<p>Do not mix station dialects in one trip. After moving a stop verify its track entry and along-path distance.</p>
+<h2 id="native-workbench">Native workbench</h2>
+<p>The native timetable tool can inspect, author and validate timetable projects, export supported files and supply projects to the driving host. See the workbench manual.</p>
+<h3 id="timetable-record-chain">Timetable record chain</h3>
+<p><a href="../native/service.cpp">Schedule::load</a> resolves one departure. <a href="../native/navigation/catalog.cpp">Catalog</a> enumerates all available departures. A timetable profile is a collection of times along a path, while the <a href="../docs/navigation.md">route</a> needs the physical path, object IDs and directed lanes.</p>
+<ol>
+<li>For a <code>.ttl</code> line, count <code>[newtour]</code> markers, then <code>[addtrip]</code> entries in the selected tour. Both indices start at zero. Read the trip basename, its selected profile index and its departure in minutes. <code>--start SECONDS</code> in the core probe can override the start. A line already determines the profile.</li>
+<li>For a directly selected <code>.ttp</code>, use <code>--profile-index N</code> and <code>--start SECONDS</code>. The defaults are profile 0 and start 0. Nonzero tour or trip indices are rejected for this form.</li>
+<li>The <code>[trip]</code> header names the track, target and line. <code>[station_typ2]</code> holds a stop object ID resolved against <code>Busstops.cfg</code>. Accumulate <code>StnLinks.cfg</code> distances in ordered pairs. A missing station or missing link between successive IDs is diagnosed. Older <code>[station]</code> blocks carry name and distance directly. A named <code>.ttr</code> track supplies overall length from <code>[track_entry]</code> records for that layout.</li>
+<li>The selected <code>[profile]</code> names a timing profile and its duration. Manual arrival and departure records set individual anchors. <code>[profile_otherstopping]</code> retains the stopping classification. Invalid stop ordinals are rejected.</li>
+<li>Convert minute fields to seconds. Interpolate unanchored stops by cumulative distance between the preceding and following timed points. If the enclosing points have the same distance, take the midpoint in time. A manual time wins over interpolation. Arrival and departure are stored separately and offsets are added to the selected start.</li>
+</ol>
+<p>The core table prints index, metres, arrival and departure seconds, and stop name. Night journeys can extend beyond 86,400 seconds. The service sheet preserves 24-hour-plus times. Avoid silently applying a modulo operation to a duration or an arrival difference.</p>
+<p>A date-aware <code>TimetableData</code> resolves active Chrono directories, disabled lines, replacement profiles and station lists. The driving host enables this through <code>--chrono</code> or an imported situation. A direct Chrono path without a date can only infer that layer and the base. See <a href="../docs/chrono.md">Chrono rules</a>, <a href="../docs/situation.md">situation loading</a> and <a href="../docs/scheduled-traffic.md">scheduled traffic</a>.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../docs/timetable.md">Workbench manual</a></li>
+<li><a href="../native/service.cpp">Service parser</a></li>
+<li><a href="../docs/scheduled-traffic.md">Scheduled AI traffic</a></li>
+<li><a href="../docs/rail.md">Rail services</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

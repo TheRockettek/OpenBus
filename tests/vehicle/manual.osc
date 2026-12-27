@@ -1,0 +1,10 @@
+' Original deterministic two-speed manual test bed.
+{init} 1 (S.L.engine_on) {end}
+{trigger:kw_s_1} 1 (S.L.antrieb_getr_gang) {end}
+{trigger:kw_s_2} 2 (S.L.antrieb_getr_gang) {end}
+{trigger:kw_s_r} -1 (S.L.antrieb_getr_gang) {end}
+{trigger:kw_s_n} 0 (S.L.antrieb_getr_gang) {end}
+{frame}
+  (L.L.antrieb_getr_gang) 3000 * (L.L.throttle) * 1 (L.L.clutch) - * (S.L.m_wheel)
+  (L.L.brake) 20000 * (S.L.brakeforce)
+{end}

@@ -1,0 +1,243 @@
+#include "image.hpp"
+
+#ifdef OMSI_ASSET_PNG
+#include <png.h>
+#endif
+#ifdef OMSI_ASSET_JPEG
+#include <turbojpeg.h>
+#endif
+
+namespace openbus::assets::detail {
+namespace {
+
+Pixel bgr(Reader &r, unsigned depth, bool alpha) {
+  if (depth == 15 || depth == 16) {
+    return Masks{{0x7c00, 0x03e0, 0x001f, alpha ? 0x8000u : 0u}}(r.u16());
+  }
+  if (depth != 24 && depth != 32)
+    throw std::runtime_error("unsupported BGR bit depth");
+  const auto b = r.u8(), g = r.u8(), red = r.u8();
+  Pixel out{red, g, b, 255};
+  if (depth == 32) {
+    const auto a = r.u8();
+    if (alpha)
+      out[3] = a;
+  }
+  return out;
+}
+
+Image read_bmp(Bytes data) {
+  Reader r{data};
+  if (r.text(2) != "BM")
+    throw std::runtime_error("bad BMP signature");
+  r.take(8);
+  const auto offset = r.u32(), header = r.u32();
+  const bool core =
+      header == 12; // Legacy BITMAPCOREHEADER in some OFT glyph sheets.
+  if (!core && (header < 40 || header > 124))
+    throw std::runtime_error("unsupported BMP header");
+  const auto width = core ? r.u16() : r.u32(),
+             signed_height = core ? r.u16() : r.u32();
+  const bool top = (signed_height >> 31) != 0;
+  const auto height = top ? 0u - signed_height : signed_height;
+  if (r.u16() != 1)
+    throw std::runtime_error("multi-plane BMP");
+  const unsigned depth = r.u16(), compression = core ? 0u : r.u32();
+  const bool masks = compression == 3 || compression == 6;
+  if ((compression && !masks) || (masks && depth != 16 && depth != 32))
+    throw std::runtime_error("unsupported BMP compression");
+  if (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 &&
+      depth != 32)
+    throw std::runtime_error("unsupported BMP bit depth");
+  unsigned used = 0;
+  if (!core) {
+    r.take(12);
+    used = r.u32();
+    r.take(4);
+  }
+  Masks channels;
+  if (masks) {
+    for (unsigned i = 0; i < 3; ++i)
+      channels.bits[i] = r.u32();
+    if (header >= 56 || compression == 6)
+      channels.bits[3] = r.u32();
+  }
+  if (r.pos < 14 + header)
+    r.take(14 + header - r.pos);
+
+  std::array<Pixel, 256> palette{};
+  unsigned entries = 0;
+  if (depth <= 8) {
+    entries = used ? used : 1u << depth;
+    if (entries > palette.size())
+      throw std::runtime_error("oversize BMP palette");
+    for (unsigned i = 0; i < entries; ++i)
+      palette[i] = bgr(r, core ? 24 : 32, false);
+  }
+  if (offset < r.pos || offset > data.size())
+    throw std::runtime_error("bad BMP data offset");
+  const std::size_t stride = ((std::size_t(width) * depth + 31) / 32) * 4;
+  if (!stride || height > (data.size() - offset) / stride)
+    throw std::runtime_error("truncated BMP data");
+  auto image = make_image(width, height);
+  bool has_alpha = false;
+  for (unsigned row = 0; row < height; ++row) {
+    const unsigned y = top ? row : height - row - 1;
+    Reader pixels{data.subspan(offset + stride * row, stride)};
+    for (unsigned x = 0; x < width; ++x) {
+      Pixel color;
+      if (depth <= 8) {
+        const auto bit = x * depth;
+        const unsigned i = (pixels.data[bit / 8] >> (8 - depth - bit % 8)) &
+                           ((1u << depth) - 1);
+        if (i >= entries)
+          throw std::runtime_error("BMP palette index out of range");
+        color = palette[i];
+      } else if (masks)
+        color = channels(packed(pixels, depth / 8));
+      else
+        color = bgr(pixels, depth, depth == 32);
+      has_alpha |= color[3] != 0;
+      put(image, x, y, color);
+    }
+  }
+  // Most BI_RGB writers leave the high byte zero. Preserve a meaningful
+  // alpha plane when present, including explicit all-zero alpha bitfields.
+  if (depth == 32 && !masks && !has_alpha)
+    for (std::size_t i = 3; i < image.rgba.size(); i += 4)
+      image.rgba[i] = 255;
+  return image;
+}
+
+Image read_tga(Bytes data) {
+  Reader r{data};
+  const auto id = r.u8(), map = r.u8(), type = r.u8();
+  const unsigned first = r.u16(), entries = r.u16(), entry_bits = r.u8();
+  r.take(4);
+  const unsigned width = r.u16(), height = r.u16(), depth = r.u8(),
+                 desc = r.u8();
+  const bool rle = (type & 8) != 0;
+  const unsigned kind = type & ~8u;
+  if (kind < 1 || kind > 3 || map > 1 || (kind == 1 && !map) || desc & 0xc0)
+    throw std::runtime_error("unsupported TGA type");
+  r.take(id);
+  std::vector<Pixel> palette;
+  if (map) {
+    if (first + entries > 65536)
+      throw std::runtime_error("bad TGA palette range");
+    palette.reserve(entries);
+    for (unsigned i = 0; i < entries; ++i)
+      palette.push_back(bgr(r, entry_bits, entry_bits != 15));
+  }
+  const auto pixel = [&]() -> Pixel {
+    if (kind == 2)
+      return bgr(r, depth, depth == 32 || (desc & 15) != 0);
+    if (depth != 8 && depth != 16)
+      throw std::runtime_error("unsupported TGA pixel size");
+    if (kind == 3) {
+      const auto c = r.u8();
+      return {c, c, c, depth == 16 ? r.u8() : std::uint8_t(255)};
+    }
+    const unsigned index = depth == 16 ? r.u16() : r.u8();
+    if (index < first || index - first >= palette.size())
+      throw std::runtime_error("TGA palette index out of range");
+    return palette[index - first];
+  };
+
+  auto image = make_image(width, height);
+  for (unsigned i = 0; i < width * height;) {
+    const unsigned packet = rle ? r.u8() : 0;
+    const unsigned n = 1 + (packet & 127);
+    if (n > width * height - i)
+      throw std::runtime_error("TGA packet exceeds image");
+    auto color = pixel();
+    for (unsigned j = 0; j < n; ++j, ++i) {
+      if (j && !(packet & 128))
+        color = pixel();
+      const auto col = i % width, row = i / width;
+      put(image, desc & 16 ? width - col - 1 : col,
+          desc & 32 ? row : height - row - 1, color);
+    }
+  }
+  return image;
+}
+
+#ifdef OMSI_ASSET_PNG
+Image read_png(Bytes data) {
+  png_image png{};
+  png.version = PNG_IMAGE_VERSION;
+  const auto destroy = [](png_image *descriptor) {
+    png_image_free(descriptor);
+  };
+  const std::unique_ptr<png_image, decltype(destroy)> guard(&png, destroy);
+  if (!png_image_begin_read_from_memory(&png, data.data(), data.size()))
+    throw std::runtime_error(png.message);
+  auto image = make_image(png.width, png.height);
+  png.format = PNG_FORMAT_RGBA;
+  if (!png_image_finish_read(&png, nullptr, image.rgba.data(), 0, nullptr))
+    throw std::runtime_error(png.message);
+  return image;
+}
+#endif
+
+#ifdef OMSI_ASSET_JPEG
+Image read_jpeg(Bytes data) {
+  const auto destroy = [](tjhandle h) { tjDestroy(h); };
+  const std::unique_ptr<void, decltype(destroy)> handle(tjInitDecompress(),
+                                                        destroy);
+  if (!handle)
+    throw std::runtime_error("JPEG decoder unavailable");
+  int w = 0, h = 0, subsampling = 0, colorspace = 0;
+  if (tjDecompressHeader3(handle.get(), data.data(), data.size(), &w, &h,
+                          &subsampling, &colorspace))
+    throw std::runtime_error(tjGetErrorStr2(handle.get()));
+  auto image = make_image(static_cast<unsigned>(w), static_cast<unsigned>(h));
+  if (tjDecompress2(handle.get(), data.data(), data.size(), image.rgba.data(),
+                    w, 0, h, TJPF_RGBA, 0))
+    throw std::runtime_error(tjGetErrorStr2(handle.get()));
+  return image;
+}
+#endif
+
+} // namespace
+
+Image read_image(const fs::path &path) {
+  const auto ext = key(path.extension().string());
+  if (ext != ".dds" && ext != ".bmp" && ext != ".tga" && ext != ".png" &&
+      ext != ".jpg" && ext != ".jpeg")
+    throw std::runtime_error("unsupported texture extension");
+  const auto data = bytes(path);
+  Reader r{data};
+  const auto magic = r.text(4);
+  if (magic == "DDS ")
+    return read_dds(data);
+  if (magic.starts_with("BM"))
+    return read_bmp(data);
+  if (magic == "\x89PNG") {
+#ifdef OMSI_ASSET_PNG
+    return read_png(data);
+#else
+    throw std::runtime_error("PNG support unavailable at build time");
+#endif
+  }
+  if (magic.starts_with("\xff\xd8\xff")) {
+#ifdef OMSI_ASSET_JPEG
+    return read_jpeg(data);
+#else
+    throw std::runtime_error("JPEG support unavailable at build time");
+#endif
+  }
+  // Some add-ons keep the advertised extension when saving a TGA.
+  // TGA 2.0 has an unambiguous signature at the end of its 26-byte
+  // footer. Do not let short pixel data consume the footer itself.
+  constexpr char footer[] = "TRUEVISION-XFILE.";
+  const auto view = Bytes(data);
+  if (view.size() >= 26 &&
+      std::ranges::equal(view.last(sizeof(footer)), footer))
+    return read_tga(view.first(view.size() - 26));
+  if (ext == ".tga")
+    return read_tga(view);
+  throw std::runtime_error("unknown image signature");
+}
+
+} // namespace openbus::assets::detail

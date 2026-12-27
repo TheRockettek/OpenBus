@@ -1,0 +1,419 @@
+# Rendering and the Diligent Engine port
+
+The normal desktop renderer uses OpenGL 3.3 core. The simulator, camera, mesh readers, animations, dashboard and draw planner are native C++ libraries. A different graphics provider can be selected at CMake configuration time. This chapter defines the contract, includes a working non-OpenGL example and describes a migration path for Diligent Engine. The Diligent provider itself remains future work.
+
+## Start with a repeatable scene
+
+Run these from the project root after following [the build guide](build.md). The first two work with `OMSI_BUILD_DESKTOP=OFF`. The last command needs the default desktop backend. On a machine without a visible display, use the [offscreen environment](build.md#display-and-audio-checks).
+
+```sh
+./build/omsi-native --inspect-frame --camera cab --size 800x480
+./build/omsi-native --inspect-frame --camera cab --size 800x480 --time 20:40
+./build/omsi-native --hidden --camera cab --size 800x480 --no-audio \
+  --capture build/reference-cab.png
+```
+
+Use the same installed content, start time, weather, date, tick count, simulation seed, camera, resolution and scene settings. To compare at a precise point on a journey, save once and use `--resume` for both clients. Omitting `--frames` on the resume avoids advancing the simulation. A capture test with a different aspect ratio has a different frustum.
+
+```sh
+./build/omsi-native --headless --autodrive --frames 3100 --save build/scene.omsi
+./build/omsi-native --resume build/scene.omsi --inspect-frame --camera cab
+./build/omsi-native --resume build/scene.omsi --hidden --camera cab \
+  --no-audio --capture build/scene.png
+```
+
+### What the numbers measure
+
+`--inspect-frame` runs the CPU presentation and draw planner, including geometric and resource checks. It does not open an SDL window or submit work to a GPU. Its `frame_check=passed` validates the scene representation. External texture decoding, shader compilation and the final image need separate tests.
+
+| Output | Meaning |
+|---|---|
+| `viewport`, `draws` | Requested drawable dimensions and the number of submitted mesh instances |
+| `visible`, `culled` | Instance bounding spheres inside and outside the main frustum, before primitive filtering |
+| `opaque`, `transparent` | Main-view primitive packets after material selection. Alpha-tested cutouts are normally opaque |
+| `draw_calls`, `triangles` | Sum of the two main queues, and the sum of their index counts divided by three. Excludes shadows, mirror passes, particles, UI and background |
+| `shadow_calls`, `shadow_triangles` | Packets admitted to the shared directional depth pass. Offscreen objects can cast visible shadows |
+| `mirrors`, `mirror_calls`, `mirror_triangles` | Number of independent secondary views and total mesh submissions across them |
+| `unique_meshes`, `primitives` | Distinct mesh objects and number of primitive sections across all instances, including culled instances |
+| `vertices`, `indices`, `mesh_bytes` | Unique geometry counts. Byte estimate is `vertices * sizeof(Vertex) + indices * sizeof(uint32_t)`. Excludes CPU book-keeping, allocator capacity and GPU alignment |
+| `generated_images`, `image_bytes` | Unique immutable images in `Frame::images` and their combined RGBA payload. Multiple names can share an image |
+| `external_textures` | Unique ordinary texture names referenced by the frame, including inactive layers. Excludes generated and mirror targets. This is a dependency count |
+| `lights`, `flares`, `particles`, `overlays` | Local light, radiance sprite, translucent particle and UI command counts |
+| `night_surfaces` | Visible main packets with the night layer or an explicit night switch enabled |
+| `interactions` | Clickable vehicle regions exposed to picking |
+| `vehicle_substitute`, `service_models`, `service_substitutes` | Geometry provenance for the player and visible scheduled traffic |
+
+The OpenGL report adds `meshes` and `textures` for resident backend resources. These need not equal the planner's unique resource counts. Geometry is uploaded on first use, a culled object may never be uploaded, a material can use one image in two color spaces and a cache can retain previous resources. `missing_textures` records load failures in the current cache lifetime. The backend logs the first few failed names.
+
+## Public boundary
+
+| File | Responsibility |
+|---|---|
+| `native/scene.hpp` | Scalar and vector math, matrices, vertex/index format, material, binding, image and mesh data |
+| `native/render/frame.hpp` | View, environment, draw, mirror, light, overlay, frame and device definitions |
+| `native/render/frame.cpp` | Camera math, bounds, environment evaluation and mesh/image checks |
+| `native/render/plan.hpp` and `plan.cpp` | CPU pass selection, stable ordering, shadow transform and diagnostics |
+| `native/render/backend.hpp` | SDL window requirements and device factory for the linked provider |
+| `native/render/capture.cpp` | File output for top-left, straight-alpha RGBA8 |
+| `native/app/presentation.cpp` | Builds the current frame from vehicle, world and camera state |
+| `native/render/opengl.cpp` | Reference pass order, resource selection, blending, overlays and readback |
+| `native/render/gl_resources.cpp` | OpenGL objects, buffers, font rasterization, shadow and mirror targets |
+| `native/render/shaders.hpp` and `weather.hpp` | Current GLSL material, sky, depth, UI and atmospheric equations |
+| `examples/normals/` | Compiled example which consumes the same draw plan using the CPU |
+
+### Build an alternative provider
+
+The following is a complete example with no OpenGL calls. It rasterizes opaque world-space face normals, including near/far clipping and reciprocal depth testing. XYZ components map from [−1, 1] to RGB [0, 255]. Upward ground is bright green, opposing walls have complementary colors and an inverted triangle usually appears as a hole. This mode is useful for checking winding, missing surfaces, clipping and view alignment. It deliberately leaves out maps, lighting, translucency, mirrors, text and controls overlays. Use a fixed camera and no interactive menus.
+
+```sh
+cmake -S . -B build/normals -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DOMSI_BACKEND_DIR="$PWD/examples/normals"
+cmake --build build/normals --parallel 4
+ctest --test-dir build/normals --output-on-failure
+env SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy \
+  ./build/normals/omsi-native --hidden --no-audio --size 960x576 \
+  --capture build/normals/geometry.png
+readelf -d build/normals/omsi-native | grep NEEDED
+```
+
+The main project creates `omsi_render` and `PkgConfig::SDL3` before adding the external directory with `add_subdirectory`. Provide a target named `omsi_graphics`, using the sample as the starting point.
+
+```cmake
+add_library(omsi_graphics provider.cpp)
+target_link_libraries(omsi_graphics PUBLIC omsi_render PkgConfig::SDL3)
+```
+
+The provider defines exactly one `openbus::render::desktop_backend()` returning a `Backend`. It is called after SDL video initialization, before the SDL window exists. Configure any mandatory platform attributes at that point. Return a persistent name, the additional required window flags and a factory accepting `SDL_Window*`, `ImageLoader` and the requested vertical sync flag. The host adds resizable, high-density, hidden or fullscreen flags where appropriate. It owns the window. Take exclusive ownership of the graphics context, device and swap chain in your provider. Destroy them before SDL closes the window.
+
+With `OMSI_BACKEND_DIR` set, the host does not configure the built-in OpenGL, libepoxy, Fontconfig or SDL_ttf provider. PNG capture and the native SDL audio/input path remain available. Use distinct build directories for providers. Leaving the path cached while rebuilding the same directory will continue selecting that provider. Use `-DOMSI_BACKEND_DIR=` to return to the reference renderer.
+
+Only select a directory you trust. Its CMake code runs as part of configuration. The installation and the contents of the asset tree have no role in selecting a graphics plugin.
+
+### Device lifetime
+
+| Operation | Contract |
+|---|---|
+| `adapter() const` | Human-readable backend and adapter information for the terminal |
+| `render(const Frame&)` | Draw a complete frame to the current back buffer and return counters. Several renders can occur before a present, including loading screens and diagnostics |
+| `capture() const` | Read the last rendered color target **before** presentation. Return tightly packed top-to-bottom RGBA8. Report an error if there is no frame |
+| `present()` | Make the last render visible or complete the hidden present. Honor synchronization settings where available |
+| `reset_cache()` | Invalidate world and texture state after a service change or season change. The device and window stay alive |
+| `wait_idle()` | Optional. On success drain pending work for a measurement boundary and return true. The default returns false |
+| `timer()` | Optional. Return a device-owned type implementing a reusable graphics interval, or an empty pointer if unavailable. See [frame measurements](profiling.md) |
+
+`ImageLoader` maps one file path to a shared CPU image using the current ride and season. The provider can receive a loading screen while the ride is still being built. No content images are required for that screen. Do not invoke the loader in the provider constructor or retain a reference to a prior ride. Asset decoding failures must be reported or handled with a known fallback.
+
+Frames own shared references to immutable meshes and images. Their draw records, overlays and arrays are values. A `Plan` contains pointers into the original frame and is owned by its `Planner`. Keep the frame and its contained vectors stable through all passes. A subsequent `prepare` or `reset` invalidates the plan. Record commands synchronously or copy what an asynchronous path needs. An in-flight GPU upload must retain its source or use staging data with a sufficient lifetime. A logical cache reset can retire GPU resources through fences.
+
+### Minimal render sequence
+
+```cpp
+openbus::render::Planner planner;      // member of the backend object
+const auto& plan = planner.prepare(frame);
+auto stats = plan.stats();
+const auto lightVP = openbus::render::sun_matrix(frame, true);
+for (const auto& pass : plan.main.passes) {
+    for (const auto& packet : plan.main.packets(pass)) {
+        const auto& section = *packet.part;
+        const auto& material = packet.material();
+        const auto& binding = packet.layers();
+        const auto& matrix = packet.draw->world;
+        const bool writeDepth = packet.depth_write(pass.blend);
+        // Record this draw with pass.blend, binding.depth_test and writeDepth.
+    }
+}
+```
+
+This fragment illustrates access to the main pass. A complete provider also draws shadow and mirror passes, effects and overlays and supplies the other methods. See the two working implementations for lifetime and presentation examples. `inspect(frame, plan)` is a more expensive validation pass that counts resources and checks finite inputs. It is appropriate for test tools.
+
+## Geometry conventions
+
+### Coordinates and matrices
+
+- The world is in metres. +X points right, +Y up and +Z forward at heading zero. The draw matrix already contains model transforms, instance orientation and placement in the streamed world. The host uses a left-handed viewing convention.
+- `Mat4::m` is a column-major array. Multiply **column vectors** on the right. `A * B` applies B first. Translation lives at offsets 12, 13 and 14. `point` adds it, `vector` omits it. Quaternions are ordered X, Y, Z, W. Convert storage order at the shader boundary once.
+- The camera uses vertical field of view in degrees. Build the forward unit vector from `forward`, right from `cross(up, forward)` and corrected up from `cross(forward, right)`. Project a world point with `projection * view * world * position`. Positive view Z is in front of the camera. The projection sets clip W to that positive Z.
+- `Camera::projection(false)` maps the near and far planes to normalized depths −1 and +1. `Camera::projection(true)` maps them to 0 and +1. Pick the one matching your clip convention. Neither option flips the vertical axis. `sun_matrix` has the same flag. A zero-to-one shadow projection still needs XY conversion for texture coordinates. Do not remap its Z a second time.
+- The reference rasterizer considers clockwise screen-space faces front-facing in its default viewport. Check this with a known triangle after any coordinate or viewport inversion. A double-sided material disables culling and reverses a back-facing normal toward the viewer in the surface shader.
+- Nonuniform scaling and articulated component transforms need inverse-transpose normal transformation. `render::transform` bounds the radius under shear using an absolute-row-sum bound for the squared scale. A single largest axis length is insufficient under composed rotations and scales.
+
+### Camera and picking
+
+`app::Cameras` owns the selected mode and orbit or view offsets. Resolution is obtained from `SDL_GetWindowSizeInPixels`. Pointer input uses the logical window size, converted to normalized X and Y in [−1, 1] with +Y up. The picker sends `Camera::ray` from the last rendered camera into the vehicle's current clickable mesh instances. Examining an unrelated projection or swapping left/right in the application layer will make cockpit input disagree with the visible controls.
+
+A mirror is a named render target, an independent camera and pixel dimensions. Primary mirror materials use names beginning with `:mirror/`. The planner omits any listed mirror surface from secondary views, preventing recursive sampling of targets that are being written. The OpenGL implementation negates camera up in the secondary pass, flipping both view axes. This simultaneously reflects the image horizontally and corrects the framebuffer-to-texture vertical orientation. A top-left-origin backend may need only horizontal reflection. Check a sign and a moving vehicle on each side of the bus.
+
+### Mesh layout and draw ranges
+
+A mesh contains vertices, 32-bit indices, materials and a list of triangle-list sections. `Vertex` holds three floats of local position, three of local normal and two of UV. Use `sizeof(Vertex)` and `offsetof` for actual layout. On the tested Linux ABI the stride is 32 bytes with offsets 0, 12 and 24. There is no tangent attribute. The reference bump shader reconstructs a tangent basis from per-pixel UV and position derivatives.
+
+`Primitive::first_index` counts indices, not bytes. A renderer taking a byte offset must multiply it by `sizeof(std::uint32_t)`. `index_count` is the number of index elements, and `material` selects a slot in the same mesh. Draw with base vertex zero. A triangle count of 2 uses 6 indices. Base material slots are shared. A nonempty `Draw::overrides` replaces the entire material array for that instance. A nonempty `Draw::bindings` supplies per-slot layer parameters. Both must have exactly the mesh's material count. Use `Packet::material()` and `Packet::layers()` so default slots and overrides are handled identically.
+
+The planner validates every newly encountered mesh, including culled ones. It checks that position, normal and UV components are finite, every vertex index fits, each section fits the index buffer, its index count is divisible by three and its material exists. It caches local bounding spheres and weak owners. Expired entries are erased before looking up raw pointers. A new mesh allocated at a recycled address must be validated and uploaded again. Never edit a published mesh in place. Create a new immutable mesh when geometry changes.
+
+### Draw planning and transparency
+
+1. Validate the main and secondary cameras and the dimensions and names of targets and generated images.
+2. For each draw, obtain its local bounds, transform once and cache the resulting world-space centre and radius for all views.
+3. Test the sphere against near and far planes and both pairs of side planes. Each view produces a visible and culled count. Offscreen opaque geometry can still enter the common shadow list when shadows are enabled, `casts_shadow` is true and centre distance is within 118 metres plus the radius.
+4. For each visible primitive choose its current material. `blend` forces transparency. Diffuse alpha below 0.999 also selects transparency unless `alpha_test` is set. The planner builds ordered ranges using the stage, model placement, source sequence and blend state described below.
+5. Secondary views omit all mirror materials. Each view independently culls and sorts the visible particle centres back to front along its viewing direction. Particle depth writes are disabled. Flares and precipitation have separate passes.
+
+### Map passes and authored materials
+
+`ViewPlan::passes` is the execution order for the main camera and for **each** secondary camera. A pass is a range in either `opaque` or `transparent` selected by `pass.blend`. `view.packets(pass)` returns that range. Those two vectors are convenient for statistics and for geometry-only diagnostics such as the normals example. Submitting the whole opaque vector followed by the entire transparent vector can let a road appear across a bus.
+
+The input `Draw::stage` comes from the scene producer. The [configuration reader](../native/assets/config.cpp) stores an SCO's `[rendertype]` in `ModelInfo::render_stage`. Both the [static tile builder](../native/app/landscape.cpp) and [live model producer](../native/app/presentation.cpp) copy it. The [editor](../native/editor/view.cpp) applies the same ordering to placed scenery. The separate `[surface]` tag supplies contact geometry. A solid object can use the default priority and a non-driveable marking can use `on_surface`. Layer visibility filters remain independent.
+
+| Order | Stage | Producer or `[rendertype]` |
+|---|---|---|
+| 1 | `PreSurface` | `presurface` |
+| 2 | `Terrain` | Tile height mesh base colour, then every painted mask in source order |
+| 3 | `Water` | Tile water mesh |
+| 4 | `Splines` | Spline ribbons and fallback junctions baked into the tile road mesh |
+| 5 | `Surface` | `surface` |
+| 6 | `OnSurface` | `on_surface` |
+| 7–9 | `Scenery1`, `Scenery2`, `Scenery3` | `1`, `2`, `3`. Missing and unrecognised values select `Scenery2` |
+| 10 | `People` | Occupants and pedestrians, so people behind glass can be seen through it |
+| 11 | `Vehicles` | Traffic and exterior vehicle models. This is also the default for a bare draw |
+| 12 | `Scenery4` | `4`, including the shelters at Bauernhof and Nervenklinik |
+| 13 | `Cab` | The controlled vehicle and its trailers in cab and passenger views. The shelter is already in the colour target when the windscreen is drawn |
+
+The stage numbers above describe native submission. The seven original map enum values are recorded at `00568494`. `TComplMapObj.Create` at `007b1f7c` sets priority 2 and `LoadFromFile` at `007b432c` parses the named and numbered records. The scene dispatcher at `006f15fc` invokes `TMap.Render` at `0078ee90` for each priority. The surface invocation includes the ground layers, water and spline segments before its placed objects. The dispatcher schedules priority 4 on opposite sides of the controlled-vehicle work at `006f0b08` depending on camera mode. The native people and vehicle stages group several legacy calls. Exact ordering of every person, lamp sprite, shadow and rain pass remains approximate.
+
+A read-only survey counted case-insensitive `Sceneryobjects` SCO references in the local base `tile*.map` files. It includes repeated records irrespective of the active date, tile residency, visibility and mesh availability. It excludes `Chrono` subfolders and references under `Vehicles`. Of 1,132 Grundorf records, 14 request `surface`, 75 request `3` and seven request `4`. Berlin-Spandau has 31,968 such references, including nine `presurface`, 235 `surface`, 120 `on_surface`, 1,810 `3` and 75 `4`. Two further Grundorf records mark physical surfaces while leaving the draw priority at its default. Inferring priority from collision flags would change their order.
+
+#### Sorting and depth
+
+An authored `assets::Instance` carries its model placement into `Draw::model_origin` before any mesh animation. Within a stage, the planner sorts those origins far to near for each camera. Parts with the same origin retain source order, including every transition between opaque, cutout and blended materials. The mesh's transformed bounds still determine culling, shadow eligibility and `Packet::distance`. This matters when an animated window moves relative to its parent. The recovered `TComplObjInst.Render` loop at `005fe57c` increments the submesh index outside the material loop. The distance policy for independent models is a native approximation. Intersecting panes and identical origins have no per-pixel transparency sort.
+
+Generated opaque geometry within a stage is submitted first in producer order. Generated blended geometry uses decreasing bounds-centre distance alongside the model origins, except that terrain paint stays in source order. Successive packets with the same stage and blend state form a contiguous pass. An authored model can produce multiple passes in the same stage. The depth buffer persists across them.
+
+Use `packet.depth_write(pass.blend)` and `packet.layers().depth_test` independently. Author-specified `[matl_noZwrite]` suppresses a depth update while retaining depth testing. An authored alpha-2 label can still write depth. `TMaterialMan.LoadMaterial` at `007fd9b0` selects render state 14 from `TMaterialProp.noZwrite` at offset `+0x5d`, separately from the alpha mode at `+0x5c`. The native shader discards essentially transparent fragments and keeps generated overlays non-writing. Keep the same depth attachment between material changes and use less-or-equal comparisons for coincident layers.
+
+#### D92 rear-panel regression
+
+For the installed D92, `model_D92.cfg` sets `[matl_noZwrite]` on occurrence 1 of `D92_01.tga` in the body mesh. The number and registration occupy separate textured geometry there. In the previous global blend pass a masked ground layer could repaint these panels. Hiding only terrain restored the panels, while hiding only roads reproduced the problem. Moving ground paint earlier uncovered a second issue. The tinted inner windscreen was then visible as a dark patch on the rear. At client pixel (546, 151) a local ray cast intersected the backing about 4.26 m away and the inner glass 15.62 m away. Preserving the model's glass, backing and label sequence removes both effects without changing its depth flags or editing the mesh.
+
+Run against the installed content with an ordinary external capture directory. The camera is in bus-local metres. The final two values after the target X and Y are target Z and vertical field of view.
+
+```sh
+export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
+export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
+./build/omsi-native --hidden --no-ui --no-traffic --no-audio --frames 30 \
+  --look-at bus 0 1.2 -10 0 1 -5 22 --size 1069x516 --capture build/d92-rear.png
+```
+
+Repeat with `--hide terrain` and a different capture filename. The backing at (502, 311), (534, 351) and (881, 313) should keep the paint colour while the visible surroundings change. Check the fleet number on the right and the registration between the lower lamps. A single flat-colour threshold would miss a forced depth write that hides lettering. [The offscreen test](../tests/render/display.cpp) uses a red non-writing panel, a yellow label slightly behind it, distant glass, a green road and a blue terrain mask. It checks each region and verifies that later geometry respects the label's depth. [The CPU test](../tests/render/contract.cpp) reverses the mirror direction to exercise independent ordering, clears a reused plan and checks for stale ranges. [The asset fixtures](../tests/assets/assets.cpp) exercise every named priority, numbered priorities, unknown fallback and independent physical surfaces.
+
+#### Shelter advertising textures
+
+The installed shelter at both comparison stops supplies a `[CTC]` group called `Werbung`. Its controller selects one texture at initialization. [The native catalogue reader](../native/assets/livery.cpp) resolves the advertised material slots and valid local CTI images, with a stable choice from the placement ID and simulation seed. Rebuilding a tile or moving the camera preserves the same image. It applies to the per-instance material overrides, leaving the shared mesh intact. Empty catalogues and unrelated groups retain their base textures. This handles an initialization-time selection. The precise legacy random stream and time-varying script-controlled texture changes remain outside this approximation. An advertisement can therefore differ between two otherwise matching captures.
+
+## Material and image contract
+
+The texture key type is `std::filesystem::path`. Keys can be file names, names of procedural images, script display slots or mirror targets. Never assume every key can be opened by the operating system.
+
+| Key or source | Handling |
+|---|---|
+| Empty texture name | Sample solid white so material color remains visible |
+| `:mirror/…` | Allocate an offscreen color target and render it before the primary view |
+| A key present in `Frame::images` | Use that shared image. A new shared image at the same key signals a changed payload |
+| `:text/…` | CPU-generated bitmap font display. The producer uses the model's text slot, variable and current UTF-16 value. Preserve [straight-alpha lettering](assets.md#avoid-clipping-the-destination-display) through upload and mip generation. Tinted text keeps its ink RGB even under transparent texels |
+| `:script/…` | Vehicle script texture. Can be bound as albedo or transparency. The producer checks the script texture revision |
+| `:standin/…` | A closed list of procedurally generated [building finishes](assets.md#building-finishes-and-seasonal-roofs) and [parked vehicle details](assets.md#generated-parked-vehicles). The normal `ImageLoader` supplies their sRGB images. Projected roofs change when covered in snow |
+| `:fitted/instruments` | One immutable sRGB [dial and key atlas](assets.md#fitted-instrument-panel) in `Frame::images` for generated or fitted player controls |
+| Ordinary file | Resolve through the supplied `ImageLoader`. The current season can change the selected file |
+
+`Image` is tightly packed RGBA8 with a top-left origin and straight alpha. The byte count must equal `width * height * 4`. `validate(Image)` enforces positive dimensions up to 32,768 and checks the payload. Individual decoders may have tighter limits. Upload one linear-sampled version for masks and normals and a separately keyed color version where a file has both uses. In the reference implementation ordinary albedo, night maps, environment maps and detail maps use sRGB decoding. Material light maps, masks, bump maps and rasterized UI text use unorm channels. The primary surface and sky shaders perform an explicit approximate gamma conversion using a power of 1/2.2. Check the swap-chain format before enabling another output conversion.
+
+### Switched material light maps
+
+The [model loader](../recovered/src/mc_complobj/TComplObj.c#L4951) appends each `[matl_lightmap]` to the material. A separate variable can control each one. The [fixed-function material pass](../recovered/src/mc_MatlMan/TMaterialMan.c#L1166) enables an entry at a signal of 0.5 or higher. Entries without a switch are always enabled. At `007fe81d`, operation 11 (`D3DTOP_ADDSMOOTH`) combines the map with diffuse illumination for the first stage, or the preceding result for later stages. The [original shader path](../recovered/src/mc_MatlMan/TMaterialMan.c#L2235) tests up to four switches using a strict greater-than comparison. Native rendering follows the inclusive fixed-function threshold and bounds the material to four layers.
+
+For each RGB channel of an active map, start with the clamped illumination in display space and evaluate `light = light + map * (1 - light)`. Apply the result to the base texture. A black map leaves the lighting intact. A white map brings the painted surface to full brightness and black ink stays black. A slider above the threshold cannot brighten the same map twice. The [sensor and livery fixture](../tests/assets/assets.cpp) separates the two decks from the driver's panel. The [offscreen test](../tests/render/display.cpp) checks the switching threshold, all four stages, independent activation and the black-ink case.
+
+For a backend port, read `MaterialBinding::light_map` when `light >= 0.5` and then read `extra_light_maps` in order. The latter holds only the active additional maps. The reference implementation binds these as normalized data on texture units 3, 11, 12 and 13. Use the base material's UVs and sampler addressing. The packed stage flags are 2, 4096, 8192 and 16384 respectively. This operation is independent of the additive night texture and the world-space tile illumination map.
+
+Generated image identity matters even if the path never changes. Reuse unchanged texture objects to avoid a transfer every frame. Script and text displays can update more often than a material binding. A negative lookup can be cached while the current service remains active. `reset_cache` must clear negative lookups as well as successful loads. The reference image cache checks for entries idle for over 300 render calls every 60 calls.
+
+### Sampler identity and texture borders
+
+`Packet::sampler()` exposes a [SamplerKey](../native/render/sampling.hpp) for ordinary material stages. In a backend that groups draws, include this key alongside the texture view, material and pipeline state. Two draws using the same geometry and image can require different border colours. Keep the pixel allocation shared. The identity includes the mode and, for a constant border, all four straight RGBA8 bytes. In particular a transparent black border differs from both repeat and edge clamp.
+
+| Binding | Sampler key | U and V behaviour |
+|---|---|---|
+| No border and `clamp == false` | `Repeat` | Tile outside [0,1] |
+| No border and `clamp == true` | `Edge` | Extend the nearest edge texel at every mip level |
+| `border` has a value | `Border` | Supply its colour beyond the image. This takes priority over `clamp` |
+
+Apply address selection after adding the script UV offsets and multiplying by the layer scale. The supplied colour and shadow shaders use the same ordering. An explicit transparency map replaces albedo alpha, so its boundary mode must agree even when it has different dimensions. The original [material manager](../recovered/src/mc_MatlMan/TMaterialMan.c#L2507) bound border mode, U and V and one colour across texture stages. See [the import rules](assets.md#textures-extending-past-the-mesh) for the byte order.
+
+The OpenGL backend keeps one edge sampler and one mutable border sampler for the material stages. It updates the colour only when the key changes. Sampler bindings on units 0, 2–7 and 11–13 are restored after the shadow pass and each view, before sky and overlay sampling. The depth comparison on unit 1, the dedicated coverage clamp on unit 8 and the independent detail repeat on unit 9 keep their own settings. Single-level mirror targets cap their highest mip level at zero, so the same sampler can safely address a mirror. These resources have a fixed count regardless of the number of liveries, route texts and border colours seen over a journey.
+
+For a backend with immutable sampler handles, bound cache growth and hold resources until the last referencing GPU submission has completed. Hardware with a limited set of border colours may need shader assistance for arbitrary RGB values. Preserve filtering at image edges. Simply discarding all coordinates outside the rectangle loses partial coverage within a filter footprint. [The CPU helper](../native/render/sampling.hpp) uses nearest samples for editor hits and exterior camera framing. It resolves the half-open interval [0,1), returns constant alpha outside a bordered image and does no mip filtering. Small differences from GPU filtering near edges are expected.
+
+The [plan test](../tests/render/contract.cpp) verifies address identity across primary views, mirrors and casters. The [hidden-window display test](../tests/render/display.cpp) uses a single shared texture with red, blue, repeat and edge modes. It checks a transition back to overlay drawing, alpha 128 versus 129 and the shadow of an overhead cutout whose border changes from transparent to opaque.
+
+### Layer routing in the reference shader
+
+Bindings below are reference OpenGL texture units. A Diligent implementation can assign resource names independently as long as each sample uses the right data and color space. `layers` is the per-packet mask in `shaders.hpp`.
+
+| Unit | Shader input | Bit | Effect |
+|---|---|---|---|
+| 0 | `albedo` | Always | Base RGBA at offset and scaled UVs with the packet's repeat, edge or border sampler |
+| 1 | `shadowMap` | Global | Depth comparison with bias, PCF and border fade |
+| 2 | `nightMap` | 1 | Adds the lit version of the material when its night schedule is active |
+| 3 | `lightMap` | 2 | Multiplies by the binding's `light` and the square root of the base sample |
+| 4 | `reflectMap` | 4 | Samples a two-dimensional environment using the reflected eye vector |
+| 5 | `reflectMask` | 8 | Red channel controls the amount of environment reflection |
+| 6 | `alphaMap` | 16 | Alpha replaces albedo alpha while retaining diffuse alpha |
+| 7 | `bumpMap` | 32 | XY of the signed tangent-space sample perturbs the surface normal |
+| 8 | `coverage` | 64 | Alpha **replaces** image opacity at unrepeated tile UVs. Clamp U and V to the tile edge at every mip level, in colour and depth passes |
+| 9 | `detailMap` | 128 | Modulates terrain color at a separate repeat scale |
+| — | Mirror material | 256 | Uses the already rendered target with a brightness adjustment |
+| — | Text display | 512 | Sets a lower bound on text brightness |
+| 10 | `groundMap` | 1024 | Terrain and road irradiance projected in world space with linear edge sampling |
+| — | `MaterialBinding::reverse_u` | 2048 | Replace source U by `1 − U` before scrolling, scaling and addressing |
+
+`Material::diffuse` is multiplied by the draw tint for RGB. `emissive` contributes independently of direct illumination. `power` controls the specular exponent. The per-layer reflection weight can use albedo alpha as a gloss mask. This is why applying a single alpha interpretation to every imported texture can make a vehicle disappear. Mode 1 cutouts accept only alpha **strictly greater than 128/255**. The shared constant is `render::cutout_reference`. Both colour and shadow passes shift and scale the diffuse UVs, optionally clamp to half-texel centres, use an explicit opacity map in place of albedo alpha when bound and multiply the selected image alpha by diffuse opacity. For a terrain overlay, the coverage image has final precedence over both the albedo alpha and any opacity map. A constant mask of byte 128 fails while 129 passes. The offscreen display test checks both boundaries. Blended geometry rejects alpha below 0.003. The reference uses straight-alpha source-over blending. See [sorting and depth](#sorting-and-depth) for the depth rules on authored materials and generated overlays.
+
+### Terrain paint and detail
+
+[TMap.LoadGlobalFile](../recovered/src/mc_mapclass/TMap.c#L4885) reads the two colour references, mask resolution exponent, base repetitions and detail repetitions. [TMap's texture matrix](../recovered/src/mc_mapclass/TMap.c#L3323) scales X and negative Z by the reciprocal tile width and offsets V by one. [The layer transforms](../recovered/src/mc_mapclass/TMap.c#L3589) scale the diagonal values independently. The native input is `uv = (local_x/width, 1 − local_z/width)`. Multiplying the whole UV pair by each integer repeat adds an integral V offset, equivalent under repeat sampling.
+
+The [recovered surface pass](../recovered/src/mc_mapclass/TMap.c#L7411) sets texture stages 1 and 2 to operation 4 (`D3DTOP_MODULATE`). The first combines the current colour and the main texture. The second multiplies by the detail image. Stage 3 retains the current RGB and selects the coverage image's alpha. [Subsequent layers](../recovered/src/mc_mapclass/TMap.c#L7614) use source alpha and inverse source alpha. Keep layers in declaration order for a shared terrain mesh.
+
+```text
+albedo = sRGBsample(base, uv * texture_scale)
+detail = sRGBsample(detail_map, uv * detail_scale)    // white when absent
+base_colour = albedo.rgb × detail.rgb × material.diffuse.rgb
+paint_alpha = linear_sample(coverage_mask, uv).a × material.diffuse.a
+```
+
+The base layer is opaque. A painted layer can be fully visible even when either source colour texture stores zero in its alpha channel. Do not introduce a bias or floor in the detail term. White retains the underlying channel and black removes it before lighting. The [display regression](../tests/render/display.cpp) chooses different texels from each stage at U 0.1875, tests opaque, fractional and absent coverage, and separately verifies that the mask extends at the tile edge. This reproduces the recovered stage operations within the native linear-light pipeline. Exact Direct3D texture decoding and legacy framebuffer gamma can differ.
+
+## Reference pass order
+
+### Sun and depth
+
+`Session::sky` loads the map site, local time-zone intervals, environment curves, sky images and star catalogue. `Sky::sample` computes the view-independent environment for the current date, wall clock and precipitation. `Environment::outdoor` uses the same code with a default site and date for isolated graphics tests. See [sky and lighting](sky.md) for the numeric conventions and the original routines. `Presentation::build` incorporates the imported visibility, weather brightness, wind, wetness, snow, current vehicle, active lights, camera and rendering switches. A map camera disables the directional shadow pass.
+
+For sampled environments, `light_curves` holds the unweighted scene colours. `Environment::haze` samples cloud alpha in the solar direction from the primary eye. This single weather calculation supplies the directional, overhead and ambient light for the whole frame. Each mirror still sees the cloud plane from its own perspective. The presence of `light_curves` tells the shader to treat the weighted colours as multipliers of display RGB. Synthetic frames without curves continue to supply linear light. See [exterior lighting](lighting.md) for the transfer function, depth and weather controls, plus night and daylight comparisons.
+
+`sun_matrix` orients a light camera against the sun and tracks a focus point 18 metres ahead of the main camera. The orthographic region spans 132 metres across, with a 160 metre half extent in depth. Its XY origin is snapped to shadow map texels. The default target is 2,048 × 2,048 with 24-bit depth. The reference disables face culling, enables depth writes and applies polygon offset during the depth pass. Ordinary transparent surfaces are absent. Alpha cutouts use the same mask inputs and reference as the colour pass. The lighting shader uses nine comparison samples, a slope-dependent bias and a fade near the border. All views sample this single shadow region.
+
+### Mirrors and main view
+
+[Camera orientation and panel calibration](assets.md#reflection-cameras-and-mirror-glass) are in the host. Use the supplied camera's aspect, even for a square mirror attachment. A camera facing the rear of the vehicle puts the driver's physical right on its image left. Reflect the result horizontally once. With a top-left texture convention a marker to the driver's right should then appear upright on the right of a panel with ordinary UVs. OpenGL obtains that result by negating secondary-view up and sampling the bottom-left framebuffer normally.
+
+The panel itself may also have reversed U. Honor `reverse_u` on that material, independently of the backend's target orientation. Set `uv = (1 − u, v)` at the start of material UV processing when requested. The colour shader, shadow shader and [CPU visibility check](../native/render/sampling.hpp) all apply this transform before any offset, scale, wrap, clamp or border operation. Do not alter the mesh in place. The [offscreen regression](../tests/render/display.cpp) checks upright asymmetric red and green markers through ordinary glass and through glass whose source UVs already reverse the image.
+
+For each visible cab mirror, attach the target and its depth buffer, draw sky, every range in the mirror’s own `passes` sequence, then effects. The default mirror target is 256 × 256. A provider may choose a separate depth allocation per target or reuse one when its lifetime permits. Make completed mirror images available for texture reads before the primary view. Then draw the main sky, scene and effects at the current drawable size. Draw the HUD and any menu once in the main view.
+
+When the sky is dark, render catalogue stars first with the rotational part of the camera view. Composite the full-screen sky using the ray, the two current panoramas, sun, lunar surface and procedural cloud opacity. Attenuate the star contribution using the sky's transmission. The full [night pass, equations and fixtures](sky.md) cover this contract.
+
+Direct, overhead and ambient light, specular highlights, vehicle headlights and up to 20 nearby local sources illuminate surfaces. `receives_headlights` and `receives_map_light` let a draw opt out of those light classes. The scene producer keeps the nearest local sources. Scaling that count requires coordinated changes to selection and shader storage. Wetness raises the glancing-angle horizon contribution. Distance haze uses a transmission of `exp(−(distance × fog_density)²)`.
+
+`Frame::contacts` contains up to 32 oriented contact shadows. Only `Draw::ground` receivers use these, before fog and gamma. This ambient term remains useful on a cloudy day and at night, when `Environment::shadows` suppresses the sun depth pass. The host's shadow switch and map camera disable both. The Diligent backend can upload each term as three float4 constants, using centre XYZ and half length, unit forward XYZ and half width, strength and the squared culling radius with two padding floats. The rounded rectangle and slope rejection are in `contactTransmission` in [the shader source](../native/render/shaders.hpp).
+
+### Building occupancy and night maps
+
+The calendar is loaded from the map's `Holidays.txt` even when all scheduled buses are disabled. Workdays exclude Saturdays, Sundays and public holidays. School days additionally exclude recorded vacations. Instance IDs supply deterministic variation. Evaluating another camera leaves the vehicle's and traffic's random sequences unchanged.
+
+| Mode | Application | Active interval before the brightness check |
+|---|---|---|
+| 0 | Street and general lighting | Whole day |
+| 1 | Other unrestricted night lighting | Whole day |
+| 2 | Homes | Start between 05:30 and 09:30, end between 22:00 and 24:00 |
+| 3 | Commercial property | Workdays, start 06:00–08:00, end 17:00–19:00 |
+| 4 | Schools | School days, start 06:00–08:00, end 14:00–16:00 |
+
+The recovered constructor at `00611444` supplies the schedule ranges and a 0.60 brightness threshold for mode 0. The constants at `00611740` and `0061174c` give `0.30 + 0.45 × u` for the other modes. `00611a88` checks time, calendar and brightness on update. The weather routine at `00753224` uses the mean RGB value of a separate twilight sample for named clouds. Scattered skies use half solar transmission and overcast skies use zero. A sky without a named cloud layer follows the actual brightness. The per-placement sampling scheme is a native choice, so the exact sequence of individual illuminated windows can differ.
+
+`Packet::night_enabled` honors an explicit switched binding first. Otherwise a night texture or nonzero additional night emission follows the evaluated gate. Static and generated surfaces both have access to the placement ID. The scenery producer supplies visual variables such as `inuse` and `nightlighta` to model animations. For object configuration see [the asset reader](assets.md).
+
+### Ground lightmaps
+
+A `Draw` can reference a `GroundLight` when `ground` and `receives_map_light` are both true. This image represents additive linear lamp irradiance in world space. It is independent of both the material UVs and the similarly named material `light_map`, which modulates the surface by a script variable. The image path can be a normal BMP or an entry in `Frame::images`. Validate a positive width in metres and a finite origin, then use the same region for all receiving surfaces on that tile. The planner reports this image among the frame's texture dependencies.
+
+The reference renderer uses texture unit 10, a linear data view and a clamp-to-edge sampler. Let `q = (worldXZ - originXZ) / width`. Compute `uv = (q.x + 1, 2 - q.y) / 3` and test both components against the inclusive interval [0,1]. The centre third covers the owning tile. The extra margins let a road or intersection cross a tile boundary while retaining the same image. Integer pixel indices were the original sampling points. Add `0.5 / dimensions` before sampling on APIs with half-integer texel centres. Terrain masks have a separate coverage convention. Do not apply this offset to those masks.
+
+When the region is valid, add `sample.rgb × twilight × (0.35 + 0.65 × max(0, normal.y)) × contactTransmission` to diffuse fill before albedo, fog and output transfer. Here `twilight = clamp(0.38 - 5 × sun.y, 0, 1)`. The twilight curve and diffuse response are native choices. The [original grid and bake](assets.md#ground-lightmap-reconstruction) were recovered separately. The draw skips the binding in daylight. During a valid sample, skip the analytic map emitters already represented by the image. Other point lights, headlamps and spotlights remain independent. Outside the region, or without a usable image, fall back to the local emitters. A surface marked `[nomaplighting]` receives neither form of streetlight.
+
+For a Diligent backend use an ordinary shader-resource view without sRGB decoding. Include image identity and the per-draw origin and width when grouping draws. Replacing an entry under the same `Frame::images` key must invalidate any cached upload when the shared image changes. The editor can rebuild a light field after moving a lamp without changing the owner tile. The [display test](../tests/render/display.cpp) exercises the orientation, dynamic-light fallback and suppression of duplicate map lights on an isolated surface.
+
+### Smoke, light sources and weather
+
+The scene producer can supply `Particle` records in world space. Each carries a position, already lit linear RGB, vertical radius in metres, straight opacity, rotation in radians and width/height ratio. The planner sorts the same population separately for each view. The GL provider uploads a short-lived instance buffer, generates four corners per billboard from the vertex ID and blends with the existing image. It applies an analytic radial alpha falloff, fog and a fade close to the eye. Geometry tests against existing depth. It has no soft intersection calculation against a sampled scene-depth texture.
+
+Flares use a separate additive pass. Directional sources fade by the dot product between the source direction and the observer vector, using the inner and outer cone cosines. The source may request a small depth offset, a star shape or exemption from fog. Flare radiance and local surface lighting are independent. Rendering just the billboard leaves the nearby road dark.
+
+The precipitation pass uses the installed `Texture/raindrop.tga` and `Texture/snowflake.tga`. The producer supplies a path under `Environment::precipitation_texture`. A missing path selects a radial fallback. The [weather source](../recovered/src/mc_weather/TWeather.c#L1513) specifies projected sizes of 0.01 for rain and 0.05 for snow. [Particle projection](../recovered/src/mc_partikel/TPartikel.c#L187) divides by view depth and corrects X for aspect ratio. The [OpenGL shader](../native/render/weather.hpp) applies those offsets to clip-space XY, so the normal perspective division supplies the inverse depth. The source texture uses straight alpha. The shader converts the decoded linear RGB back to display RGB for this blend.
+
+The mean vertical speeds match the [windshield calculation](vehicle.md#rain-and-snow-reaching-the-front-glass). Each instance receives a deterministic variation of up to ten percent. Horizontal motion follows wind. The native pass retains its wrapping volume, vehicle exclusion box, distance fade and intensity budget of 17,000 instances at full intensity. Rain is capped at 10,000. The volume and sampling differ from the original emitter, so individual particles will differ between captures. The [display test](../tests/render/display.cpp) checks transparent and colored sprites, relative rain and snow size and the interior exclusion. The bus model supplies the separate rain film on the windows. Its material layers use the installed vehicle scripts and the [saved moisture inputs](situation.md#saved-instrument-inputs).
+
+### Overlay and capture
+
+Overlay coordinates are drawable pixels with the origin at top left. `app::Canvas` performs UI scaling in the producer. Respect array order. A `Box` uses `x,y,w,h` and a corner radius in `weight`. A `Line` repurposes `w,h` for the absolute endpoint and uses `weight` for thickness. A `Text` stores UTF-8, size in `h` and an optional maximum width in `w`. A `Picture` refers to a texture name and tinted rectangle. The reference provider rasterizes UI strings with SDL_ttf and a Fontconfig-selected font. `OMSI_UI_FONT` can name a local font explicitly. In-world OFT text is already an image by the time it reaches the renderer.
+
+Disable depth testing for the overlay and use straight-alpha blending. The default back buffer is read as RGBA8. OpenGL rows arrive bottom first and are flipped once in `capture`. A mapped GPU staging buffer with padding must be copied row by row into the tightly packed output. `render::write_png` validates the image and writes it through libpng after the application checks the destination.
+
+## Diligent Engine migration plan
+
+This is a proposed implementation for the new provider. Only the SDL provider interface, OpenGL reference and software geometry example have been built in this project. Choose and record a Diligent revision when starting the port. Build its own minimal sample on the target display stack before attaching the simulator. The upstream [DiligentCore repository](https://github.com/DiligentGraphics/DiligentCore) and [DiligentSamples tutorials](https://github.com/DiligentGraphics/DiligentSamples/tree/master/Tutorials) are the starting points for that separate dependency.
+
+### Suggested resource mapping
+
+| Native value | Proposed backend owner or operation |
+|---|---|
+| `render::Backend` | SDL integration translation unit. Request the window flags required by the selected graphics API. Extract native window information in the provider |
+| `render::Device` | Object holding the render device, device context, presentation chain and frame-local allocations |
+| `Mesh` | One immutable vertex buffer and one immutable index buffer per live mesh, plus the descriptor of its vertex layout. Refer to the upstream [IRenderDevice declarations](https://github.com/DiligentGraphics/DiligentCore/blob/master/Graphics/GraphicsEngine/interface/RenderDevice.h) |
+| `Packet` | Bind current buffers, material resources, pipeline state and per-draw transform, then submit an indexed draw. Use 32-bit indices. See [IDeviceContext and DrawIndexedAttribs](https://github.com/DiligentGraphics/DiligentCore/blob/master/Graphics/GraphicsEngine/interface/DeviceContext.h) |
+| `Environment` and `Camera` | Per-view constants for view-projection, camera basis, light transforms, time and fog. Keep the directional depth transform consistent with the cascade actually rendered |
+| `Material` and `MaterialBinding` | Cache texture views and samplers separately from pipeline state. Update offsets, glow, emission and switching values without recompiling shaders |
+| `Frame::images` | A named texture with versioned uploads. Retain staging bytes until transfer completion. Recreate when dimensions or usage change |
+| `Plan::casters` | A depth-only pipeline and a cutout variant, followed by a depth-read transition |
+| `Plan::mirrors` | Offscreen color/depth attachments, each transitioning to shader-read use before rendering the main view |
+| `ViewPlan::particles` | Sorted instance data for camera-facing quads. Rebuild only the small per-view instance stream |
+| `Overlay` | A final unlit, blended pass with a glyph atlas or a service providing rasterized text |
+| `Device::capture` | Copy to staging, synchronize, respect mapped row pitch, convert to straight top-left RGBA8 and release the mapping |
+| `Device::present` | Present the finished surface. Check the selected implementation's resize and buffer semantics against the [ISwapChain interface](https://github.com/DiligentGraphics/DiligentCore/blob/master/Graphics/GraphicsEngine/interface/SwapChain.h) |
+
+Do not copy the memory of a C++ `Draw` into a uniform buffer. It contains vectors, smart pointers, strings and platform-dependent padding. Define explicit, aligned shader structures containing numeric data only. Lay out matrices consistently on both sides. Use static assertions for offsets, shader reflection where available, and a triangle with unequal X and Y coordinates to detect accidental transposition.
+
+### Staged test sequence
+
+1. **Window and present.** Implement the provider factory and draw a solid clear. Test visible, hidden, high-density and resized windows. Confirm `reset_cache` and orderly device destruction. Return the adapter name through `adapter()`.
+2. **Projection and resource lifetime.** Use a synthetic triangle translated off centre. Check winding and clipping, then render the same mesh at several transforms. Compare the normals example. Release the last instance and confirm resource retirement. Stress allocator address reuse.
+3. **Surface submission.** Iterate `plan.main.passes` and `plan.main.packets(pass)` in order. Validate `first_index` offsets and material overrides. Compare submesh counts with `--inspect-frame`. Check a missing texture, one sRGB test color, an unorm alpha mask and a generated image replacement under the same key.
+4. **Layered terrain and vehicles.** Add coverage masks, terrain detail, text, script textures, clock-dependent night maps, repaint replacements, projected headlights, direct and ambient light. Test the same bus at noon and in twilight. Check an articulated vehicle with two trailing sections.
+5. **Depth and shadows.** Port the directional depth pass. Test near-plane cutouts and a casting object outside the main frustum. Inspect shadow-space Z near both ends. Bias and front-face settings often require adjustment after changing clip conventions.
+6. **Mirrors.** Render a single rear view to a texture before enabling all configured mirrors. Compare `mirror_triangles`. Look for recursive feedback, flipped text, stale content after a camera switch and changed sizes after resize.
+7. **Transparency and atmosphere.** Respect `depth_test`, `packet.depth_write(pass.blend)`, cutout and blend flags. Include the D92 [rear-panel test](#d92-rear-panel-regression). Validate glass layering, rain and snow, light cones and smoke against a foreground object. Avoid sampling a depth attachment for which no read transition has been recorded.
+8. **UI and input alignment.** Render the HUD, pause, destination, setup and ticket views. Compare the visible and clickable area at 800 × 480 and 1,920 × 1,080. Recheck font fallback and special characters. The native input adapter already translates SDL positions.
+9. **Readback and switching.** Write PNGs of the same journal point with both renderers. Compare scene structure and pixel samples independently. Different filtering, font versions, gamma and shadows can affect pixels. Change season and service several times, including a failed load, while watching device memory.
+10. **Simulation equivalence.** Run the same scheduled drive program through both builds with the same number of ticks. Compare the resulting journal and CSV data. A visual backend should never advance the bus a second time, mutate the random seed or dispatch additional driver controls.
+
+### Reference checks and failure diagnosis
+
+```sh
+ctest --test-dir build -R 'render-plan|display|host' --output-on-failure
+ctest --test-dir build/normals -R 'render-plan|normals' --output-on-failure
+./build/omsi-native --inspect-frame --camera cab --no-mirrors --no-shadows
+./build/omsi-native --inspect-frame --camera map --time 02:30
+./build/omsi-native --inspect-frame --menu-page conditions
+```
+
+| Symptom | First place to look |
+|---|---|
+| All geometry behind the viewer | View-space Z sign and matrix storage. Project a known point directly in front of the camera |
+| Sky visible through the road | Winding, selected cull mode, coverage alpha and the actual loaded road meshes |
+| Missing or white sign | Whether the binding names a generated text slot, script slot or disk path. Compare image identity across updates |
+| Illuminated windows during the day | Explicitly switched layer state, placement ID, local clock, workday and sky brightness |
+| Apparent double gamma or dark mirrors | Color format of the render target, output shader transfer and sampling view |
+| Mirror scene repeats itself | Secondary packet filtering and target identity before the offscreen pass |
+| Rain correctly placed only in the main view | Use the camera basis of the view currently being encoded |
+| Huge counts of resident buffers | Check weak owners, retirement on scene changes and first-use upload. A mesh shared by 100 instances usually needs one pair of buffers |
+| Changed vehicle position after switching renderer | Compare tick counts, live events and script callbacks first. The visual pass must be read-only with respect to the simulation |

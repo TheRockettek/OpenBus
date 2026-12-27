@@ -1,0 +1,15 @@
+# Low-speed steering reversal for comparing adjacent articulation pins.
+# Use Grundorf with the 1998 Van Hool AGG300, no traffic, 950 ticks.
+0 drive
+0 parking
+0 brake 0.7
+35 brake 0
+48 throttle 0.72
+140 steer 0.58
+282 steer -0.50
+420 steer 0
+452 throttle 0
+468 brake 0.83
+730 parking
+740 neutral
+780 brake 0

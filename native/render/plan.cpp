@@ -1,0 +1,370 @@
+#include "plan.hpp"
+
+#include <limits>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <unordered_set>
+
+namespace openbus::render {
+namespace {
+void require(bool holds, const char *what) {
+  if (!holds)
+    throw std::invalid_argument(what);
+}
+bool finite(float x) { return std::isfinite(x); }
+bool finite(Point3 p) { return finite(p.x) && finite(p.y) && finite(p.z); }
+template <std::size_t N> bool finite(const std::array<float, N> &a) {
+  return std::all_of(a.begin(), a.end(), [](float x) { return finite(x); });
+}
+void check_camera(const Camera &c) {
+  c.projection();
+  require(finite(c.position) && finite(c.forward) && finite(c.up) &&
+              length(cross(c.forward, c.up)) > 1.e-6f,
+          "invalid camera basis");
+}
+void check_material(const Material &m) {
+  require(finite(m.diffuse) && finite(m.power) && finite(m.specular) &&
+              finite(m.emissive),
+          "nonfinite material");
+}
+} // namespace
+
+const MaterialBinding &Packet::layers() const {
+  static const MaterialBinding empty;
+  return draw->bindings.empty() ? empty : draw->bindings.at(part->material);
+}
+
+bool Packet::night_enabled(const Environment &sky) const {
+  const auto &b = layers();
+  if (b.night_active)
+    return true;
+  if (b.night_map.empty() && dot(b.night_emission, b.night_emission) == 0)
+    return false;
+  return sky.night_factor(b.night_mode, draw->placement) > 0;
+}
+
+Stats Plan::stats() const {
+  Stats s;
+  s.visible = main.visible;
+  s.culled = main.culled;
+  s.calls = main.opaque.size() + main.transparent.size();
+  s.triangles = main.triangles;
+  s.mirrors = mirrors.size();
+  for (const auto &mirror : mirrors)
+    s.mirror_triangles += mirror.triangles;
+  return s;
+}
+
+void Planner::reset() {
+  cache.clear();
+  result = {};
+  world.clear();
+  submissions.clear();
+}
+
+const Plan &Planner::prepare(const Frame &f) {
+  require(f.width > 0 && f.height > 0, "invalid viewport");
+  check_camera(f.camera);
+  const auto &sky = f.environment;
+  if (const auto &curves = sky.light_curves)
+    require(finite(curves->primary) && finite(curves->secondary) &&
+                finite(curves->diffuse) && curves->switch_brightness >= 0 &&
+                curves->switch_brightness <= 1,
+            "nonfinite light curves");
+  require(finite(sky.sun) && finite(sky.moon) && finite(sky.light) &&
+              finite(sky.ambient) && finite(sky.overhead) &&
+              finite(sky.zenith) && finite(sky.horizon) &&
+              finite(sky.equator_to_world.m) && finite(sky.moon_to_world.m) &&
+              sky.sky_blend >= 0 && sky.sky_blend <= 1 && sky.starlight >= 0 &&
+              sky.starlight <= 1 && sky.moonlight >= 0 && sky.moonlight <= 1 &&
+              finite(sky.sky_exposure) && sky.sky_exposure >= 0 &&
+              finite(sky.wind) && finite(sky.cloud_period) &&
+              sky.cloud_period > 0 && finite(sky.cloud_height) &&
+              sky.cloud_height >= 0 && finite(sky.fog_density) &&
+              finite(sky.cloud) && finite(sky.seconds) && finite(sky.rain),
+          "invalid sky parameters");
+  if (sky.stars) {
+    require(sky.stars->size() <= 65535, "too many stars");
+    for (const auto &star : *sky.stars)
+      require(finite(star.direction) && finite(star.color) &&
+                  star.diameter >= 0 && finite(star.diameter),
+              "invalid catalogue star");
+  }
+  require(f.contacts.size() <= max_contact_shadows, "too many contact shadows");
+  for (const auto &shadow : f.contacts) {
+    require(finite(shadow.position) && finite(shadow.forward) &&
+                std::abs(length(shadow.forward) - 1) < .001f &&
+                std::abs(shadow.forward.y) < .95f &&
+                finite(shadow.half_width) && shadow.half_width > 0 &&
+                finite(shadow.half_length) && shadow.half_length > 0 &&
+                shadow.strength >= 0 && shadow.strength <= 1,
+            "invalid contact shadow");
+  }
+  std::set<std::filesystem::path> names;
+  for (const auto &mirror : f.mirrors) {
+    check_camera(mirror.camera);
+    require(!mirror.texture.empty() && mirror.width > 0 && mirror.height > 0,
+            "invalid mirror target");
+    require(names.insert(mirror.texture).second &&
+                !f.images.contains(mirror.texture),
+            "duplicate mirror or image target");
+  }
+  for (const auto &[path, ptr] : f.images) {
+    require(ptr && !path.empty(), "invalid generated image");
+    validate(*ptr);
+  }
+  for (const auto &p : f.particles)
+    require(finite(p.position) && finite(p.color) && finite(p.radius) &&
+                finite(p.opacity) && finite(p.rotation) && finite(p.aspect) &&
+                p.aspect > 0 && p.radius >= 0 && p.opacity >= 0 &&
+                p.opacity <= 1,
+            "invalid particle");
+  // Pointer reuse is legal between frames. Discard expired owners before
+  // using raw pointers as lookup keys.
+  std::erase_if(cache,
+                [](const auto &item) { return item.second.owner.expired(); });
+  world.clear();
+  world.reserve(f.draws.size());
+  for (const auto &draw : f.draws) {
+    require(bool(draw.mesh), "missing draw geometry");
+    require(!draw.model_origin || finite(*draw.model_origin),
+            "nonfinite model origin");
+    if (const auto &light = draw.ground_light)
+      require(!light->image.empty() && finite(light->origin) &&
+                  finite(light->width) && light->width >= 1.f,
+              "invalid ground-light region");
+    auto it = cache.find(draw.mesh.get());
+    if (it == cache.end()) {
+      validate(*draw.mesh);
+      for (const auto &material : draw.mesh->materials)
+        check_material(material);
+      it = cache.emplace(draw.mesh.get(), Entry{draw.mesh, bounds(*draw.mesh)})
+               .first;
+    }
+    const auto size = draw.mesh->materials.size();
+    require(draw.overrides.empty() || draw.overrides.size() == size,
+            "incomplete draw material overrides");
+    require(draw.bindings.empty() || draw.bindings.size() == size,
+            "incomplete draw material bindings");
+    require(finite(draw.world.m) && finite(draw.tint),
+            "invalid draw transform or tint");
+    auto b = transform(it->second.local, draw.world);
+    if (!finite(b.center) || !finite(b.radius)) {
+      const auto &local = it->second.local;
+      std::ostringstream diagnostic;
+      diagnostic << "invalid transformed bounds for draw " << world.size()
+                 << " placement " << draw.placement << " vertices "
+                 << draw.mesh->vertices.size() << " center " << local.center.x
+                 << ' ' << local.center.y << ' ' << local.center.z << " radius "
+                 << local.radius << " material " << draw.material(0).name
+                 << " texture " << draw.material(0).texture << " transform";
+      for (float x : draw.world.m)
+        diagnostic << ' ' << x;
+      throw std::invalid_argument(diagnostic.str());
+    }
+    world.push_back(b);
+  }
+  result.casters.clear();
+  result.mirrors.resize(f.mirrors.size());
+  view(f, f.camera, result.main, false);
+  for (std::size_t i = 0; i < f.mirrors.size(); ++i)
+    view(f, f.mirrors[i].camera, result.mirrors[i], true);
+  return result;
+}
+
+void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
+                   bool secondary) {
+  plan.opaque.clear();
+  plan.transparent.clear();
+  plan.passes.clear();
+  submissions.clear();
+  plan.visible = plan.culled = plan.triangles = 0;
+  plan.particles.clear();
+  for (const auto &p : f.particles) {
+    if (p.opacity <= 0 || p.radius <= 0)
+      continue;
+    if (camera.visible(p.position, p.radius * std::max(1.f, p.aspect)))
+      plan.particles.push_back(&p);
+  }
+  std::stable_sort(plan.particles.begin(), plan.particles.end(),
+                   [&](const auto *a, const auto *b) {
+                     return dot(a->position, camera.forward) >
+                            dot(b->position, camera.forward);
+                   });
+  for (std::size_t i = 0; i < f.draws.size(); ++i) {
+    const auto &draw = f.draws[i];
+    const auto b = world[i];
+    const float distance = length(b.center - camera.position);
+    const bool cast = !secondary && f.environment.shadows &&
+                      draw.casts_shadow && distance <= 118 + b.radius;
+    const bool visible = camera.visible(b.center, b.radius);
+    if (visible)
+      ++plan.visible;
+    else
+      ++plan.culled;
+    if (!visible && !cast)
+      continue;
+    const float model_distance =
+        draw.model_origin ? length(*draw.model_origin - camera.position) : 0;
+    for (const auto &part : draw.mesh->parts) {
+      const Packet sub{&draw, &part, distance};
+      const auto &m = sub.material();
+      if (secondary && std::any_of(f.mirrors.begin(), f.mirrors.end(),
+                                   [&](const auto &mirror) {
+                                     return mirror.texture == m.texture;
+                                   }))
+        continue;
+      const bool blend = m.blend || (m.diffuse[3] < .999f && !m.alpha_test);
+      if (cast && !blend)
+        result.casters.push_back(sub);
+      if (!visible)
+        continue;
+      // Authored models can deliberately alternate glass, an opaque
+      // [matl_noZwrite] panel and a registration label. Preserve that
+      // sequence even when the animated parts have different bounds.
+      const float order = draw.model_origin ? model_distance
+                          : !blend ? std::numeric_limits<float>::infinity()
+                          : draw.stage == RenderStage::Terrain ? 0
+                                                               : distance;
+      submissions.push_back({sub, order, blend});
+      plan.triangles += part.index_count / 3;
+    }
+  }
+  // Complete each map priority before beginning the next, including its
+  // blended materials. A late coverage mask can overwrite a nearer opaque
+  // [matl_noZwrite] panel even with a perfectly functioning depth test.
+  std::stable_sort(submissions.begin(), submissions.end(),
+                   [](const auto &a, const auto &b) {
+                     if (a.packet.draw->stage != b.packet.draw->stage)
+                       return a.packet.draw->stage < b.packet.draw->stage;
+                     return a.order > b.order;
+                   });
+  for (const auto &sub : submissions) {
+    const auto stage = sub.packet.draw->stage;
+    auto &list = sub.blend ? plan.transparent : plan.opaque;
+    if (plan.passes.empty() || plan.passes.back().stage != stage ||
+        plan.passes.back().blend != sub.blend)
+      plan.passes.push_back({stage, sub.blend, list.size(), 0});
+    list.push_back(sub.packet);
+    ++plan.passes.back().count;
+  }
+}
+
+Mat4 sun_matrix(const Frame &f, bool zero_to_one, int resolution) {
+  require(resolution > 0, "invalid shadow map extent");
+  const auto direction = normalized(f.environment.sun, {0, 1, 0});
+  Camera cam;
+  cam.forward = -direction;
+  cam.up = std::abs(direction.y) > .98f ? Point3{0, 0, 1} : Point3{0, 1, 0};
+  const auto focus = f.camera.position + normalized(f.camera.forward) * 18;
+  constexpr float extent = 66;
+  auto light = Mat4::scale({1 / extent, 1 / extent, 1.0f / 160}) * cam.view();
+  auto offset = -light.point(focus);
+  const float half = static_cast<float>(resolution) * .5f;
+  offset.x = std::round(offset.x * half) / half;
+  offset.y = std::round(offset.y * half) / half;
+  auto result = Mat4::translation(offset) * light;
+  if (zero_to_one)
+    result = Mat4::translation({0, 0, .5f}) * Mat4::scale({1, 1, .5f}) * result;
+  return result;
+}
+
+Report inspect(const Frame &f, const Plan &plan) {
+  const auto &e = f.environment;
+  require(finite(e.sun) && finite(e.light) && finite(e.ambient) &&
+              finite(e.zenith) && finite(e.horizon) && finite(e.fog_density) &&
+              finite(e.cloud) && finite(e.rain) && finite(e.seconds) &&
+              finite(e.wind) && finite(e.ground_wetness) &&
+              finite(e.vehicle_center) && finite(e.vehicle_forward) &&
+              finite(e.vehicle_half_size),
+          "nonfinite environment");
+  require(finite(e.lamp_position) && finite(e.lamp_direction) &&
+              finite(e.lamp_range) && finite(e.lamp_color) &&
+              finite(e.lamp_inner) && finite(e.lamp_outer) &&
+              finite(e.headlights),
+          "nonfinite headlamp");
+  for (const auto &l : f.lights)
+    require(finite(l.position) && finite(l.color) && finite(l.radius) &&
+                l.radius > 0,
+            "invalid local light");
+  for (const auto &l : f.flares)
+    require(finite(l.position) && finite(l.color) && finite(l.direction) &&
+                finite(l.size) && finite(l.inner_cos) && finite(l.outer_cos) &&
+                finite(l.depth_offset),
+            "nonfinite flare");
+  Report out;
+  std::unordered_set<const Mesh *> meshes;
+  std::unordered_set<const Image *> images;
+  std::set<std::filesystem::path> paths;
+  auto path = [&](const auto &name) {
+    if (!name.empty() && !f.images.contains(name))
+      paths.insert(name);
+  };
+  path(e.sky_base);
+  path(e.sky_overlay);
+  path(e.moon_texture);
+  path(e.sun_texture);
+  path(e.cloud_texture);
+  if (e.rain > .001f)
+    path(e.precipitation_texture);
+  for (const auto &item : f.ui.items) {
+    require(finite(item.color) && finite(item.x) && finite(item.y) &&
+                finite(item.w) && finite(item.h) && finite(item.weight),
+            "nonfinite overlay");
+    if (item.kind == Overlay::Kind::Picture)
+      path(item.texture);
+  }
+  for (const auto &d : f.draws) {
+    if (meshes.insert(d.mesh.get()).second) {
+      out.vertices += d.mesh->vertices.size();
+      out.indices += d.mesh->indices.size();
+    }
+    out.primitives += d.mesh->parts.size();
+    if (d.ground_light)
+      path(d.ground_light->image);
+    for (std::size_t i = 0; i < d.mesh->materials.size(); ++i) {
+      const auto &m = d.material(i);
+      check_material(m);
+      path(m.texture);
+    }
+    for (const auto &b : d.bindings) {
+      require(finite(b.light) && finite(b.reflection) && finite(b.bump) &&
+                  finite(b.u_offset) && finite(b.v_offset) &&
+                  finite(b.texture_scale) && finite(b.detail_scale) &&
+                  finite(b.night_emission),
+              "nonfinite material binding");
+      path(b.light_map);
+      path(b.night_map);
+      path(b.environment);
+      path(b.environment_mask);
+      require(b.extra_light_maps.size() <= 3, "too many material light maps");
+      for (const auto &map : b.extra_light_maps)
+        path(map);
+      path(b.bump_map);
+      path(b.transparency);
+      path(b.detail_map);
+      path(b.coverage_mask);
+    }
+  }
+  for (const auto &[name, image] : f.images)
+    if (images.insert(image.get()).second)
+      out.image_bytes += image->rgba.size();
+  for (const auto &mirror : f.mirrors)
+    paths.erase(mirror.texture);
+  out.meshes = meshes.size();
+  out.images = images.size();
+  out.external_textures = paths.size();
+  out.mesh_bytes =
+      out.vertices * sizeof(Vertex) + out.indices * sizeof(std::uint32_t);
+  for (const auto &c : plan.casters)
+    out.shadow_triangles += c.part->index_count / 3;
+  for (const auto &v : plan.mirrors)
+    out.mirror_calls += v.opaque.size() + v.transparent.size();
+  for (const auto *list : {&plan.main.opaque, &plan.main.transparent})
+    for (const auto &item : *list)
+      if (item.night_enabled(f.environment))
+        ++out.night_surfaces;
+  return out;
+}
+} // namespace openbus::render

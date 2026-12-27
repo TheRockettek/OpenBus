@@ -1,0 +1,66 @@
+#pragma once
+
+#include "presentation.hpp"
+#include "command_menu.hpp"
+#include "input/mouse.hpp"
+#include "lesson_panel.hpp"
+#include "weather_panel.hpp"
+#include "maintenance_panel.hpp"
+#include "settings_panel.hpp"
+#include "save_panel.hpp"
+#include "driver_panel.hpp"
+#include "duty_panel.hpp"
+#include "inspector_panel.hpp"
+#include "climate_panel.hpp"
+#include "service_sheet.hpp"
+#include "terminal_panel.hpp"
+
+namespace openbus::app {
+
+struct FrameHistory {
+    std::array<float,120> elapsed{};
+    std::size_t next{},count{};
+    std::uint64_t previous{};
+    bool visible=false;
+    void observe(std::uint64_t now_ns);
+    void draw(render::Frame&,const Session&) const;
+};
+
+struct Interface {
+    FrameHistory timings;
+    input::MouseDrive mouse;
+    bool menu=false,setup=false,help=false,stats=false,paused=false,quit=false,autodrive=false;
+    bool configuring=false,equipment_help=false,new_game=false,aids=false;
+    LessonPanel lesson;
+    WeatherPanel atmosphere;
+    MaintenancePanel maintenance;
+    SettingsPanel settings;
+    SavePanel saves;
+    DriverPanel drivers;
+    DutyPanel duties;
+    InspectorPanel inspector;
+    CommandMenu commands;
+    ServiceSheet sheet;
+    ClimatePanel climate;
+    TerminalPanel terminal;
+    int selected=-1,menu_pressed=-1;
+    std::size_t ticket=0,coin=0,coupling=0;
+    float fps=0;
+    render::Stats last;
+    std::string hover,driver_status;
+    explicit Interface(const Session&);
+    bool live_panel() const {return climate.open() || terminal.open();}
+    void close_panels() {climate.close();terminal.close();}
+    bool frozen() const {return commands.open() || menu || paused || help || setup || configuring || inspector.open() || duties.open() || drivers.open() || saves.open() || settings.open() || maintenance.open() || atmosphere.open() || lesson.open() || sheet.open();}
+    void activate_menu(Session&);
+    void menu_release(Session&,float x,float y,int width,int height);
+    void move(int offset);
+    bool manual_sale(const Session&) const;
+    void fare_control(Session&,int control);
+    bool pointer(Session&,float x,float y,int width,int height,bool down);
+    void draw(render::Frame&,const Session&,const Presentation&) const;
+};
+
+render::Frame loading_screen(int width,int height,std::string_view label,float progress);
+
+} // namespace openbus::app

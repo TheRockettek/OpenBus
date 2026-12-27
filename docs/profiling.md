@@ -1,0 +1,144 @@
+# Measure a frame and compare renderers
+
+A frame is a view of the simulation at a particular tick. A tick advances the vehicle and world by 20 ms. A frame can show the same state more than once or follow several ticks. The host records these two counts separately. This matters when changing the renderer, testing a busy route or measuring an expensive mirror pass.
+
+Use the live display for a quick check. Use the fixed sequence for a repeatable test. For geometry and pass conventions read the [renderer contract](rendering.md). For service completion and passenger accounting use [the route checks](validation.md).
+
+## Watch the running desktop
+
+- **F9** switches on the current FPS estimate, draw counters and available mirror previews. In the interactive loop, the host smooths instantaneous FPS over successive frames. Counters describe the last render. Preview images add interface work.
+- **Shift + F9** opens a separate graph without pausing the bus. The shortcut works while driving with no other panel active. Either overlay works with the normal HUD off. Use `--diagnostics` or `--frame-chart` to select one at startup.
+- The interval graph retains up to 120 start-to-start times in milliseconds. The newest bar is at the right. Two grid lines mark 60 and 30 frames per second. Amber means an interval longer than 1/30 s. The vertical range is at least 40 ms and expands to the next 10 ms above or equal to the 95th percentile. Tall spikes stop at the top. The **Peak** value still includes the full interval.
+- P50, P95, the maximum and the observation count cover the same rolling window. Intervals include waits, the frame limiter, synchronization, input handling, earlier drawing and any simulation ticks between views. Minimizing the window breaks the interval, and the next frame restarts the clock. A single hidden capture can show “Waiting for a second frame” because a usual hidden run draws its final state only.
+- The last two rows are vehicle data. The engine label follows a requested start, starter contact, stopping, running or power state. Delay is the elapsed time before the starter contact, latched when the edge is sent. It is distinct from engine spin-up time. Air 1 and 2 are the observed reservoir values in bar. A dash means the corresponding script value was absent. Air pressure, spring brakes and electrical interlocks can affect whether a bus can move after it starts. Use the [bus guide](vehicle.md) for the model controls.
+- For an unattended check, read `ignition_power`, `starting`, `stopping`, `cranking`, `key_time_s`, `starter_delay_s`, `tank_1_bar` and `tank_2_bar` at shutdown. A reservoir value of −1 means unavailable. These are observations of script state. The time channel in a native save remains the fixed simulation clock.
+
+## Record a reference sequence
+
+Use an optimized build. Keep the executable, content, map, date, seed, screen scale and camera constant during one comparison. This example starts the D92 in Grundorf. It enables three cab mirrors with the default bus model. Each command writes below the local build directory.
+
+```sh
+mkdir -p build/validation
+./omsi-linux --headless --autodrive --no-traffic --camera cab \
+  --size 640x360 --no-audio --warmup 2 --benchmark 12 --benchmark-step 2 \
+  --benchmark-csv build/validation/planner.csv \
+  --benchmark-report build/validation/planner.svg \
+  --save build/validation/planner.omsi
+
+./omsi-linux --hidden --autodrive --no-traffic --camera cab \
+  --size 640x360 --no-audio --warmup 2 --benchmark 12 --benchmark-step 2 \
+  --benchmark-csv build/validation/desktop.csv \
+  --benchmark-report build/validation/desktop.svg \
+  --save build/validation/desktop.omsi
+
+./omsi-linux --compare-frames build/validation/planner.csv build/validation/desktop.csv
+cmp build/validation/planner.omsi build/validation/desktop.omsi
+```
+
+The first run builds the scene, interface and per-view draw lists in process without a window or device. The second draws **every** frame, including warmup, through the active renderer. For the normal Linux desktop, leave `--hidden` off to watch it. In a terminal without a graphical session, the bundled OpenGL provider can be tested by prefixing the graphics command with `env SDL_VIDEO_DRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true` where Mesa supports the offscreen driver. Verify the printed renderer name. A software renderer measures that software path.
+
+The two warmup draws visit ticks 2 and 4. The 12 output rows visit ticks 6, 8, …, 28, covering the last 0.48 seconds of a 0.56 second drive. A reference check on the installed data matched all 12 sets of frame counts. The first pair contained 551 scene draws, 156 visible instances, 259 main-view calls, 115,583 main triangles and 464,826 triangles across three mirrors. These are examples from one revision. A changed light, mesh, overlay or traffic setting can change the counts. Recreate the baseline for each revision.
+
+For a longer run, warm the vehicle or reach a specific stop before measuring. The following compares a static camera at the saved tick and a moving sequence from that tick.
+
+```sh
+./omsi-linux --headless --autodrive --frames 3100 \
+  --save build/validation/at-stop.omsi
+
+./omsi-linux --resume build/validation/at-stop.omsi --hidden --camera cab \
+  --no-audio --warmup 16 --benchmark 120 --benchmark-step 0 \
+  --benchmark-report build/validation/fixed.svg
+
+./omsi-linux --resume build/validation/at-stop.omsi --hidden --camera cab \
+  --no-audio --warmup 16 --benchmark 120 --benchmark-step 1 \
+  --benchmark-report build/validation/driving.svg
+```
+
+The fixed test repeats scene construction and rendering at the same simulation tick. It can still allocate resources or update a diagnostic overlay. The moving sequence applies 136 more ticks to the saved drive. A menu or paused sheet deliberately holds simulation time. A sound callback runs on its own clock. Prefer `--no-audio` for repeatable graphics comparisons. To investigate audio costs explicitly, enable audio on both desktop runs and keep the output driver, mix format, voice settings and listener position the same.
+
+## Controls and output files
+
+| Flag | Meaning |
+|---|---|
+| `--benchmark N` | Measure 1 through 100,000 complete draws. End at the requested count, even with the automatic driver. The interactive frame limiter and requested vsync are disabled for this mode |
+| `--warmup N` | Produce 0 through 10,000 unmeasured draws first. Default 8. Use zero to include first-use costs after session construction |
+| `--benchmark-step N` | Apply 0 through 100 simulation ticks per draw, default 1. Applies during warmup too. A frozen panel blocks simulation |
+| `--headless` | Use the CPU planner. `--inspect-frame` additionally constructs and validates a final frame outside the timer |
+| `--hidden` | Use a hidden desktop window. SDL video and a working graphics backend are still required |
+| `--benchmark-csv FILE.csv` | Save one row per measured frame, plus a header |
+| `--benchmark-report FILE.svg` | Save a self-contained timing chart. No external fonts, images, script or network references are embedded |
+| `--compare-frames A.csv B.csv` | Standalone file comparison with no installation or display required. A is the baseline. B is the candidate |
+
+The auxiliary flags require a sample count. The comparison takes exactly two files and runs by itself. A measurement excludes `--frames`, `--verify-trip`, `--input-setup` and `--capture`. PNG readback forces a different synchronization path. Collect the corresponding picture separately by resuming the final save with `--hidden --capture build/validation/final.png`. Use the same viewport and camera. In a desktop measurement Esc or a window close cancels the run.
+
+Use a writable, existing directory outside the installation and timetable project store. The standard [output checks](architecture.md) reject conflicting names, symlinks and extra hard links. A non-empty existing destination must have the correct native timing header. Each export uses its own temporary sibling and atomic rename. A failure of the second export can leave the first one available. The CSV and chart include timings and counters. The chart also contains the backend label. They omit the adapter name, absolute content path, driver profile and source assets. Retain your exact invocation and the terminal renderer string when collecting results for a review.
+
+## How to read a measurement
+
+The host uses a monotonic clock. Times are written in milliseconds with six decimal places in CSV. Formatting precision does not specify clock precision. Read the diagram and the raw rows together, especially on small runs. One late frame can dominate the mean.
+
+| Value | Interval or count |
+|---|---|
+| `benchmark_frames`, `warmup`, `steps` | Recorded draws, excluded draws and requested ticks per draw |
+| `timing` | `planner` for CPU draw lists or `desktop` for the selected provider |
+| `synchronized` | 1 for the CPU run or a device that drained before and after measurement. A provider with no idle-wait operation reports 0 |
+| `wall_ms` | Measured loop wall time, including host overhead between samples and the final device drain where available |
+| `final_drain_ms` | Host time for the last idle wait. Zero for the CPU planner |
+| `throughput_fps` | 1,000 times measured draws divided by `wall_ms`. With no idle wait, queued work can continue beyond the measured region |
+| `timing_stage`, `samples` | Named interval and the number of valid samples. Missing stages produce no summary row |
+| `mean_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `max_ms` | Arithmetic average, nearest-rank percentiles and largest single duration |
+
+For each percentile, sort the available samples in ascending order. Select the item at one-based index `ceil(p × N / 100)`. With 12 samples P95 and P99 both select sample 12 in the sorted list. With 100 measured samples P50 selects sample 50. A blank field is absent. Zero is a measured duration which can occur at the resolution of the clock. The live interval graph uses the same rank convention.
+
+### CSV field order
+
+The first line is the schema. All fields are numeric or blank below that line. Use a decimal point and line feeds. The comparison reader accepts the native schema and up to 100,000 rows in a regular file no larger than 64 MiB.
+
+| Fields | Definition |
+|---|---|
+| `sample`, `tick` | One-based measured draw number, then the absolute simulation tick after advancing. A resumed run includes the earlier ticks in this second number |
+| `width`, `height` | Actual drawable dimensions in pixels. On a high-DPI desktop these can differ from the requested logical size |
+| `simulation_ms` | Event polling in the timed desktop loop, fixed updates and driver state preparation. A zero-step draw still has host overhead |
+| `scene_ms` | Viewport, season cache changes, visible world and fleet preparation, material bindings, script displays and the rest of frame construction |
+| `audio_ms` | Desktop audio-scene update, including nearby emitters and listener state, if the player opened. Background sound mixing can be concurrent |
+| `ui_ms` | Interface construction and recording of scene sizes. Always includes host bookkeeping, even if the HUD is hidden |
+| `render_ms` | Host duration of `Device::render` including timer submission, draw planning, resource creation and any driver waits inside the call. The CPU path records only the shared planner and counters |
+| `present_ms` | Desktop time after render through presentation and return from the drawing callback, including release of frame references |
+| `frame_ms` | Host duration from the beginning of that sample through its last recorded host stage |
+| `graphics_ms` | Optional interval on the graphics timeline spanning the render call. The provider can omit it on any frame |
+| `draws` | Input scene instances before view-dependent culling |
+| `visible`, `culled` | Main-view visibility results |
+| `calls`, `triangles` | Opaque plus transparent primitive packets and their triangle count in the main view. Excludes overlays, the shadow pass and mirrors |
+| `mirrors`, `mirror_triangles` | Additional views and total triangles in them. A primitive visible in multiple mirrors contributes more than once |
+| `meshes`, `textures` | Resident backend objects reported at the end of the render. CPU planning reports zero |
+| `missing_textures` | Provider texture error counter. Check the terminal for content diagnostics |
+| `lights`, `particles`, `overlays` | Sizes of those arrays on the submitted frame. Individual passes can select a subset |
+
+For a single row, the sum of the first six host stages equals `frame_ms` within rounding. Graphics work overlaps these stages. Adding `graphics_ms` double-counts time. The host can also prepare a new frame while a previous draw is in flight. A graphics interval can exceed the duration between host submissions. Under software rendering the graphics timeline measures the driver's software implementation. Even on a physical GPU a query can include idle intervals between commands.
+
+The SVG uses up to 512 bins in arrival order. Bin `i` covers rows from zero-based `floor(i × N / bins)` through, and excluding, `floor((i + 1) × N / bins)`. The mint height is the bin's average host frame duration. A gold mark shows its peak. Every measured sample belongs to exactly one bin. Stage bars compare each mean with the mean host frame and saturate at full width. The numeric table gives the complete value. Percentiles and peaks use the original samples.
+
+## Compare two builds before changing an engine
+
+1. Run the **same command** in both builds with different output paths. Use the same provider first to estimate variation. Then substitute the new provider. Preserve the build type, simulation settings and content. Record any mirror, shadow or audio features that the candidate omits.
+2. Run `--compare-frames baseline.csv candidate.csv`. It checks row numbering, numeric ranges, host-time sums, monotonically nondecreasing ticks, count of samples, viewport and frame counters. A malformed input returns 1. A count mismatch returns 2, prints up to ten differing fields in row order and reports the total differences. Sample 0 in a difference denotes the file-wide number of rows.
+3. A match returns 0. The comparison ignores resident mesh and texture counts because cache layouts can differ. For each stage available in both files it prints the two sample counts, each P50 and P95, and candidate minus baseline milliseconds. Negative deltas indicate shorter sampled durations. Check the sample counts before interpreting a delta. Timers can be unavailable on some draws.
+4. Check the saved journeys with `cmp`. Matching counts alone cannot establish the same transforms, shader output, material states, visible pixels, sound or vehicle behavior. Compare the cab, exterior, night and rain captures from the [graphics checklist](rendering.md) and run the [content tests](validation.md).
+5. For a deliberate workload change such as removing mirrors, expect differing counters. Keep each report and inspect the change in draw volume before interpreting raw throughput. No automatic performance pass threshold is applied.
+
+## Provider implementation
+
+The host owns [Benchmark](../native/app/benchmark.hpp) and calls the same [measurement code](../native/app/benchmark.cpp) from the [CPU loop](../native/app/main.cpp) and the [desktop loop](../native/app/desktop.cpp). A replacement backend can use the existing [device interface](../native/render/frame.hpp) without implementing any timing operations. The [normals provider](../examples/normals/) is an example. To add device timing later, implement two optional methods.
+
+1. `wait_idle()` drains pending work at each edge of the measurements. Return true when the guarantee holds. The default returns false. This operation occurs outside individual render calls and includes the final drain in wall time.
+2. `timer()` returns an owning pointer to a reusable `RenderTimer` or an empty pointer. Each valid timer has `begin()`, `end()`, `ready()` and `elapsed_ns()`. The host begins the interval just before recording the render, ends it before presentation, polls for availability without blocking and reads nanoseconds only when a result is ready or the session has ended. Keep all provider operations on the calling graphics thread.
+3. The host reserves up to eight timers. Frame `i` uses slot `i mod 8`, with `i` zero based. If the previous result there is late, the new frame has no graphics interval. The old query remains associated with the original row. After the final idle wait any remaining queries are read. The timer objects are destroyed before the device. Exception unwinding must release a partially recorded query.
+4. The [OpenGL implementation](../native/render/opengl.cpp) checks the elapsed-query counter width, uses `GL_TIME_ELAPSED` with a 64-bit result and calls `glFinish` at the two boundaries. The regular driving loop creates no elapsed queries. For a backend using timestamp pairs, convert the delta to nanoseconds using the actual queue frequency. Keep a query object alive until its command list and any readback buffer are safe to reclaim.
+
+[Unit tests](../tests/app/benchmark.cpp) supply a provider whose timers become available only at the final wait, a provider with no timing support and a CPU sequence. They cover delayed row assignment, non-overlapping stage arithmetic, nearest ranks, label escaping and ring wraparound. [Installed tests](../tests/app/benchmarks.py) verify the measured tick sequence, static resume, cab mirrors, CSV rejection, SVG parsing and byte identity of saves from both paths when desktop support is enabled.
+
+### Relationship to the original application
+
+The local [form explorer](../recovered/forms.html#Tform_benchmark) identifies a timing window with a chart, radio groups, scale and scroll controls. In the reference build the show handler at `00808974` and several control handlers call `00807834`. The Ghidra MCP decompilation dispatches on the group at offset `0x394` to `008078a4` or `00807e24`. The [second form](../recovered/forms.html#Tform_bench2result) has a Save Picture dialog. Its button handler at `008012e8` selects a destination, constructs an image, calls `008014d0` and writes the result. See the [recovery guide](recovery.md) to inspect those addresses.
+
+The native report follows the simulation, frame and provider boundaries in this codebase. Its stage names, 120-interval view, sampling policy, file formats and percentiles are native choices. The Delphi call categories, priority filters and original timer semantics have no one-to-one mapping in the report. Use the data for controlled comparisons between native runs.

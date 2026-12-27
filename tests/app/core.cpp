@@ -1,0 +1,911 @@
+#include "app/camera.hpp"
+#include "input/mouse.hpp"
+#include "app/displays.hpp"
+#include "app/body.hpp"
+#include "assets/instruments.hpp"
+#include "app/setup.hpp"
+#include "app/preferences.hpp"
+#include "app/pause.hpp"
+#include "app/daytime.hpp"
+#include "app/menu_icons.hpp"
+#include "app/dialog.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+
+namespace {
+using namespace openbus;
+using namespace openbus::app;
+using namespace std::string_view_literals;
+namespace fs=std::filesystem;
+
+void check(bool condition,std::string_view where) {
+    if(!condition) throw std::runtime_error(std::string(where));
+}
+template<class F>
+void fails(F f,std::string_view where) {
+    try {f();}
+    catch(const std::exception&) {return;}
+    throw std::runtime_error("expected error at "+std::string(where));
+}
+bool close(float a,float b) {return std::abs(a-b)<.0001f;}
+bool close(Point3 a,Point3 b) {return length(a-b)<.0001f;}
+
+struct Workspace {
+    fs::path root;
+    Workspace() {
+        auto s=(fs::temp_directory_path()/"omsi-host-test-XXXXXX").string();
+        if(!mkdtemp(s.data())) throw std::runtime_error("cannot create temporary fixture");
+        root=s;
+    }
+    ~Workspace() {std::error_code ec;fs::remove_all(root,ec);}
+};
+
+void text_filtering() {
+    const Workspace w;
+    fs::create_directories(w.root/"Fonts");
+    auto swatch=[&](const char* name,std::array<unsigned char,9> bgr) {
+        std::array<unsigned char,27> tga{};
+        tga[2]=2; tga[12]=3; tga[14]=1; tga[16]=24; tga[17]=0x20;
+        std::copy(bgr.begin(),bgr.end(),tga.begin()+18);
+        std::ofstream(w.root/"Fonts"/name,std::ios::binary)
+            .write(reinterpret_cast<const char*>(tga.data()),tga.size());
+    };
+    swatch("Color.tga",{2,40,96,2,40,96,2,40,96});
+    swatch("Alpha.tga",{0,0,255,0,0,0,0,0,128});
+    std::ofstream(w.root/"Fonts"/"sample.oft")
+        <<"[newfont]\nFixture\nColor.tga\nAlpha.tga\n1\n1\n[char]\nA\n0\n3\n0\n";
+    const Content content(w.root);
+    assets::Library lib(content);
+    assets::TextTexture spec{"sign","Fixture",7,3,false,{210,300,-8}};
+    const auto tint=text_image(lib,spec,u"A");
+    spec.full_color=true;
+    const auto color=text_image(lib,spec,u"A");
+    spec.full_color=false;
+    const auto blank=text_image(lib,spec,u"");
+    for(std::size_t i=0;i<tint->rgba.size();i+=4) {
+        const int alpha=i==9*4?255:i==11*4?128:0;
+        check(tint->rgba[i]==210 && tint->rgba[i+1]==255 && tint->rgba[i+2]==0 &&
+              tint->rgba[i+3]==alpha,"uniform ink survives filtering across alpha edges");
+        check(color->rgba[i]==(alpha?96:0) && color->rgba[i+1]==(alpha?40:0) &&
+              color->rgba[i+2]==(alpha?2:0) && color->rgba[i+3]==alpha,"original OFT colors and holes");
+        check(blank->rgba[i+3]==0,"empty display stays transparent");
+    }
+    assets::ModelInfo model;
+    model.text_textures={spec};
+    render::Draw draw;
+    draw.overrides.resize(3);
+    draw.bindings.resize(3);
+    for(auto& binding:draw.bindings) binding.text_index=0;
+    draw.bindings[1].transparency="mask.tga";
+    draw.bindings[2].script_alpha_index=0;
+    const std::array<std::shared_ptr<const Image>,1> script{blank};
+    render::Frame f;
+    Displays signs(lib);
+    signs.apply(f,draw,model,"fixture",{{"sign",u"A"}},script);
+    const auto albedo=f.images.at(draw.overrides[0].texture);
+    const auto masked=f.images.at(draw.overrides[1].texture);
+    check(albedo!=masked && albedo->rgba[0]==210 && masked->rgba[0]==0 &&
+          masked->rgba[9*4]==210 && masked->rgba[9*4+3]==255 &&
+          f.images.at(draw.overrides[2].texture)==masked && f.images.at(draw.bindings[2].transparency)==blank,
+          "separate coverage masks keep vacant RGB black for both static and script maps");
+    const auto stacked=text_image(lib,spec,u"A@@A");
+    check(stacked->rgba[2*4+3]==255 && stacked->rgba[9*4+3]==0 && stacked->rgba[16*4+3]==255,
+          "empty line keeps height in the destination display");
+    spec.width=11;
+    spec.minimum_width=6;
+    const auto fit=text_image(lib,spec,u"A");
+    const auto taller=text_image(lib,spec,u"A@AA");
+    const auto cropped=text_image(lib,spec,u"AAA");
+    check(fit->width==6 && fit->rgba.size()==72 && fit->rgba[(6+1)*4+3]==255 &&
+          taller->width==8 && taller->rgba.size()==96 && taller->rgba[(8+4)*4+3]==255 &&
+          cropped->width==11 && cropped->rgba.size()==132 && cropped->rgba[(11+10)*4+3]==128,
+          "procedural signs size to widest row within declared limits");
+}
+
+void setting_profiles() {
+    const Workspace w;
+    const auto game=w.root/"install";
+    fs::create_directories(game/"option_presets");
+    const auto saved=w.root/"settings.omsp";
+    std::ofstream(game/"option_presets/City.oop")
+        <<"[maxFPS]\r\n75\r\n[sound_vol_master]\r\n0.25\r\n[sound_scenery]\r\n"
+          "[AIMaxCountRandom]\r\n120\r\n64\r\n0\r\n[AImaxCountScheduled]\r\n1000\r\n"
+          "[performance_maxObjDist]\n99999\n[performance_reflTexSize]\n9\n"
+          "[smokesystems]\n1\n345\n1\n0\n[AIPassFactor]\n115\n[ticketselling]\n2\n"
+          "[no_collision]\n[wear_lifespan]\n1\n[shadow_stencil]\noff\n"
+          "[last_driver]\nprivate label\n[radio]\nprivate location\n";
+    std::ofstream(game/"options.cfg")<<"[maxFPS]\n30\n";
+    Content content(game);
+    check(installed_presets(content).size()==2,"installed preferences");
+    auto profile=Preferences::preset(content,"city.oop");
+    const auto& v=profile.values;
+    check(profile.omitted==2 && v.cars==120 && v.walkers==64 && v.buses==64 && v.max_fps==75 &&
+          v.ticket_mode==2 && v.passenger_factor==115 && v.wear_lifespan==1 && !v.collisions,"preset counts");
+    check(!v.shadows && v.range==1200 && close(v.volume,.25f) && v.mirror_size==512 &&
+          v.particle_limit==345 && v.scenery_audio && !v.traffic_audio,"preset display and audio");
+    profile.save(content,saved);
+    check(profile.encode().find("private")==std::string::npos,"stored personal data");
+    for(const auto& s:profile.notes) check(s.find("private")==std::string::npos,"printed personal data");
+    check(Preferences::read(saved).encode()==profile.encode(),"preferences round trip");
+    const std::array<std::string_view,8> args{"--volume",".5","--no-traffic","--shadows",
+        "--max-fps","100","--preset","City.oop"};
+    auto o=Options::parse(args);
+    check(!resolve_preferences(content,o) && o.volume==.5f && !o.cars && !o.walkers && !o.buses &&
+          !o.trains && o.shadows && o.max_fps==100 && o.passenger_factor==115,"CLI precedence");
+    fails([&]{Preferences::preset(content,"../settings.oop");},"escaped preset");
+    fails([&]{profile.save(content,game/"bad.omsp");},"settings in installation");
+    for(const char* text:{"volume nan","volume 0\nvolume 1","volume 0.3 tail","unknown 1","max-fps 4",
+                          "mirror-size 257","shadows 0.25","passenger-factor 501","particle-limit -1"}) {
+        std::ofstream(saved)<<"OMSI_NATIVE_SETTINGS 1\n"<<text<<'\n';
+        fails([&]{Preferences::read(saved);},text);
+    }
+    std::ofstream(saved)<<"another program's data";
+    fails([&]{profile.save(content,saved);},"replacing unrelated settings");
+    check(read_text(saved)=="another program's data","preserved unrelated data");
+}
+
+void weather_profiles() {
+    const Workspace w;
+    const auto game=w.root/"content";
+    fs::create_directories(game/"Weather");
+    fs::create_directories(game/"Texture");
+    std::ofstream(game/"Texture/cloud.tga")<<"local texture";
+    std::ofstream(game/"Weather/clouds.cfg")<<"\t[cloudtype]\nheader\ntexture\nscale\nsct\n"
+        "[cloudtype]\nGrey bank\nCloud.tga\n2500\nsct\n[cloudtype]\nInvalid\n../other\n10\novc\n"
+        "[cloudtype]\nBad size\nCloud.tga\n-1\nsct\n[cloudtype]\nDusk\nother.bmp\n1300\novc\n";
+    Content c(game);
+    auto types=cloud_types(c);
+    check(types.size()==2 && cloud_type(types,"grey BANK")==&types[0] &&
+          !types[0].texture.empty() && types[1].overcast && types[1].texture.empty(),"cloud catalogue");
+    Atmosphere v;
+    v.air.cloud_type="Grey bank";
+    v.air.pressure=990;
+    v.air.dewpoint=-8;
+    v.air.visibility=50000;
+    v.air.wetness=.5f;
+    v.air.cloud_height=440;
+    v.wind(5,90);
+    check(close(v.speed(),5) && close(v.bearing(),90) && close(v.air.wind_x,-5) &&
+          std::abs(v.air.wind_z)<.00001f,"east wind");
+    v.rain=1;
+    check(!v.snow() && close(v.visible_range(),100000.f/255),"rain visibility");
+    v.temperature=-4;
+    check(v.snow() && close(v.visible_range(),20000.f/255),"snow visibility");
+    v.air.precipitation=1;
+    v.air.snowy_road=true;
+    check(!v.snow() && v.extended() && Atmosphere::decode(v.encode()).encode()==v.encode(),"atmosphere journal");
+    auto target=w.root/"custom.owt";
+    v.save(c,target);
+    auto loaded=Atmosphere::user_file(target);
+    check(loaded.air.pressure==990 && loaded.air.cloud_type=="Grey bank" && loaded.air.cloud_height==440 &&
+          loaded.air.snowy_road && loaded.air.dewpoint==-8 && loaded.air.precipitation==1 &&
+          close(loaded.air.wetness,.5f) && close(loaded.air.wind_x,-5),"weather export");
+    v.save(c,target);
+    fails([&]{v.save(c,game/"override.owt");},"preset in content");
+    std::ofstream(target)<<"Existing unrelated text\n";
+    fails([&]{v.save(c,target);},"overwrite unrelated preset");
+    fails([&]{Atmosphere::decode(v.encode()+" trailing");},"weather trailing tokens");
+    v.air.cloud_type="[snow]";
+    fails([&]{v.encode();},"weather markup");
+    v.air.cloud_type.clear();
+    v.cloud=2;
+    fails([&]{v.encode();},"invalid cloud scalar");
+    v.cloud=0;
+    v.air.wind_x=std::numeric_limits<float>::quiet_NaN();
+    fails([&]{v.encode();},"invalid wind");
+}
+
+void filesystem() {
+    const Workspace w;
+    const auto game=w.root/"game";
+    const auto sub=game/"ÄPFEL";
+    const auto out=w.root/"output";
+    fs::create_directories(sub);
+    fs::create_directories(out);
+    std::ofstream(sub/"LOAD.txt")<<"1";
+    std::ofstream(sub/"load.TXT")<<"2";
+    std::ofstream(sub/"depot.Hof")<<"depot";
+    std::ofstream(out/"file.txt")<<"example";
+    fs::create_directory_symlink(out,game/"escape");
+    fs::create_directory_symlink(sub,out/"inside");
+    fs::create_hard_link(sub/"LOAD.txt",out/"hard");
+    fs::create_symlink(out/"file.txt",out/"link");
+    fs::create_symlink(out/"missing.txt",out/"broken");
+    const Content content(game);
+    check(content.require("äpfel\\dePot.HOF")==sub/"depot.Hof","case folded path");
+    check(content.require("ÄPFEL/LOAD.txt")==sub/"LOAD.txt","exact case wins");
+    check(content.find(sub,"Load.Txt").empty(),"ambiguous spelling");
+    check(content.find("escape/file.txt").empty(),"directory symlink outside root");
+    check(content.find("../output/file.txt").empty(),"outside root");
+    check(content.find(out/"file.txt").empty(),"absolute outside root");
+    check(content.find("C:\\test").empty(),"drive path");
+    check(content.find(std::string("ÄPFEL\0/LOAD.txt"sv)).empty(),"NUL in input");
+    check(content.require(sub,"../ÄPFEL/LOAD.txt")==sub/"LOAD.txt","internal parent");
+    verify_output(content,out/"fresh");
+    verify_output(content,out/"file.txt");
+    for(auto file:{sub/"new",out/"inside/new",out/"hard",out/"link",out/"broken",
+                   out/"unknown/test",out,out/"../game/NEW"}) {
+        fails([&]{verify_output(content,file);},file.string());
+    }
+}
+
+void lighting() {
+    auto e=render::Environment::outdoor(3600,0,0);
+    check(e.night_factor(0,1)==1 && e.night_factor(1,1)==1,"continuous lighting");
+    check(render::Environment::outdoor(43200,0,0).night_factor(0,0)==0,"sunlit street");
+    unsigned lit=0;
+    e.seconds=23*3600;
+    for(unsigned i=0;i<1000;++i) if(e.in_use(2,i)) ++lit;
+    check(lit>410 && lit<590,"independent home schedules");
+    for(int mode:{2,3,4}) {
+        e.seconds=3600;
+        check(!e.in_use(mode,1),"closed at night");
+        e.seconds=43200;
+        check(e.in_use(mode,1),"open at noon");
+        e.seconds=-3600;
+        const bool open=e.in_use(mode,1);
+        e.seconds=82800;
+        check(e.in_use(mode,1)==open,"time wraps");
+    }
+    e.seconds=20*3600;
+    check(e.in_use(2,1) && !e.in_use(3,1),"home and office");
+    e.seconds=16.5f*3600;
+    check(e.in_use(3,1) && !e.in_use(4,1),"office and school");
+    e.seconds=43200;
+    e.school_day=false;
+    check(e.in_use(3,1) && !e.in_use(4,1),"school break");
+    e.workday=false;
+    check(!e.in_use(3,1) && e.in_use(2,1),"weekend and public holiday");
+}
+
+void mouse_driving() {
+    input::MouseDrive drive;
+    vehicle::State state;
+    state.steer=.35f;
+    state.throttle=.1f;
+    state.brake=0;
+    drive.enable(true);
+    drive.point(0,0,1152,675);
+    check(!drive.engaged() && drive.sample(0,.02f,{}).throttle==0,"mouse awaits explicit click");
+    drive.engage(1152,0,1152,675,state);
+    auto value=drive.sample(0,.02f,{});
+    const float fraction=std::exp(-.6931f*20/980);
+    check(close(value.steer,1-.65f*fraction) && close(value.throttle,1-.9f*fraction),"mouse engagement decay");
+    for(int i=1;i<50;++i) value=drive.sample(0,.02f,{});
+    check(value.steer==1 && value.throttle==1 && value.brake==0,"mouse direct after countdown");
+    value=drive.sample(25,.02f,{0,.67f,0,1});
+    check(close(value.steer,.4f) && value.throttle==0 && value.brake==.67f && value.clutch==1,
+          "steering limit, emergency brake and clutch");
+    drive.point(288,506.25f,1152,675);
+    value=drive.sample(-15,.02f,{});
+    check(value.steer==-.5f && value.brake==.5f && value.throttle==0,"mouse reverse direction");
+    drive.point(-14,1856,1152,675);
+    value=drive.sample(10,.02f,{});
+    check(value.steer==-1 && value.brake==1 && !value.throttle,"mouse edges");
+    drive.point(576,337.5f,1152,675);
+    drive.point(42,2,0,0);
+    drive.point(std::numeric_limits<float>::infinity(),200,1152,675);
+    value=drive.sample(10,.02f,{});
+    check(value.steer==0 && value.brake==0 && value.throttle==0,"mouse neutral after invalid inputs");
+    drive.suspend();
+    check(drive.enabled() && !drive.engaged() && drive.sample(10,.02f,{.5f,0,0,0}).throttle==.5f,"mouse suspended");
+    drive.enable(false);
+    drive.engage(0,0,1152,675,state);
+    check(!drive.engaged(),"disabled mouse stays off");
+}
+
+void test_image_list() {
+    // A two-cell arrow in an original fixture. Each output must address the
+    // top row of the bottom-up bitmap, ignoring the unused alpha byte.
+    constexpr unsigned stride=52*4;
+    std::string blob(82+stride*20,'\0');
+    blob.replace(0,4,"IL\001\001");
+    blob[4]=2;
+    blob[10]=13;
+    blob[12]=20;
+    blob[28]='B';blob[29]='M';
+    blob[38]=54;blob[42]=40;
+    blob[46]=52;blob[50]=20;
+    blob[54]=1;blob[56]=32;
+    blob[82+stride*19+52+1]=27;
+    blob[82+stride*19+52+2]=113;
+    auto icon=MenuIcons::tile(blob,13,20,1);
+    check(icon && icon->width==13 && icon->height==20 && icon->rgba.size()==13*20*4 &&
+          icon->rgba[0]==113 && icon->rgba[1]==27 && !icon->rgba[2] && icon->rgba[3]==255,
+          "image list BGR, orientation and tile");
+    check(!MenuIcons::tile(blob,13,20,2) && !MenuIcons::tile(blob,68,68,0) &&
+          !MenuIcons::tile(blob,13,20,-1),"image list bounds");
+    for(auto size:{0u,8u,28u,45u,81u,82u,82+stride*20-1})
+        check(!MenuIcons::tile(std::string_view(blob).substr(0,size),13,20,1),"truncated image list");
+    for(int at:{0,10,12,28,38,42,46,50,54,56,58}) {
+        auto bad=blob;
+        bad[static_cast<std::size_t>(at)]=static_cast<char>(255);
+        check(!MenuIcons::tile(bad,13,20,1),"invalid image list header");
+    }
+    std::string sheet=blob.substr(0,82);
+    sheet.resize(82+4*272*68);
+    sheet[10]=sheet[12]=sheet[50]=68;
+    sheet[46]=16;sheet[47]=1;
+    check(!MenuIcons::tile(sheet,68,68,0),"blank command cell");
+    sheet[82]=92;
+    const auto first_icon=MenuIcons::tile(sheet,68,68,0);
+    check(first_icon && first_icon->rgba[3]==255 && first_icon->rgba[67*68*4+2]==92,
+          "nonempty XRGB command icon");
+    sheet[85]=static_cast<char>(192);
+    const auto alpha_icon=MenuIcons::tile(sheet,68,68,0);
+    check(alpha_icon && alpha_icon->rgba[3]==0 && alpha_icon->rgba[67*68*4+3]==192,
+          "mixed alpha command icon");
+    for(const auto& [w,h]:{std::pair{480,270},{1152,675},{3840,2160}}) {
+        const IconLayout menu(w,h);
+        for(int i=0;i<15;++i) {
+            const auto x=menu.left(i),y=menu.top(i);
+            check(menu.hit(x,y)==i && menu.hit(x+67*menu.scale,y+67*menu.scale)==i &&
+                  menu.hit(x+68*menu.scale,y)==-1 && menu.hit(x,y+68*menu.scale)==-1,
+                  "quick menu gaps");
+        }
+        check(!menu.arrow(menu.left(14),menu.top(14)) &&
+              menu.arrow(menu.x+430*menu.scale,menu.y+240*menu.scale),"arrow isolated from commands");
+    }
+}
+
+void test_daytime() {
+    using namespace std::chrono;
+    const auto leap=year{1992}/2/29;
+    Daytime picker(leap,86399);
+    picker.change(1);
+    check(picker.time()==86399,"cap clock hours");
+    picker.move(5);
+    picker.change(1);
+    check(picker.date()==year{1993}/2/28,"clamp leap day after year change");
+    picker.digit(2);picker.digit(0);picker.digit(1);picker.digit(5);
+    check(picker.date()==year{2015}/2/28,"four-digit year");
+    picker.move(-1);
+    picker.digit(1);picker.digit(9);
+    check(picker.date()==year{2015}/1/28 && picker.enter()==Daytime::Result::Continue,
+          "invalid numeric entry should not commit");
+    picker.move(-4);
+    picker.digit(0);picker.digit(5);
+    check(picker.time()==21599 && picker.enter()==Daytime::Result::Apply,"input leading zero");
+    constexpr std::array morning{8,7,6,5,4,4,4,5,6,7,8,8};
+    constexpr std::array evening{16,17,18,19,19,20,20,19,18,17,16,15};
+    for(std::size_t i=0;i<12;++i) {
+        const auto month_no=static_cast<int>(i+1);
+        check(Daytime::preset(month_no,0)==12 && Daytime::preset(month_no,2)==0 &&
+              Daytime::preset(month_no,1)==evening[i] && Daytime::preset(month_no,3)==morning[i],
+              "daytime preset");
+    }
+    for(auto [w,h]:{std::pair{480,270},{1152,675},{3840,2160}}) {
+        Daytime edit(leap,20);
+        const dialog::Layout layout(w,h,412,224);
+        auto click=[&](float x,float y){return edit.click(layout.left(x),layout.top(y),w,h);};
+        check(click(76,57)==Daytime::Result::Continue && edit.time()==17*3600,"dusk button");
+        check(click(252,12)==Daytime::Result::Continue && edit.time()==17*3600+1,"seconds increment");
+        check(click(138,48)==Daytime::Result::Continue && edit.time()==0,"night button");
+        check(click(42,199)==Daytime::Result::Apply && click(111,207)==Daytime::Result::Cancel &&
+              click(404,-10)==Daytime::Result::Cancel,"daytime apply and dismiss");
+        render::Frame frame;
+        frame.width=w;frame.height=h;
+        edit.draw(frame);
+        for(const auto& op:frame.ui.items) {
+            check(op.x>=0 && op.x<static_cast<float>(w) && op.y>=0 && op.y<static_cast<float>(h),
+                  "dialog visible");
+        }
+    }
+}
+
+void parsing() {
+    lighting();
+    mouse_driving();
+    auto parse=[](std::initializer_list<std::string_view> args) {
+        return Options::parse({args.begin(),args.size()});
+    };
+    check(parse({"--mouse-drive"}).mouse_drive,"mouse command option");
+    for(auto option:{"--headless","--autodrive","--demo"})
+        fails([&]{parse({"--mouse-drive",option});},"mouse mode needs a manual desktop");
+    fails([&]{parse({"--mouse-drive","--camera","free"});},"mouse view conflict");
+    check(parse({"--sheet","actions"}).sheet==Sheet::Actions &&
+          parse({"--sheet","labels"}).sheet==Sheet::Labels,"command sheets");
+    const auto settings=parse({"--date","1992-02-29","--time","5:01:09","--cloud","0.32",
+        "--temperature","-30","--season","spring","--range","1200","--size","1600x960",
+        "--no-traffic","--walkers","6","--seed","4294967295","--camera","passenger",
+        "--trip","3","--match-trip","--frames","600","--verify-trip"});
+    check(parse({"--buses","0","--trains","16"}).trains==16 && parse({"--buses","0"}).trains==4,
+          "rail scheduling can run separately from buses");
+    fails([&]{parse({"--trains","17"});},"train traffic upper bound");
+    check(settings.headless && settings.autodrive && settings.verify_trip,"trip verification");
+    check(settings.frames==600 && settings.explicit_frames,"explicit tick count");
+    check(settings.width==1600 && settings.height==960 && settings.view==View::Passenger,"presentation");
+    check(settings.walkers==6 && !settings.cars && !settings.buses && !settings.trains && settings.seed==UINT32_MAX,"override order");
+    check(date_string(settings.date)=="1992-02-29" && settings.time==18069,"clock parsing");
+    check(settings.explicit_time && settings.explicit_trip && settings.match_trip,"explicit selection");
+    check(settings.season=="spring" && close(settings.temperature,-30) && close(settings.cloud,.32f),"climate");
+    check(clock_string(-1)=="23:59:59" && clock_string(86401)=="00:00:01","time wrap");
+    auto timed=parse({"--benchmark","2","--warmup","3","--benchmark-step","0","--headless",
+                      "--benchmark-csv","test.csv","--benchmark-report","run.svg"});
+    check(timed.benchmark.samples==2 && timed.frames==5 && timed.benchmark.steps==0 &&
+          timed.benchmark.csv=="test.csv" && timed.needs_scene(),"benchmark flags");
+    fails([&]{parse({"--benchmark","0"});},"no samples");
+    fails([&]{parse({"--benchmark","1","--frames","10"});},"two frame counts");
+    fails([&]{parse({"--benchmark","1","--verify-trip"});},"two stop conditions");
+    fails([&]{parse({"--benchmark","1","--capture","one.png"});},"include readback");
+    fails([&]{parse({"--benchmark","1","--benchmark-report","one.html"});},"report extension");
+    fails([&]{parse({"--benchmark","1","--benchmark-step","101"});},"step size");
+    fails([&]{parse({"--warmup","1"});},"no benchmark");
+    check(parse({"--headless"}).frames==600 && parse({"--hidden"}).frames==1,"frame defaults");
+    for(auto key:{"--date","--game-dir","--no-such-option","--schedule","--capture"})
+        fails([&]{parse({key});},key);
+    for(auto date:{"1991-02-29","0000-01-01","1992-5-2","1991-10-32","2000-00-22","1992.01.01"})
+        fails([&]{parse({"--date",date});},date);
+    for(auto time:{"24:00","12:60","12:10:60","24",":01","1:"})
+        fails([&]{parse({"--time",time});},time);
+    fails([&]{parse({"--weather","in.owt","--user-weather","alt.owt"});},"competing presets");
+    fails([&]{parse({"--wind-speed","81"});},"wind bound");
+    check(parse({"--sheet","settings"}).sheet==Sheet::Settings,"preferences panel");
+    check(parse({"--sheet","pause"}).sheet==Sheet::Pause,"pause capture");
+    check(parse({"--menu"}).start_screen && parse({"--menu-page","start"}).start_screen &&
+          !parse({"--menu-page","service"}).start_screen,"start screen selection");
+    const auto rear=parse({"--look-at","bus","0","1.25","-10","0","1","-5","22"});
+    check(rear.view==View::Free && rear.reference_view && rear.reference_view->space==ReferenceView::Space::Bus &&
+          close(rear.reference_view->eye,{0,1.25f,-10}) && close(rear.reference_view->target,{0,1,-5}) &&
+          close(rear.reference_view->fov,22),"rear view");
+    auto road=parse({"--look-at","tile","0","-1","248.3","2.4","97.2","249.59","0.1","91.8","34"}).reference_view;
+    check(road && road->space==ReferenceView::Space::Tile && road->tile_x==0 && road->tile_z==-1 &&
+          close(road->eye,{248.3f,2.4f,97.2f}) && close(road->target,{249.59f,.1f,91.8f}),"tile view");
+    fails([&]{parse({"--look-at","world","1","2","3","1","2","3","45"});},"null view direction");
+    fails([&]{parse({"--look-at","world","1","2","3","1","2","4","131"});},"lens bound");
+    fails([&]{parse({"--look-at","tile","1","2","3","1","2","4","30"});},"missing arguments");
+    fails([&]{parse({"--camera","cab","--look-at","bus","1","2","3","1","2","4","45"});},"competing cameras");
+    for(auto [width,height]:{std::pair{480,270},{420,496},{1152,675},{1152,676},{3840,2160}}) {
+        PauseForm form(width,height);
+        render::Overlay out;
+        form.draw(out,-1,-1);
+        check(out.items.size()==11 && out.items[0].w<=static_cast<float>(width) &&
+              out.items[0].h<=static_cast<float>(height),"pause fits window");
+        for(int i=0;i<5;++i) {
+            const auto& rect=out.items.at(1+2*static_cast<std::size_t>(i));
+            check(form.hit(rect.x,rect.y)==i && form.hit(rect.x+rect.w-1,rect.y+rect.h-1)==i &&
+                  form.hit(rect.x+rect.w,rect.y)==-1 && form.hit(rect.x,rect.y+rect.h)==-1 &&
+                  form.hit(rect.x-1,rect.y)==-1,"pause half-open buttons");
+        }
+    }
+    fails([&]{parse({"--preset","current","--settings","one.omsp"});},"competing settings");
+    fails([&]{parse({"--mirror-size","191"});},"mirror resolution");
+    fails([&]{parse({"--max-fps","2"});},"very low FPS");
+    fails([&]{parse({"--ticket-mode","3"});},"ticket mode");
+    fails([&]{parse({"--passenger-factor","501"});},"passenger demand");
+    check(parse({"--sheet","weather"}).sheet==Sheet::Weather,"weather controls");
+    auto lesson=parse({"--tutorial","2","--lesson","1110","--language","hun"});
+    check(lesson.tutorial==2 && lesson.lesson==1110 && lesson.language=="HUN" && lesson.reading_lesson &&
+          lesson.situation=="Tutorials/FAST.osn" && lesson.situation_vehicle==0,"tutorial allocation");
+    check(!parse({"--tutorial","1","--no-ui"}).reading_lesson,"read with HUD off");
+    check(parse({"--tutorial","3","--situation-vehicle","1"}).situation_vehicle==1,"tutorial bus override");
+    check(parse({"--menu-page","tutorials"}).setup_page==SetupPage::Tutorials,"tutorials tab");
+    fails([&]{parse({"--tutorial","0"});},"tutorial zero");
+    fails([&]{parse({"--tutorial","5"});},"tutorial five");
+    fails([&]{parse({"--language","../"});},"language path");
+    fails([&]{parse({"--lesson","1234"});},"orphan lesson");
+    fails([&]{parse({"--situation-vehicle","0"});},"orphan vehicle");
+    fails([&]{parse({"--tutorial","1","--situation","a.osn"});},"tutorial opening");
+    auto imported=parse({"--situation","a.osn","--date","1991-09-29","--destination","0","--line","13N"});
+    check(imported.selection.service_date==imported.date && imported.sign.code==0 && imported.sign.line=="13N",
+          "situation date and sign");
+    check(!parse({"--situation","a.osn","--base-timetable"}).selection.service_date,"base timetable");
+    check(parse({"--list-inputs","--controls","none"}).list_inputs,"input device inventory");
+    check(parse({"--input-setup","--hidden"}).input_setup,"input capture");
+    fails([&]{parse({"--input-setup","--headless"});},"input setup needs desktop");
+    fails([&]{parse({"--input-setup","--terminal"});},"input and terminal overlap");
+    check(parse({"--terminal","--inspect-frame"}).terminal,"live terminal");
+    check(parse({"--list-routes"}).list_routes,"HOF route table");
+    fails([&]{parse({"--terminal","--menu"});},"terminal + menu");
+    fails([&]{parse({"--terminal","--sheet","destination"});},"terminal + sign");
+    fails([&]{parse({"--terminal","--headless"});},"terminal needs scene");
+    check(parse({"--sheet","timetable"}).sheet==Sheet::Timetable,"timetable sheet");
+    check(parse({"--sheet","maintenance","--workshop","0","--fuel","0","--wear","0"}).fuel==0.f,"empty tank");
+    fails([&]{parse({"--workshop","1","--spawn","0"});},"duplicate placement");
+    fails([&]{parse({"--workshop","12","--match-trip"});},"conflicting workshop and trip");
+    fails([&]{parse({"--workshop","12","--list-workshops"});},"conflicting workshop modes");
+    check(parse({"--resume","save","--timetable-project","extra.omt"}).timetable_project=="extra.omt",
+          "matching timetable project allowed on restore");
+    fails([&]{parse({"--timetable-project","file.ttl"});},"requires a manifest");
+    auto custom=parse({"--place","-24","1","0","17.25","-90"});
+    check(custom.pose && custom.pose->tile_x==-24 && custom.pose->tile_z==1 &&
+          custom.pose->position.z==17.25f && std::abs(custom.pose->rotation[1]+.70710678f)<.00001f &&
+          custom.schedule=="none","manual starting point");
+    fails([&]{parse({"--place","1","1","0","0","0","--workshop","1"});},"conflicting starts");
+    fails([&]{parse({"--place","1","1","-12","10","20"});},"negative local coordinate");
+    fails([&]{parse({"--place","1","1","12","10","nan"});},"heading");
+    fails([&]{parse({"--wear","5"});},"wear limit");
+    fails([&]{parse({"--fuel","1.2"});},"excess fuel");
+    fails([&]{parse({"--fuel","-.01"});},"negative fuel");
+    fails([&]{parse({"--chrono","--base-timetable"});},"conflicting chronology");
+    fails([&]{parse({"--situation","one","--map","two"});},"conflicting opening map");
+    fails([&]{parse({"--destination","-1"});},"negative sign code");
+    fails([&]{parse({"--line",""});},"empty sign");
+    fails([&]{parse({"--resume","x","--no-standins"});},"geometry policy in replay");
+    fails([&]{parse({"--headless","--sheet","destination"});},"headless sheet");
+    fails([&]{parse({"--menu","--sheet","destination"});},"competing menus");
+    fails([&]{parse({"--headless","--menu"});},"headless menu");
+    fails([&]{parse({"--headless","--capture","image.png"});},"headless readback");
+    fails([&]{parse({"--verify-trip","--demo"});},"driver conflict");
+    fails([&]{parse({"--demo","--drive","example"});},"drive conflict");
+    fails([&]{parse({"--rain","nan"});},"NaN rain");
+    fails([&]{parse({"--frames","1e3"});},"invalid frames");
+    fails([&]{parse({"--cars","-1"});},"negative traffic");
+    fails([&]{parse({"--range","1200.5"});},"range limit");
+    fails([&]{parse({"--size","1024x0"});},"height limit");
+    fails([&]{parse({"--season","unknown"});},"season");
+    check(parse({"--trip-count","3"}).trip_count==3,"number of trips");
+    fails([&]{parse({"--trip-count","0"});},"empty tour");
+    fails([&]{parse({"--trip-count","257"});},"long tour");
+    auto audit=parse({"--inspect-frame","--manual"});
+    check(audit.manual && audit.inspect_frame && audit.headless && audit.needs_scene() && audit.frames==1,"inspect scene");
+    fails([&]{parse({"--inspect-frame","--capture","x.png"});},"inspect and capture");
+    const Workspace w;
+    const auto path=w.root/"a.drive";
+    std::ofstream(path)<<"# demo\n\n0 drive\n0 parking \r\n1 steer -0.25 # left\n2 trigger test\n";
+    auto commands=read_commands(path);
+    check(commands.size()==4 && commands[1].name=="parking" && commands[2].parameter=="-0.25" &&
+          commands[3].name=="trigger" && commands[3].frame==2,"ordered drive commands");
+    std::ofstream(path)<<"0 clutch 1\n15 shift 1\n60 shift 0\n95 shift -1\n";
+    check(read_commands(path).back().parameter=="-1","reverse manual selector");
+    for(auto line:{"0 shift 7","1 shift -2","4 shift","9 shift 0.5","1 drive\n0 neutral","2 headlights 3","0 brake nan","-1 horn","3 steer 1.1",
+                   "0 throttle -0.1","1 unknown","4 trigger","0 clutch","xy"}) {
+        std::ofstream(path)<<line;
+        fails([&]{read_commands(path);},line);
+    }
+}
+
+Mesh triangle() {
+    Mesh m;
+    m.vertices={{{-1,-1,0},{0,0,-1}},{{0,1,0},{0,0,-1}},{{1,-1,0},{0,0,-1}}};
+    m.indices={0,1,2};
+    m.materials.emplace_back();
+    m.parts={{0,3,0}};
+    return m;
+}
+
+void frame_math() {
+    const auto right=Mat4::rotation({0,1,0},std::numbers::pi_v<float>/2);
+    const auto pose=Mat4::translation({3,4,5})*right;
+    check(close(pose.vector({0,0,1}),{1,0,0}),"right turn");
+    check(close(pose.point({0,0,1}),{4,4,5}),"rotation before translation");
+    check(close(local_listener(pose,pose.point({1,2,3})),{1,2,3}),"listener");
+    const auto linear=Mat4::scale({3,1,1})*Mat4::rotation({0,1,0},.78539816f);
+    auto sphere=render::transform({{0,0,0},1},linear);
+    check(sphere.radius>=2.9999f && sphere.radius<3.001f,"rotated nonuniform bounds");
+    render::Camera camera;
+    camera.position={1,0,0};
+    camera.aspect=1;
+    camera.near_plane=.25f;
+    camera.far_plane=250;
+    camera.vertical_fov=90;
+    check(close(camera.view().point(camera.position),{}),"view origin");
+    check(close(camera.ray(0,0),{0,0,1}) && close(camera.ray(1,1),normalized({1,1,1})),"rays");
+    for(auto zero:{false,true}) {
+        const auto m=camera.projection(zero);
+        auto depth=[&](float z){return m.point({0,0,z}).z/(z*m.m[11]+m.m[15]);};
+        check(close(depth(camera.near_plane),zero?0.f:-1.f),"near depth");
+        check(close(depth(camera.far_plane),1),"far depth");
+        check(depth(1)>depth(.8f),"depth ordering");
+    }
+    check(!camera.visible({1,0,-1},.1f) && !camera.visible({1,0,251},.9f),"depth culling");
+    check(camera.visible({11.2f,0,10},1.f) && !camera.visible({13,0,10},1.f),"frustum edge");
+    vehicle::Camera glass;
+    glass.position={0,2,4};
+    glass.yaw=std::numbers::pi_v<float>;
+    glass.distance=.42f;
+    glass.fov=52;
+    const auto reflected=mirror_camera(glass,pose,pose.point({-1,3,2}));
+    check(close(reflected.forward,pose.vector(normalized({1,-1,-2}))) &&
+          close(reflected.position,pose.point(glass.position)),"mirror eye ray reflected about authored normal");
+    check(close(reflected.aspect,1.6f) && close(reflected.near_plane,.1f) &&
+          close(reflected.far_plane,100000.f) && close(reflected.vertical_fov,52.f),
+          "mirror projection independent of the visibility radius");
+    check(close(mirror_camera(glass,pose,pose.point({1,3,2})).forward,pose.vector(normalized({-1,-1,-2}))),
+          "mirror parallax with eye movement");
+    vehicle::Camera seat;
+    seat.position={0,2,2};
+    glass.position={-1.35f,2,4};
+    glass.yaw=2.53f;
+    const auto corrected=fit_side_mirror(glass,seat,.46f);
+    const auto neutral=mirror_camera(corrected,{},seat.position);
+    check(neutral.forward.x<-.12f && neutral.forward.x>-.28f && neutral.forward.z<-.96f &&
+          close(neutral.forward.y,0),"fitted glass keeps rearward lane in the crop");
+    check(close(fit_side_mirror(corrected,seat,.46f).yaw,corrected.yaw) &&
+          !close(mirror_camera(corrected,{},{-.4f,2,2}).forward,neutral.forward),
+          "fitted side mirror preserves plausible calibration and parallax");
+    auto surface=triangle();
+    surface.vertices[0].u=.72f;
+    surface.vertices[1].u=.5f;
+    surface.vertices[2].u=.28f;
+    surface.vertices[1].v=-1;
+    const auto to_right=pose.vector({1,0,0});
+    check(mirror_reversed(surface,surface.parts.front(),pose,to_right),"reversed authored mirror crop");
+    std::swap(surface.vertices.front().u,surface.vertices.back().u);
+    check(!mirror_reversed(surface,surface.parts.front(),pose,to_right),"ordinary mirror mapping");
+    surface.vertices[1].v=0;
+    check(!mirror_reversed(surface,surface.parts.front(),pose,to_right),"degenerate UV fallback");
+    auto invalid=camera;
+    invalid.aspect=std::numeric_limits<float>::infinity();
+    fails([&]{invalid.projection();},"infinite aspect");
+    auto m=std::make_shared<Mesh>(triangle());
+    render::validate(*m);
+    std::vector<Clickable> items;
+    for(auto z:{4.f,2.f,-1.f,.05f,5.1f}) items.push_back({m,Mat4::translation({1,0,z}),std::to_string(z)});
+    check(intersect(camera,items,0,0)==std::to_string(2.f),"nearest dashboard control");
+    check(intersect(camera,items,.99f,.99f).empty(),"outside dashboard");
+    m->parts[0].first_index=UINT32_MAX;
+    fails([&]{render::validate(*m);},"primitive extent overflow");
+    *m=triangle();m->parts[0].index_count=2;
+    fails([&]{render::validate(*m);},"incomplete triangle");
+    *m=triangle();m->indices[1]=3;
+    fails([&]{render::validate(*m);},"invalid vertex");
+    *m=triangle();m->vertices[2].u=NAN;
+    fails([&]{render::validate(*m);},"NaN UV");
+    auto noon=render::Environment::outdoor(43200,.1f,0);
+    auto midnight=render::Environment::outdoor(0,0,1.25f);
+    check(noon.shadows && noon.sun.y>0 && noon.light.y>.5f,"sun up");
+    check(!midnight.shadows && midnight.light.x==0 && midnight.rain==1.f &&
+          midnight.cloud>=.94f && midnight.fog_density>noon.fog_density,"night storm");
+}
+
+void landscape_geometry() {
+    TerrainGrid grid;
+    for(int z=0;z<grid.stride;++z) for(int x=0;x<grid.stride;++x)
+        grid.elevations[std::size_t(z*grid.stride+x)]=float(x*2+z);
+    auto ground=terrain(grid,{{"a","b","",4,8},{"c","","m",2,1},{"ignored","","",2,1}},{1,2,3},300);
+    auto& mesh=*ground.mesh;
+    render::validate(mesh);
+    check(mesh.vertices.size()==3721 && mesh.indices.size()==21600,"terrain dimensions");
+    check(mesh.parts.size()==2 && mesh.materials[1].blend && ground.bindings.size()==2 &&
+          ground.bindings[1].coverage_mask=="m","layer selection");
+    check(close(mesh.vertices.front().normal,normalized({-.4f,1,-.2f})),"edge normal");
+    check(close(mesh.vertices.back().position,{300,179.977f,300}),"tile extent");
+    check(close(ground.world.point({}),{1,2,3}),"tile origin");
+    check(mesh.vertices.front().v==1 && mesh.vertices.back().v==0,"terrain UV direction");
+    check(!ground.casts_shadow,"terrain bias");
+    fails([&]{terrain(grid,{}, {},0);},"tile width");
+    TerrainMap map;
+    map.tiles={{-3,4,"",{},300},{0,6,"",{},300},{-4,2,"",{},300}};
+    auto locations=tile_origins(map,0);
+    check(close(locations[0],{}) && close(locations[1],{900,0,600}) && close(locations[2],{-300,0,-600}),"signed tile offsets");
+}
+
+void initial_framing() {
+    const std::array<FramingBox,1> box{{{Mat4{},{2.f,3.f,8.f}}}};
+    std::array<render::Camera,2> candidates;
+    for(std::size_t i=0;i<candidates.size();++i) {
+        auto& c=candidates[i];
+        c.position={i?-6.f:6.f,2.f,11.f};
+        c.forward=normalized(-c.position);
+        c.vertical_fov=43;
+    }
+    auto plane=std::make_shared<Mesh>();
+    plane->vertices={{{-1.99f,-3,0},{},0,0},{{1.99f,-3,0},{},0,0},
+                     {{1.99f,3,0},{},0,0},{{-1.99f,3,0},{},0,0}};
+    plane->materials.resize(1);
+    plane->indices={0,1,2,0,2,3};
+    plane->parts={{0,6,0}};
+    render::Draw draw;
+    draw.mesh=plane;
+    std::array<const render::Draw*,1> scenery{&draw};
+    draw.world=Mat4::translation({3,1,6});
+    check(exterior_choice(candidates,box,scenery)==1,"choose unobstructed opposite side");
+    draw.world=Mat4::translation({3.65f,1,6})*Mat4::scale({.029f,1,1});
+    check(exterior_choice(candidates,box,scenery)==1,"avoid a narrow post obscuring the side");
+    draw.world=Mat4::translation({-3,1,6});
+    check(exterior_choice(candidates,box,scenery)==0,"keep clear requested angle");
+    draw.world=Mat4::translation({-2,1,-6});
+    check(exterior_choice(candidates,box,scenery)==0,"ignore a wall behind the bus");
+    draw.world=Mat4::translation({3,1,6});
+    draw.overrides=plane->materials;
+    draw.overrides[0].blend=true;
+    draw.overrides[0].diffuse[3]=.07f;
+    check(exterior_choice(candidates,box,scenery)==0,"ignore clear glazing");
+    draw.overrides[0].blend=false;
+    draw.overrides[0].alpha_test=true;
+    check(exterior_choice(candidates,box,scenery)==0,"ignore uniformly discarded cutouts");
+    draw.overrides[0].diffuse[3]=1;
+    check(exterior_choice(candidates,box,scenery)==1,"avoid dense foliage");
+    const auto transparent=[](const Material&,float,float){return 0.f;};
+    check(exterior_choice(candidates,box,scenery,transparent)==0,"see through clear patches in a tree card");
+    const auto opaque=[](const Material&,float,float){return 1.f;};
+    check(exterior_choice(candidates,box,scenery,opaque)==1,"opaque cutout affects exterior framing");
+    const auto ref=[](const Material&,float,float){return 128.f/255;};
+    const auto above=[](const Material&,float,float){return 129.f/255;};
+    check(exterior_choice(candidates,box,scenery,ref)==0 && exterior_choice(candidates,box,scenery,above)==1,
+          "cutout visibility is strictly greater than the byte reference");
+    auto& address=draw.bindings.emplace_back();
+    address.v_offset=-2;
+    address.border=std::array<std::uint8_t,4>{255,255,255,0};
+    check(exterior_choice(candidates,box,scenery,opaque)==0,"rolled clear border follows UV shift");
+    (*address.border)[3]=255;
+    check(exterior_choice(candidates,box,scenery,transparent)==1,"opaque border blocks framing");
+    address.v_offset=0;
+    address.transparency="mask";
+    const auto mask=[](const Material& m,float,float){return m.texture=="mask"?1.f:0.f;};
+    check(exterior_choice(candidates,box,scenery,mask)==1,"framing uses dedicated alpha map");
+    draw.bindings.clear();
+    draw.overrides[0].diffuse[3]=128.f/255;
+    check(exterior_choice(candidates,box,scenery)==0,"discard uniform cutout at the exact reference");
+    check(exterior_choice(candidates,box,{})==0,"empty scene keeps default angle");
+}
+
+void body_geometry() {
+    vehicle::Spec spec;
+    fails([&]{VehicleBody(spec,nullptr,0,1);},"empty vehicle size");
+    spec.size={2.48f,2.62f,11.5f};
+    spec.centre={0,1.6f,0};
+    spec.axles={{2.7f,2.04f,1.f},{-3.5f,1.94f,1.f}};
+    spec.coupling_back=Point3{0,.4f,-6.f};
+    spec.coupling_front=Point3{0,.4f,6.f};
+    passengers::Layout layout;
+    layout.points={{1,.41f,4.4f},{1,.41f,4.0f},{1,.41f,-.5f}};
+    layout.entries={{0,true},{1,true}};
+    layout.exits={{2,false}};
+    layout.seats.push_back({{-.67f,.85f,-.4f},.41f});
+    VehicleBody head(spec,&layout,0,2),tail(spec,nullptr,1,2);
+    vehicle::State state;
+    state.line="36";
+    state.destination="Brücke";
+    const auto text=VehicleBody::text(state,"456");
+    check(text.at("destination")==u"36   Brücke" && text.at("number")==u"456","body destination text");
+    const auto rest=head.instances(state);
+    auto powered=state;
+    powered.traction_ready=true;
+    powered.engine_on=false;
+    powered.headlights=false;
+    bool lit_switch=false,lit_gauge=false;
+    for(const auto& item:head.instances(powered)) for(const auto& mat:item.materials) {
+        if(item.mouse_event=="@engine" && mat.name=="switch_led" && mat.emissive.y>.9f) lit_switch=true;
+        if(mat.name=="gauge" && mat.emissive.y>.18f && mat.emissive.y<.3f) lit_gauge=true;
+    }
+    check(lit_gauge && lit_switch,"electric traction lights instruments at zero shaft RPM");
+    state.door_front=1;
+    state.steer=.7f;
+    state.speed_kmh=42;
+    state.headlights=true;
+    state.throttle=.5f;
+    state.distance=11.25;
+    const auto moving=head.instances(state);
+    check(moving.size()==rest.size() && rest.size()>=20 && !tail.instances(state).empty(),"articulated substitute parts");
+    std::size_t controls=0,animated=0,signs=0,glass_panels=0,backlit=0;
+    std::vector<Clickable> buttons;
+    bool wheel=false;
+    for(std::size_t i=0;i<moving.size();++i) {
+        const auto& object=moving[i];
+        const auto& mesh=*object.mesh;
+        check(!mesh.indices.empty() && object.mesh==rest[i].mesh,"immutable substitute mesh");
+        if(object.transform.m!=rest[i].transform.m) ++animated;
+        if(!object.mouse_event.empty()) {
+            ++controls;
+            buttons.push_back({object.mesh,object.transform,object.mouse_event});
+        }
+        if(rest[i].transform.m==head.steering_pose().m) {
+            wheel=true;
+            check(object.transform.m!=rest[i].transform.m && close(VehicleBody::steering_radius,.206f) &&
+                  close(head.steering_pose().vector({0,1,0}),Point3{0,std::cos(.49f),std::sin(.49f)}),
+                  "driver hand pose shares wheel mount");
+        }
+        for(const auto& section:mesh.parts) {
+            const auto& material=mesh.materials.at(section.material);
+            if(material.texture!=assets::instruments_texture) continue;
+            if(material.name=="gauge" || material.name=="keyface") {
+                ++backlit;
+                const auto idle=rest[i].materials.at(section.material).emissive;
+                const auto active=object.materials.at(section.material).emissive;
+                check(active.y>.45f && active.y>idle.y,"headlight circuit backlighting");
+            }
+            for(std::size_t j=0;j<section.index_count;++j) {
+                const auto& vertex=mesh.vertices.at(mesh.indices.at(section.first_index+j));
+                check(vertex.u>0 && vertex.u<1 && vertex.v>0 && vertex.v<1,"fitted instrument UV");
+            }
+        }
+        for(std::size_t j=0;j<object.bindings.size();++j) {
+            const auto& link=object.bindings[j];
+            if(link.text_index<0) continue;
+            const auto& m=mesh.materials.at(j);
+            check(!link.depth_write && m.blend && !m.alpha_test,"lettering blends over opaque backing");
+            const auto slot=static_cast<std::size_t>(link.text_index);
+            check(slot<head.info().text_textures.size() && m.name==head.info().text_textures[slot].variable,
+                  "sign texture index");
+            ++signs;
+        }
+        for (const auto& part:mesh.parts) if (mesh.materials.at(part.material).name.starts_with("reflexion")) {
+            float a=1,b=0;
+            for (std::size_t j=0;j<part.index_count;++j) {
+                const auto& vertex=mesh.vertices.at(mesh.indices.at(part.first_index+j));
+                a=std::min(a,vertex.u);
+                b=std::max(b,vertex.u);
+            }
+            check(close(a+b,1) && b-a<.57f && b-a>.4f,"generated side mirror centred crop");
+            ++glass_panels;
+        }
+        for(auto index:mesh.indices) check(index<mesh.vertices.size(),"body index bounds");
+        for(const auto& v:mesh.vertices) {
+            check(std::isfinite(length(object.transform.point(v.position))) && close(length(v.normal),1.f),
+                  "body vertex and normal");
+        }
+        for(auto& part:mesh.parts) check(part.material<mesh.materials.size() &&
+                part.first_index+part.index_count<=mesh.indices.size(),"body material and range");
+    }
+    check(glass_panels==2,"generated exterior mirrors");
+    check(wheel && backlit==10,"wheel and nine keys plus instrument panel");
+    render::Camera eye;
+    eye.position={-.62f,1.78f,4.61f};
+    for(const auto& button:buttons) {
+        const auto& mesh=*button.mesh;
+        Point3 center{};
+        for(const auto& v:mesh.vertices) center=center+v.position;
+        center=center/static_cast<float>(mesh.vertices.size());
+        eye.forward=normalized(center-eye.position);
+        check(intersect(eye,buttons,0,0)==button.event,"fitted key reach");
+    }
+    check(controls==9 && animated>=9 && signs>=2,"animated and interactive substitute controls");
+    const auto sweep=head.instances(state,{{"wiperpos",1}});
+    const auto single=head.instances(state,{{"wiperpos_2",.5f}});
+    std::size_t blades=0,one_blade=0,lit=0;
+    for(std::size_t i=0;i<sweep.size();++i) {
+        blades+=sweep[i].transform.m!=moving[i].transform.m;
+        one_blade+=single[i].transform.m!=moving[i].transform.m;
+        for(const auto& m:sweep[i].materials)
+            lit+=m.name=="switch_led" && length(m.emissive)>.5f;
+    }
+    check(blades==2 && one_blade==1 && lit>=4,"shared and split blade drives and annunciators");
+    using Fit=VehicleBody::Fit;
+    assets::ModelInfo model;
+    auto bits=std::make_shared<Mesh>();
+    bits->vertices={{{-.48f,0,0},{},0,0},{{.48f,.17f,2.74f},{},0,0}};
+    std::vector<assets::Instance> fragments(1);
+    fragments[0].mesh=bits;
+    auto select=[&](std::size_t failed) {return VehicleBody::select(model,spec.size,fragments,failed);};
+    check(select(4)==Fit::Original && select(140)==Fit::Generated,"fragmentary instrument-only cab");
+    fragments[0].mouse_event="test_button";
+    check(select(140)==Fit::Original,"preserve any working source controls");
+    fragments[0].mouse_event.clear();
+    bits->vertices={{{-1.2f,.35f,-5.45f},{},0,0},{{1.2f,3,5.54f},{},0,0}};
+    check(select(140)==Fit::Original,"unknown shell remains authored");
+    for(const auto fit:{Fit::LowFloor,Fit::HighFloor}) {
+        model.source=fit==Fit::LowFloor?"Vehicles/HH109_Stadtbus_HHA/test.bus":"Vehicles/MB_O305/test.bus";
+        spec.size.z=fit==Fit::LowFloor?11.95f:11.46f;
+        check(select(140)==fit && select(1)==Fit::Original,"shell and failure threshold");
+        VehicleBody fill(spec,&layout,0,1,fit);
+        check(fill.hybrid() && fill.selection()==fit,"hybrid profile");
+        std::size_t clickable=0,windows=0,destinations=0;
+        for(const auto& piece:fill.instances(state)) {
+            clickable+=!piece.mouse_event.empty();
+            for(const auto& mat:piece.mesh->materials) windows+=mat.blend && mat.double_sided;
+            for(std::size_t j=0;j<piece.bindings.size();++j) if(piece.bindings[j].text_index==0) {
+                const auto& mat=piece.mesh->materials.at(j);
+                check(mat.name=="destination" && mat.blend && !mat.alpha_test && !piece.bindings[j].depth_write,
+                      "hybrid signs keep filtered glyph coverage");
+                ++destinations;
+            }
+            for(const auto& v:piece.mesh->vertices)
+                check(std::isfinite(length(piece.transform.point(v.position))) && close(length(v.normal),1),
+                      "hybrid vertices and normals");
+        }
+        check(clickable==9 && windows>=6 && destinations>=1,"hybrid cabin fittings");
+    }
+}
+}
+
+int main() try {
+    filesystem();
+    text_filtering();
+    setting_profiles();
+    weather_profiles();
+    test_image_list();
+    test_daytime();
+    parsing();
+    frame_math();
+    landscape_geometry();
+    initial_framing();
+    body_geometry();
+    std::cout<<"Native host paths, CLI, commands, scene, cameras, terrain and picking passed\n";
+} catch(const std::exception& ex) {
+    std::cerr<<ex.what()<<'\n';
+    return 1;
+}

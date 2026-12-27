@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'">
+<title>OMSI 2 · Source browser</title>
+<style>
+:root{color-scheme:light;--text:#182b3a;--muted:#566c78;--line:#d9e2e4;--teal:#03695e;--faint:#eef4f5}
+*{box-sizing:border-box}
+body{margin:0;color:var(--text);font:14px/1.5 system-ui,sans-serif;background:#fff}
+a{color:var(--teal);text-decoration:none}a:hover{text-decoration:underline}
+header{height:64px;display:flex;align-items:center;gap:16px;padding:0 21px;background:#133346;color:#fff}
+header .badge{display:grid;place-items:center;background:#ffc261;color:#123345;font:bold 18px monospace;padding:6px 9px;border-radius:6px}
+header a{color:#fff} h1,h2,p{margin:0}h1{font-size:18px;font-weight:640}
+#stats{font-size:13px;color:#cee4ea;margin-left:auto}
+main{display:grid;grid-template-columns:clamp(245px,22vw,370px) minmax(0,1fr) clamp(222px,19vw,360px);height:calc(100vh - 64px)}
+nav,article,aside{min-height:0;overflow:auto}
+nav,aside{background:#f8fafb;padding:16px;border-right:1px solid var(--line)}
+aside{border:0;border-left:1px solid var(--line)}
+nav{padding-top:0}
+nav form{position:sticky;top:0;background:#f8fafb;padding:16px 0 8px;z-index:1}
+input{width:100%;background:#fff;border:1px solid #acbdc3;border-radius:5px;padding:10px 9px;color:var(--text);font-size:14px}
+:focus-visible{outline:2px solid #11927e;outline-offset:1px}
+h2{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:10px 0}
+nav a,aside a{display:block;padding:8px 7px;overflow-wrap:anywhere;border-radius:5px;line-height:1.35;font-weight:540;font-size:13px}
+nav a:hover,aside a:hover{background:var(--faint);text-decoration:none}
+nav a[aria-current]{background:#d8eee9;box-shadow:inset 3px 0 #157461}
+sub{display:block;font:12px/1.6 ui-monospace,monospace;color:var(--muted);margin-top:2px}
+button{font:inherit;color:var(--teal);border:1px solid #c2d2d3;background:white;border-radius:5px;padding:6px 11px;cursor:pointer}
+button:hover{background:var(--faint)}
+article{display:flex;flex-direction:column}
+#head{padding:17px 20px 14px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#head strong{display:block;font-size:18px;line-height:1.35;letter-spacing:-.02em}
+#head p{color:var(--muted);font-size:12px;margin-top:6px}
+#head button{float:right;margin:0 0 5px 10px;font-size:12px}
+pre{margin:0;overflow:auto;padding:15px 18px 60px 0;flex:1;tab-size:4;font:13px/1.72 ui-monospace,"DejaVu Sans Mono",monospace;}
+pre .row{display:block;width:max-content;min-width:100%}
+pre .row:before{display:inline-block;content:attr(data-line);user-select:none;color:#8ba0a7;width:4.8em;text-align:right;border-right:1px solid #e9eeee;margin-right:1.2em;padding-right:.8em;font-size:12px}
+pre .row:hover{background:#f3f8fb}
+pre .row.folded{display:none}
+pre .row.current{background:#fff1bf;box-shadow:inset 3px 0 #da9315}
+#notes{margin-top:8px;font-size:12px}
+.keyword{color:#813496;font-weight:bold}.constant{color:#a64c0b}.comment{color:#637876}.literal{color:#086542}pre a{font-weight:600;color:#125f9f}
+aside details{margin-top:12px;border-top:1px solid var(--line);padding-top:11px}
+summary{font-weight:640;cursor:pointer}
+aside p{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+aside code{display:block;font-size:12px;overflow-wrap:anywhere;padding:7px;background:#fff;border:1px solid var(--line);margin:6px 0;border-radius:5px}
+aside details code{white-space:pre-wrap;tab-size:2}
+aside details code b{font-weight:600;color:var(--teal)}
+@media(max-width:1000px){main{grid-template-columns:240px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}aside{grid-column:2;max-height:165px;border-top:1px solid var(--line)}nav{grid-row:1/3}#stats{display:none}}
+@media(max-width:660px){header{height:50px;padding:0 12px;gap:10px}h1{font-size:16px}main{display:flex;flex-direction:column;height:calc(100dvh - 50px)}nav{max-height:23vh;border-bottom:1px solid var(--line)}article{flex:1}aside{max-height:16vh}#head strong{font-size:15px}#head{padding:12px}pre{font-size:12px}}
+</style>
+<header><span class="badge">02</span><h1>OMSI · Source browser</h1><span id="stats"></span><a href="forms.html">Forms ↗</a><a href="metadata/functions.tsv">Index ↗</a></header>
+<main>
+<nav aria-label="Function finder">
+<form id="search"><input id="query" type="search" placeholder="Name, address, event, API, string" aria-label="Search functions, addresses, form events, API calls and strings" autocomplete="off" spellcheck="false"><h2 id="found"></h2></form>
+<div id="list"></div>
+</nav>
+<article aria-label="Decompiled function">
+<div id="head"><button id="copy" type="button">Copy code</button><button id="toggle" type="button" hidden>Show x86</button><strong id="symbol">Loading local catalog…</strong><p id="where"></p></div>
+<pre id="code" tabindex="0"></pre>
+</article>
+<aside id="related" aria-label="Cross references"></aside>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const el=(tag,content)=>{const n=document.createElement(tag);n.textContent=content;return n};
+let db,active,codeText,cap=70,assembly=false,showNotes=false;
+const sources=new Map(), listings=new Map(), reverse=new Map(), names=new Map(), searchable=new Map(), loaded=new Set();
+let selected="";
+function owner(a) {
+  if (Object.hasOwn(db.index,a))return a;
+  if(!/^[\da-f]{8}$/.test(a))return;
+  const n=parseInt(a,16), r=db.ranges;
+  let left=0, right=r.length;
+  while(left<right){
+    const mid=(left+right)>>>1;
+    if(r[mid][0]<=n)left=mid+1;else right=mid;
+  }
+  if(left>0&&n<r[left-1][1])return r[left-1][2];
+}
+function link(a,title) {
+  const f=owner(a);
+  if(!f)return el("code",a+" · outside export");
+  const n=el("a",title||db.index[f].name);
+  n.href="#"+a;
+  n.append(el("sub",f===a?a:a+" · inside "+f));
+  if(a===active||a===selected)n.setAttribute("aria-current","page");
+  return n;
+}
+function search() {
+  const q=$("query").value.trim().toLowerCase().replace(/^0x/,"");
+  const words=q.split(/\s+/);
+  const list=$("list");
+  list.replaceChildren();
+  if (!q) {
+    $("found").textContent="Starting points";
+    for(const [a,title] of Object.entries(db.landmarks))list.append(link(a,title));
+    if(Object.keys(db.landmarks).length)list.append(el("h2","All functions"));
+  }
+  let count=0;
+  const exact=q.padStart(8,"0");
+  if(/^[0-9a-f]{6,8}$/.test(q) && !db.index[exact] && owner(exact)){
+    list.append(link(exact,"Show x86 in "+db.index[owner(exact)].name));
+    count++;
+  }
+  for(const [a,haystack] of searchable) {
+    if(q && !words.every(w=>haystack.includes(w)))continue;
+    if(++count<=cap)list.append(link(a));
+  }
+  if(q)$("found").textContent=count.toLocaleString()+" matches";
+  if(count>cap){
+    const b=el("button","Show more");
+    b.onclick=()=>{cap+=100;search()};
+    list.append(b);
+  } else if(count===0)list.append(el("p","Try a shorter name or an address such as 005d4b00."));
+}
+function relations(title, items, open) {
+  const box=el("details","");
+  box.open=open;box.append(el("summary",title+" · "+items.length));
+  for(const item of items)box.append(item);
+  $("related").append(box);
+}
+function loadCatalog(data) {
+  db=data;
+  $("toggle").hidden=!data.coverage.assembly_listings;
+  $("stats").textContent=data.coverage.ordinary_functions.toLocaleString()+" functions · "+(data.coverage.exception_fragments||0)+" handler fragments · Delphi";
+  for(const [a,f] of Object.entries(data.index)){
+    names.set(f.name,names.has(f.name)?null:a);
+    searchable.set(a,[a,f.name,f.file,f.description||"",...(f.events||[]),...(f.imports||[]),...(f.com||[]),...(f.paths||[]).flat(),...(f.parents||[]).flat(),...f.refs.map(k=>data.strings[k])].join(" ").toLowerCase());
+    for(const c of f.calls) {
+      if(!reverse.has(c))reverse.set(c,[]);
+      reverse.get(c).push(a);
+    }
+  }
+  navigate();
+}
+function classInfo(id) {
+  const cls=db.classes[id], fields=[], seen=new Set();
+  for(let c=cls;c&&!seen.has(c);c=db.classes[c.parent]){
+    seen.add(c);
+    for(const [offset,name,type] of c.fields){
+      const n=el("code","");
+      n.title=c.name;
+      n.append(el("b","+0x"+offset.toString(16).padStart(3,"0")+" "),name+"\n"+type);
+      fields.push([offset,n]);
+    }
+  }
+  $("related").append(el("h2","Class layout"),el("p",cls.name+" · "+cls.size+" bytes"));
+  if(db.classes[cls.parent])$("related").append(el("p","Inherits from "+db.classes[cls.parent].name));
+  relations("Fields",fields.sort((a,b)=>a[0]-b[0]).map(pair=>pair[1]),false);
+  relations("Class functions",cls.members.map(a=>link(a)),false);
+}
+function navigate(preserveMode=false){
+  const key=location.hash.slice(1).toLowerCase().replace(/^0x/,"").padStart(8,"0");
+  active=owner(key)||Object.keys(db.landmarks)[0]||Object.keys(db.index)[0];
+  selected=key!==active && owner(key)?key:"";
+  if(selected && preserveMode!==true)assembly=true;
+  $("toggle").textContent=assembly?"Show C":"Show x86";
+  const f=db.index[active];
+  $("symbol").textContent=f.name;
+  const a=el("a",f.file+" · line "+f.line);a.href=f.file;
+  $("where").replaceChildren(active+" · "+f.bytes+" bytes · ",a);
+  document.title=f.name+" · OMSI 2";
+  $("copy").textContent="Copy code";
+  $("related").replaceChildren(el("h2","Recovery notes"),
+    el("p",f.origin+" · "+f.warnings+" Ghidra warnings. Check the assembly before porting."));
+  if(f.thunk)$("related").append(el("p","Forwards to "+f.thunk+". A call to the same name in the pseudocode can represent this jump."));
+  if(f.description)$("related").append(el("code",f.description));
+  if(f.parents){
+    $("related").append(el("p","Exception fragment. The interrupted frame supplies locals. The C view stops at the outgoing transfer."));
+    relations("Registered by",f.parents.map(([kind,site,parent])=>link(site,kind+" · "+db.index[parent].name)),true);
+  }
+  if(f.exits)relations("Exit targets",f.exits.map(([kind,site,target])=>link(target,kind+" from "+site)),true);
+  if(f.paths)relations("Exception paths",f.paths.map(([kind,site,target])=>link(target,kind+" at "+site)),f.paths.some(([k])=>k!=="finally"));
+  if(f.events)relations("Form events",f.events.map(name=>{
+    const a=el("a",name);
+    a.href="forms.html#event/"+name.split(" @ ").pop();
+    return a;
+  }),true);
+  if(f.owner)classInfo(f.owner);
+  if(f.com)relations("COM members",f.com.map(name=>el("code",name)),true);
+  if(f.imports)relations("Windows APIs",f.imports.map(name=>el("code",name+(db.abi[name]?"\n"+db.abi[name]:""))),true);
+  relations("Strings",f.refs.map(k=>{const n=el("code",db.strings[k]);n.title=k;return n}),f.refs.length>0&&f.refs.length<12);
+  relations("Calls and jumps",f.calls.map(a=>link(a)),true);
+  relations("Called from",(reverse.get(active)||[]).map(a=>link(a)),true);
+  $("related").scrollTop=0;
+  search();
+  const id=active.slice(0,4)+(assembly?".asm":"");
+  if((assembly?listings:sources).has(active)){renderCode();return}
+  codeText="";$("code").textContent="Loading…";
+  if(!loaded.has(id)){
+    loaded.add(id);
+    const s=document.createElement("script");s.src="browser/"+id+".js";
+    s.onerror=()=>{loaded.delete(id);$("code").textContent="Source data unavailable. Open the .c file above."};
+    document.head.append(s);
+  }
+}
+function loadSource(data){
+  for(const [a,body] of Object.entries(data))sources.set(a,body);
+  if(!assembly&&Object.hasOwn(data,active))renderCode();
+}
+function loadAssembly(data){
+  for(const [a,body] of Object.entries(data))listings.set(a,body);
+  if(assembly&&Object.hasOwn(data,active))renderCode();
+}
+function renderCode(){
+  const fragment=document.createDocumentFragment();let repeated=0;
+  codeText=(assembly?listings:sources).get(active);
+  const pattern=/\/\*.*?\*\/|\/\/.*|L?"(?:\\.|[^"\\])*"|\b(?:0x[\da-fA-F]+|\d+)\b|\b[A-Za-z_]\w*\b/g;
+  const keywords=new Set("if else do while for switch case break default goto return void char int long float double bool short unsigned".split(" "));
+  let lineNumber=0;
+  for(const line of codeText.split("\n")){
+    const row=el("span","");row.className="row";row.dataset.line=++lineNumber;let end=0;
+    if(assembly){
+      const m=line.match(/^(.*?)(CALL|J[A-Z]+|LOOP[A-Z]*) (0x[\da-f]{8})$/);
+      const dest=m?.[3].slice(2), target=dest&&owner(dest);
+      if(target){
+        const x=el("a",m[3]);x.href="#"+dest;
+        row.append(m[1]+m[2]+" ",x,target===active?"":"  "+db.index[target].name);
+      }else row.textContent=line;
+      if(selected){
+        const start=parseInt(line.slice(0,8),16), n=parseInt(selected,16);
+        if(n>=start&&n<start+(line.split("  ",2)[1].length+1)/3)row.classList.add("current");
+      }
+      fragment.append(row);continue;
+    }
+    if(/^\s*\/\* WARNING: (?:Subroutine does not return|Switch is manually overridden|Switch with 1 destination removed at 0x[\da-f]+) \*\/\s*$/i.test(line)) {
+      repeated++;
+      if(!showNotes)row.classList.add("folded");
+    }
+    for(const match of line.matchAll(pattern)){
+      const s=match[0],target=names.get(s);
+      const style=s.startsWith("/")?"comment":s.includes('"')?"literal":keywords.has(s)?"keyword":/^\d/.test(s)?"constant":"";
+      if(!style&&(!target||target===active))continue;
+      row.append(line.slice(end,match.index));
+      const token=el(style?"span":"a",s);
+      if(style)token.className=style;else token.href="#"+target;
+      row.append(token);end=match.index+s.length;
+    }
+    row.append(line.slice(end));fragment.append(row);
+  }
+  $("notes")?.remove();
+  if(repeated){
+    const noteButton=el("button",(showNotes?"Hide ":"Show ")+repeated+" flow notes");
+    noteButton.id="notes";
+    noteButton.title="Repeated Ghidra warnings about non-returning calls or switch overrides. Copy code includes all notes.";
+    noteButton.onclick=()=>{showNotes=!showNotes;renderCode()};
+    $("related").children[1].after(noteButton);
+  }
+  $("code").replaceChildren(fragment);$("code").scrollTo(0,0);
+  $("code").querySelector(".current")?.scrollIntoView({block:"center"});
+}
+$("query").oninput=()=>{cap=70;search()};
+$("toggle").onclick=()=>{
+  assembly=!assembly;
+  navigate(true);
+};
+$("search").onsubmit=e=>{e.preventDefault();$("list").querySelector("a")?.click()};
+$("copy").onclick=async()=>{
+  try{await navigator.clipboard.writeText(codeText);$("copy").textContent="Copied"}
+  catch{$("copy").textContent="Select text to copy"}
+};
+document.addEventListener("keydown",e=>{
+  if((e.key==="/"&&document.activeElement!==$("query"))||((e.ctrlKey||e.metaKey)&&e.key==="k")){
+    e.preventDefault();$("query").focus();$("query").select();
+  }
+});
+window.addEventListener("hashchange",navigate);
+</script>
+<script src="browser/catalog.js"></script>
+</html>

@@ -1,0 +1,55 @@
+#pragma once
+
+#include "session.hpp"
+
+namespace openbus::app {
+
+// Body coordinates are centred on the local bounding box. Candidate zero is
+// the requested initial view. Later candidates have increasing preference cost.
+struct FramingBox {
+    Mat4 transform;
+    Point3 size;
+};
+using FramingAlpha=std::function<std::optional<float>(const Material&,float u,float v)>;
+std::size_t exterior_choice(std::span<const render::Camera> candidates,
+                            std::span<const FramingBox> vehicles,
+                            std::span<const render::Draw* const> scenery,
+                            const FramingAlpha& alpha={});
+
+// A reflection camera's heading and pitch define the glass normal.
+render::Camera mirror_camera(const vehicle::Camera&,const Mat4& vehicle,Point3 eye);
+// Generated side panels need a neutral rearward sight line through the cropped UVs.
+vehicle::Camera fit_side_mirror(const vehicle::Camera&,const vehicle::Camera& driver,float crop);
+bool mirror_reversed(const Mesh&,const Primitive&,const Mat4& placement,Point3 viewer_right);
+
+struct Cameras {
+    View view;
+    std::size_t driver=0,passenger=0;
+    float yaw=0,pitch=0,fov_offset=0,distance=14.5f;
+    Point3 free_position{},map_offset{};
+    explicit Cameras(const Session& s);
+    void select(View value,const Session& s);
+    bool follow(const Session&,std::uint32_t scheduled_id);
+    const ScheduledBus* followed(const Session&) const;
+    void cycle(int direction,const Session& s);
+    void rotate(float dx,float dy);
+    void zoom(float steps);
+    void fly(Point3 movement);
+    void prepare_exterior(const Session& s,float aspect);
+    render::Camera camera(const Session& s,float aspect) const;
+    bool inside() const {return view==View::Cab || view==View::Passenger;}
+private:
+    std::optional<ReferenceView> reference;
+    std::optional<unsigned> framed_reset;
+    std::optional<std::uint32_t> observed;
+    bool manual_orbit=false;
+};
+struct Clickable {
+    std::shared_ptr<const Mesh> mesh;
+    Mat4 world;
+    std::string event;
+};
+std::string intersect(const render::Camera&,std::span<const Clickable>,float x,float y);
+Point3 local_listener(const Mat4& world,Point3 position);
+
+} // namespace openbus::app

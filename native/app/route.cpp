@@ -1,0 +1,1075 @@
+#include "route.hpp"
+
+#include "data_reader.hpp"
+#include "passengers/demand.hpp"
+
+#include <limits>
+#include <numbers>
+#include <span>
+
+namespace openbus::app {
+namespace {
+using Key = std::pair<std::uint32_t, std::uint32_t>;
+using Segments = std::vector<LegPath>;
+struct Link {
+  StationLink info;
+  Segments entries;
+};
+
+bool same_lane(const LegPath &a, const LegPath &b) {
+  return a.object == b.object && a.slot == b.slot && a.tile == b.tile;
+}
+
+// Map editors may split a road without rebuilding every link which shared
+// the lane. Only reuse explicitly overlapping references of adjacent links.
+void reconcile(StationLink &before, Segments &a, StationLink &after,
+               Segments &b) {
+  if (before.last >= a.size() || after.first >= b.size())
+    return;
+  const auto &first = b.front();
+  if (after.first == 0 && first.length > 0 &&
+      after.along_start > first.length + .5f) {
+    // The second leg starts partway along the first leg's continuation.
+    for (std::size_t j = before.last + 1; j < a.size(); ++j) {
+      if (!same_lane(a[j], first))
+        continue;
+      const auto approach = std::span(a).subspan(before.last, j - before.last);
+      b.insert(b.begin(), approach.begin(), approach.end());
+      after.last += j - before.last;
+      after.along_start = before.along_end;
+      after.lateral_start = before.lateral_end;
+      return;
+    }
+  } else if (after.first > 0 && before.last + 1 == a.size() &&
+             same_lane(a.back(), first)) {
+    // The arrival distance still spans two or more shorter lanes. Check
+    // the sum against the departure offset before extending the leg.
+    float distance = after.along_start;
+    for (std::size_t j = 0; j < after.first; ++j)
+      distance += b[j].length;
+    if (std::abs(distance - before.along_end) > .5f)
+      return;
+    const auto continuation = std::span(b).subspan(1, after.first);
+    a.insert(a.end(), continuation.begin(), continuation.end());
+    before.last += after.first;
+    before.along_end = after.along_start;
+    before.lateral_end = after.lateral_start;
+  }
+}
+
+// StnLink entries enumerate a physical path in a map object or spline. This
+// information is distinct from the accumulated distances in the timetable.
+std::vector<Segments> entries(const Schedule &schedule, const fs::path &source,
+                              std::vector<StationLink> &links) {
+  std::vector<Segments> legs(schedule.stops.size());
+  links.assign(legs.size(), {});
+  if (legs.size() < 2)
+    return legs;
+  // TTR station ordinals are local to a trip. Reuse the platform lane
+  // at each boundary so incoming and outgoing guides can both project
+  // the marker even when the previous region has streamed out.
+  std::vector<bool> legacy(legs.size());
+  for (const auto &track : schedule.tracks) {
+    if (track.first_stop >= legs.size() ||
+        track.stations.size() > legs.size() - track.first_stop)
+      throw std::invalid_argument("legacy track outside the selected schedule");
+    std::size_t copied = 0;
+    for (std::size_t j = 1; j < track.stations.size(); ++j) {
+      const auto i = track.first_stop + j;
+      const auto &a = track.stations[j - 1];
+      const auto &b = track.stations[j];
+      legacy[i] = true;
+      if (a.entry > b.entry || b.entry >= track.paths.size())
+        continue;
+      const auto count = b.entry - a.entry + 1;
+      // Bound expansion even on a malformed list cycling backwards.
+      copied += count;
+      if (copied > track.paths.size() + track.stations.size())
+        throw std::runtime_error("invalid legacy track order");
+      links[i] = {schedule.stops[i].distance - schedule.stops[i - 1].distance,
+                  a.lateral,
+                  b.lateral,
+                  a.along,
+                  b.along,
+                  0,
+                  count - 1};
+      for (const auto &lane : std::span(track.paths).subspan(a.entry, count))
+        legs[i].push_back({lane.object, lane.slot, lane.tile, lane.length});
+    }
+  }
+  if (source.empty())
+    return legs;
+  std::set<Key> wanted;
+  for (std::size_t i = 1; i < legs.size(); ++i)
+    if (!legacy[i])
+      wanted.emplace(schedule.stops[i - 1].object_id,
+                     schedule.stops[i].object_id);
+  if (wanted.empty())
+    return legs;
+  std::map<Key, Link> paths;
+  const auto read_links = [&](const fs::path &file) {
+    data::Reader reader(file);
+    Link *current = nullptr;
+    std::string tag;
+    while (reader.tag(tag)) {
+      if (tag == "[stnlink]") {
+        const float length = reader.number();
+        const auto a = reader.integer(), b = reader.integer();
+        const auto k = Key{a, b};
+        current =
+            wanted.contains(k) && !paths.contains(k) ? &paths[k] : nullptr;
+        if (current) {
+          // TTTStnLink (0072a4c0). A stop may lie partway along a
+          // shared path, even inside a link with several track entries.
+          current->info = {length,          reader.number(), reader.number(),
+                           reader.number(), reader.number(), reader.integer(),
+                           reader.integer()};
+        }
+      } else if (current && tag == "[stnlink_entry]") {
+        if (current->entries.size() >= 100000)
+          reader.fail("excessive station path count");
+        current->entries.push_back({reader.integer(), reader.integer<int>(),
+                                    reader.integer(), reader.number()});
+      }
+    }
+  };
+  // Consume exactly the files and precedence used for these stop distances.
+  // An overlay may replace one leg while inheriting others from the base.
+  if (schedule.timetable) {
+    for (const auto &file : schedule.timetable->link_lists) {
+      read_links(file);
+      if (paths.size() == wanted.size())
+        break;
+    }
+  } else if (const auto file = data::sibling(source, "StnLinks.cfg", true);
+             !file.empty()) {
+    read_links(file);
+  }
+  for (std::size_t i = 1; i < legs.size(); ++i) {
+    if (legacy[i])
+      continue;
+    auto p = paths.find(
+        {schedule.stops[i - 1].object_id, schedule.stops[i].object_id});
+    if (p != paths.end()) {
+      links[i] = p->second.info;
+      legs[i] = p->second.entries;
+    }
+    if (i > 1 && !legacy[i - 1])
+      reconcile(links[i - 1], legs[i - 1], links[i], legs[i]);
+  }
+  return legs;
+}
+
+float horizontal(Point3 a, Point3 b) {
+  return std::hypot(a.x - b.x, a.z - b.z);
+}
+
+// A revised junction can retain its object ID while changing the meaning
+// of individual path slots. Use both adjoining links to constrain any
+// repair. No graph search leaves this object or substitutes a spline.
+struct End {
+  Point3 position, heading;
+  bool connects(const End &next) const {
+    return horizontal(position, next.position) <= .65f &&
+           std::abs(position.y - next.position.y) <= .45f &&
+           dot(heading, next.heading) >= .6f;
+  }
+};
+
+struct Passage {
+  End start, end;
+  LegPath ref;
+  bool marker{};
+};
+
+Point3 travel(const world::Path &path, std::size_t i) {
+  return path.points[path.direction == 1 ? path.points.size() - i - 1 : i];
+}
+End endpoint(const world::Path &path, Point3 origin, bool first) {
+  const auto index = first ? 0 : path.points.size() - 2;
+  const auto a = travel(path, index), b = travel(path, index + 1);
+  return {origin + (first ? a : b), normalized(b - a)};
+}
+
+void restore_crossing(const std::map<std::size_t, Region> &regions,
+                      const Stand &stand, StationLink &arrival, Segments &a,
+                      StationLink &departure, Segments &b) {
+  if (!stand.located || a.size() < 2 || b.size() < 2 ||
+      arrival.last != a.size() - 1 || departure.first != 0 ||
+      !same_lane(a.back(), b.front()) ||
+      std::abs(arrival.along_end - departure.along_start) > .2f)
+    return;
+  const auto owner = a.back();
+  auto inside = [&](const LegPath &lane) {
+    return owner.object == lane.object && owner.tile == lane.tile;
+  };
+  std::size_t begin = a.size(), end = 0;
+  while (begin && inside(a[begin - 1]))
+    --begin;
+  while (end < b.size() && inside(b[end]))
+    ++end;
+  if (!begin || end == b.size() || begin <= arrival.first ||
+      end > departure.last || a.size() - begin + end < 4)
+    return;
+  auto tile = regions.find(owner.tile);
+  if (tile == regions.end())
+    return;
+  const auto &region = tile->second;
+  const auto anchor = [&](const LegPath &ref,
+                          bool first) -> std::optional<End> {
+    auto where = regions.find(ref.tile);
+    if (where == regions.end())
+      return {};
+    for (const auto &path : where->second.tile.paths)
+      if (path.object_id == ref.object && path.index == ref.slot &&
+          path.kind == 0 && path.direction != 2 && path.points.size() >= 2)
+        return endpoint(path, where->second.origin, first);
+    return {};
+  };
+  const auto incoming = anchor(a[begin - 1], false),
+             outgoing = anchor(b[end], true);
+  if (!incoming || !outgoing)
+    return;
+
+  const auto heading = stand.stop.heading * std::numbers::pi_v<float> / 180.f;
+  const Point3 forward{std::sin(heading), 0, std::cos(heading)};
+  const float target = arrival.along_end;
+  std::vector<Passage> lanes;
+  for (const auto &path : region.tile.paths) {
+    if (path.object_id != owner.object || path.spline || path.kind != 0 ||
+        path.direction == 2 || path.points.size() < 2)
+      continue;
+    if (lanes.size() >= 256)
+      return;
+    bool fits = false;
+    float along = 0;
+    for (std::size_t i = 1; i < path.points.size(); ++i) {
+      const auto p = travel(path, i - 1), q = travel(path, i);
+      const float distance = horizontal(p, q);
+      if (distance > .001f && target >= along && target <= along + distance) {
+        const auto point =
+            region.origin + p + (q - p) * ((target - along) / distance);
+        const auto offset = point - stand.position;
+        fits = horizontal(point, stand.position) <= 6 &&
+               std::abs(offset.y) < 1.5f &&
+               std::abs(dot(offset, forward)) < 2 &&
+               dot(normalized(q - p), forward) > .85f;
+      }
+      along += distance;
+    }
+    if (along > .001f)
+      lanes.push_back({endpoint(path, region.origin, true),
+                       endpoint(path, region.origin, false),
+                       {owner.object, path.index, owner.tile, along},
+                       fits});
+  }
+  if (lanes.empty())
+    return;
+  // Keep every usable authored chain, including joins with small errors.
+  End previous = *incoming;
+  auto valid = [&](const LegPath &ref) {
+    auto at = std::find_if(lanes.begin(), lanes.end(), [&](const auto &lane) {
+      return lane.ref.slot == ref.slot;
+    });
+    if (at == lanes.end() ||
+        horizontal(previous.position, at->start.position) > 3)
+      return false;
+    previous = at->end;
+    return true;
+  };
+  if (std::ranges::all_of(std::span(a).subspan(begin), valid) &&
+      std::ranges::all_of(std::span(b).subspan(1, end - 1), valid) &&
+      horizontal(previous.position, outgoing->position) <= 3)
+    return;
+
+  // Keep only an unambiguous simple directed chain with exactly one
+  // station at the recorded distance on the correct carriageway.
+  std::vector<bool> used(lanes.size());
+  Segments chain, found;
+  std::size_t marker = 0, visits = 0;
+  bool ambiguous = false;
+  const auto search = [&](auto &&self, const End &here,
+                          std::optional<std::size_t> stop) -> void {
+    if (++visits > 4096 || chain.size() > 32) {
+      ambiguous = true;
+      return;
+    }
+    if (here.connects(*outgoing) && stop) {
+      if (!found.empty())
+        ambiguous = true;
+      else {
+        found = chain;
+        marker = *stop;
+      }
+      return;
+    }
+    for (std::size_t i = 0; i < lanes.size() && !ambiguous; ++i) {
+      const auto &lane = lanes[i];
+      if (used[i] || (lane.marker && stop) || !here.connects(lane.start))
+        continue;
+      used[i] = true;
+      chain.push_back(lane.ref);
+      self(self, lane.end,
+           lane.marker ? std::optional(chain.size() - 1) : stop);
+      chain.pop_back();
+      used[i] = false;
+    }
+  };
+  search(search, *incoming, {});
+  if (ambiguous || found.empty())
+    return;
+  const auto head = std::span(found).first(marker + 1),
+             tail = std::span(found).subspan(marker);
+  a.resize(begin);
+  a.insert(a.end(), head.begin(), head.end());
+  arrival.last = a.size() - 1;
+  const auto continuation = std::span(b).subspan(end);
+  Segments next(tail.begin(), tail.end());
+  next.insert(next.end(), continuation.begin(), continuation.end());
+  b = std::move(next);
+  departure.last = departure.last - end + tail.size();
+}
+
+world::RoadReading road_ahead(const Route &route, Point3 nose, Point3 forward) {
+  const auto leg = std::max<std::size_t>(1, route.index);
+  if (leg >= route.guides.size() || route.complete)
+    return {};
+  const auto &g = route.guides[leg];
+  float best = 10, station = 0, offset = 0;
+  for (std::size_t j = 1; j < g.points.size(); ++j) {
+    const auto a = g.points[j - 1], v = g.points[j] - a;
+    const float run = g.distances[j] - g.distances[j - 1];
+    if (run < .001f)
+      continue;
+    const float alignment = dot(v, forward) / run;
+    if (alignment < .6f)
+      continue;
+    const float t = std::clamp(
+        ((nose.x - a.x) * v.x + (nose.z - a.z) * v.z) / (run * run), 0.f, 1.f);
+    const auto d = nose - (a + v * t);
+    const auto gap = std::hypot(d.x, d.z);
+    if (gap > 2.8f || std::abs(d.y) > 2)
+      continue;
+    const float cost = dot(d, d) + 3 * (1 - alignment);
+    if (cost >= best)
+      continue;
+    best = cost;
+    offset = gap;
+    station = g.distances[j - 1] + t * run;
+  }
+  if (best >= 10)
+    return {};
+  world::RoadReading result;
+  result.offset = offset;
+  const LaneSpan *preceding = nullptr;
+  for (const auto &lane : g.lanes) {
+    if (lane.begin > station + 100)
+      break;
+    if (lane.begin <= station && lane.end >= station)
+      result.speed_limit = lane.speed_limit;
+    if (lane.begin > station && lane.signal >= 0 &&
+        (!preceding || preceding->object != lane.object ||
+         preceding->signal != lane.signal)) {
+      result.signal_index = lane.signal;
+      result.signal_object = lane.object;
+      result.signal_distance = lane.begin - station;
+      result.stop_line = g.sample(lane.begin);
+      result.direction =
+          normalized(g.sample(lane.begin + 1) - g.sample(lane.begin - 1));
+      break;
+    }
+    preceding = &lane;
+  }
+  return result;
+}
+
+bool faces_platform(const Route &route, std::size_t index, float heading) {
+  const auto leg = std::max<std::size_t>(index, 1);
+  if (leg >= route.guides.size())
+    return true;
+  const auto &guide = route.guides[leg];
+  const auto target = index ? guide.end : guide.start;
+  if (!target)
+    return true;
+  const auto travel = guide.sample(*target + 1) - guide.sample(*target - 1);
+  return travel.x * std::sin(heading) + travel.z * std::cos(heading) >= 0;
+}
+
+// Parallel slots on one spline share the same longitudinal sample grid.
+// StnLinks lists them in lateral order, including the final lane at a stop
+// with a zero entry length. They describe one traversal of the spline.
+struct LaneChange {
+  const world::Path &from;
+  const world::Path &to;
+  float start{}, end{1};
+  Point3 sample(std::size_t j, bool reverse) const {
+    const auto last = from.points.size() - 1;
+    const auto index = reverse ? last - j : j;
+    if (&from == &to)
+      return from.points[index];
+    const float u =
+        std::clamp((float(j) / float(last) - start) / (end - start), 0.f, 1.f);
+    const float weight = u * u * (3 - 2 * u);
+    return from.points[index] +
+           (to.points[index] - from.points[index]) * weight;
+  }
+};
+
+passengers::Call demand_call(const world::Stop &stop, float time, bool final) {
+  return {stop.id, stop.boarding_min, stop.boarding_max, stop.alighting, time,
+          final};
+}
+} // namespace
+
+std::map<std::uint32_t, std::size_t>
+station_tiles(const TimetableData &timetable) {
+  std::map<std::uint32_t, std::size_t> result;
+  for (const auto &file : timetable.stop_lists) {
+    data::Reader reader(file);
+    std::string tag;
+    while (reader.tag(tag)) {
+      if (tag != "[busstop]")
+        continue;
+      reader.text();
+      auto tile = reader.integer();
+      result.try_emplace(reader.integer(), tile);
+    }
+  }
+  return result;
+}
+
+Point3 Guide::sample(float distance) const {
+  if (points.empty())
+    return {};
+  if (!(distance > 0) || points.size() == 1)
+    return points.front();
+  if (distance >= distances.back())
+    return points.back();
+  const auto next =
+      std::upper_bound(distances.begin(), distances.end(), distance);
+  const auto i = static_cast<std::size_t>(next - distances.begin());
+  const float t =
+      (distance - distances[i - 1]) / (distances[i] - distances[i - 1]);
+  return points[i - 1] + (points[i] - points[i - 1]) * t;
+}
+
+// A moved bus stop can leave its previous offset in StnLinks. Prefer the
+// marker only if it can be projected close to the *same* declared lane.
+float Guide::station(Point3 marker, float nominal, float begin) const {
+  if (points.size() < 2 || horizontal(sample(nominal), marker) <= 8)
+    return nominal;
+  float nearest = 8, result = nominal;
+  begin = std::max(0.f, begin);
+  auto first = std::upper_bound(distances.begin(), distances.end(), begin);
+  for (auto i = std::size_t(first - distances.begin()); i < points.size();
+       ++i) {
+    const auto a = points[i - 1], v = points[i] - a, d = marker - a;
+    const float squared = v.x * v.x + v.z * v.z;
+    if (squared < .000001f)
+      continue;
+    const float u = std::clamp((d.x * v.x + d.z * v.z) / squared, 0.f, 1.f);
+    const auto p = a + v * u;
+    const float gap = horizontal(p, marker);
+    if (gap < nearest && std::abs(p.y - marker.y) < 3) {
+      nearest = gap;
+      result = std::lerp(distances[i - 1], distances[i], u);
+    }
+  }
+  return result;
+}
+
+std::shared_ptr<const Schedule> Route::join(const Content &content,
+                                            const fs::path &file,
+                                            ScheduleSelection selection,
+                                            unsigned count,
+                                            TimetableData::Date date) {
+  if (count == 1) {
+    services.clear();
+    service = 0;
+    layover = 0;
+    return {};
+  }
+  if (!count || key(file.extension().string()) != ".ttl")
+    throw std::invalid_argument(
+        "a tour requires consecutive trips from a .ttl line");
+  if (!date.ok())
+    throw std::invalid_argument("invalid tour date");
+  const bool project =
+      selection.timetable && !selection.timetable->project_id.empty();
+  const auto line = project
+                        ? selection.timetable->file(file.filename().string())
+                        : content.require(file);
+  if (project && line != fs::canonical(file))
+    throw std::invalid_argument("inactive timetable line");
+  auto folder = line.parent_path().parent_path();
+  if (project)
+    folder = content.require(selection.timetable->map_folder);
+  else if (key(folder.parent_path().filename().string()) == "chrono")
+    folder = folder.parent_path().parent_path();
+  else if (!selection.timetable &&
+           key(line.parent_path().filename().string()) == "ttdata")
+    selection.timetable = std::make_shared<TimetableData>(
+        TimetableData::load(folder, selection.service_date));
+  const auto start = selection.start_seconds;
+  selection.start_seconds.reset();
+  auto joined = std::make_shared<Schedule>();
+  std::vector<TourLeg> plan;
+  float shift = 0, rollover = 0;
+  for (unsigned i = 0; i < count; ++i) {
+    auto part = Schedule::load(line, selection);
+    if (part.stops.size() < 2)
+      throw std::runtime_error("tour trip needs at least two stops");
+    if (!i) {
+      joined->timetable = selection.timetable = part.timetable;
+      joined->line = part.line;
+      joined->target = part.target;
+      joined->profile = part.profile;
+      if (start)
+        shift = *start - part.stops.front().departure;
+    }
+    const float nominal = part.stops.front().departure + shift;
+    if (!std::isfinite(nominal) || std::abs(nominal) > 1.e8f)
+      throw std::runtime_error("invalid tour start");
+    // Some files continue with hours 24 and above. Others return
+    // to zero at midnight. Unwrap only a genuine overnight reversal.
+    if (part.stops.front().departure >= 86400)
+      rollover = 0;
+    if (i && nominal + rollover < plan.back().departure - 43200)
+      rollover += 86400;
+    const auto first = i ? joined->stops.size() - 1 : 0;
+    const float offset =
+        (i ? joined->stops.back().distance : 0) - part.stops.front().distance;
+    for (auto &stop : part.stops) {
+      stop.distance += offset;
+      stop.arrival += shift + rollover;
+      stop.departure += shift + rollover;
+    }
+    auto &entry = part.stops.front();
+    if (i) {
+      auto &terminal = joined->stops.back();
+      if (!entry.object_id || entry.object_id != terminal.object_id)
+        throw std::runtime_error(
+            "disconnected tour before trip " + std::to_string(selection.trip) +
+            ", different terminal IDs " + std::to_string(terminal.object_id) +
+            " and " + std::to_string(entry.object_id));
+      if (entry.departure < terminal.arrival - .05f)
+        throw std::runtime_error("tour timetable overlaps before trip " +
+                                 std::to_string(selection.trip));
+      terminal.departure = std::max(terminal.arrival, entry.departure);
+      // Keep the passenger call when a through waypoint on a
+      // deadhead and a public platform share the same stop ID.
+      if (terminal.stopping == 2)
+        terminal.stopping = entry.stopping;
+    }
+    plan.push_back({selection.trip, first, first + part.stops.size() - 1,
+                    entry.departure, part.stops.back().arrival, part.line,
+                    part.target, part.profile, entry.stopping == 2});
+    for (auto &track : part.tracks) {
+      track.first_stop += first;
+      joined->tracks.push_back(std::move(track));
+    }
+    joined->stops.insert(joined->stops.end(), part.stops.begin() + (i ? 1 : 0),
+                         part.stops.end());
+    ++selection.trip;
+  }
+  // Validate each transfer against the two motor links before the
+  // journey starts. Only load paths and stop markers around boundaries.
+  const auto map = TerrainMap::load(folder);
+  world::Loader loader(content, folder, map, selection.service_date);
+  const auto origins = tile_origins(map, 0);
+  std::map<std::size_t, Region> regions;
+  Route probe;
+  probe.prepare(*joined, line);
+  auto stops = joined->timetable ? station_tiles(*joined->timetable)
+                                 : std::map<std::uint32_t, std::size_t>{};
+  for (const auto &track : joined->tracks)
+    for (std::size_t i = 0; i < track.stations.size(); ++i)
+      stops[joined->stops[track.first_stop + i].object_id] =
+          track.stations[i].tile;
+  auto load = [&](std::size_t index) {
+    if (regions.contains(index) || index >= map.tiles.size() ||
+        map.tiles[index].terrain.empty())
+      return;
+    auto tile = loader.load(index);
+    auto &region = regions[index];
+    region.origin = origins[index];
+    region.tile.paths = std::move(tile.paths);
+    region.tile.stops = std::move(tile.stops);
+  };
+  for (std::size_t i = 1; i < plan.size(); ++i) {
+    const auto k = plan[i].first;
+    for (auto m : {k - 1, k, k + 1})
+      if (auto found = stops.find(joined->stops[m].object_id);
+          found != stops.end())
+        load(found->second);
+    for (auto leg : {k, k + 1})
+      for (const auto &ref : probe.legs[leg])
+        load(ref.tile);
+  }
+  probe.bind(regions, *joined);
+  for (std::size_t i = 1; i < plan.size(); ++i) {
+    const auto k = plan[i].first;
+    const auto &a = probe.guides[k];
+    const auto &b = probe.guides[k + 1];
+    const auto fail = [&] {
+      throw std::runtime_error("disconnected tour geometry before trip " +
+                               std::to_string(plan[i].trip));
+    };
+    if (!probe.stands[k].located || !a.end || !b.start || !a.start || !b.end ||
+        a.references != probe.legs[k].size() ||
+        b.references != probe.legs[k + 1].size() || *a.end <= *a.start ||
+        *b.end <= *b.start)
+      fail();
+    const auto from = a.sample(*a.end), to = b.sample(*b.start);
+    const auto in = normalized(from - a.sample(*a.end - 2)),
+               out = normalized(b.sample(*b.start + 2) - to);
+    if (horizontal(from, to) > 7 || std::abs(from.y - to.y) > 2 ||
+        dot(in, out) < .6f || std::abs(dot(to - from, out)) > 2)
+      fail();
+  }
+  using namespace std::chrono;
+  service_day =
+      sys_days(date) - days{int(std::floor(plan.front().departure / 86400.f))};
+  services = std::move(plan);
+  service = 0;
+  layover = 0;
+  return joined;
+}
+
+void Route::prepare(const Schedule &schedule, const fs::path &file) {
+  stands.assign(schedule.stops.size(), {});
+  pass.resize(schedule.stops.size());
+  last_call = 0;
+  for (std::size_t i = 0; i < pass.size(); ++i) {
+    pass[i] = schedule.stops[i].stopping == 2;
+    if (!pass[i])
+      last_call = i;
+  }
+  legs = entries(schedule, file, links);
+  lines.assign(legs.size(), {});
+  guides.assign(legs.size(), {});
+}
+
+void Route::start(const Landscape &l, vehicle::Bus &bus, const fs::path &file) {
+  auto plan = std::move(services);
+  auto map_density = std::move(density);
+  const auto factor = passenger_factor;
+  auto day = service_day;
+  const auto previous_service = service;
+  *this = {};
+  services = std::move(plan);
+  service_day =
+      l.options.duty ? std::chrono::sys_days(l.options.duty->service_day) : day;
+  service = previous_service;
+  seed = l.options.seed;
+  passenger_factor = factor;
+  density = std::move(map_density);
+  demand_time = bus.state().time;
+  bus.set_passengers(0);
+  if (!bus.host().schedule)
+    return;
+  prepare(*bus.host().schedule, file);
+  refresh(l, bus);
+  if (!stands.empty()) {
+    std::size_t nearest = 0;
+    float best = 90;
+    // A joined tour can return to this location several times. An
+    // adjacent stand on a later trip is not a candidate for the start.
+    const auto last =
+        services.empty() ? stands.size() - 1 : services.front().last;
+    for (std::size_t i = 0; i < last; ++i)
+      if (stands[i].located) {
+        float d = horizontal(stands[i].position, bus.state().position);
+        if (d < best && faces_platform(*this, i, bus.state().heading)) {
+          nearest = i;
+          best = d;
+        }
+      }
+    seek(bus, nearest);
+  }
+}
+
+void Route::seek(vehicle::Bus &bus, std::size_t stop) {
+  if (stop >= stands.size())
+    throw std::out_of_range("stop outside the selected service");
+  bus.set_stop(stop);
+  change(stop);
+  // Keep an explicit initial sign or imported matrix until the actual
+  // service changes. Resetting from a later trip restores the first.
+  select_service(bus, false);
+}
+
+void Route::refresh(const Landscape &l, const vehicle::Bus &bus) {
+  revision = l.revision;
+  if (!bus.host().schedule)
+    return;
+  bind(l.loaded, *bus.host().schedule, &l.map);
+}
+
+void Route::bind(const std::map<std::size_t, Region> &regions,
+                 const Schedule &schedule, const TerrainMap *map) {
+  if (schedule.stops.size() != stands.size())
+    throw std::invalid_argument("wrong schedule for route");
+  std::map<std::uint32_t, std::vector<std::size_t>> stops;
+  std::map<std::string, std::vector<std::size_t>> named;
+  for (std::size_t i = 0; i < stands.size(); ++i) {
+    const auto &s = schedule.stops[i];
+    if (s.object_id)
+      stops[s.object_id].push_back(i);
+    else
+      named[key(to_utf8(s.name))].push_back(i);
+  }
+  // Rebuild on streaming changes only. The guide-only probes for AI
+  // and timetable transfers never create an outside player crowd.
+  std::vector<world::WaitingRegion> areas;
+  if (map)
+    for (const auto &[tile, r] : regions)
+      areas.push_back({tile, r.origin, r.tile.waiting_areas});
+  for (auto &[tile, r] : regions)
+    for (const auto &s : r.tile.stops) {
+      const auto assign = [&](std::size_t id) {
+        stands[id] = Stand{s, r.origin + s.position, true, {}};
+        if (map)
+          stands[id].waiting = world::waiting_layout(*map, tile, s, areas);
+      };
+      if (auto it = stops.find(s.id); it != stops.end())
+        for (auto id : it->second)
+          assign(id);
+      if (auto it = named.find(key(s.name)); it != named.end())
+        for (auto id : it->second)
+          if (!stands[id].located)
+            assign(id);
+    }
+  for (std::size_t i = 1; i + 1 < legs.size(); ++i)
+    restore_crossing(regions, stands[i], links[i], legs[i], links[i + 1],
+                     legs[i + 1]);
+  paths_found = 0;
+  for (std::size_t i = 0; i < legs.size(); ++i) {
+    auto &line = lines[i];
+    line.clear();
+    auto &guide = guides[i];
+    guide = {};
+    if (legs[i].empty())
+      continue;
+    const auto &link = links[i];
+    std::optional<Point3> previous;
+    if (i && stands[i - 1].located)
+      previous = stands[i - 1].position;
+    bool interrupted = false;
+    for (std::size_t segment = 0; segment < legs[i].size(); ++segment) {
+      const auto &ref = legs[i][segment];
+      auto ti = regions.find(ref.tile);
+      if (ti == regions.end()) {
+        interrupted = !guide.points.empty();
+        continue;
+      }
+      auto &r = ti->second;
+      auto &paths = r.tile.paths;
+      const auto find = [&](int slot) {
+        return std::find_if(paths.begin(), paths.end(), [&](const auto &item) {
+          return item.object_id == ref.object && item.index == slot;
+        });
+      };
+      auto part = find(ref.slot);
+      if (part == paths.end() || part->points.size() < 2) {
+        interrupted = !guide.points.empty();
+        continue;
+      }
+      ++paths_found;
+      if (interrupted)
+        continue;
+      const auto first = segment;
+      auto exit = part;
+      while (part->spline && segment + 1 < legs[i].size()) {
+        const auto &next = legs[i][segment + 1];
+        if (next.tile != ref.tile || next.object != ref.object ||
+            next.slot == exit->index)
+          break;
+        auto lane = find(next.slot);
+        if (lane == paths.end() || !lane->spline || lane->kind != part->kind ||
+            lane->direction != part->direction ||
+            lane->points.size() != part->points.size() ||
+            horizontal(lane->points.front(), exit->points.front()) > 6 ||
+            horizontal(lane->points.back(), exit->points.back()) > 6)
+          break;
+        exit = lane;
+        ++segment;
+        ++paths_found;
+      }
+      const bool start_here = first <= link.first && link.first <= segment;
+      const bool end_here = first <= link.last && link.last <= segment;
+      LaneChange lanes{*part, *exit};
+      if (ref.length > 0) {
+        if (start_here)
+          lanes.start = std::clamp(link.along_start / ref.length, 0.f, .85f);
+        if (end_here)
+          lanes.end =
+              std::clamp(link.along_end / ref.length, lanes.start + .1f, 1.f);
+      }
+      auto &points = part->points;
+      bool reverse = part->direction == 1;
+      if (previous && part->direction == 2)
+        reverse = horizontal(r.origin + points.back(), *previous) <
+                  horizontal(r.origin + points.front(), *previous);
+      float begin = guide.distances.empty() ? 0 : guide.distances.back();
+      for (std::size_t j = 0; j < points.size(); ++j) {
+        const auto p = r.origin + lanes.sample(j, reverse);
+        if (!guide.points.empty()) {
+          const float delta = horizontal(p, guide.points.back());
+          if (j == 0) {
+            guide.largest_gap = std::max(guide.largest_gap, delta);
+            if (delta > 3) {
+              interrupted = true;
+              break;
+            }
+          }
+          if (delta < .001f)
+            continue;
+          guide.distances.push_back(guide.distances.back() + delta);
+        } else
+          guide.distances.push_back(0);
+        guide.points.push_back(p);
+        previous = p;
+      }
+      if (interrupted || guide.distances.back() <= begin)
+        continue;
+      const float end = guide.distances.back();
+      auto station = [&](const Stand &stand, float d) {
+        const float scale = ref.length > 0 ? (end - begin) / ref.length : 1.f;
+        const float nominal = std::clamp(begin + d * scale, begin, end);
+        return stand.located ? guide.station(stand.position, nominal, begin)
+                             : nominal;
+      };
+      if (start_here && i)
+        guide.start = station(stands[i - 1], link.along_start);
+      if (end_here)
+        guide.end = station(stands[i], link.along_end);
+      float limit = 50.f / 3.6f;
+      for (const auto &rule : part->rules)
+        if (rule.type == "speedlimit" && !rule.group && rule.value > 0)
+          limit = rule.value / 3.6f;
+      guide.lanes.push_back({begin, end, limit, part->object_id, part->signal});
+      guide.references += segment - first + 1;
+    }
+    if (guide.points.size() < 2)
+      continue;
+    const float start = guide.start.value_or(0),
+                end = guide.end.value_or(guide.distances.back());
+    if (end <= start)
+      continue;
+    line.push_back(guide.sample(start));
+    for (std::size_t j = 0; j < guide.points.size(); ++j)
+      if (guide.distances[j] > start + .001f &&
+          guide.distances[j] < end - .001f)
+        line.push_back(guide.points[j]);
+    line.push_back(guide.sample(end));
+  }
+}
+
+const Stand *Route::current() const {
+  return index < stands.size() && stands[index].located ? &stands[index]
+                                                        : nullptr;
+}
+
+bool Route::final_call() const {
+  if (index == last_call)
+    return true;
+  // On approach the next leg has not necessarily been selected yet.
+  // An empty departure from a shared platform still unloads the bus.
+  for (std::size_t i = 1; i < services.size(); ++i)
+    if (services[i].first == index)
+      return services[i].starts_without_boarding;
+  return false;
+}
+
+unsigned Route::waiting() const {
+  if (arrived)
+    return boarding;
+  const auto *stand = current();
+  if (!stand || complete || waypoint(index) || final_call())
+    return 0;
+  return passengers::exchange(demand_call(stand->stop, demand_time, false),
+                              seed, onboard, capacity, passenger_factor,
+                              density)
+      .board;
+}
+
+float Route::stand_heading() const {
+  const auto leg = std::max<std::size_t>(1, index);
+  if (leg < guides.size()) {
+    const auto &guide = guides[leg];
+    if (const auto target = index ? guide.end : guide.start) {
+      const auto tangent =
+          guide.sample(*target + 1) - guide.sample(*target - 1);
+      if (std::hypot(tangent.x, tangent.z) > .001f)
+        return std::atan2(tangent.x, tangent.z);
+    }
+  }
+  const auto *stand = current();
+  return stand ? stand->stop.heading * std::numbers::pi_v<float> / 180.f : 0.f;
+}
+
+bool Route::waypoint_halt(std::size_t i) const {
+  if (!waypoint(i))
+    return false;
+  if (i + 1 == stands.size())
+    return true;
+  return i && std::any_of(services.begin(), services.end(),
+                          [i](const auto &leg) { return leg.first == i; });
+}
+
+void Route::change(std::size_t value) {
+  index = value;
+  boarding = leaving = 0;
+  service_clock = dwell = layover = 0;
+  distance = 0;
+  at_stop = arrived = served = complete = request = false;
+}
+
+void Route::select_service(vehicle::Bus &bus, bool at_boundary) {
+  if (services.empty())
+    return;
+  std::size_t selected = 0;
+  while (selected + 1 < services.size()) {
+    auto first = services[selected + 1].first;
+    if (first > index || (first == index && !at_boundary))
+      break;
+    ++selected;
+  }
+  if (selected == service)
+    return;
+  const auto &leg = services.at(selected);
+  bus.set_service(leg.line, leg.target, leg.profile, selected);
+  service = selected;
+}
+
+void Route::step(float dt, const Landscape &l, vehicle::Bus &bus,
+                 ticketing::Desk *desk) {
+  if (revision != l.revision)
+    refresh(l, bus);
+  const auto &state = bus.state();
+  demand_time = state.time;
+  if (state.next_stop != index) {
+    change(state.next_stop);
+    select_service(bus, false);
+  }
+  const Point3 travel{std::sin(state.heading), 0, std::cos(state.heading)};
+  const auto nose =
+      state.position + travel * (.5f * bus.spec().size.z + bus.spec().centre.z);
+  monitor.step(l.traffic, nose, travel, state.speed, dt,
+               road_ahead(*this, nose, travel));
+  const auto *stand = current();
+  if (!stand || complete)
+    return;
+  const auto &stop = stand->stop;
+  distance = horizontal(stand->position, state.position);
+  const float reach = std::clamp(stop.range, 7.f, 25.f);
+  // A turning loop can put the next station on the opposite carriageway
+  // within the radius of the platform we just left. A request there would
+  // open the automatic rear doors and serve both stops at once.
+  // At a terminal two consecutive, same-direction stands can have
+  // overlapping service radii. Wait until the vehicle leaves the first
+  // stand before requesting the second, or the automatic rear doors can
+  // open at the old stand again before the driver has begun to move.
+  const bool still_at_previous =
+      index && distance > 10 && distance <= reach &&
+      stands[index - 1].located &&
+      horizontal(stands[index - 1].position, state.position) < 10;
+  const bool approaching = distance < 90 && !still_at_previous &&
+                           faces_platform(*this, index, state.heading);
+  at_stop = approaching && distance <= reach && std::abs(state.speed) < .30f;
+  const auto departure_wait = [&] {
+    if (!service || services[service].first != index)
+      return 0.f;
+    const auto days = (std::chrono::sys_days(state.date) - service_day).count();
+    const double now = static_cast<double>(days) * 86400 + state.time;
+    return std::max(0.f, float(services[service].departure - now));
+  };
+  if (waypoint(index)) {
+    // A non-stopping time point still belongs to the ordered
+    // timetable and its guide. Advance only when the vehicle's
+    // front door reaches its station in the correct direction.
+    if (!approaching || distance > reach || guides.size() < 2)
+      return;
+    const auto &guide = guides.at(std::max<std::size_t>(1, index));
+    const auto target = index ? guide.end : guide.start;
+    if (!target)
+      return;
+    const Point3 forward{std::sin(state.heading), 0, std::cos(state.heading)};
+    const auto door = state.position + forward * (.5f * bus.spec().size.z +
+                                                  bus.spec().centre.z - 1.25f);
+    const auto offset = guide.sample(*target) - door;
+    if (dot(offset, forward) > 1.1f ||
+        horizontal(door, guide.sample(*target)) > 9)
+      return;
+    if (waypoint_halt(index)) {
+      if (!at_stop || std::abs(state.speed) > .15f)
+        return;
+      select_service(bus, true);
+      layover = departure_wait();
+      if (layover > 0)
+        return;
+    }
+    ++passed_count;
+    ++served_count;
+    if (index + 1 < stands.size()) {
+      bus.command(vehicle::Action::NextStop);
+      change(bus.state().next_stop);
+    } else
+      complete = served = true;
+    return;
+  }
+  if (approaching && onboard && !request && !arrived) {
+    bus.command(vehicle::Action::DoorRequest);
+    request = true;
+  }
+  if (at_stop && std::max(state.door_front, state.door_rear) > .4f) {
+    if (!arrived) {
+      select_service(bus, true);
+      const auto exchange = passengers::exchange(
+          demand_call(stop, demand_time, final_call()), seed, onboard, capacity,
+          passenger_factor, density);
+      leaving = exchange.leave;
+      boarding = exchange.board;
+      arrived = true;
+    }
+    dwell += dt;
+    service_clock += dt;
+    if (service_clock >= .72f) {
+      service_clock -= .72f;
+      if (leaving && (state.door_rear > .6f || state.door_front > .65f)) {
+        --leaving;
+        --onboard;
+        ++alighted;
+      }
+      if (boarding && state.door_front > .65f &&
+          (!desk || desk->admit(bus, boarded))) {
+        --boarding;
+        ++onboard;
+        ++boarded;
+      }
+      bus.set_passengers(onboard);
+    }
+  }
+  if (arrived) {
+    layover = departure_wait();
+    // Delays use the same day origin as the script host, including
+    // service hours after midnight. An early manual departure can
+    // still be recorded once the vehicle leaves the call radius.
+    if (l.options.hold_for_time && at_stop && !served)
+      layover = std::max(layover, -bus.host().delay_seconds);
+    if (!boarding && !leaving && !served && dwell > .6f && layover == 0) {
+      served = true;
+      ++served_count;
+    }
+  }
+  if (arrived && state.door_front < .1f && state.door_rear < .1f &&
+      (served || !at_stop)) {
+    if (index + 1 < stands.size()) {
+      bus.command(vehicle::Action::NextStop);
+      change(bus.state().next_stop);
+    } else
+      complete = served;
+  }
+}
+} // namespace openbus::app

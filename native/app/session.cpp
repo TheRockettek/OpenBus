@@ -1,0 +1,1066 @@
+#include "session.hpp"
+#include "user_files.hpp"
+
+#include <charconv>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+
+namespace openbus::app {
+namespace {
+using Action = vehicle::Action;
+using Gear = vehicle::Gear;
+const std::map<std::string, Action> actions{
+    {"parking", Action::ToggleParkingBrake},
+    {"start", Action::StartEngine},
+    {"stop", Action::StopEngine},
+    {"front", Action::ToggleDoorFront},
+    {"rear", Action::ToggleDoorRear},
+    {"request", Action::DoorRequest},
+    {"horn", Action::HornOn},
+    {"horn-off", Action::HornOff},
+    {"headlights", Action::ToggleHeadlights},
+    {"high", Action::ToggleHighBeam},
+    {"left", Action::IndicatorLeft},
+    {"right", Action::IndicatorRight},
+    {"off", Action::IndicatorsOff},
+    {"hazards", Action::ToggleHazards},
+    {"wiper", Action::WiperNext},
+    {"cab-light", Action::ToggleCabLight},
+    {"lights", Action::ToggleInteriorLights},
+    {"next", Action::NextStop},
+    {"previous", Action::PreviousStop}};
+
+const std::vector<Command> demo{
+    {0, "drive", {}},       {0, "parking", {}},       {0, "brake", "0.7"},
+    {35, "brake", "0"},     {48, "throttle", "0.75"}, {58, "left", {}},
+    {138, "off", {}},       {205, "horn", {}},        {217, "horn-off", {}},
+    {285, "throttle", "0"}, {290, "brake", "0.87"},   {440, "parking", {}},
+    {445, "neutral", {}},   {452, "front", {}},       {570, "front", {}},
+    {590, "brake", "0"}};
+
+int gear_position(std::string_view text) {
+  int gear = 0;
+  const auto end = text.data() + text.size();
+  auto [after, error] = std::from_chars(text.data(), end, gear);
+  if (error != std::errc{} || after != end || gear < -1 || gear > 6)
+    throw std::invalid_argument("manual gear must be an integer from -1 to 6");
+  return gear;
+}
+
+float axis(const Command &c) {
+  float v = numeric(c.parameter);
+  if (!(v >= (c.name == "steer" ? -1 : 0) && v <= 1))
+    throw std::runtime_error("drive axis out of range");
+  return v;
+}
+
+std::string clean(std::string s) {
+  std::replace(s.begin(), s.end(), '\n', ' ');
+  std::replace(s.begin(), s.end(), '\r', ' ');
+  return s;
+}
+} // namespace
+
+std::vector<Command> read_commands(const fs::path &path) {
+  std::ifstream file(path);
+  if (!file)
+    throw std::runtime_error("cannot open drive file " + path.string());
+  std::vector<Command> out;
+  std::string line;
+  unsigned row = 0;
+  while (std::getline(file, line)) {
+    ++row;
+    std::istringstream tokens(line.substr(0, line.find('#')));
+    tokens >> std::ws;
+    if (tokens.eof())
+      continue;
+    auto fail = [&] {
+      throw std::runtime_error(path.string() + ":" + std::to_string(row) +
+                               ": invalid replay command");
+    };
+    Command cmd{};
+    if (!(tokens >> cmd.frame >> cmd.name) || cmd.frame < 0 ||
+        (!out.empty() && cmd.frame < out.back().frame) || out.size() >= 1000000)
+      fail();
+    const auto &k = cmd.name;
+    if (k == "throttle" || k == "brake" || k == "steer" || k == "clutch" ||
+        k == "trigger") {
+      if (!(tokens >> cmd.parameter))
+        fail();
+      if (k != "trigger") {
+        try {
+          axis(cmd);
+        } catch (const std::exception &) {
+          fail();
+        }
+      }
+    } else if (k == "shift") {
+      if (!(tokens >> cmd.parameter))
+        fail();
+      try {
+        gear_position(cmd.parameter);
+      } catch (const std::exception &) {
+        fail();
+      }
+    } else if (!actions.contains(k) && k != "drive" && k != "neutral" &&
+               k != "reverse")
+      fail();
+    std::string leftover;
+    if (tokens >> leftover)
+      fail();
+    out.push_back(std::move(cmd));
+  }
+  if (file.bad())
+    throw std::runtime_error("error reading " + path.string());
+  return out;
+}
+
+std::string_view gear_name(Gear g) {
+  if (g == Gear::Drive)
+    return "D";
+  if (g == Gear::Reverse)
+    return "R";
+  return "N";
+}
+std::string_view view_name(View v) {
+  switch (v) {
+  case View::Cab:
+    return "Driver";
+  case View::Exterior:
+    return "Exterior";
+  case View::Passenger:
+    return "Passenger";
+  case View::Map:
+    return "Map";
+  case View::Free:
+    return "Free camera";
+  }
+  return {};
+}
+
+Session::Session(Options o, Progress progress)
+    : options(std::move(o)),
+      content(options.root.empty() ? discover_game() : options.root),
+      selection(select(content, options)),
+      sky(render::Sky::load(content, selection.map)), library(content),
+      landscape(content, selection, options, library) {
+  validate_duty(content, options, selection, landscape);
+  std::set<fs::path> outputs;
+  const auto controls = options.controls.empty() || options.controls == "none"
+                            ? default_config_file("controls.conf")
+                            : options.controls;
+  for (const auto &file :
+       {options.capture, options.trace, options.scene_report, options.save,
+        options.logbook, options.export_weather, options.export_settings,
+        options.benchmark.csv, options.benchmark.report}) {
+    if (file.empty())
+      continue;
+    verify_output(content, file);
+    const auto canonical = fs::weakly_canonical(fs::absolute(file));
+    if (key(canonical.extension().string()) == ".omd")
+      throw std::runtime_error("choose an output other than a driver card");
+    if (!outputs.insert(canonical).second)
+      throw std::runtime_error("each output needs a different file");
+    if (!controls.empty() &&
+        canonical == fs::weakly_canonical(fs::absolute(controls)))
+      throw std::runtime_error("the input profile is also an output");
+    if (!options.settings_file.empty() && file != options.export_settings &&
+        canonical == fs::weakly_canonical(fs::absolute(options.settings_file)))
+      throw std::runtime_error("native settings file is also an output");
+    if (!options.project_file.empty() &&
+        canonical == fs::weakly_canonical(fs::absolute(options.project_file)))
+      throw std::runtime_error("the edit project is also an output");
+    if (!options.user_weather.empty() && file != options.export_weather &&
+        canonical == fs::weakly_canonical(fs::absolute(options.user_weather)))
+      throw std::runtime_error("weather input is also an output");
+    if (!options.drive.empty() &&
+        canonical == fs::weakly_canonical(fs::absolute(options.drive)))
+      throw std::runtime_error("the drive file is also an output");
+    if (!options.resume.empty() && file != options.save &&
+        canonical == fs::weakly_canonical(fs::absolute(options.resume)))
+      throw std::runtime_error(
+          "the resume file is also a trace, capture or logbook");
+  }
+  if (!options.drive.empty())
+    commands = read_commands(options.drive);
+  if (options.demo)
+    commands = demo;
+  const auto start = landscape.spawn(landscape.start);
+  stream_center = start.position;
+  landscape.stream(stream_center, progress);
+  if (!landscape.tile_at(stream_center))
+    throw std::runtime_error("no terrain at selected entry point");
+  if (options.verify_trip && options.ticket_mode == 2)
+    throw std::invalid_argument(
+        "--verify-trip needs automated fares. Use --ticket-mode 1 or 0");
+  auto &config = selection.vehicle;
+  {
+    vehicle_model = library.model(config.bus);
+    config.script_textures = vehicle_model->info().script_textures;
+    if (!options.livery.empty()) {
+      for (const auto &skin : vehicle_model->liveries())
+        if (key(skin.name) == key(options.livery)) {
+          livery = &skin;
+          break;
+        }
+      if (!livery)
+        throw std::invalid_argument("unknown livery, see --list-liveries");
+    }
+    config.glyph = [this](std::string_view font,
+                          char16_t ch) -> std::optional<vehicle::ScriptGlyph> {
+      auto g = library.glyph(font, ch);
+      if (!g)
+        return {};
+      return vehicle::ScriptGlyph{g->atlas, g->x,      g->y,
+                                  g->width, g->height, g->advance};
+    };
+    config.texture_source =
+        [this](std::string_view name) -> std::shared_ptr<const Image> {
+      auto file = library.texture(selection.vehicle.bus, name);
+      if (file.empty())
+        return {};
+      return library.image(file);
+    };
+  }
+  config.sun_altitude = [this](std::chrono::year_month_day date,
+                               float seconds) {
+    return sky.altitude(date, seconds);
+  };
+  for (const auto &warning : sky.warnings)
+    landscape.warn(warning);
+  config.position = start.position;
+  config.heading = start.heading;
+  config.on_depot = [this](const Mat4 &body, Point3 size, Point3 centre) {
+    return landscape.on_depot(body, size, centre);
+  };
+  config.repair_time_min = landscape.repair_time_min;
+  config.wear_lifespan = options.wear_lifespan;
+  config.surface = [this](float x, float z) { return landscape.sample(x, z); };
+  if (options.collisions) {
+    config.collision_query =
+        [this](const Mat4 &before, const Mat4 &after, Point3 size,
+               Point3 center, bool,
+               float dt) -> std::optional<vehicle::Contact> {
+      auto hit = landscape.collision.sweep(before, after, size, center,
+                                           &landscape.traffic, dt);
+      if (!hit)
+        return {};
+      return vehicle::Contact{hit->fraction, hit->normal, hit->point,
+                              hit->velocity, hit->id};
+    };
+  }
+  if (options.duty)
+    config.service_day = options.duty->service_day;
+  config.prepared_schedule =
+      route.join(content, config.schedule, config.selection, options.trip_count,
+                 options.date);
+  for (const auto &leg : route.services)
+    config.service_boundaries.push_back(leg.last);
+  bus = std::make_unique<vehicle::Bus>(config);
+  if (options.duty && options.duty->speed > 0) {
+    std::string reason;
+    if (!bus->rolling_start(options.duty->speed, &reason))
+      throw std::runtime_error(
+          (reason.empty() ? "Vehicle cannot join at this speed" : reason) +
+          ". Choose a stationary relief stop or another bus.");
+  }
+  if (options.coupling > bus->trailers().size())
+    throw std::invalid_argument(
+        "no joint " + std::to_string(options.coupling) + " on a bus with " +
+        std::to_string(bus->trailers().size()) + " articulated joints");
+  if (options.fuel && !bus->set_fuel_fraction(*options.fuel))
+    throw std::runtime_error(
+        "this vehicle cannot set the requested fuel level");
+  if (!state().manual &&
+      std::any_of(commands.begin(), commands.end(),
+                  [](const auto &c) { return c.name == "shift"; }))
+    throw std::invalid_argument(
+        "shift requires a manual gearbox, check --bus and --manual");
+  const auto &initial = options.sign;
+  if (initial.code || !initial.line.empty()) {
+    const auto &terms = bus->host().depot;
+    auto target = initial.code.value_or(0);
+    if (!initial.code && terms) {
+      for (const auto &t : terms->termini)
+        if (to_utf8(t.name) == state().destination) {
+          target = t.code;
+          break;
+        }
+    }
+    if (!sign(initial.line.empty() ? state().line : initial.line, target,
+              options.instruments.ibis_target_only == target)) {
+      if (options.specified.contains("--destination") ||
+          options.specified.contains("--line") ||
+          (initial.matrix.empty() && initial.first.empty() &&
+           initial.second.empty()))
+        throw std::invalid_argument(
+            "sign unavailable, check --hof and --list-destinations");
+      landscape.warn("Destination code missing, using the saved display text");
+    }
+    status_seconds = 0;
+  }
+  // Seed the visible matrix before an installed script starts its own update
+  // cycle.
+  auto set_text = [&](const char *name, const std::string &text) {
+    if (!text.empty())
+      bus->machine().string_vars[name] = from_utf8(text);
+  };
+  set_text("matrix_nr", initial.matrix_number);
+  set_text("matrix_terminus", initial.matrix);
+  set_text("matrix_terminus_l1", initial.first);
+  set_text("matrix_terminus_l2", initial.second);
+  if (!options.plate.empty()) {
+    bus->machine().string_vars["ident"] = from_utf8(options.plate);
+    bus->machine().string_vars["kennzeichen"] = from_utf8(options.plate);
+  }
+  if (livery) {
+    for (const auto &[name, value] : livery->variables)
+      bus->machine().locals[name] = value;
+    bus->machine().string_vars[key(livery->group)] = from_utf8(livery->name);
+  }
+  step_traffic(landscape.traffic, 0, *bus);
+  landscape.traffic.spawn(options.cars, options.walkers, state().position,
+                          options.range);
+  scheduled.start(content, selection, options, landscape, *bus, options.buses);
+  peak_services = scheduled.buses().size();
+  for (const auto &warning : scheduled.warnings())
+    landscape.warn("Scheduled traffic: " + warning);
+  if (!config.tickets.empty() && !selection.money.empty()) {
+    try {
+      desk = std::make_unique<ticketing::Desk>(content, selection.money,
+                                               config.tickets, options.seed);
+      desk->mode(static_cast<ticketing::Mode>(options.ticket_mode));
+      desk->automatic(!options.manual_sales && options.ticket_mode == 1);
+    } catch (const std::exception &ex) {
+      landscape.warn(std::string("Ticketing: ") + ex.what());
+    }
+  }
+  if (options.manual_sales && !desk)
+    throw std::runtime_error(
+        "manual sales require a ticket pack and money system");
+  bus->set_event_sink([this](auto kind, auto name) {
+    if (desk)
+      desk->event(kind, name);
+    if (audio)
+      audio(kind, name);
+  });
+  try {
+    clouds = cloud_types(content);
+  } catch (const std::exception &e) {
+    landscape.warn(std::string("Cloud catalogue unavailable: ") + e.what());
+  }
+  weather(options.cloud, options.rain, options.temperature);
+  if (options.autodrive && sky.altitude(state().date, state().time) < 5 &&
+      !state().headlights)
+    bus->command(Action::ToggleHeadlights);
+  route.passenger_factor = options.passenger_factor;
+  if (options.map_demand)
+    route.density = passengers::Density::load(content, selection.map);
+  route.start(landscape, *bus, config.schedule);
+  if (options.stop && *options.stop < route.stands.size()) {
+    route.seek(*bus, *options.stop);
+  }
+  try {
+    cabin = std::make_unique<passengers::Cabin>(content, config.bus);
+    if (cabin->capacity()) {
+      route.capacity = cabin->capacity();
+      cabin->set_ground([this](float x, float z) -> std::optional<float> {
+        if (const auto ground = landscape.sample(x, z))
+          return ground->elevation;
+        return {};
+      });
+    } else
+      cabin.reset();
+  } catch (const std::exception &ex) {
+    landscape.warn(std::string("Cabin layout unavailable: ") + ex.what());
+  }
+  if (options.estimate_load) {
+    if (!options.duty)
+      throw std::invalid_argument(
+          "initial passenger estimate requires a scheduled duty");
+    initial_load = passengers::estimate_load(
+        selection.prior_calls, route.seed, route.capacity,
+        route.passenger_factor, route.density);
+    if (options.expected_load && *options.expected_load != initial_load)
+      throw std::runtime_error(
+          "estimated load changed, check map and vehicle capacity");
+    route.onboard = initial_load;
+    if (cabin)
+      cabin->restore(initial_load, *bus, route.seed);
+    else
+      bus->set_passengers(initial_load);
+  }
+  report.start(*this);
+  if (options.project)
+    std::cout << "map_project=1\n";
+  std::cout << "Map " << landscape.map.friendly_name << " | "
+            << landscape.map.spawns[landscape.start].name << " | "
+            << bus->spec().model << " | " << state().line << " "
+            << state().destination << '\n';
+  if (options.verbose) {
+    for (const auto &note : bus->program().notes)
+      std::cerr << "Script: " << clean(note) << '\n';
+    const auto &player = state();
+    std::cout << "Spawn " << player.position.x << " " << player.position.y
+              << " " << player.position.z << " heading=" << player.heading
+              << " origin tile=" << landscape.map.spawns[landscape.start].tile
+              << '\n';
+    for (std::size_t i = 0; i < route.stands.size(); ++i) {
+      const auto &stand = route.stands[i];
+      std::cout << "Stand " << i << " " << stand.stop.name
+                << " id=" << stand.stop.id << " position=" << stand.position.x
+                << "," << stand.position.z << " heading=" << stand.stop.heading
+                << " paths=" << route.legs[i].size()
+                << " points=" << route.lines[i].size() << '\n';
+    }
+  }
+}
+
+void Session::start_trace() {
+  if (!options.trace.empty()) {
+    trace.exceptions(std::ios::failbit | std::ios::badbit);
+    trace.open(options.trace);
+    trace << "tick,time_s,x_m,y_m,z_m,heading_rad,speed_kmh,distance_m,rpm,"
+             "gear,parking,steer,throttle,brake,"
+             "front,rear,stop_index,onboard,missing_surface,manual_gear,"
+             "transmission_gear,clutch,service_index,layover_s,"
+             "lane_match,route_lane,lane_offset_m,speed_limit_kmh,speeding,"
+             "overspeed_events,overspeed_s,peak_excess_kmh,"
+             "signal_object,signal_index,signal_aspect,signal_distance_m,"
+             "signals_passed,red_entries,"
+             "contact,impact_speed_mps,sun_altitude_deg,local_time_s,delay_s,"
+             "automatic,completed_calls,passed_points,"
+             "hard_braking,hard_turns,moving_open,outside_c,outside_rh,outside_"
+             "water_g_m3,cabin_c,cabin_rh,cabin_water_g_m3,"
+             "screen_precipitation,wiper_mode,wiper_position,heater_on,fan_"
+             "setting,temp_setting,stop_brake_active,"
+             "door_1,door_2,door_3,door_4,door_5,platform_riders,cabin_riders";
+    for (std::size_t i = 1; i <= bus->trailers().size(); ++i)
+      for (auto field :
+           {"valid", "yaw_rad", "pitch_rad", "rate_rad_s", "speed_m_s",
+            "axle_n", "torque_nm", "world_x_n", "world_y_n", "world_z_n",
+            "parent_x_n", "parent_y_n", "parent_z_n"})
+        trace << ",joint" << i << "_" << field;
+    trace << '\n' << std::fixed << std::setprecision(5);
+  }
+}
+
+void Session::remember(std::string name, std::string parameter) {
+  if (!recording)
+    return;
+  if (history.size() >= 1000000) {
+    overflow = true;
+    return;
+  }
+  history.push_back({frame, std::move(name), std::move(parameter)});
+}
+
+bool Session::gear(Gear value) {
+  remember(value == Gear::Drive
+               ? "drive"
+               : (value == Gear::Reverse ? "reverse" : "neutral"));
+  return bus->set_gear(value);
+}
+
+bool Session::shift(int position) {
+  if (position < -1 || position > 6 || !state().manual)
+    return false;
+  remember("shift", std::to_string(position));
+  return bus->shift(position);
+}
+
+bool Session::sign(std::string line, int code, bool target_only) {
+  if (line.size() > 64 || line.find_first_of("\r\n\t") != line.npos ||
+      !bus->set_sign(line, code, target_only))
+    return false;
+  remember("sign", std::to_string(code) + " " + line);
+  message(state().line + "   " + state().destination);
+  return true;
+}
+
+bool Session::trigger(std::string name) {
+  remember("trigger", name);
+  return send_trigger(name);
+}
+bool Session::send_trigger(std::string_view name) {
+  auto action = key(name);
+  if (action.starts_with("trigger:"))
+    action.erase(0, 8);
+  if (action != "vehicle_repair")
+    return bus->trigger(name);
+  // Quote before resetting the malfunction script. The skipped minutes
+  // belong to this command and must not be recorded a second time.
+  const auto work = bus->maintenance();
+  const auto advance =
+      double(state().time) + double(work.repair_minutes) * 60.0;
+  using namespace std::chrono;
+  const auto days_skipped = days(static_cast<int>(advance / 86400.));
+  const auto target = year_month_day{sys_days{state().date} + days_skipped};
+  if (!target.ok() || int(target.year()) > 9999 || !bus->trigger(name))
+    return false;
+  if (work.repair_minutes > 0) {
+    const auto seconds = static_cast<float>(std::fmod(advance, 86400.));
+    set_calendar(target, std::min(seconds, 86399.9921875f));
+  }
+  return true;
+}
+
+bool Session::fare(FareAction action, std::size_t index) {
+  if (!desk) {
+    message("No fare desk available");
+    return false;
+  }
+  switch (action) {
+  case FareAction::Automatic:
+    remember("fare-auto", std::to_string(index));
+    desk->automatic(index != 0);
+    message(desk->automatic() ? "Automatic ticket sales"
+                              : "Manual ticket sales");
+    return true;
+  case FareAction::Issue:
+    remember("fare-issue", std::to_string(index));
+    return desk->issue(*bus, index);
+  case FareAction::Coin:
+    remember("fare-coin", std::to_string(index));
+    return desk->coin(*bus, index);
+  case FareAction::Complete:
+    remember("fare-complete");
+    return desk->complete(*bus);
+  }
+  return false;
+}
+
+void Session::reset(std::size_t id) {
+  remember("reset", std::to_string(id));
+  const auto target = landscape.spawn(id);
+  landscape.stream(target.position);
+  if (!landscape.tile_at(target.position)) {
+    landscape.stream(state().position);
+    message("No terrain at this entry point");
+    return;
+  }
+  stream_center = target.position;
+  landscape.start = id;
+  bus->teleport(target.position, target.heading);
+  if (!state().parking_brake)
+    bus->command(Action::ToggleParkingBrake);
+  bus->set_gear(Gear::Neutral);
+  step_traffic(landscape.traffic, 0, *bus);
+  scheduled.step(0, landscape, *bus);
+  report.reset(*this);
+  if (desk)
+    desk->reset();
+  route.start(landscape, *bus, selection.vehicle.schedule);
+  if (cabin) {
+    cabin->reset(0);
+    route.capacity = cabin->capacity();
+  }
+  message(landscape.map.spawns[id].name);
+  ++resets;
+}
+
+bool Session::snow() const { return Atmosphere::current(options).snow(); }
+void Session::weather(float cloud, float rain, float temperature) {
+  options.cloud = std::clamp(cloud, 0.f, 1.f);
+  options.rain = std::clamp(rain, 0.f, 1.f);
+  options.temperature = std::clamp(temperature, -60.f, 65.f);
+  if (recording) {
+    std::ostringstream values;
+    values << std::setprecision(9) << options.cloud << ' ' << options.rain
+           << ' ' << options.temperature;
+    remember("weather", values.str());
+  }
+  apply_conditions();
+}
+void Session::conditions(const Atmosphere &next) {
+  next.apply(options);
+  if (recording)
+    remember("atmosphere", next.encode());
+  apply_conditions();
+}
+void Session::apply_conditions() {
+  const auto &climate = options.climate;
+  const bool covered = climate.snowy_road || (options.rain > .01f && snow());
+  const bool wet = options.rain > .01f || climate.wetness > .01f;
+  bus->set_weather(options.temperature, options.rain,
+                   covered ? 2 : (wet ? 1 : 0));
+  bus->machine().system["weather_snow_cover"] = climate.snow ? 1.f : 0.f;
+  bus->machine().locals["preciptype"] =
+      options.rain > 0 ? (snow() ? 2.f : 1.f) : 0.f;
+  if (climate.dewpoint)
+    bus->set_dewpoint(std::min(*climate.dewpoint, options.temperature));
+  else
+    bus->set_humidity(.5f);
+  bus->set_wind(climate.wind_x, climate.wind_z);
+  refresh_season();
+}
+
+void Session::refresh_season() {
+  using namespace std::chrono;
+  using assets::Season;
+  static const std::map<std::string, Season> names{
+      {"summer", Season::Summer},          {"spring", Season::Spring},
+      {"autumn", Season::Autumn},          {"dry", Season::SummerDry},
+      {"winter", Season::Winter},          {"snow", Season::WinterSnow},
+      {"snowfall", Season::WinterSnowfall}};
+  if (options.season != "auto")
+    season = names.at(options.season);
+  else if (options.climate.snowy_road || (options.rain > .01f && snow()))
+    season = Season::WinterSnowfall;
+  else if (options.climate.snow)
+    season = Season::WinterSnow;
+  else {
+    const auto date = state().date;
+    const auto ordinal =
+        (sys_days(date) - sys_days(date.year() / January / 1)).count() + 1;
+    try {
+      season = library.season_for_day(selection.map, static_cast<int>(ordinal));
+    } catch (const std::exception &ex) {
+      landscape.warn(std::string("Season selection failed: ") + ex.what());
+      season = Season::Summer;
+    }
+  }
+}
+void Session::calendar(std::chrono::year_month_day date, float seconds) {
+  if (!date.ok() || int(date.year()) < 1 || int(date.year()) > 9999 ||
+      !(seconds >= 0 && seconds < 86400))
+    throw std::invalid_argument("invalid date or time");
+  if (recording) {
+    std::ostringstream value;
+    value << date_string(date) << ' ' << std::setprecision(9) << seconds;
+    remember("calendar", value.str());
+  }
+  set_calendar(date, seconds);
+}
+void Session::set_calendar(std::chrono::year_month_day date, float seconds) {
+  bus->set_date(date);
+  bus->set_time(seconds);
+  landscape.traffic.set_time(state().time);
+  scheduled.step(0, landscape, *bus);
+  refresh_season();
+}
+void Session::time(float seconds) {
+  if (recording) {
+    std::ostringstream value;
+    value << std::setprecision(9) << seconds;
+    remember("time", value.str());
+  }
+  bus->set_time(seconds);
+  landscape.traffic.set_time(state().time);
+  scheduled.step(0, landscape, *bus);
+}
+void Session::message(std::string value) {
+  status = std::move(value);
+  status_seconds = 2.5f;
+}
+bool Session::action(Action a) {
+  if (recording)
+    for (const auto &[name, value] : actions)
+      if (value == a) {
+        remember(name);
+        break;
+      }
+  const bool ok = bus->command(a);
+  if (!ok)
+    message("Control unavailable");
+  return ok;
+}
+
+void Session::execute(const Command &c) {
+  const auto &k = c.name;
+  bool ok = true;
+  if (k == "steer")
+    scripted.steer = axis(c);
+  else if (k == "throttle")
+    scripted.throttle = axis(c);
+  else if (k == "brake")
+    scripted.brake = axis(c);
+  else if (k == "clutch")
+    scripted.clutch = axis(c);
+  else if (k == "shift")
+    ok = bus->shift(gear_position(c.parameter));
+  else if (k == "drive")
+    ok = bus->set_gear(Gear::Drive);
+  else if (k == "reverse")
+    ok = bus->set_gear(Gear::Reverse);
+  else if (k == "neutral")
+    ok = bus->set_gear(Gear::Neutral);
+  else if (k == "trigger")
+    ok = send_trigger(c.parameter);
+  else if (auto it = actions.find(k); it != actions.end())
+    ok = bus->command(it->second);
+  else
+    throw std::invalid_argument("unknown replay action: " + k);
+  if (!ok && options.verbose)
+    std::cerr << "Command declined at tick " << frame << ": " << k << "\n";
+}
+
+void Session::step(vehicle::Controls c, bool automatic) {
+  while (cursor < commands.size() && commands[cursor].frame == frame)
+    execute(commands[cursor++]);
+  if (!commands.empty())
+    c = scripted;
+  last = c;
+  const auto date = state().date;
+  const auto prior = state().contact;
+  bus->step(tick, c);
+  if (date != state().date)
+    refresh_season();
+  const auto &s = state();
+  if (!std::isfinite(s.position.x + s.position.y + s.position.z + s.rpm +
+                     s.speed + s.heading))
+    throw std::runtime_error("nonfinite vehicle state at tick " +
+                             std::to_string(frame));
+  if (s.surface_missing)
+    ++missing_surface_ticks;
+  if (s.contact) {
+    ++contact_ticks;
+    if (!prior || prior->id != s.contact->id) {
+      if (s.impact_speed > .3f)
+        ++impacts;
+      message(s.trailer_contact ? "Trailer contact" : "Vehicle contact");
+      if (options.verbose)
+        std::cerr << "Contact at tick " << frame << " object=" << s.contact->id
+                  << " trailer=" << s.trailer_contact
+                  << " section=" << s.contact_section
+                  << " speed_mps=" << s.impact_speed << '\n';
+    }
+  }
+  landscape.observer = s.position;
+  if (length(s.position - stream_center) > 32) {
+    stream_center = s.position;
+    landscape.stream(stream_center);
+  }
+  auto &traffic = landscape.traffic;
+  step_traffic(traffic, tick, *bus);
+  if (frame % 150 == 0)
+    traffic.spawn(options.cars, options.walkers, s.position, options.range);
+  scheduled.step(tick, landscape, *bus);
+  peak_services = std::max(peak_services, scheduled.buses().size());
+  if (desk)
+    desk->update(tick, *bus);
+  const auto served = route.served_count;
+  const auto calling = s.next_stop;
+  const auto delay = bus->host().delay_seconds;
+  route.step(tick, landscape, *bus, desk.get());
+  report.step(*this, automatic, served, calling, delay);
+  if (cabin) {
+    const auto *stand = route.current();
+    if (stand && !route.complete &&
+        std::hypot(stand->position.x - s.position.x,
+                   stand->position.z - s.position.z) < 90.f)
+      cabin->queue(route.waiting(), stand->position, route.stand_heading(),
+                   route.leaving, stand->waiting);
+    else
+      cabin->queue(0, {}, 0);
+    cabin->buyer(desk && desk->sale());
+    cabin->update(tick, route.onboard, *bus, route.boarded, route.alighted);
+  }
+  peak_speed = std::max(peak_speed, std::abs(s.speed_kmh));
+  if (status_seconds > 0)
+    status_seconds -= tick;
+  if (trace.is_open()) {
+    const auto &road = route.road();
+    const auto air = bus->climate();
+    const auto &d = report.drive;
+    trace << frame << ',' << s.elapsed << ',' << s.position.x << ','
+          << s.position.y << ',' << s.position.z << ',' << s.heading << ','
+          << s.speed_kmh << ',' << s.distance << ',' << s.rpm << ','
+          << gear_name(s.gear) << ',' << s.parking_brake << ',' << s.steer
+          << ',' << s.throttle << ',' << s.brake << ',' << s.door_front << ','
+          << s.door_rear << ',' << s.next_stop << ',' << route.onboard << ','
+          << s.surface_missing << ',' << s.manual_gear << ','
+          << s.transmission_gear << ',' << s.clutch << ',' << route.service
+          << ',' << route.layover << ',' << road.located << ',' << road.guided
+          << ',' << road.offset << ',' << road.speed_limit * 3.6f << ','
+          << road.speeding << ',' << road.overspeed_events << ','
+          << road.overspeed_seconds << ',' << road.peak_excess * 3.6f << ','
+          << road.signal_object << ',' << road.signal_index << ','
+          << road.signal_aspect << ',' << road.signal_distance << ','
+          << road.signals_passed << ',' << road.red_entries << ','
+          << (s.contact ? 1 : 0) << ',' << s.impact_speed << ','
+          << sky.altitude(s.date, s.time) << ',' << s.time << ','
+          << bus->host().delay_seconds << ',' << automatic << ',' << d.stops
+          << ',' << d.waypoints << ',' << d.braking << ',' << d.turns << ','
+          << d.unsafe_doors << ',' << air.outside_temperature << ','
+          << air.outside_relative_humidity << ','
+          << air.outside_absolute_humidity << ',' << air.cabin_temperature
+          << ',' << air.relative_humidity << ',' << air.absolute_humidity << ','
+          << air.precipitation_rate << ',' << air.wiper_mode << ','
+          << air.wiper_position << ',' << air.heater_on << ','
+          << air.fan_setting << ',' << air.temperature_setting << ','
+          << air.stop_brake_active;
+    for (std::size_t i = 1; i <= 5; ++i)
+      trace << ',' << bus->door_opening(i);
+    trace << ',' << (cabin ? cabin->outside().size() : 0) << ','
+          << (cabin ? cabin->riders().size() : 0);
+    for (const auto &t : bus->trailers()) {
+      const auto &c = t.coupling;
+      trace << ',' << c.valid << ',' << t.joint_yaw << ',' << t.joint_pitch
+            << ',' << c.yaw_rate << ',' << t.speed << ',' << c.tyre_effort
+            << ',' << c.wheel_torque << ',' << c.world.x << ',' << c.world.y
+            << ',' << c.world.z << ',' << c.parent.x << ',' << c.parent.y << ','
+            << c.parent.z;
+    }
+    trace << '\n';
+  }
+  ++frame;
+}
+void Session::finish() const {
+  std::size_t stops = 0, paths = 0, objects = 0, junctions = 0, missing = 0,
+              replacements = 0, triangles = 0, parking = 0;
+  for (const auto &[id, r] : landscape.loaded) {
+    stops += r.tile.stops.size();
+    paths += r.tile.paths.size();
+    objects += r.tile.objects.size();
+    junctions += r.junctions;
+    missing += r.unresolved;
+    replacements += r.substitutes;
+    parking += r.parked;
+    triangles += r.tile.surfaces.size();
+  }
+  const auto &s = state();
+  std::cout << "engine_on=" << s.engine_on
+            << " traction_ready=" << s.traction_ready << '\n';
+  if (options.wheel_feedback) {
+    const auto f = bus->feedback(options.wheel_gain, options.wheel_vibration);
+    std::cout << "wheel_signal_port=" << *options.wheel_feedback
+              << " spring=" << f.spring << " saturation=" << f.saturation
+              << " centre=" << f.centre << " friction=" << f.friction
+              << " vibration=" << f.vibration << " period_us=" << f.period_us
+              << '\n';
+  }
+  if (!route.services.empty()) {
+    std::cout << "tour_trips=" << route.services.size()
+              << " current_trip=" << route.services.at(route.service).trip
+              << " service_index=" << route.service
+              << " layover_s=" << route.layover << '\n';
+  }
+  if (route.services.empty() && options.hold_for_time)
+    std::cout << "layover_s=" << route.layover << '\n';
+  if (s.manual) {
+    std::cout << "manual_gear=" << s.manual_gear
+              << " transmission_gear=" << s.transmission_gear
+              << " clutch=" << s.clutch << '\n';
+  }
+  if (options.collisions) {
+    const auto stats = landscape.collision.stats();
+    std::cout << "collision_boxes=" << stats.boxes
+              << " collision_meshes=" << stats.meshes
+              << " collision_triangles=" << stats.faces
+              << " unavailable_colliders=" << stats.unavailable
+              << " contact_ticks=" << contact_ticks << " impacts=" << impacts
+              << '\n';
+  }
+  if (desk) {
+    const auto &stats = desk->stats();
+    std::cout << "tickets_sold=" << stats.sold << " stamped=" << stats.stamped
+              << " passes=" << stats.passes
+              << " fare_mistakes=" << stats.mistakes
+              << " revenue_minor=" << stats.revenue
+              << " fare_pending=" << (desk->sale() != nullptr) << '\n';
+  }
+  std::cout << "ticket_mode=" << options.ticket_mode
+            << " passenger_factor=" << options.passenger_factor
+            << " map_demand=" << options.map_demand
+            << " demand_multiplier=" << route.density.at(s.time) << '\n';
+  if (options.duty)
+    std::cout << "duty_service_day=" << date_string(options.duty->service_day)
+              << " duty_stop=" << *options.stop
+              << " duty_object=" << options.duty->stop_id
+              << " duty_station_m=" << options.duty->station
+              << " duty_speed_mps=" << options.duty->speed
+              << " estimated_load=" << options.estimate_load
+              << " initial_load=" << initial_load
+              << " duty_clock=" << clock_string(options.time, true) << '\n';
+  std::cout << "scheduled_buses=" << scheduled.buses().size()
+            << " peak_scheduled_buses=" << peak_services
+            << " scheduled_trains=" << scheduled.trains().size() << '\n';
+  if (options.verbose)
+    for (const auto &agent : scheduled.buses())
+      std::cout << "AI service " << agent.id << " " << agent.line << " "
+                << agent.destination << " stop=" << agent.stop
+                << " speed=" << agent.speed << " delay=" << agent.delay << "\n";
+  const auto &road = route.road();
+  std::cout << "lane_match=" << road.located << " route_lane=" << road.guided
+            << " lane_offset_m=" << road.offset
+            << " speed_limit_kmh=" << road.speed_limit * 3.6f
+            << " speeding=" << road.speeding
+            << " overspeed_events=" << road.overspeed_events
+            << " overspeed_s=" << road.overspeed_seconds
+            << " peak_excess_kmh=" << road.peak_excess * 3.6f << '\n'
+            << "signal_object=" << road.signal_object
+            << " signal_index=" << road.signal_index
+            << " signal_aspect=" << road.signal_aspect
+            << " signal_distance_m=" << road.signal_distance
+            << " signals_passed=" << road.signals_passed
+            << " red_entries=" << road.red_entries << '\n';
+  const auto &timetable = selection.vehicle.selection.timetable;
+  if (timetable && !timetable->project_id.empty())
+    std::cout << "timetable_project=" << timetable->project_id << '\n';
+  const auto service = bus->maintenance();
+  std::cout << "wear_lifespan=" << options.wear_lifespan
+            << " fuel_available=" << service.fuel
+            << " tank_l=" << service.capacity << " fuel_l=" << service.litres
+            << " fuel_fraction=" << service.fraction
+            << " fuel_used_l=" << service.litres_used
+            << " flow_lph=" << service.litres_per_hour
+            << " on_depot=" << service.on_depot
+            << " refuelling=" << service.refuelling
+            << " washing=" << service.washing << " dirt=" << service.dirt
+            << " dirt_wiped=" << service.dirt_wiped
+            << " dirt_rate=" << service.dirt_rate
+            << " repair_minutes=" << service.repair_minutes
+            << " callout_minutes=" << service.callout_minutes
+            << " engine_fault=" << service.engine_fault
+            << " transmission_fault=" << service.transmission_fault
+            << " electrical_fault=" << service.electrical_fault
+            << " door_fault=" << service.door_fault
+            << " failed_lamps=" << service.failed_lamps
+            << " flat_battery=" << service.flat_battery << '\n';
+  describe_weather(Atmosphere::current(options),
+                   cloud_type(clouds, options.climate.cloud_type), std::cout);
+  const auto celestial =
+      sky.sample(s.date, s.time, options.cloud, options.rain);
+  std::cout << "latitude=" << sky.site.latitude
+            << " longitude=" << sky.site.longitude
+            << " timezone_hours=" << sky.site.utc_hours
+            << " dst_hours=" << celestial.daylight_hours
+            << " sun_altitude_deg=" << celestial.sun_altitude
+            << " moon_height=" << celestial.moon.y
+            << " stars=" << (sky.stars ? sky.stars->size() : 0)
+            << " sky_warnings=" << sky.warnings.size() << '\n';
+  if (cabin) {
+    const auto &outside = cabin->outside();
+    const auto departing =
+        std::count_if(outside.begin(), outside.end(),
+                      [](const auto &r) { return r.alighting; });
+    std::cout << "platform_riders=" << outside.size()
+              << " platform_departing=" << departing
+              << " cabin_riders=" << cabin->riders().size() << '\n';
+  }
+  std::cout << "door_count=" << bus->door_count();
+  for (std::size_t i = 1; i <= bus->door_count(); ++i)
+    std::cout << " door_" << i << "_opening=" << bus->door_opening(i);
+  std::cout << '\n';
+  const auto equipment = bus->equipment();
+  std::cout << "kneeling=" << equipment.kneeling
+            << " kneel_requested=" << equipment.kneeling_requested
+            << " front_left_mm=" << equipment.suspension_left * 1000
+            << " front_right_mm=" << equipment.suspension_right * 1000
+            << " retarder_level=" << equipment.retarder_level
+            << " retarder_levels=" << equipment.retarder_levels
+            << " retarder_active=" << equipment.retarder_active
+            << " auto_range=" << equipment.range
+            << " auto_ranges=" << equipment.ranges << '\n';
+  const auto ignition = bus->ignition();
+  std::cout << "ignition_power=" << ignition.powered
+            << " starting=" << ignition.starting
+            << " stopping=" << ignition.stopping
+            << " cranking=" << ignition.holding
+            << " key_time_s=" << ignition.elapsed
+            << " starter_delay_s=" << ignition.starter_delay
+            << " tank_1_bar=" << ignition.pressure_1_bar
+            << " tank_2_bar=" << ignition.pressure_2_bar << '\n';
+  const auto air = bus->climate();
+  std::cout << "outside_c=" << air.outside_temperature
+            << " outside_rh=" << air.outside_relative_humidity
+            << " outside_water_g_m3=" << air.outside_absolute_humidity
+            << " cabin_c=" << air.cabin_temperature
+            << " cabin_rh=" << air.relative_humidity
+            << " cabin_water_g_m3=" << air.absolute_humidity
+            << " screen_precipitation=" << air.precipitation_rate
+            << " heater_on=" << air.heater_on
+            << " fan_setting=" << air.fan_setting
+            << " temp_setting=" << air.temperature_setting
+            << " defrost_on=" << air.defrost_on
+            << " aircon_on=" << air.aircon_on
+            << " wiper_mode=" << air.wiper_mode
+            << " wiper_modes=" << air.wiper_modes
+            << " wiper_position=" << air.wiper_position
+            << " washer_on=" << air.washing
+            << " stop_brake_on=" << air.stop_brake_on
+            << " stop_brake_active=" << air.stop_brake_active << '\n';
+  const auto terminal = bus->terminal();
+  std::cout << "terminal="
+            << (terminal.atron      ? "ATRON"
+                : terminal.efad     ? "EFAD"
+                : terminal.afr4     ? "AFR4"
+                : terminal.ibis     ? "IBIS"
+                : terminal.ticketer ? "Ticketer"
+                                    : "none")
+            << " terminal_line=" << terminal.line
+            << " terminal_route=" << terminal.route
+            << " terminal_destination=" << terminal.destination
+            << " terminal_mode=" << terminal.mode
+            << " terminal_printer=" << terminal.printer
+            << " terminal_fare=" << terminal.fare
+            << " terminal_fare_mask=" << terminal.fare_mask
+            << " terminal_products=" << (desk ? desk->tickets().size() : 0)
+            << " terminal_wayfarer=" << terminal.wayfarer << '\n';
+  std::cout << "vehicle_sections=" << bus->trailers().size() + 1 << '\n';
+  if (!bus->trailers().empty()) {
+    std::size_t id = 1;
+    for (const auto &t : bus->trailers()) {
+      const auto &c = t.coupling;
+      std::cout << "trailer=" << t.bus.filename()
+                << " articulation_rad=" << t.joint_yaw << " section=" << id++
+                << " pitch_rad=" << t.joint_pitch
+                << " pin_load_valid=" << c.valid
+                << " axle_effort_n=" << c.tyre_effort
+                << " wheel_torque_nm=" << c.wheel_torque
+                << " pin_world_n=" << c.world.x << ',' << c.world.y << ','
+                << c.world.z << " pin_parent_n=" << c.parent.x << ','
+                << c.parent.y << ',' << c.parent.z << '\n';
+    }
+  }
+  std::cout << std::fixed << std::setprecision(3)
+            << "date=" << date_string(s.date)
+            << " local_time=" << clock_string(s.time)
+            << " season=" << int(season) << '\n'
+            << "ticks=" << frame << " elapsed_s=" << s.elapsed
+            << " speed_kmh=" << s.speed_kmh << " peak_kmh=" << peak_speed
+            << " distance_m=" << s.distance << " rpm=" << s.rpm
+            << " gear=" << gear_name(s.gear) << " parking=" << s.parking_brake
+            << " missing_surface_ticks=" << missing_surface_ticks
+            << " missing_surface=" << s.surface_missing
+            << " door_front=" << s.door_front << " door_rear=" << s.door_rear
+            << '\n'
+            << "tiles=" << landscape.loaded.size() << " objects=" << objects
+            << " junctions=" << junctions << " parked_cars=" << parking
+            << " substitutes=" << replacements << " unresolved=" << missing
+            << " surface_triangles=" << triangles << " paths=" << paths
+            << " agents=" << landscape.traffic.agents().size()
+            << " stops=" << stops << " route_paths=" << route.paths_found
+            << " served=" << route.served_count
+            << " waypoints_passed=" << route.passed_count
+            << " passenger_stops=" << (route.served_count - route.passed_count)
+            << " onboard=" << route.onboard << " boarded=" << route.boarded
+            << " alighted=" << route.alighted << " capacity=" << route.capacity
+            << '\n'
+            << "script_notes=" << bus->program().notes.size()
+            << " instructions=" << bus->machine().executed
+            << " unhandled=" << bus->machine().unhandled.size()
+            << " map_warnings=" << landscape.warnings.size()
+            << " asset_warnings=" << library.warnings().size() << '\n';
+  if (options.verbose) {
+    for (const auto &[name, count] : bus->machine().unhandled)
+      std::cerr << "Unhandled callback " << name << " x " << count << '\n';
+    const auto &scripts = bus->machine().string_vars;
+    std::cout << "Destination " << std::quoted(s.line) << ' '
+              << std::quoted(s.destination);
+    for (const auto *var : {"matrix_nr", "matrix_terminus"}) {
+      if (const auto it = scripts.find(var); it != scripts.end())
+        std::cout << ' ' << var << '='
+                  << std::quoted(clean(to_utf8(it->second)));
+    }
+    std::cout << '\n';
+  }
+  if (options.stop_report)
+    report.print();
+  if (options.verbose)
+    for (const auto &w : library.warnings())
+      std::cerr << "Asset: " << clean(w) << '\n';
+}
+} // namespace openbus::app

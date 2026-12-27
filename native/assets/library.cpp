@@ -1,0 +1,294 @@
+#include "detail.hpp"
+#include "masonry.hpp"
+
+namespace openbus::assets::detail {
+
+std::vector<std::uint8_t> bytes(const fs::path &path) {
+  std::ifstream stream(path, std::ios::binary | std::ios::ate);
+  if (!stream)
+    throw std::runtime_error("cannot open asset");
+  const auto size = stream.tellg();
+  if (size < 0 || size > 256 * 1024 * 1024)
+    throw std::runtime_error("asset outside 256 MiB limit");
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(size));
+  if (!stream.seekg(0).read(reinterpret_cast<char *>(out.data()), size))
+    throw std::runtime_error("failed to read asset");
+  return out;
+}
+
+std::string trim(std::string_view s) {
+  const auto first = s.find_first_not_of(" \t\r\n");
+  if (first == std::string_view::npos)
+    return {};
+  return std::string(
+      s.substr(first, s.find_last_not_of(" \t\r\n") + 1 - first));
+}
+
+std::string decode_name(std::string_view name) {
+  // Older exporters use a Pascal string in the Windows ANSI code page.
+  while (!name.empty() && !name.back())
+    name.remove_suffix(1);
+  if (name.find('\0') != std::string_view::npos)
+    throw std::runtime_error("NUL inside asset name");
+  if (std::all_of(name.begin(), name.end(),
+                  [](unsigned char c) { return c < 128; }))
+    return trim(name);
+  try {
+    from_utf8(name);
+    return trim(name);
+  } catch (const std::invalid_argument &) {
+    constexpr std::u16string_view cp1252 = u"€?‚ƒ„…†‡ˆ‰Š‹Œ?Ž??‘’“”•–—˜™š›œ?žŸ";
+    static_assert(cp1252.size() == 32);
+    Text converted;
+    for (char raw : name) {
+      const auto c = static_cast<unsigned char>(raw);
+      converted +=
+          c >= 128 && c < 160 ? cp1252[c - 128] : static_cast<char16_t>(c);
+    }
+    return trim(to_utf8(converted));
+  }
+}
+
+namespace {
+fs::path find_texture(const Content &content, fs::path directory,
+                      const fs::path &name) {
+  auto text = name.string();
+  std::replace(text.begin(), text.end(), '\\', '/');
+  if (text.empty() || text.find('\0') != std::string::npos)
+    return {};
+  fs::path file(text);
+  // An exporter can retain the author's absolute project path. Search for
+  // that basename inside this installation only.
+  if (file.is_absolute() || text.find(':') != std::string::npos)
+    file = file.filename();
+  if (file.empty())
+    return {};
+  auto dds = file;
+  dds.replace_extension(".dds");
+  const auto find = [&](const fs::path &base) {
+    for (const auto &pick : {dds, file}) {
+      std::error_code ec;
+      const auto result = content.find(base, pick);
+      if (!result.empty() && fs::is_regular_file(result, ec))
+        return result;
+    }
+    return fs::path{};
+  };
+
+  auto owner = directory;
+  for (auto p = directory;
+       !p.empty() && p != content.root() && p != p.parent_path();
+       p = p.parent_path()) {
+    if (key(p.filename().string()) == "model") {
+      owner = p.parent_path();
+      break;
+    }
+  }
+  if (auto t = find(owner / "Texture"); !t.empty())
+    return t;
+  if (auto t = find(directory); !t.empty())
+    return t;
+  if (owner != directory) {
+    if (auto t = find(directory / "Texture"); !t.empty())
+      return t;
+  }
+  if (owner != content.root())
+    return find(content.root() / "Texture");
+  return {};
+}
+} // namespace
+
+fs::path variant(const Content &content, const fs::path &base,
+                 std::string_view directory) {
+  const auto folder = content.find(base.parent_path(), directory);
+  if (folder.empty())
+    return {};
+  // A DDS summer tree can have only a TGA counterpart in the winter folder.
+  auto name = base.filename();
+  const auto extension = key(name.extension().string());
+  for (const auto &ext : {std::string(".dds"), extension, std::string(".tga"),
+                          std::string(".bmp"), std::string(".png"),
+                          std::string(".jpg"), std::string(".jpeg")}) {
+    name.replace_extension(ext);
+    const auto result = content.find(folder, name);
+    std::error_code ec;
+    if (!result.empty() && fs::is_regular_file(result, ec))
+      return result;
+  }
+  return {};
+}
+
+fs::path Cache::texture(const fs::path &source, const fs::path &name) {
+  if (name.empty())
+    return {};
+  const auto folder = source.parent_path();
+  {
+    std::lock_guard lock(mutex);
+    const auto &table = textures[folder];
+    if (const auto it = table.find(name); it != table.end())
+      return it->second;
+  }
+  const auto result = find_texture(content, folder, name);
+  std::lock_guard lock(mutex);
+  return textures[folder].emplace(name, result).first->second;
+}
+
+void Cache::warn(const std::string &message) {
+  std::lock_guard lock(mutex);
+  if (reported.insert(message).second)
+    warnings.push_back(message);
+}
+
+Geometry Cache::mesh(const fs::path &path) {
+  {
+    std::lock_guard lock(mutex);
+    if (const auto it = meshes.find(path); it != meshes.end())
+      return it->second;
+  }
+  Imported imported;
+  std::vector<std::size_t> missing;
+  try {
+    const auto ext = key(path.extension().string());
+    if (ext == ".o3d")
+      imported = read_o3d(path);
+    else if (ext == ".x")
+      imported = read_x(path);
+    else
+      throw std::runtime_error("unsupported mesh type");
+    if (imported.removed_vertices)
+      warn(path.string() + ": omitted " +
+           std::to_string(imported.removed_vertices) +
+           " out-of-range O3D vertices and " +
+           std::to_string(imported.removed_faces) + " faces");
+    for (std::size_t i = 0; i < imported.mesh->materials.size(); ++i) {
+      auto &material = imported.mesh->materials[i];
+      if (material.texture.empty())
+        continue;
+      const auto authored = material.texture;
+      material.texture = texture(path, authored);
+      if (!material.texture.empty() && material.diffuse[3] != 0)
+        continue;
+      const auto name = authored.string();
+      const auto slash = name.find_last_of("/\\");
+      const auto control =
+          key(slash == std::string::npos ? name : name.substr(slash + 1)) ==
+          "null.bmp";
+      if (material.texture.empty()) {
+        if (control) {
+          // Invisible mouse target planes are picked through their
+          // geometry and should not obscure the panel beneath.
+          material.diffuse[3] = 0;
+          material.blend = true;
+          material.alpha_test = true;
+        } else
+          missing.push_back(i);
+      } else if (!control) {
+        // O3D and X exporters can leave diffuse A at zero for a
+        // fully visible textured surface. The material manager takes
+        // alpha from the texture stage. Explicit model colour, mode
+        // and opacity rules are applied afterwards in ModelData.
+        material.diffuse[3] = 1;
+        material.blend = false;
+      }
+    }
+  } catch (const std::exception &error) {
+    throw std::runtime_error(path.string() + ": " + error.what());
+  }
+  Geometry geometry{std::move(imported.mesh), imported.origin,
+                    std::move(imported.skin), std::move(missing)};
+  std::lock_guard lock(mutex);
+  return meshes.emplace(path, geometry).first->second;
+}
+
+} // namespace openbus::assets::detail
+
+namespace openbus::assets {
+
+Library::Library(const Content &content)
+    : data_(std::make_shared<detail::LibraryData>(content)) {}
+
+std::shared_ptr<const Mesh> Library::mesh(const Path &file) {
+  const auto path = data_->cache->content.require(file);
+  const auto result = data_->cache->mesh(path);
+  for (const auto index : result.unresolved)
+    data_->cache->warn(path.parent_path().string() + ": missing texture " +
+                       result.mesh->materials[index].name);
+  return result.mesh;
+}
+
+std::shared_ptr<const Model> Library::model(const Path &file) {
+  auto &cache = *data_->cache;
+  const auto path = cache.content.require(file);
+  {
+    std::lock_guard lock(cache.mutex);
+    const auto it = data_->models.find(path);
+    if (it != data_->models.end())
+      return it->second;
+  }
+  auto result = std::shared_ptr<const Model>(
+      new Model(detail::read_model(data_->cache, path)));
+  std::lock_guard lock(cache.mutex);
+  return data_->models.emplace(path, std::move(result)).first->second;
+}
+
+std::shared_ptr<const Image> Library::image(const Path &file) {
+  if (file == detail::parking_texture)
+    return detail::parking_image();
+  if (file.native().starts_with(":standin/"))
+    if (auto image = detail::surface_image(file))
+      return image;
+  auto &cache = *data_->cache;
+  const auto path = cache.content.require(file);
+  {
+    std::lock_guard lock(cache.mutex);
+    if (auto existing = cache.images[path].lock())
+      return existing;
+  }
+  std::shared_ptr<const Image> image;
+  try {
+    image = std::make_shared<Image>(detail::read_image(path));
+  } catch (const std::exception &error) {
+    throw std::runtime_error(path.string() + ": " + error.what());
+  }
+  std::lock_guard lock(cache.mutex);
+  auto &slot = cache.images[path];
+  if (auto existing = slot.lock())
+    return existing;
+  slot = image;
+  return image;
+}
+
+Library::Path Library::texture(const Path &source, const Path &name) const {
+  return data_->cache->texture(data_->cache->content.require(source), name);
+}
+
+std::optional<Glyph> Library::glyph(std::string_view font, char16_t character) {
+  return detail::find_glyph(*data_->cache, *this, font, character);
+}
+
+void Library::override_mesh(const Path &file, std::shared_ptr<const Mesh> mesh,
+                            Mat4 origin) {
+  if (!mesh)
+    throw std::invalid_argument("null mesh replacement");
+  for (const auto index : mesh->indices)
+    if (index >= mesh->vertices.size())
+      throw std::invalid_argument("replacement vertex index out of range");
+  for (const auto &part : mesh->parts) {
+    if (part.first_index > mesh->indices.size() ||
+        part.index_count > mesh->indices.size() - part.first_index ||
+        part.index_count % 3 || part.material >= mesh->materials.size())
+      throw std::invalid_argument("invalid replacement draw range");
+  }
+  auto &cache = *data_->cache;
+  const auto path = cache.content.require(file);
+  std::lock_guard lock(cache.mutex);
+  if (!cache.meshes.emplace(path, detail::Geometry{std::move(mesh), origin})
+           .second)
+    throw std::logic_error("mesh already cached or replaced");
+}
+
+const std::vector<std::string> &Library::warnings() const {
+  return data_->cache->warnings;
+}
+
+} // namespace openbus::assets

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Content structure and conventions | OMSI Developer Wiki</title><meta name="description" content="The files, references, and units shared across content types."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html" aria-current="page">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Content structure and conventions</div><h1>Content structure and conventions</h1><p class="lead">The files, references, and units shared across content types.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#content-folders">Content folders</a></li><li><a href="#text-rules">Text rules</a></li><li><a href="#first-content-project">First content project</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li></ul></nav><h2 id="content-folders">Content folders</h2>
+<table>
+<thead>
+<tr>
+<th>Location</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>maps/MyMap/global.cfg</td>
+<td>Global metadata, tiles, terrain layers and entry points</td>
+</tr>
+<tr>
+<td>maps/MyMap/*.map</td>
+<td>Objects, splines, path rules and water references</td>
+</tr>
+<tr>
+<td>maps/MyMap/TTData/</td>
+<td>Lines, trips, tracks and stop links</td>
+</tr>
+<tr>
+<td>maps/MyMap/Chrono/</td>
+<td>Date-dependent overlays</td>
+</tr>
+<tr>
+<td>Sceneryobjects/MyTeam/*.sco</td>
+<td>Scenery definitions, paths and signals</td>
+</tr>
+<tr>
+<td>Splines/MyTeam/*.sli</td>
+<td>Road and scenery cross-sections</td>
+</tr>
+<tr>
+<td>Vehicles/MyBus/*.bus</td>
+<td>Vehicle configuration and asset references</td>
+</tr>
+<tr>
+<td>Vehicles/MyBus/*.hof</td>
+<td>Depot, terminus, route and stop strings</td>
+</tr>
+<tr>
+<td>Vehicles/MyBus/Script/</td>
+<td>OSC programs, variable lists and constants</td>
+</tr>
+<tr>
+<td>Fonts/</td>
+<td>Font definitions and atlas textures</td>
+</tr>
+<tr>
+<td>Texture/</td>
+<td>Shared texture resources</td>
+</tr>
+</tbody>
+</table>
+<h2 id="text-rules">Text rules</h2>
+<p>A bracketed directive normally starts on its own line, followed by values in a fixed order. Some records contain a count followed by that many lines. Preserve empty strings and label slots. The common native reader accepts UTF-8, BOM-marked UTF-16 and older Windows Western European text. Use exact filename casing and relative paths. Windows-style separators are accepted in the native resolver.</p>
+<p>Distances are generally metres. Map angles tend to be degrees; script trigonometry uses radians. Record-specific coordinate orders vary. Map object positions store X, Z, Y while spline starts store X, Y, Z.</p>
+<h2 id="first-content-project">First content project</h2>
+<ol>
+<li>Create a separate development copy of your own map or vehicle.</li>
+<li>Choose unique names and maintain a list of dependencies.</li>
+<li>Start with one tile or one vehicle variant.</li>
+<li>Add the visual model, then its physical and routing data.</li>
+<li>Test from the actual driver viewpoint, including night, rain and passenger boarding.</li>
+<li>Verify on the intended OMSI version before distributing.</li>
+</ol>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../native/content.cpp">Content resolver</a></li>
+<li><a href="../native/data_reader.hpp">Common reader</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

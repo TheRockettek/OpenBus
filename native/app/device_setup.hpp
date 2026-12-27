@@ -1,0 +1,45 @@
+#pragma once
+
+#include "session.hpp"
+#include "input/devices.hpp"
+#include "render/frame.hpp"
+
+namespace openbus::app {
+
+class DeviceSetup {
+    enum class Step { Choose, First, Right, Button, Key };
+    Session& sim;
+    input::Devices& devices;
+    input::Profile draft;
+    Step step=Step::Choose;
+    std::size_t port=0,item=0;
+    bool buttons=false,modified=false;
+    std::vector<int> rest;
+    int measured_axis=-1,left=0;
+    std::string note;
+    bool warning=false;
+    std::size_t total() const;
+    std::size_t top() const;
+    const input::Port* current() const;
+    const input::Device* mapping() const;
+    void select(int);
+    void device(int);
+    void message(std::string text,bool error=false);
+    void cancel();
+    void page(bool keys);
+    void confirm();
+    void bind(input::Binding);
+    void bind(SDL_Scancode);
+    void clear();
+    void adjust(bool curve,int direction);
+    bool apply(bool save);
+    bool key(SDL_Scancode);
+    bool click(float x,float y);
+public:
+    explicit DeviceSetup(Session& s,input::Devices& d);
+    void disconnected();
+    // Return true to close and return to the current journey.
+    bool event(const SDL_Event&,SDL_Window*);
+    void draw(render::Frame&) const;
+};
+} // namespace openbus::app

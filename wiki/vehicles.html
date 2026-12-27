@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vehicle development | OMSI Developer Wiki</title><meta name="description" content="Configure physics, linked assets, cameras and articulation."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html" aria-current="page">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Vehicle development</div><h1>Vehicle development</h1><p class="lead">Configure physics, linked assets, cameras and articulation.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#bus-configuration">BUS configuration</a></li><li><a href="#physical-parameters">Physical parameters</a></li><li><a href="#cameras-and-mirrors">Cameras and mirrors</a></li><li><a href="#coupled-sections">Coupled sections</a></li><li><a href="#test-your-bus">Test your bus</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li><li><a href="#common-references-and-camera-keywords">Common references and camera keywords</a></li></ul></nav><h2 id="bus-configuration">BUS configuration</h2>
+<p>A BUS file ties together the physical properties, model, scripts, constants, sound and passenger data. Example fragment:</p>
+<pre><code class="language-text">[friendlyname]
+Example Motors
+City 12
+Standard
+[mass]
+12
+[model]
+model/model.cfg
+[script]
+1
+script/main.osc
+[constfile]
+1
+script/constants.txt
+</code></pre>
+<p>Mass is in tonnes. The script and constant lists each begin with a count. Further physics, axle, camera, sound and model records are needed for a playable bus.</p>
+<h2 id="physical-parameters">Physical parameters</h2>
+<table>
+<thead>
+<tr>
+<th>Keyword</th>
+<th>Values or purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>[mass]</td>
+<td>Vehicle mass in tonnes</td>
+</tr>
+<tr>
+<td>[momentofinertia]</td>
+<td>Three inertia values; historical spelling [momentofintertia] also accepted</td>
+</tr>
+<tr>
+<td>[boundingbox]</td>
+<td>Size vector and centre vector</td>
+</tr>
+<tr>
+<td>[schwerpunkt]</td>
+<td>Centre of mass height</td>
+</tr>
+<tr>
+<td>[rollwiderstand]</td>
+<td>Rolling resistance force term</td>
+</tr>
+<tr>
+<td>[rot_pnt_long]</td>
+<td>Longitudinal pivot</td>
+</tr>
+<tr>
+<td>[inv_min_turnradius]</td>
+<td>Maximum curvature</td>
+</tr>
+<tr>
+<td>[newachse]</td>
+<td>Starts an axle record</td>
+</tr>
+<tr>
+<td>achse_long</td>
+<td>Longitudinal axle position</td>
+</tr>
+<tr>
+<td>achse_maxwidth / achse_minwidth</td>
+<td>Outer and inner widths; native track uses their mean</td>
+</tr>
+<tr>
+<td>achse_raddurchmesser</td>
+<td>Wheel diameter</td>
+</tr>
+<tr>
+<td>achse_feder / achse_daempfer / achse_maxforce</td>
+<td>Spring, damping and maximum force fields scaled by 1000 by the reader</td>
+</tr>
+<tr>
+<td>achse_antrieb</td>
+<td>Nonzero marks a driven axle</td>
+</tr>
+</tbody>
+</table>
+<h2 id="cameras-and-mirrors">Cameras and mirrors</h2>
+<p>Driver and passenger cameras define viewing positions. Reflection cameras define mirrors. [set_camera_std] selects the default driver camera using a zero-based index. Verify the driver's sightline, mirror field and mouse interaction from the intended seat.</p>
+<figure><img src="images/cab.jpg" alt="Driver viewpoint showing the dashboard, gauges and road." loading="lazy"><figcaption>Driver viewpoint showing the dashboard, gauges and road.</figcaption></figure>
+<h2 id="coupled-sections">Coupled sections</h2>
+<p>[couple_back] names the rear section and reversal flag. [coupling_front] and [coupling_back] define attachment points. [coupling_front_character] defines yaw limit, minimum and maximum pitch and coupling type. [scriptshare] shares the front vehicle's program. Check clearances, orientation and the gangway in a full-lock turn.</p>
+<h2 id="test-your-bus">Test your bus</h2>
+<p>Verify warm and cold ignition, brakes, gears, suspension, steering, doors, passengers, destination displays, ticketing, lighting and sound. Test both empty and loaded conditions. Continue with <a href="models.html">Models</a>, <a href="passengers.html">Passengers</a>, <a href="scripts.html">Scripts</a> and <a href="sound.html">Sound</a>.</p>
+<h3 id="vehicle-specification">Vehicle specification</h3>
+<p><a href="../native/vehicle/spec.cpp">spec.cpp</a> uses the existing Unicode reader. It supports a decimal comma or point in numeric vehicle parameters. Directives begin at column zero. Immediate parameter lines are significant. Recognized tags are read individually, leaving historical values and descriptive text without a directive untouched. An incomplete directive reports the file and line. The loader allows up to 32 axles and checks positive dimensions, spring rates and force limits before constructing contact points.</p>
+<table>
+<thead>
+<tr>
+<th>On-disk field</th>
+<th>Native interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[friendlyname]</code></td>
+<td>Manufacturer, model and livery</td>
+</tr>
+<tr>
+<td><code>[mass]</code></td>
+<td>Empty tonnes converted to kilograms</td>
+</tr>
+<tr>
+<td><code>[kmcounter_init]</code></td>
+<td>Base year and annual distance in kilometres. The defaults are 1980 and 60,000 km per year</td>
+</tr>
+<tr>
+<td><code>[momentofintertia]</code></td>
+<td>The historical spelling is accepted. Input order X, Z, Y. Values converted to kg m²</td>
+</tr>
+<tr>
+<td><code>[boundingbox]</code></td>
+<td>Size and centre in metres, each reordered to X, Y, Z</td>
+</tr>
+<tr>
+<td><code>[schwerpunkt]</code></td>
+<td>Centre-of-mass height used for inertial load transfer</td>
+</tr>
+<tr>
+<td><code>[rollwiderstand]</code></td>
+<td>Total rolling resistance in newtons</td>
+</tr>
+<tr>
+<td><code>[rot_pnt_long]</code></td>
+<td>Longitudinal turning pivot in metres</td>
+</tr>
+<tr>
+<td><code>[inv_min_turnradius]</code></td>
+<td>Maximum signed steering curvature magnitude in inverse metres</td>
+</tr>
+<tr>
+<td><code>[newachse]</code></td>
+<td>Starts one axle, with one contact patch per side</td>
+</tr>
+<tr>
+<td><code>achse_long</code>, <code>achse_raddurchmesser</code></td>
+<td>Longitudinal coordinate and tyre diameter in metres</td>
+</tr>
+<tr>
+<td><code>achse_maxwidth</code>, <code>achse_minwidth</code></td>
+<td>Mean of outer and inner widths determines the centre-to-centre track</td>
+</tr>
+<tr>
+<td><code>achse_feder</code>, <code>achse_daempfer</code>, <code>achse_maxforce</code></td>
+<td>kN/m, kN s/m and kN converted to newton-based SI units</td>
+</tr>
+<tr>
+<td><code>achse_antrieb</code></td>
+<td>Driven axle flag</td>
+</tr>
+<tr>
+<td><code>[add_camera_driver]</code>, <code>[add_camera_pax]</code></td>
+<td>Position, offset, FOV, yaw and pitch</td>
+</tr>
+<tr>
+<td><code>[add_camera_reflexion]</code>, <code>[add_camera_reflexion_2]</code></td>
+<td>Reflection camera, with an additional distance parameter for the second form</td>
+</tr>
+<tr>
+<td><code>[set_camera_std]</code>, <code>[set_camera_outside_center]</code></td>
+<td>Initial driver camera index and external orbit centre</td>
+</tr>
+</tbody>
+</table>
+<p>The stock D92 specification gives 10,930 kg, a 5.8 m wheelbase, 0.94 m tyre diameter, 1,000 N rolling resistance and a maximum curvature of 0.13/m. The front and rear axle centres lie 3.1 m forward and 2.7 m aft respectively. Each front spring supplies 240,000 N/m and each rear spring 280,000 N/m at unit script factors. Resting travel is close to −0.10 m. The model origin is therefore below the road. Adding another arbitrary ride-height offset in the renderer makes tyres float.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../native/vehicle/spec.cpp">Vehicle parser</a></li>
+<li><a href="../docs/vehicle.md">Vehicle runtime</a></li>
+<li><a href="../docs/articulation.md">Articulation</a></li>
+</ul>
+<h2 id="common-references-and-camera-keywords">Common references and camera keywords</h2>
+<table>
+<thead>
+<tr>
+<th>Keyword</th>
+<th>Values / purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>[model]</td>
+<td>Model configuration filename</td>
+</tr>
+<tr>
+<td>[script]</td>
+<td>Count followed by OSC paths</td>
+</tr>
+<tr>
+<td>[constfile]</td>
+<td>Count followed by constant file paths</td>
+</tr>
+<tr>
+<td>[varnamelist]</td>
+<td>Count followed by numeric variable-list filenames (original authoring convention)</td>
+</tr>
+<tr>
+<td>[stringvarnamelist]</td>
+<td>Count followed by string variable-list filenames (original authoring convention)</td>
+</tr>
+<tr>
+<td>[sound] / [sound_ai]</td>
+<td>Sound graph filename for player or AI</td>
+</tr>
+<tr>
+<td>[paths]</td>
+<td>Passenger path filename</td>
+</tr>
+<tr>
+<td>[passengercabin]</td>
+<td>Passenger cabin filename</td>
+</tr>
+<tr>
+<td>[add_camera_driver]</td>
+<td>X, Z, Y, near offset, field of view, yaw, pitch</td>
+</tr>
+<tr>
+<td>[add_camera_pax]</td>
+<td>Same position and view fields as the driver camera</td>
+</tr>
+<tr>
+<td>[add_camera_reflexion] / [add_camera_reflexion_2]</td>
+<td>Camera fields, with an additional distance in the _2 form</td>
+</tr>
+<tr>
+<td>[set_camera_std]</td>
+<td>Zero-based driver-camera index</td>
+</tr>
+<tr>
+<td>[set_camera_outside_center]</td>
+<td>Exterior camera pivot coordinates</td>
+</tr>
+<tr>
+<td>[kmcounter_init]</td>
+<td>Initial model year and annual distance</td>
+</tr>
+<tr>
+<td>[scriptshare]</td>
+<td>Marks a section that shares the parent program</td>
+</tr>
+<tr>
+<td>[couple_back]</td>
+<td>Rear-section filename and orientation flag</td>
+</tr>
+<tr>
+<td>[coupling_front] / [coupling_back]</td>
+<td>Coupling position vector</td>
+</tr>
+<tr>
+<td>[coupling_front_character]</td>
+<td>Maximum yaw, minimum pitch, maximum pitch and coupling type</td>
+</tr>
+</tbody>
+</table>
+<p>For original OMSI, each referenced variable-list file contains the declared variable names, usually one per line. Native OSC local variables are created on first access.</p><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chrono and historical maps | OMSI Developer Wiki</title><meta name="description" content="Date-dependent geometry, stop names, ticket packs and routes."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html" aria-current="page">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Chrono and historical maps</div><h1>Chrono and historical maps</h1><p class="lead">Date-dependent geometry, stop names, ticket packs and routes.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#activation-and-precedence">Activation and precedence</a></li><li><a href="#geometry-and-traffic-rules">Geometry and traffic rules</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li></ul></nav><p>Keep the base map independently usable. Give each Chrono folder a clear purpose and date range. Test before, during and after each date-dependent change.</p>
+<pre><code class="language-sh">./omsi-linux --map Grundorf --chrono --date 1992-04-01 --list-lines
+./omsi-linux --map Grundorf --chrono --date 1992-04-01 --headless --frames 60
+</code></pre>
+<p>Check object IDs, adjacent paths, renamed stops and timetable references together. Restart the native application with the new date to rebuild overlays.</p>
+<h2 id="activation-and-precedence">Activation and precedence</h2>
+<p><a href="../native/service.cpp">service.cpp</a> examines <code>Chrono/&lt;directory&gt;/Chrono.cfg</code> directly beneath the map root. All active directories are sorted by path in ascending order. This is deterministic on Linux and follows the numbered layer names observed locally. The loader skips symlinked layer directories. A resolved descriptor or timetable directory must retain its expected name and parent. The loader checks file types and does not follow symlinked timetable entries or tile patches.</p>
+<table>
+<thead>
+<tr>
+<th>Descriptor record</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[startdate]</code></td>
+<td>First active day, inclusive, represented as a decimal <code>YYYYMMDD</code>.</td>
+</tr>
+<tr>
+<td><code>[enddate]</code></td>
+<td>Last active day, also inclusive.</td>
+</tr>
+<tr>
+<td>Only one boundary</td>
+<td>The other side is unbounded.</td>
+</tr>
+<tr>
+<td>Neither boundary</td>
+<td>The layer is inactive.</td>
+</tr>
+<tr>
+<td><code>[deactivate_lines]</code></td>
+<td>Count followed by line names without <code>.ttl</code>. Removes those earlier definitions before adding the layer's own files.</td>
+</tr>
+<tr>
+<td><code>[ticketpack]</code></td>
+<td>Relative ticket pack filename, for example a dated Berlin tariff.</td>
+</tr>
+<tr>
+<td><code>[moneysystem]</code></td>
+<td>Relative currency definition filename.</td>
+</tr>
+</tbody>
+</table>
+<p>The reader rejects impossible calendar dates and reversed ranges. A malformed descriptor does not silently activate a layer. Two local BRT Berlin lists declared more entries than were present. The parser reads at most the declared count, stopping at EOF or another command. Only the names actually present are suppressed.</p>
+<h3 id="timetables-and-station-names">Timetables and station names</h3>
+<p>Base <code>TTData</code> is indexed first. Each active layer removes listed lines and then supplies its local <code>.ttl</code>, <code>.ttp</code> and <code>.ttr</code> overrides. Matching is by basename with ASCII case folding. A later layer can reintroduce a previously deactivated line. Removing a line leaves shared trips and tracks available to other lines. References must be single basenames. Absolute paths, directory traversal and ambiguous case variants within a single folder are rejected.</p>
+<ul>
+<li><code>lines</code> contains the effective TTL files sorted by folded filename.</li>
+<li><code>folders</code> contains existing TTData directories in <strong>highest priority first</strong> order, with the base last when present.</li>
+<li><code>stop_lists</code> and <code>link_lists</code> contain existing <code>Busstops.cfg</code> and <code>StnLinks.cfg</code> paths in the same priority order.</li>
+<li><code>file(name)</code> returns the effective canonical file. A missing or inactive name raises a diagnostic.</li>
+<li><code>Schedule::timetable</code> retains the shared view so route construction can use the exact same link files.</li>
+</ul>
+<p>The first <code>[busstop]</code> for an object ID wins when scanning highest priority first. A later name can override the earlier name while the base still provides the required distances. A <code>[StnLink]</code> is keyed by its ordered pair of object IDs. The first record for that directed pair supplies length. Reverse travel requires its own record. The first load needing <code>[station_typ2]</code> builds the stop and distance index. Concurrent readers share this read-only result through <code>std::call_once</code>. This avoids reparsing the station files for every time profile.</p>
+<p><a href="../native/app/route.cpp">Route construction</a> reads the same prioritized list and chooses the same first directed pair. It consumes path entries and offsets for that leg from one record. It can therefore join an overlay leg to adjacent inherited legs. <a href="../native/navigation/catalog.cpp">The navigation catalogue</a> uses the prioritized station and path lists for platform and spawn matching. The <a href="../docs/scheduled-traffic.md">scheduled traffic subsystem</a> additionally applies tour-day and holiday logic. Manual selection of a named historical service is distinct from automatic scheduling by weekday.</p>
+<h2 id="geometry-and-traffic-rules">Geometry and traffic rules</h2>
+<p><a href="../native/world/chrono.cpp">chrono.cpp</a> associates each active <code>.map</code> patch with the matching base tile basename. Only matching tiles allocate selection tables. The existing <a href="../native/world/parse.cpp">map grammar</a> parses both base and patches, with additional changes enabled only while reading a patch. Changes are applied before resolving the scenery or spline definition, generating contact surfaces, finding stops, binding lights or building the road graph. <code>Tile::chrono_files</code> exposes the applied patches in order.</p>
+<table>
+<thead>
+<tr>
+<th>Patch commands</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[selobject]</code> or <code>[selspline]</code></td>
+<td>Selects by object ID or spline ID in this tile. The two namespaces are separate. A stale ID emits a warning and clears the owner, so later changes cannot leak onto a previous selection.</td>
+</tr>
+<tr>
+<td><code>[delete]</code></td>
+<td>Marks the selected ID for removal. A deleted parent hides its attached children. A deleted spline hides its own attachments.</td>
+</tr>
+<tr>
+<td><code>[typ]</code></td>
+<td>Changes a selected object to another SCO or a selected spline to another SLI. Transform, identity, rules and existing labels remain unless explicitly changed.</td>
+</tr>
+<tr>
+<td><code>[relabel]</code></td>
+<td>Reads a count and replaces the object's full label list. Blank entries are preserved. A maximum of 4,096 labels is enforced.</td>
+</tr>
+<tr>
+<td><code>[rule]</code> and <code>[kill_rule]</code></td>
+<td>Add, replace or remove a rule by local path index, rule name and traffic group. Group-specific rules remain separate.</td>
+</tr>
+<tr>
+<td><code>[spline]</code>, <code>[spline_h]</code></td>
+<td>Append ordinary spline records, including a height-constrained segment when present.</td>
+</tr>
+<tr>
+<td><code>[object]</code>, <code>[attachObj]</code>, <code>[splineAttachement]</code>, <code>[splineAttachement_repeater]</code></td>
+<td>Add regular placements using the same local coordinate and attachment rules as the base map. The spelling of <code>Attachement</code> follows the file format.</td>
+</tr>
+<tr>
+<td><code>[varparent]</code></td>
+<td>Supplies the variable parent for an added or selected object.</td>
+</tr>
+<tr>
+<td><code>[spline_terrain_align]</code></td>
+<td>Sets the object's terrain-alignment flag when the owner is an object. Sets the spline alignment mode to 1 when the owner is a spline.</td>
+</tr>
+<tr>
+<td><code>[spline_terrain_align_2]</code></td>
+<td>Supplies an explicit spline alignment mode.</td>
+</tr>
+</tbody>
+</table>
+<p>Attachments store spline array slots, while selection and path references use IDs. A slot must continue to identify its original segment after other segments disappear. The loader waits until all changes have been read, compacts segments and their path-rule lists together, and remaps surviving attachment slots. It preserves the normal order of parent and child declarations. A later patch can select an object added earlier in the same tile.</p>
+<p>The resulting route and collision geometry is generated by the ordinary world pipeline. A deleted road contributes no path or road surface. Explicit density, speed and priority changes reach the <a href="../native/world/traffic.cpp">traffic implementation</a>. Private road users honor group-zero settings. A declared zero-density branch is skipped by ordinary ambient traffic. The loader retains paths for the player and fixed scheduled services. It does not generate a detour for a route with no valid links.</p>
+<h3 id="boundaries">Boundaries</h3>
+<p>The current implementation reads the observed layer commands above. It does not regenerate the simulator's terrain cache. Local <code>.map.chronoterrrelevant</code> files are markers. The terrain heightfield remains the base grid, with contacts from the current roads and junctions. A patch can therefore leave a visible ground-height difference around a remodeled junction. A patch cannot introduce a new global tile that the base terrain map never lists.</p>
+<p>The timetable resolver uses one effective record per directed station pair. It does not independently evaluate every legacy per-entry Chrono requirement, prohibited-layer list or editor-only scenario toggle. Duplicate alternatives within a single file use first occurrence. The loader does not implement date changes to every vendor-specific AI list, plugin or save extension. Availability of an object's model still depends on <a href="../docs/assets.md">the native asset importer</a>. A placed object with an unreadable mesh can use a separate original substitute where one is available.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../docs/chrono.md">Chrono guide</a></li>
+<li><a href="../native/world/chrono.cpp">Chrono parser</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

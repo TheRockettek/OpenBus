@@ -1,0 +1,176 @@
+#include "displays.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace openbus::app {
+namespace {
+struct Row {
+  std::vector<assets::Glyph> glyphs;
+  int width = 0;
+};
+int snap(int position, int grid) {
+  return grid > 1 ? static_cast<int>(std::round(double(position) / grid)) * grid
+                  : position;
+}
+} // namespace
+
+std::shared_ptr<Image> text_image(assets::Library &lib,
+                                  const assets::TextTexture &spec,
+                                  const Text &text) {
+  if (spec.width < 1 || spec.height < 1 || spec.width > 8192 ||
+      spec.height > 8192 || std::int64_t(spec.width) * spec.height > 16777216)
+    throw std::runtime_error("invalid text texture size");
+  auto image = std::make_shared<Image>();
+  image->width = spec.width;
+  image->height = spec.height;
+  image->rgba.resize(std::size_t(spec.width) * std::size_t(spec.height) * 4);
+  if (text.empty())
+    return image;
+  std::vector<Row> rows(1);
+  int h = 0;
+  for (char16_t ch : std::u16string_view(text).substr(0, 16384)) {
+    if (ch == u'@' || ch == u'\n') {
+      rows.emplace_back();
+      continue;
+    }
+    if (ch == u'\r')
+      continue;
+    auto glyph = lib.glyph(spec.font, ch);
+    if (!glyph)
+      glyph = lib.glyph(spec.font, u' ');
+    if (!glyph)
+      continue;
+    auto &row = rows.back();
+    h = std::max(glyph->height, h);
+    row.width += std::clamp(glyph->advance, -8192, 8192);
+    row.glyphs.push_back(std::move(*glyph));
+  }
+  if (h == 0)
+    return image;
+  if (spec.minimum_width > 0) {
+    int natural = 0;
+    for (const auto &row : rows)
+      natural = std::max(natural, row.width);
+    image->width = std::clamp(
+        natural + h / 2, std::min(spec.minimum_width, spec.width), spec.width);
+    image->rgba.resize(std::size_t(image->width) * std::size_t(image->height) *
+                       4);
+  }
+  if (!spec.full_color) {
+    // Straight-alpha sampling needs the ink color on both sides of the
+    // contour. Transparent black would darken filtered edges a second time.
+    std::array<std::uint8_t, 3> tint{};
+    for (std::size_t k = 0; k < 3; ++k)
+      tint[k] = static_cast<std::uint8_t>(std::clamp(spec.rgb[k], 0, 255));
+    for (std::size_t i = 0; i < image->rgba.size(); i += 4)
+      std::copy(tint.begin(), tint.end(), image->rgba.data() + i);
+  }
+  int y = (spec.height - static_cast<int>(rows.size()) * h) / 2;
+  for (auto &row : rows) {
+    const auto &glyphs = row.glyphs;
+    if (!glyphs.empty()) {
+      const int spacing = glyphs.back().advance - glyphs.back().width;
+      const int available = image->width - row.width + spacing;
+      int x = available / 2;
+      if (spec.orientation == 1)
+        x = 0;
+      else if (spec.orientation == 2)
+        x = available;
+      else if (spec.orientation >= 3)
+        x = (available - spacing + (spec.orientation == 5 ? 1 : 0)) / 2;
+      x = snap(x, std::clamp(spec.grid, 1, image->width));
+      for (const auto &g : glyphs) {
+        const auto &src = *g.atlas;
+        for (int j = std::max(0, -y); j < g.height && y + j < spec.height; ++j)
+          for (int i = std::max(0, -x); i < g.width && x + i < image->width;
+               ++i) {
+            const auto from =
+                4 * (std::size_t(g.y + j) * std::size_t(src.width) +
+                     std::size_t(g.x + i));
+            const auto to =
+                4 * (std::size_t(y + j) * std::size_t(image->width) +
+                     std::size_t(x + i));
+            const auto a = src.rgba[from + 3];
+            if (!a)
+              continue;
+            if (spec.full_color)
+              std::copy_n(src.rgba.data() + from, 3, image->rgba.data() + to);
+            image->rgba[to + 3] = a;
+          }
+        x += std::clamp(g.advance, -8192, 8192);
+      }
+    }
+    y += h;
+  }
+  return image;
+}
+
+void Displays::next_frame() {
+  if (++frame % 60 == 0)
+    std::erase_if(slots, [this](const auto &it) {
+      return frame - it.second.generation > 180;
+    });
+}
+
+void Displays::apply(render::Frame &f, render::Draw &draw,
+                     const assets::ModelInfo &model, const std::string &id,
+                     const std::unordered_map<std::string, Text> &strings,
+                     std::span<const std::shared_ptr<const Image>> scripts) {
+  auto lookup = [&](const std::string &name) -> const Text & {
+    static const Text empty;
+    auto it = strings.find(key(name));
+    return it == strings.end() ? empty : it->second;
+  };
+  const auto bind_script = [&](int index, std::filesystem::path &texture) {
+    if (index < 0 || static_cast<std::size_t>(index) >= scripts.size())
+      return;
+    if (auto image = scripts[static_cast<std::size_t>(index)]) {
+      texture = ":script/" + id + "/" + std::to_string(index);
+      f.images[texture] = std::move(image);
+    }
+  };
+  for (std::size_t i = 0; i < draw.bindings.size(); ++i) {
+    auto &b = draw.bindings[i];
+    if (draw.overrides.empty())
+      draw.overrides = draw.mesh->materials;
+    auto &m = draw.overrides.at(i);
+    if (!b.texture_variable.empty()) {
+      const auto &file = lookup(b.texture_variable);
+      if (!file.empty()) {
+        auto path = assets.texture(model.source, to_utf8(file));
+        if (!path.empty())
+          m.texture = path;
+      }
+    }
+    bind_script(b.script_alpha_index, b.transparency);
+    if (b.text_index >= 0 &&
+        static_cast<std::size_t>(b.text_index) < model.text_textures.size()) {
+      const auto &spec =
+          model.text_textures[static_cast<std::size_t>(b.text_index)];
+      const auto &value = lookup(spec.variable);
+      m.texture = ":text/" + id + "/" + std::to_string(b.text_index);
+      // An explicit alpha map can expose RGB outside the glyph.
+      // Keep a separate black-backed variant for that material.
+      const bool mask = !b.transparency.empty() && !spec.full_color;
+      if (mask)
+        m.texture += "-mask";
+      auto &cached = slots[m.texture];
+      if (!cached.image || cached.value != value) {
+        auto image = text_image(assets, spec, value);
+        if (mask)
+          for (std::size_t k = 0; k < image->rgba.size(); k += 4)
+            if (!image->rgba[k + 3])
+              std::fill_n(image->rgba.data() + k, 3, 0);
+        cached.image = std::move(image);
+        cached.value = value;
+      }
+      cached.generation = frame;
+      f.images[m.texture] = cached.image;
+      if (!m.blend)
+        m.alpha_test = true;
+    }
+    bind_script(b.script_index, m.texture);
+  }
+}
+} // namespace openbus::app

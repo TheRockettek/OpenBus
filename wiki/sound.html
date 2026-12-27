@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sound configuration | OMSI Developer Wiki</title><meta name="description" content="Connect sound events, loops, conditions and spatial placement."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html" aria-current="page">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Sound configuration</div><h1>Sound configuration</h1><p class="lead">Connect sound events, loops, conditions and spatial placement.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#triggered-sound">Triggered sound</a></li><li><a href="#silent-sound-troubleshooting">Silent sound troubleshooting</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li></ul></nav><p>A BUS [sound] and optional [sound_ai] refer to sound configuration files. Use WAV assets that you have permission to distribute.</p>
+<h2 id="triggered-sound">Triggered sound</h2>
+<pre><code class="language-text">[sound]
+switch.wav
+1
+[noloop]
+[trigger]
+switch_click
+</code></pre>
+<p>(T.L.switch_click) emits the matching sound event in script. For continuous motion sounds, use loops and variable-controlled gain.</p>
+<table>
+<thead>
+<tr>
+<th>Keyword</th>
+<th>Parameters and effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>[sound]</td>
+<td>Filename and gain</td>
+</tr>
+<tr>
+<td>[loopsound]</td>
+<td>Filename, sample rate, pitch variable, reference value, gain</td>
+</tr>
+<tr>
+<td>[3d]</td>
+<td>Position vector and radius</td>
+</tr>
+<tr>
+<td>[dir]</td>
+<td>Direction vector</td>
+</tr>
+<tr>
+<td>[viewpoint]</td>
+<td>Camera/viewpoint code</td>
+</tr>
+<tr>
+<td>[noloop]</td>
+<td>Play without continuous looping</td>
+</tr>
+<tr>
+<td>[onlyone]</td>
+<td>Exclusive playback</td>
+</tr>
+<tr>
+<td>[trigger]</td>
+<td>Trigger name</td>
+</tr>
+<tr>
+<td>[volcurve]</td>
+<td>Variable name</td>
+</tr>
+<tr>
+<td>[pnt]</td>
+<td>Input and gain for preceding volume curve</td>
+</tr>
+<tr>
+<td>[conditionsingle] / [conditionint]</td>
+<td>Variable, comparison value, comparison code</td>
+</tr>
+<tr>
+<td>[conditionbool]</td>
+<td>Variable and boolean selector</td>
+</tr>
+<tr>
+<td>[next_random]</td>
+<td>Choice group and lower/upper values for next sound</td>
+</tr>
+</tbody>
+</table>
+<h2 id="silent-sound-troubleshooting">Silent sound troubleshooting</h2>
+<p>Verify the configuration and WAV paths, then emit the trigger in a controlled script test. Listen in the driving host. Check conditions, gain, pitch reference, camera and radius. Native audio support depends on the graph dialect and available clips.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../native/audio/graph.cpp">Sound graph parser</a></li>
+<li><a href="../docs/audio.md">Audio mixer and announcements</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

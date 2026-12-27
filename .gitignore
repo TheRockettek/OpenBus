@@ -1,68 +1,63 @@
-# Prerequisites
-*.d
+# Local baselines, generated builds and private analysis
+/local-baselines/
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+/recovered/
+/analysis/
+/Testing/
+/.cache/
 
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Linker files
-*.ilk
-
-# Debugger Files
-*.pdb
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-*.so.*
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
-*.exe
-*.out
-*.app
-
-# Build directories
-[Bb]uild/
-[Bb]uild-*/
-cmake-build-*/
-
-# CMake generated files
+# CMake and Ninja generated files
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
-Makefile
+CTestTestfile.cmake
+DartConfiguration.tcl
 install_manifest.txt
 compile_commands.json
+build.ninja
+.ninja_deps
+.ninja_log
+/Makefile
 
-# Temporary files
-*.tmp
-*.log
-*.bak
-*.swp
-
-# vcpkg
-vcpkg_installed/
-
-# debug information files
+# Compiled artifacts
+*.o
+*.obj
+*.lo
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.pdb
 *.dwo
+*.pch
+*.gch
+*.gcda
+*.gcno
+*.profraw
+*.profdata
+/core
+/core.*
 
-# test output & cache
-Testing/
-.cache/
+# Python and local tooling
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+.vscode/
+.idea/
+*.swp
+*.tmp
+*.bak
+*.log
+/.aws/
+/.codex/
+.env
+.env.local

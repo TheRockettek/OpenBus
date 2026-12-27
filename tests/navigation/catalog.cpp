@@ -1,0 +1,593 @@
+#include "navigation/catalog.hpp"
+#include "navigation/recovery.hpp"
+#include "navigation/service_day.hpp"
+#include "app/route.hpp"
+#include "app/scheduled_traffic.hpp"
+#include "assets/rail.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+using namespace openbus;
+namespace fs = std::filesystem;
+
+namespace {
+void require(bool value,int line) {
+    if(!value) throw std::runtime_error("catalog assertion failed on line "+std::to_string(line));
+}
+#define CHECK(value) require(bool(value),__LINE__)
+
+void write(const fs::path& file,std::string_view text) {
+    fs::create_directories(file.parent_path());
+    std::ofstream out(file,std::ios::binary);
+    out << text;
+    if(!out) throw std::runtime_error("failed to create test fixture");
+}
+
+struct Fixture {
+    fs::path root=fs::temp_directory_path()/
+        ("omsi-navigation-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::path map=root/"Maps/Town";
+    fs::path tt=map/"TTData";
+    Fixture() {
+        if(!fs::create_directory(root)) throw std::runtime_error("test directory already exists");
+        write(map/"global.cfg",
+              "[map]\n0\n0\nroad.map\n[entrypoints]\n3\n"
+              "0\n8\n0\n11\n0\n15\n0\n1\n0\n0\n0\nOpposite side\n"
+              "0\n9\n0\n11\n0\n2\n0\n0\n0\n1\n0\nRight direction\n"
+              "0\n10\n0\n11\n12\n15\n0\n0\n0\n1\n0\nAbove\n");
+        // Third entry is an otherwise ideal match on an elevated road.
+        std::string grid(4+61*61*4,'\0');
+        grid[0]=60;
+        write(map/"road.map.terrain",grid);
+        write(root/"Splines/road.sli","[path]\n0\n1\n0\n2.7\n0\n");
+        write(root/"Scenery/stop.sco","[onlyeditor]\n[busstop]\n");
+        write(map/"road.map",
+              "[version]\n14\n[terrain]\n"
+              "[spline]\n0\nSplines\\road.sli\n41\n0\n0\n10\n0\n0\n0\n60\n0\n0\n0\n0\n0\n0\n0\n0\n\n"
+              "[object]\n0\nScenery\\stop.sco\n42\n12\n15\n0\n0\n0\n0\n7\nWest\n2\n1\n\n25\n1\nA\n"
+              "[object]\n0\nScenery\\stop.sco\n43\n12\n55\n0\n0\n0\n0\n7\nEast\n2\n1\n\n25\n1\nA\n");
+        write(tt/"Busstops.cfg","[busstop]\nWest\n0\n42\n[busstop]\nEast\n0\n43\n");
+        write(tt/"StnLinks.cfg","[stnlink]\n40\n42\n43\n1\n1\n15\n55\n0\n0\n"
+                                "[stnlink_entry]\n41\n0\n0\n60\n");
+        write(tt/"Outbound.ttp","[trip]\n\nEast\n9\n[station_typ2]\n42\n[station_typ2]\n43\n"
+                                "[profile]\nDay\n7\n[profile]\nNight\n4\n");
+        write(tt/"9.TTL","[userallowed]\n[newtour]\nA\nTown buses\n31\n"
+                         "[addtrip]\nOutbound\n1\n1439\n[addtrip]\nAbsent\n0\n1445\n"
+                         "[addtrip]\nOutbound\n1\n1500\n[addtrip]\nAbsent\n0\n1505\n"
+                         "[newtour]\nB\nTown buses\n96\n[addtrip]\nOutbound\n0\n305\n");
+        write(tt/"Depot.ttl","[newtour]\n1\nStaff\n1\n[addtrip]\nOutbound\n9\n0\n");
+        write(tt/"Broken.ttl","[newtour]\nA\nStaff\nnot-a-day-mask\n");
+    }
+    ~Fixture() { std::error_code ec; fs::remove_all(root,ec); }
+};
+
+void rail_offsets() {
+    Fixture f;
+    const auto cars=f.root/"Vehicles/Rail";
+    const std::string common="[type]\n2\n[boogies]\n1.2\n[coupling_back]\n0\n-6\n1\n";
+    const std::string front="[coupling_front]\n0\n-30\n1\n";
+    write(cars/"coach.ovh",common+"[coupling_front]\n0\n6\n1\n");
+    write(cars/"offset.ovh",common+front+"[model]\nfront.cfg\n[couple_back]\ncoach.ovh\ntrue\n");
+    write(cars/"missing.ovh",common);
+    write(cars/"duplicate.ovh",common+front+front);
+    write(cars/"long.ovh",common+"[coupling_front]\n0\n-90\n1\n");
+    const Content data(f.root);
+    CHECK(assets::rail_spec(data,cars/"coach.ovh"));
+    CHECK(!assets::rail_spec(data,cars/"offset.ovh"));
+    const auto component=assets::rail_component(data,cars/"offset.ovh");
+    CHECK(component && component->visual && component->spec.reversed);
+    CHECK(component->spec.front==-30 && component->spec.back==-6 && component->spec.bogie==1.2f);
+    CHECK(component->spec.couple_back==cars/"coach.ovh");
+    for(const auto& bad:{"missing.ovh","duplicate.ovh","long.ovh"})
+        CHECK(!assets::rail_component(data,cars/bad));
+}
+
+void calendar() {
+    using namespace std::chrono;
+    using navigation::runs_on;
+    using navigation::service_time;
+    const sys_days monday=year{1992}/June/1;
+    CHECK(runs_on(799,monday,false,false));
+    CHECK(!runs_on(799,monday+days{5},false,false));
+    CHECK(runs_on(800,monday+days{5},false,false));
+    CHECK(runs_on(960,monday+days{6},false,false));
+    CHECK(runs_on(960,monday,true,false));
+    CHECK(!runs_on(799,monday,true,false));
+    CHECK(runs_on(799,monday,false,true));
+    CHECK(!runs_on(287,monday,false,true));
+    CHECK(runs_on(287,monday,false,false));
+    Fixture fixture;
+    const auto file=fixture.map/"Holidays.txt";
+    write(file,"[holiday]\n19920601\n[holidays]\n19920531\n19920603\n");
+    navigation::Calendar calendar;
+    calendar.load(file);
+    CHECK(calendar.holiday(monday) && !calendar.holiday(monday+days{1}));
+    CHECK(calendar.vacation(monday-days{1}) && calendar.vacation(monday+days{2}));
+    CHECK(!calendar.vacation(monday+days{3}) && !calendar.vacation(monday-days{2}));
+    CHECK(calendar.valid(640,monday) && !calendar.valid(384,monday));
+    write(file,"[holiday]\n19920230\n");
+    bool bad_date=false;
+    try { calendar.load(file); } catch(const std::runtime_error&) { bad_date=true; }
+    CHECK(bad_date && calendar.holiday(monday));
+    calendar.load({});
+    CHECK(!calendar.holiday(monday) && !calendar.vacation(monday));
+    const auto last=service_time(30,86340,86640);
+    CHECK(last && last->day==-1 && last->elapsed==90);
+    const auto overnight=service_time(86430,86340,86640);
+    CHECK(overnight && overnight->day==0 && overnight->elapsed==90);
+    const auto next=service_time(86399,0,100);
+    CHECK(next && next->day==1 && next->elapsed==-1);
+    CHECK(!service_time(300,86340,86640));
+    CHECK(!service_time(500,300,200));
+    const auto delayed=navigation::CallWindow::at(125,110,6);
+    CHECK(delayed.departure==131);
+    const auto passing=delayed.next(20,170,0);
+    CHECK(passing.arrival==151 && passing.departure==151);
+    const auto recovered=passing.next(30,190,6);
+    CHECK(recovered.arrival==181 && recovered.departure==190);
+    const auto later=navigation::CallWindow::at(86448,86432,6);
+    const auto shared=later.transfer(86430,86451,6,true);
+    const auto deadhead=later.transfer(86430,86451,6,false);
+    CHECK(shared.arrival==86448 && shared.departure==86454);
+    CHECK(deadhead.arrival==86454 && deadhead.departure==86460);
+    const auto turnaround=later.transfer(86455,86470,6,true);
+    CHECK(turnaround.arrival==86455 && turnaround.departure==86470);
+    const navigation::StandWait stand{86340,86580};
+    CHECK(stand.continuous(.03f,1.f) && !stand.continuous(.06f,1.f));
+    CHECK(!stand.continuous(0.f,.999f));
+    CHECK(stand.use_day(86360)==0 && stand.use_day(86460)==0);
+    CHECK(stand.use_day(60)==1 && !stand.use_day(193));
+    const navigation::StandWait early{0,110};
+    CHECK(early.use_day(86430)==-1 && !early.use_day(86600));
+    const navigation::StandWait extended{50,951};
+    CHECK(!extended.continuous(0,1));
+}
+
+void timetable_layers() {
+    using namespace std::chrono;
+    Fixture fixture;
+    Content content(fixture.root);
+    const auto layer=fixture.map/"Chrono/1-June";
+    write(layer/"Chrono.cfg","[startdate]\n19920601\n[enddate]\n19920603\n[deactivate_lines]\n1\n9\n");
+    write(layer/"TTData/10.ttl","[userallowed]\n[newtour]\nReplacement\nTown buses\n31\n"
+                               "[addtrip]\nOutbound\n0\n600\n");
+    write(layer/"TTData/Busstops.cfg","[busstop]\nNew West\n0\n42\n");
+    navigation::Catalog active(content,fixture.map,year{1992}/June/1);
+    auto index=active.find("10");
+    CHECK(index && !active.find("9") && active.timetable->folders.size()==2);
+    const auto& selected=active.at(*index,0,0);
+    CHECK(selected.origin=="New West" && selected.destination=="East");
+    CHECK(selected.drivable && selected.spawn==1 && selected.arrival==607*60);
+    CHECK(active.timetable->file("Outbound.ttp")==fixture.tt/"Outbound.ttp");
+    navigation::Catalog expired(content,fixture.map,year{1992}/June/4);
+    CHECK(expired.find("9") && !expired.find("10"));
+    CHECK(expired.at(*expired.find("9"),0,0).origin=="West");
+}
+
+void duty_search() {
+    using namespace std::chrono;
+    Fixture f;
+    const Content content(f.root);
+    app::Options o;
+    o.map="Town";
+    o.date=year{1992}/June/2;
+    o.time=30;
+    std::vector<std::string> warnings;
+    const auto runs=app::find_duties(content,o,&warnings);
+    CHECK(runs.size()==1 && !warnings.empty()); // broken unrelated departures remain diagnostics
+    CHECK(app::next_duty_time(content,o)==3600);
+    auto clock=o;
+    clock.time=3600;
+    CHECK(app::next_duty_time(content,clock)==86340);
+    clock.time=86399;
+    CHECK(app::next_duty_time(content,clock)==3600);
+    const auto& d=runs.front();
+    CHECK(d.service_day==year{1992}/June/1 && d.date==o.date && d.time==30);
+    CHECK(d.id==1 && d.stop==1 && d.stop_id==43 && d.profile==1 && d.speed>0);
+    CHECK(d.file=="9.TTL" && d.trip_name=="Outbound" && d.next_stop=="East");
+    CHECK(d.pose.position.z>15 && d.pose.position.z<55 && d.pose.rotation[3]==1);
+    CHECK(d.platforms.size()==2 && d.platforms[0].id==42 && d.platforms[1].arrival==1443*60);
+    const auto encoded=d.state.serialize();
+    const auto decoded=app::DutyState::parse(encoded);
+    CHECK(encoded==decoded.serialize() && decoded.speed==d.speed && decoded.station==d.state.station);
+    const auto rejects=[](auto attempt) {
+        try {attempt();}
+        catch(const std::exception&) {return true;}
+        return false;
+    };
+    for(const auto& input:{encoded+" ",encoded+"junk",encoded+"\n",std::string(129,'x'),
+                           std::string{"D1 1992-06-01 42 0 0 nan 0"},std::string{"D1 1992-06-01 42 0 -1 0 0"},
+                           std::string{"D1 1992-06-01 42 0 0 13.5 0"},std::string{"D1 1992-02-30 42 0 0 0 0"}})
+        CHECK(rejects([&]{(void)app::DutyState::parse(input);}));
+    o.spawn=1;
+    CHECK(rejects([&]{app::take_duty(content,o,d,0);}));
+    CHECK(rejects([&]{app::take_duty(content,o,d,2);}));
+    CHECK(o.spawn==1 && !o.duty);
+    auto invalid=d;
+    invalid.pose.position.z+=5;
+    CHECK(rejects([&]{app::take_duty(content,o,invalid);}));
+    invalid=d;
+    invalid.state.station+=5;
+    CHECK(rejects([&]{app::take_duty(content,o,invalid);}));
+    invalid=d;
+    ++invalid.time;
+    CHECK(rejects([&]{app::take_duty(content,o,invalid);}));
+    o.trip_count=2;
+    CHECK(rejects([&]{app::take_duty(content,o,d);}));
+    o.trip_count=1;
+    auto moving=o;
+    app::take_duty(content,moving,d);
+    CHECK(!moving.spawn && moving.pose && moving.duty && moving.schedule=="9.TTL");
+    CHECK(moving.time==30 && moving.stop==1 && moving.duty->serialize()==encoded);
+    CHECK(!moving.selection.profile && Schedule::load(f.tt/moving.schedule,moving.selection).profile==from_utf8("Night"));
+    auto future=o;
+    future.manual=true;
+    CHECK(rejects([&]{app::take_duty(content,future,d);}));
+    CHECK(!future.duty);
+    app::take_duty(content,future,d,1);
+    CHECK(future.date==o.date && future.time==180 && future.stop==1);
+    CHECK(future.manual && future.duty->speed==0 && future.pose->position.z>50 && future.pose->position.z<51);
+    o.time=3600;
+    const auto late=app::find_duties(content,o);
+    CHECK(late.size()==1 && late.front().trip==2 && late.front().service_day==d.service_day);
+    CHECK(!late.front().speed && late.front().stop==0 && late.front().boarding);
+    auto first=o;
+    first.manual=true;
+    app::take_duty(content,first,late.front(),0);
+    CHECK(first.time==o.time && !first.duty->speed && first.stop==0);
+    o.time+=.02f;
+    CHECK(app::find_duties(content,o).at(0).stop==1);
+    o.time=30;
+    write(f.map/"Holidays.txt","[holiday]\n19920601\n");
+    CHECK(app::find_duties(content,o).empty() && rejects([&]{app::take_duty(content,o,d);}));
+    CHECK(app::next_duty_time(content,o)==86340);
+    write(f.map/"Holidays.txt","[holiday]\n19920601\n[holiday]\n19920602\n");
+    CHECK(!app::next_duty_time(content,o));
+    write(f.map/"Holidays.txt","");
+    write(f.tt/"Outbound.ttp","[trip]\n\nEast\n9\n[station_typ2]\n42\n[station_typ2]\n43\n"
+          "[profile]\nDay\n7\n[profile]\nNight\n5\n[profile_otherstopping]\n1\n2\n");
+    CHECK(rejects([&]{app::take_duty(content,o,d);}));
+    const auto changed=app::find_duties(content,o);
+    CHECK(changed.size()==1 && changed.front().platforms.back().waypoint);
+    CHECK(rejects([&]{app::take_duty(content,o,changed.front(),1);}));
+}
+
+void lane_change() {
+    Fixture fixture;
+    write(fixture.tt/"StnLinks.cfg","[stnlink]\n32\n42\n43\n1\n1\n0\n32\n0\n1\n"
+          "[stnlink_entry]\n41\n0\n0\n40\n[stnlink_entry]\n41\n1\n0\n0\n");
+    auto trip=fixture.tt/"Outbound.ttp";
+    const auto schedule=Schedule::load(trip);
+    app::Route route;
+    route.prepare(schedule,trip);
+    std::map<std::size_t,app::Region> tiles;
+    for(int lane=0;lane<2;++lane) {
+        auto& path=tiles[0].tile.paths.emplace_back();
+        path.object_id=41;
+        path.index=lane;
+        path.spline=true;
+        path.direction=1;
+        for(int j=40;j>=0;--j) path.points.push_back({3.f*float(lane),0,float(j)});
+    }
+    route.bind(tiles,schedule);
+    const auto& guide=route.guides[1];
+    CHECK(guide.start==0 && guide.end && guide.references==2 && guide.lanes.size()==1);
+    CHECK(guide.points.size()==41 && std::abs(guide.points[16].x-1.5f)<.001f);
+    CHECK(guide.points.front().x==0 && guide.points.back().x==3);
+    CHECK(std::abs(route.lines[1].back().x-3)<.005f);
+    CHECK(route.lines[1].back().z<33 && route.lines[1].back().z>31);
+    for(auto& p:tiles[0].tile.paths) p.spline=false;
+    route.bind(tiles,schedule);
+    CHECK(!guide.end && guide.largest_gap>39);
+    tiles.clear();
+    route.bind(tiles,schedule);
+    CHECK(!guide.start && guide.points.empty() && route.lines[1].empty());
+}
+
+void legacy_track() {
+    Fixture fixture;
+    Content content(fixture.root);
+    // A track can contain a preceding/departure path and use obsolete
+    // cumulative distances. Retain the timing convention but use only
+    // the station's local offset and ordered object slots for geometry.
+    const auto file=fixture.tt/"Old.ttp";
+    write(fixture.tt/"Old.ttl","[userallowed]\n[newtour]\nA\nTown buses\n31\n"
+          "[addtrip]\nOld\n0\n10\n[addtrip]\nMissingLane\n0\n20\n");
+    const auto station=[](std::string name) {
+        return "[trip]\n"+name+"\nEast\n8\n"
+               "[station]\n42\n1\nWest\n0\n-1.2\n18\n15\n20\n"
+               "[station]\n43\n1\nEast\n0\n1.4\n50\n55\n10\n"
+               "[profile]\nDay\n10\n";
+    };
+    write(file,station("First"));
+    write(fixture.tt/"MissingLane.ttp",station("Bad"));
+    const std::string prefix="[track_entry]\n40\n0\n0\n123\n10\n0\n";
+    write(fixture.tt/"First.TTR",prefix+"[track_entry]\n41\n0\n0\n990\n60\n0\n");
+    write(fixture.tt/"Bad.ttr",prefix+"[track_entry]\n41\n9\n0\n990\n60\n0\n");
+    // Unrelated deleted records with signed ordinals and tiles must not
+    // prevent a valid match on the whole map.
+    write(fixture.tt/"StnLinks.cfg",
+          "[stnlink]\n0\n45\n0\n0\n0\n0\n0\n-1\n-1\n"
+          "[stnlink]\n0\n46\n47\n0\n0\n0\n0\n0\n0\n[stnlink_entry]\n77\n0\n-1\n5\n");
+    const navigation::Catalog catalog(content,fixture.map);
+    const auto line=catalog.find("Old");
+    CHECK(line);
+    const auto& first=catalog.at(*line,0,0);
+    CHECK(first.drivable && first.spawn==1 && first.first_stop==42 && first.last_stop==43);
+    CHECK(!catalog.at(*line,0,1).drivable); // same IDs, distinct track slots
+    auto schedule=Schedule::load(file);
+    CHECK(schedule.tracks.size()==1 && schedule.tracks[0].paths.size()==2);
+    CHECK(schedule.tracks[0].stations[0].entry==1 && schedule.tracks[0].stations[0].along==15);
+    CHECK(schedule.stops[0].distance==18 && schedule.stops[1].distance==50);
+    CHECK(std::abs(schedule.stops[0].arrival-600.f*18.f/70.f)<.001f);
+    app::Route route;
+    route.prepare(schedule,file);
+    CHECK(route.legs[1].size()==1 && route.legs[1][0].object==41 && route.legs[1][0].slot==0);
+    CHECK(route.links[1].lateral_start==-1.2f && route.links[1].lateral_end==1.4f);
+    const auto map=TerrainMap::load(fixture.map);
+    world::Loader loader(content,fixture.map,map);
+    std::map<std::size_t,app::Region> regions;
+    regions[0].tile=loader.load(0);
+    route.bind(regions,schedule);
+    CHECK(route.guides[1].start==15 && route.guides[1].end==55);
+    CHECK(route.stands[0].located && route.stands[1].located);
+    schedule.tracks[0].stations[1].entry=40;
+    route.prepare(schedule,file);
+    CHECK(route.legs[1].empty());
+}
+
+void short_approach() {
+    Fixture fixture;
+    Content content(fixture.root);
+    write(fixture.map/"global.cfg","[map]\n0\n0\nroad.map\n");
+    const std::string road=
+        "[version]\n14\n[terrain]\n"
+        "[spline]\n0\nSplines\\road.sli\n41\n0\n0\n10\n0\n12\n0\n48\n0\n0\n0\n0\n0\n0\n0\n0\n\n"
+        "[object]\n0\nScenery\\stop.sco\n42\n12\n15\n0\n0\n0\n0\n7\nWest\n2\n1\n\n25\n1\nA\n"
+        "[object]\n0\nScenery\\stop.sco\n43\n12\n55\n0\n0\n0\n0\n7\nEast\n2\n1\n\n25\n1\nA\n";
+    const std::string approach=
+        "[spline]\n0\nSplines\\road.sli\n44\n0\n0\n10\n0\n0\n0\n12\n0\n0\n0\n0\n0\n0\n0\n0\n\n";
+    const std::string branch=
+        "[spline]\n0\nSplines\\road.sli\n45\n0\n0\n10.3\n0\n0\n0\n12\n0\n0\n0\n0\n0\n0\n0\n0\n\n";
+    const auto query=[&] {
+        const navigation::Catalog catalog(content,fixture.map);
+        return catalog.at(*catalog.find("9"),0,0).platform_start;
+    };
+    write(fixture.tt/"StnLinks.cfg","[stnlink]\n40\n42\n43\n1\n1\n3\n43\n0\n0\n"
+          "[stnlink_entry]\n41\n0\n0\n48\n");
+    write(fixture.map/"road.map",road);
+    CHECK(!query());
+    write(fixture.map/"road.map",road+approach);
+    const auto joined=query();
+    CHECK(joined && length(joined->position-Point3{11,0,5.5f})<.01f);
+    write(fixture.map/"road.map",road+approach+branch);
+    CHECK(!query()); // Two spatially feasible incoming branches
+    write(fixture.tt/"StnLinks.cfg","[stnlink]\n40\n42\n43\n1\n1\n3\n43\n1\n1\n"
+          "[stnlink_entry]\n44\n0\n0\n12\n[stnlink_entry]\n41\n0\n0\n48\n");
+    CHECK(query()); // Timetable explicitly names the first branch
+}
+
+void common_projection() {
+    TerrainMap map;
+    map.world_coordinates=true;
+    const auto south=TerrainMap::world_tile_width(11270),north=TerrainMap::world_tile_width(11271);
+    map.tiles={{100,11270,"A","terrain",south},{130,11270,"B","terrain",south},
+               {130,11271,"C","terrain",north},{100,11271,"D","terrain",north},
+               {250,11271,"Missing",{},north}};
+    auto a=app::tile_origins(map,0),b=app::tile_origins(map,2);
+    CHECK(length(a[0])==0 && length(b[2])==0);
+    for(std::size_t i=0;i<4;++i) CHECK(length(a[i]-a[2]-b[i])<.002f);
+    CHECK(std::abs(a[1].x-30*south)<.002f);
+    CHECK(std::abs(a[2].z-south)<.002f);
+    // Project around the midpoint of the available cells [100,131].
+    CHECK(std::abs((a[2].x-a[1].x)-14.5f*(north-south))<.002f);
+    CHECK(std::abs(a[3].x+15.5f*(north-south))<.002f);
+    CHECK(std::abs(a[2].x-a[1].x)<.5f && std::abs(a[3].x)<.5f);
+}
+
+void platform_start() {
+    Fixture fixture;
+    Content content(fixture.root);
+    auto query=[&] {
+        navigation::Catalog catalog(content,fixture.map);
+        return catalog.at(0,0,0);
+    };
+    CHECK(!query().platform_start); // an authored entry already fits
+    write(fixture.map/"global.cfg","[map]\n0\n0\nroad.map\n[entrypoints]\n1\n"
+          "0\n8\n0\n11\n0\n15\n0\n1\n0\n0\n0\nOpposite side\n");
+    const auto wrong=query();
+    CHECK(!wrong.drivable && wrong.spawn==0 && wrong.platform_start);
+    write(fixture.map/"global.cfg","[map]\n0\n0\nroad.map\n");
+    const auto sparse=query();
+    CHECK(!sparse.spawn && !sparse.drivable && sparse.platform_start);
+    const auto& pose=*sparse.platform_start;
+    CHECK(pose.tile_x==0 && pose.tile_z==0);
+    CHECK(length(pose.position-Point3{11,0,5.5f})<.01f);
+    CHECK(length(Mat4::quaternion(pose.rotation).vector({0,0,1})-Point3{0,0,1})<.001f);
+    // Stale longitudinal data can be projected onto this same lane.
+    write(fixture.tt/"StnLinks.cfg","[stnlink]\n40\n42\n43\n1\n1\n50\n55\n0\n0\n"
+                                   "[stnlink_entry]\n41\n0\n0\n60\n");
+    const auto shifted=query();
+    CHECK(shifted.platform_start && length(shifted.platform_start->position-pose.position)<.01f);
+    for(int direction:{1,2}) {
+        write(fixture.root/"Splines/road.sli","[path]\n0\n1\n0\n2.7\n"+std::to_string(direction)+"\n");
+        CHECK(!query().platform_start); // wrong heading or ambiguous direction
+    }
+    write(fixture.root/"Splines/road.sli","[path]\n1\n1\n0\n2.7\n0\n");
+    CHECK(!query().platform_start); // walking paths cannot supply bus starts
+}
+
+void joined_tour() {
+    Fixture fixture;
+    Content content(fixture.root);
+    // A stand can be owned by a different tile from all of its lanes.
+    write(fixture.map/"global.cfg","[map]\n0\n0\nroad.map\n[map]\n1\n0\nplatform.map\n");
+    fs::copy_file(fixture.map/"road.map.terrain",fixture.map/"platform.map.terrain");
+    write(fixture.map/"platform.map","[version]\n14\n[terrain]\n"
+          "[object]\n0\nScenery\\stop.sco\n43\n-288\n55\n0\n0\n0\n0\n7\nEast\n2\n1\n\n25\n1\nA\n");
+    write(fixture.map/"road.map",
+        "[version]\n14\n[terrain]\n"
+        "[spline]\n0\nSplines\\road.sli\n41\n0\n0\n10\n0\n0\n0\n150\n0\n0\n0\n0\n0\n0\n0\n0\n\n"
+        "[object]\n0\nScenery\\stop.sco\n42\n12\n15\n0\n0\n0\n0\n7\nWest\n2\n1\n\n25\n1\nA\n"
+        "[object]\n0\nScenery\\stop.sco\n44\n12\n95\n0\n0\n0\n0\n7\nHill\n2\n1\n\n25\n1\nA\n"
+        "[object]\n0\nScenery\\stop.sco\n45\n12\n135\n0\n0\n0\n0\n7\nDepot\n2\n1\n\n25\n1\nA\n");
+    write(fixture.tt/"Busstops.cfg",
+          "[busstop]\nWest\n0\n42\n[busstop]\nEast\n1\n43\n[busstop]\nHill\n0\n44\n[busstop]\nDepot\n0\n45\n");
+    write(fixture.tt/"StnLinks.cfg",
+          "[stnlink]\n40\n42\n43\n1\n1\n15\n55\n0\n0\n[stnlink_entry]\n41\n0\n0\n150\n"
+          "[stnlink]\n40\n43\n44\n1\n1\n55\n95\n0\n0\n[stnlink_entry]\n41\n0\n0\n150\n"
+          "[stnlink]\n40\n44\n45\n1\n1\n95\n135\n0\n0\n[stnlink_entry]\n41\n0\n0\n150\n");
+    write(fixture.tt/"Middle.ttp","[trip]\n\nHill\n10\n[station_typ2]\n43\n[station_typ2]\n44\n[profile]\nFirst\n5\n");
+    write(fixture.tt/"Last.ttp","[trip]\n\nDepot\n11\n[station_typ2]\n44\n[station_typ2]\n45\n[profile]\nLast\n6\n");
+    const auto file=fixture.tt/"Tour.ttl";
+    const std::string first="[userallowed]\n[newtour]\nA\nTown buses\n31\n[addtrip]\nOutbound\n1\n1435\n";
+    write(file,first+"[addtrip]\nMiddle\n0\n2\n[addtrip]\nLast\n0\n1448\n");
+    app::Route route;
+    const auto date=std::chrono::year{1992}/std::chrono::June/1;
+    auto joined=route.join(content,file,{},3,date);
+    CHECK(joined && joined->stops.size()==4 && route.services.size()==3);
+    CHECK(joined->timetable && app::station_tiles(*joined->timetable).at(43)==1);
+    CHECK(route.services[0].first==0 && route.services[0].last==1 && route.services[2].last==3);
+    CHECK(route.services[1].first==1 && route.services[1].line==from_utf8("10"));
+    CHECK(joined->stops[1].arrival==1439*60 && joined->stops[1].departure==1442*60);
+    CHECK(joined->stops[2].arrival==1447*60 && joined->stops[2].departure==1448*60);
+    CHECK(joined->stops[3].arrival==1454*60 && joined->stops[3].distance==120);
+    app::Options saturday;
+    saturday.map="Town";
+    saturday.date=std::chrono::year{1992}/std::chrono::June/6;
+    saturday.time=180;
+    saturday.trip_count=2;
+    const auto after_midnight=app::find_duties(content,saturday);
+    const auto middle=std::find_if(after_midnight.begin(),after_midnight.end(),[](const auto& d) {
+        return d.file=="Tour.ttl";
+    });
+    CHECK(middle!=after_midnight.end() && middle->trip==1);
+    CHECK(middle->service_day==std::chrono::year{1992}/std::chrono::June/5);
+    app::take_duty(content,saturday,*middle);
+    CHECK(Schedule::load(file,saturday.selection).stops.front().departure==1442*60);
+    CHECK(saturday.duty && saturday.duty->service_day==middle->service_day);
+    ScheduleSelection select;
+    select.start_seconds=300;
+    joined=route.join(content,file,select,2,date);
+    CHECK(joined->stops.front().departure==300 && joined->stops[1].departure==720);
+    const std::string skip="[profile_otherstopping]\n0\n2\n[profile_otherstopping]\n1\n2\n";
+    write(fixture.tt/"Outbound.ttp","[trip]\n\nEast\n9\n[station_typ2]\n42\n[station_typ2]\n43\n"
+        "[profile]\nDay\n7\n[profile]\nNight\n4\n"+skip);
+    write(fixture.tt/"Last.ttp","[trip]\n\nDepot\n11\n[station_typ2]\n44\n[station_typ2]\n45\n"
+        "[profile]\nLast\n6\n"+skip);
+    joined=route.join(content,file,{},3,date);
+    route.prepare(*joined,file);
+    CHECK(route.waypoint(0) && !route.waypoint_halt(0));
+    CHECK(!route.waypoint(1) && !route.waypoint(2));
+    CHECK(route.waypoint(3) && route.waypoint_halt(3) && !route.waypoint(4));
+    CHECK(!route.services[1].starts_without_boarding && route.services[2].starts_without_boarding);
+    write(fixture.tt/"Middle.ttp","[trip]\n\nHill\n10\n[station_typ2]\n43\n[station_typ2]\n44\n"
+        "[profile]\nFirst\n5\n"+skip);
+    joined=route.join(content,file,{},3,date);
+    route.prepare(*joined,file);
+    CHECK(route.waypoint_halt(1) && route.waypoint_halt(2));
+    auto rejected=[&](const std::string& suffix) {
+        write(file,first+suffix);
+        try { (void)route.join(content,file,{},2,date); }
+        catch(const std::runtime_error&) {return true;}
+        return false;
+    };
+    CHECK(rejected("[addtrip]\nLast\n0\n1450\n")); // different stand
+    CHECK(rejected("[addtrip]\nMiddle\n0\n1437\n")); // overlapping services
+    CHECK(rejected("")); // no second trip
+    write(fixture.map/"platform.map","[version]\n14\n[terrain]\n");
+    CHECK(rejected("[addtrip]\nMiddle\n0\n2\n")); // no shared stand in geometry
+    CHECK(!route.join(content,file,{},1,date) && route.services.empty());
+}
+
+void updated_junction() {
+    Schedule schedule;
+    schedule.stops.resize(3);
+    for(unsigned i=0;i<3;++i) schedule.stops[i].object_id=10+i;
+    std::map<std::size_t,app::Region> regions;
+    auto& tile=regions[0].tile;
+    for(unsigned i=0;i<3;++i) {
+        auto& stop=tile.stops.emplace_back();
+        stop.id=10+i;
+        stop.position={1,0,i==0?1.f:i==1?21.f:36.f};
+    }
+    auto lane=[&](unsigned owner,int slot,float a,float b) {
+        auto& path=tile.paths.emplace_back();
+        path.object_id=owner;
+        path.index=slot;
+        path.points={{0,0,a},{0,0,b}};
+    };
+    lane(1,0,0,10);
+    lane(2,0,10,17);
+    lane(2,1,17,25);
+    lane(2,2,25,30);
+    lane(3,0,30,40);
+    const auto bind=[&] {
+        app::Route route;
+        route.legs={{},{{1,0,0,10},{2,8,0,7},{2,9,0,0}},{{2,9,0,8},{2,10,0,5},{3,0,0,10}}};
+        route.links={{},{20,0,0,1,4,0,2},{15,0,0,4,6,0,2}};
+        route.guides.resize(3);
+        route.lines.resize(3);
+        route.stands.resize(3);
+        route.bind(regions,schedule);
+        return route;
+    };
+    const auto valid=bind();
+    CHECK(valid.legs[1][1].slot==0 && valid.legs[1].back().slot==1);
+    CHECK(valid.legs[2].front().slot==1 && valid.legs[2][1].slot==2);
+    CHECK(valid.guides[1].end==21 && valid.guides[2].start==4);
+    CHECK(length(valid.lines[1].back()-valid.lines[2].front())<.001f);
+    tile.stops[1].heading=180;
+    CHECK(!bind().guides[1].end);
+    tile.stops[1].heading=0;
+    tile.paths[2].kind=1;
+    CHECK(!bind().guides[1].end);
+    tile.paths[2].kind=0;
+    lane(2,3,17,25);
+    CHECK(!bind().guides[1].end); // ambiguous motor path
+}
+
+void test() {
+    Fixture fixture;
+    Content content(fixture.root);
+    navigation::Catalog catalog(content,"maps/town/global.cfg");
+    CHECK(catalog.lines.size()==2);
+    CHECK(catalog.find("TTData\\9.ttl")==0);
+    CHECK(catalog.find("9")==0 && catalog.find("dEpOt.TTL")==1);
+    CHECK(!catalog.find("unknown"));
+    const auto& line=catalog.lines[0];
+    CHECK(line.user_allowed && !catalog.lines[1].user_allowed);
+    CHECK(line.tours.size()==2 && line.tours[0].trips.size()==4);
+    CHECK(line.tours[0].name=="A" && line.tours[0].group=="Town buses" && line.tours[0].days==31);
+    const auto& trip=catalog.at(0,0,0);
+    CHECK(trip.available && trip.drivable && trip.spawn==1);
+    CHECK(std::abs(trip.spawn_distance-std::sqrt(170.f))<.01f);
+    CHECK(trip.name=="Outbound" && trip.line=="9" && trip.origin=="West" && trip.destination=="East");
+    CHECK(trip.stops==2 && trip.profile==1 && trip.first_stop==42 && trip.last_stop==43);
+    CHECK(trip.departure==1439*60 && trip.arrival==1443*60);
+    CHECK(trip.description.find("23:59")!=std::string::npos && trip.description.find("24:03")!=std::string::npos);
+    CHECK(catalog.warnings.size()==3);
+    CHECK(!catalog.at(0,0,1).available && !catalog.at(0,0,3).available && !catalog.at(1,0,0).available);
+    CHECK(catalog.at(0,0,2).arrival==1504*60 && catalog.at(0,1,0).arrival==312*60);
+    bool rejected=false;
+    try { (void)catalog.at(0,0,4); } catch(const std::out_of_range&) { rejected=true; }
+    CHECK(rejected);
+    write(fixture.map/"road.map.terrain","invalid grid");
+    navigation::Catalog missing_terrain(content,fixture.map);
+    CHECK(missing_terrain.at(0,0,0).available);
+    CHECK(!missing_terrain.at(0,0,0).spawn && !missing_terrain.at(0,0,0).drivable);
+    CHECK(missing_terrain.warnings.size()==4);
+}
+}
+
+int main() {
+    try {
+        test(); calendar(); lane_change(); legacy_track(); timetable_layers(); updated_junction();
+        common_projection(); platform_start(); short_approach(); joined_tour(); rail_offsets(); duty_search();
+    }
+    catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}

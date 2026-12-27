@@ -1,0 +1,49 @@
+' Synthetic dashboard. Lamp levels are deliberately different from the
+' imported weather or electrical values. Only controls are restored.
+{init}
+1 (S.L.bremse_feststell) (S.L.antrieb_getr_gangvorwahl)
+45 (S.L.engine_tank_content)
+{end}
+
+{frame}
+(L.L.engine_on) 500 * (S.L.engine_n)
+(L.L.elec_busbar_main_sw) 0.8 * (S.L.elec_busbar_main)
+(M.L.cockpitlights_frame)
+(M.L.rain_frame)
+{end}
+
+{trigger:cp_batterietrennschalter_toggle}
+(L.L.elec_busbar_main_sw) ! (S.L.elec_busbar_main_sw) (S.L.cp_schluessel_trans)
+{end}
+
+{trigger:kw_standlicht_toggle}
+0.5 (S.L.cp_schluessel_rot)
+{end}
+
+{macro:cockpitlights_frame}
+(L.L.elec_busbar_main) (L.L.engine_on) ! *
+(S.L.cockpit_light_masterfailure) (S.L.cockpit_light_batterie)
+(L.L.cp_schluessel_rot) (L.L.elec_busbar_main) * (S.L.lights_stand)
+{end}
+
+{macro:rain_frame}
+(L.L.rain_window_front_wetness) 0.1 - 0 max (S.L.rain_window_front_wetness)
+(L.L.rain_window_norm_wetness) 0.2 - 0 max (S.L.rain_window_norm_wetness)
+(L.L.rain_window_wiped_wetness) 0.3 - 0 max (S.L.rain_window_wiped_wetness)
+{end}
+
+{trigger:kw_m_enginestart}
+1 (S.L.engine_on)
+{end}
+
+{trigger:veh_tank}
+(L.L.engine_tank_content) 10 + 200 min (S.L.engine_tank_content)
+{end}
+
+{trigger:ibis_eingabe}
+0 (S.L.ibis_routeindex)
+{end}
+
+{macro:ibis_setcomplexlinestring}
+(L.L.ibis_liniekurs) (S.L.display_number)
+{end}

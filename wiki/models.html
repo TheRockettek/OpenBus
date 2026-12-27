@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Models, materials and animation | OMSI Developer Wiki</title><meta name="description" content="Mesh references, materials, lights and script-driven animation."><link rel="stylesheet" href="style.css"><script defer src="search-data.js"></script><script defer src="wiki.js"></script></head><body>
+<header><a class="brand" href="index.html">OMSI Developer Wiki</a><button class="mobile" type="button" aria-expanded="false">Topics</button><div class="search"><input id="search" type="search" placeholder="Search the wiki…" aria-label="Search the wiki" autocomplete="off"><div id="results" hidden></div></div></header>
+<div class="layout"><nav class="sidebar" aria-label="Wiki topics"><h2>Start</h2><a href="index.html">Overview</a><a href="getting-started.html">Content structure and conventions</a><a href="keywords.html">Keyword reference</a><h2>Maps</h2><a href="maps.html">Map development</a><a href="roads.html">Roads, splines and traffic</a><a href="timetables.html">Timetables, routes and AI</a><a href="chrono.html">Chrono and historical maps</a><h2>Vehicles</h2><a href="vehicles.html">Vehicle development</a><a href="models.html" aria-current="page">Models, materials and animation</a><a href="passengers.html">Passengers, doors and fares</a><a href="hof.html">HOF and destination data</a><a href="sound.html">Sound configuration</a><h2>Scripts</h2><a href="scripts.html">Script development</a><a href="operators.html">Script operators</a><a href="callbacks.html">Script host callbacks</a><h2>Development</h2><a href="testing.html">Testing and troubleshooting</a></nav><main><article><div class="breadcrumb"><a href="index.html">Home</a> / Models, materials and animation</div><h1>Models, materials and animation</h1><p class="lead">Mesh references, materials, lights and script-driven animation.</p><nav class="toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#model-configuration">Model configuration</a></li><li><a href="#animation-example">Animation example</a></li><li><a href="#visual-checks">Visual checks</a></li><li><a href="#model-configuration-and-transforms">Model configuration and transforms</a></li><li><a href="#source-and-further-reading">Source and further reading</a></li></ul></nav><h2 id="model-configuration">Model configuration</h2>
+<p>A vehicle [model] points at a model configuration. Scenery can declare meshes directly in its SCO. The native asset library reads supported O3D and DirectX X files. Missing or protected meshes can cause warnings or identified visual substitutes.</p>
+<pre><code class="language-text">[mesh]
+body.o3d
+
+[matl]
+body.dds
+0
+[matl_alpha]
+2
+</code></pre>
+<p>This targets occurrence zero of the named texture on the current mesh and selects alpha blending. Mode 1 selects alpha testing. Opaque surfaces should avoid unneeded blending.</p>
+<h2 id="animation-example">Animation example</h2>
+<pre><code class="language-text">[mesh]
+needle.o3d
+[newanim]
+origin_from_mesh
+anim_rot
+gauge_fraction
+90
+</code></pre>
+<p>A value of one rotates the part by 90 degrees around its configured animation axis. Confirm the pivot and origin orientation. [mesh_ident] names a part, [animparent] identifies a parent, [visible] controls visibility and [mouseevent] identifies script interaction.</p>
+<table>
+<thead>
+<tr>
+<th>Keyword</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>[lod]</td>
+<td>Starts a level of detail</td>
+</tr>
+<tr>
+<td>[matl_change]</td>
+<td>Variant selected by script variable</td>
+</tr>
+<tr>
+<td>[matl_item]</td>
+<td>Next numbered material choice</td>
+</tr>
+<tr>
+<td>[matl_nightmap]</td>
+<td>Night texture</td>
+</tr>
+<tr>
+<td>[matl_lightmap]</td>
+<td>Light map and optional control variable</td>
+</tr>
+<tr>
+<td>[matl_envmap]</td>
+<td>Environment texture and reflection strength</td>
+</tr>
+<tr>
+<td>[matl_envmap_mask]</td>
+<td>Reflection mask</td>
+</tr>
+<tr>
+<td>[matl_bumpmap]</td>
+<td>Bump image and strength</td>
+</tr>
+<tr>
+<td>[matl_nozwrite]</td>
+<td>Disables depth writes</td>
+</tr>
+<tr>
+<td>[alphascale]</td>
+<td>Opacity variable</td>
+</tr>
+<tr>
+<td>[ctc] / [ctctexture]</td>
+<td>Changeable texture groups and slots</td>
+</tr>
+<tr>
+<td>[texttexture] / [texttexture_enh]</td>
+<td>Text texture definitions</td>
+</tr>
+<tr>
+<td>[scripttexture]</td>
+<td>Script-controlled canvas dimensions</td>
+</tr>
+</tbody>
+</table>
+<figure><img src="images/night.jpg" alt="Native night capture showing vehicle and scenery illumination." loading="lazy"><figcaption>Native night capture showing vehicle and scenery illumination.</figcaption></figure>
+<h2 id="visual-checks">Visual checks</h2>
+<p>Test mesh normals, pivot points, LOD transitions, transparent windows, lighting, liveries and camera-dependent visibility. Use writable script textures for destination displays and printer surfaces; see <a href="callbacks.html">Callbacks</a>.</p>
+<figure><img src="images/exterior.jpg" alt="Rear vehicle view showing body textures, fleet number and lamps." loading="lazy"><figcaption>Rear vehicle view showing body textures, fleet number and lamps.</figcaption></figure>
+
+<h2 id="model-configuration-and-transforms">Model configuration and transforms</h2>
+<p><a href="../native/assets/config.cpp">config.cpp</a> reads active tags at column zero and ignores indented examples. A vehicle, parked scenery vehicle or human file supplies the relative model CFG through <code>[model]</code>. Scenery mesh filenames are relative to the object's Model folder. A CFG inside a subfolder of Model retains Model as the root for mesh paths. Matching is case-insensitive for command names and script keys. Display text and mouse event spelling remain available to the consumer.</p>
+<p>Malformed required records report the path and line, including a nested model CFG where relevant. A separate metadata audit of this installation parsed 18,818 of 18,820 SCO files across the three roots, 26 of 26 human definitions, 385 of 387 BUS files and 371 of 372 OVH files. Two parked-vehicle SCO files and two BUS files referenced absent CFG files. One OVH had no model reference. These totals are configuration coverage only. Optional incomplete lights, animation factors, single-argument environment maps and missing visibility values can be skipped with a warning. A missing material selector keeps its ordinary settings. A light map without a variable uses full intensity.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Native interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[groups]</code>, <code>[friendlyname]</code>, <code>[fixed]</code>, <code>[surface]</code></td>
+<td>Descriptive metadata and classification.</td>
+</tr>
+<tr>
+<td><code>[boundingbox]</code></td>
+<td>Full dimensions followed by centre. Convert to minimum and maximum points after swapping the authored vertical and longitudinal axes.</td>
+</tr>
+<tr>
+<td><code>[new_attachment]</code> then <code>attach_trans</code></td>
+<td>The first usable horizontal translation along a single axis gives <code>module_spacing</code> for repeated rows and garages. The full attachment transforms are evaluated by the world loader.</td>
+</tr>
+<tr>
+<td><code>[LOD]</code></td>
+<td>First threshold less than or equal to the projected size ratio wins. The last declared level is the fallback. Components outside a level stay eligible.</td>
+</tr>
+<tr>
+<td><code>[mesh]</code></td>
+<td>Starts a component. Loading remains deferred until a matching view and animation state needs it.</td>
+</tr>
+<tr>
+<td><code>[viewpoint]</code></td>
+<td>Bit mask 1 for exterior, 2 for cab, 4 for AI. Zero accepts every view. All requests the union of these masks and still obeys visibility and LOD.</td>
+</tr>
+<tr>
+<td><code>[visible]</code></td>
+<td>Compares the rounded script value with the configured integer. In the default floating-point environment ties round to even.</td>
+</tr>
+<tr>
+<td><code>[mesh_ident]</code>, <code>[animparent]</code></td>
+<td>Links a child to a previously declared component. Hidden parents can still drive an attached child. An unknown parent produces a warning.</td>
+</tr>
+<tr>
+<td><code>[mouseevent]</code></td>
+<td>Names the interaction area carried by an instance. Picking and script trigger delivery belong to the application.</td>
+</tr>
+<tr>
+<td><code>[onlyeditor]</code>, <code>[isshadow]</code></td>
+<td>Suppress editor helpers and dedicated shadow-only geometry from ordinary draw calls.</td>
+</tr>
+<tr>
+<td><code>[NightMapMode]</code></td>
+<td>Sets the object-wide lighting schedule. Defaults to 0. A malformed or unsupported optional value reports a warning without dropping subsequent mesh records.</td>
+</tr>
+<tr>
+<td><code>[tree]</code></td>
+<td>Generates three intersecting cutout cards from the referenced tree texture, midpoint height and midpoint width-to-height ratio. The editor mesh is suppressed. Retains the original dimensions for seeded planting.</td>
+</tr>
+</tbody>
+</table>
+<p>Each <code>[newanim]</code> opens an independent motion. The <code>origin_trans</code> and <code>origin_rot_x/y/z</code> lines compose an origin frame in declaration order. In scene coordinates these rotations act around X, Z and Y respectively. <code>origin_from_mesh</code> resets the frame to the O3D origin or first X mesh frame. Later origin adjustments multiply that frame. Origin instructions may follow the motion declaration.</p>
+<p>Rotation and translation act along local X. A rotation uses degrees and a translation uses metres. With frame F and motion M, the model-space motion is <code>F * M * inverse(F)</code>. Translation uses the equivalent transformed direction vector. The evaluator applies motions in file order, then the animation parent's matrix. A singular rotation frame emits a warning and leaves that motion unapplied.</p>
+<p>The ordinary target is <code>variable * factor + offset</code>. A zero factor disables the motion. Stateless <code>instances()</code> uses targets directly. Stateful <code>animate()</code> reuses the caller's pose history, starting from zero. A positive <code>delay</code> multiplies the distance to the target by <code>min(1, dt * delay)</code>. A positive <code>maxspeed</code> then caps the absolute change to <code>maxspeed * dt</code>. Invisible animated parts still advance their stored values so an interior/exterior camera change does not restart them. Time must be finite and nonnegative. Angles measured by a vehicle script in radians commonly use an authored multiplier of approximately 57.29578.</p>
+<h3 id="materials-and-light-attachments">Materials and light attachments</h3>
+<p><a href="../native/assets/model.cpp">model.cpp</a> matches <code>[matl]</code> by the authored texture name and its zero-based occurrence within the mesh. Separate records can affect distinct channels on one surface. <code>[matl_change]</code> introduces a selector variable. The rounded value 1 chooses the first <code>[matl_item]</code>, 2 chooses the next, and zero or an out-of-range value uses the ordinary material. The selected item inherits the base settings present at its declaration. Later base edits do not overwrite that selected state.</p>
+<table>
+<thead>
+<tr>
+<th>Channel</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[matl_alpha]</code></td>
+<td>1 retains samples strictly above 128/255 after opacity evaluation. 2 requests source-alpha blending. Other explicit values clear both flags.</td>
+</tr>
+<tr>
+<td><code>[alphascale]</code></td>
+<td>Multiplies diffuse opacity by a clamped script variable. This drives rain, dirt and several window layers.</td>
+</tr>
+<tr>
+<td><code>[matl_allcolor]</code></td>
+<td>Reads all 14 fields. Exposes diffuse RGBA, specular RGB, emissive RGB and power. The shared material has no independent ambient-color slot.</td>
+</tr>
+<tr>
+<td><code>[matl_noZwrite]</code>, <code>[matl_noZcheck]</code></td>
+<td>Suppress depth writes or recognize the legacy check flag. Depth testing remains enabled on ordinary imported geometry.</td>
+</tr>
+<tr>
+<td><code>[matl_texadress_clamp]</code>, <code>[matl_texadress_border]</code></td>
+<td>Clamp to edge or sample a constant four-byte colour outside the UV extent. The last explicit command wins.</td>
+</tr>
+<tr>
+<td><code>[matl_lightmap]</code>, <code>[matl_nightmap]</code></td>
+<td>Up to four <a href="../docs/rendering.md#switched-material-light-maps">independently switched light maps</a> preserve separate deck and instrument lighting. A selected script-controlled night-map item raises <code>night_active</code> so a dashboard indicator can illuminate during daylight. The scenery selector <code>NightlightA</code> retains the environmental schedule.</td>
+</tr>
+<tr>
+<td><code>[matl_envmap]</code>, <code>[matl_envmap_mask]</code>, <code>[matl_bumpmap]</code></td>
+<td>Image paths and scalar reflection or bump strength.</td>
+</tr>
+<tr>
+<td><code>[matl_transmap]</code></td>
+<td>Separate transparency texture. A script reference such as <code>\S:1</code> supplies a script alpha index. The D92 transparency TGA files carry useful data in the alpha byte even when their TGA descriptor reports zero attribute bits.</td>
+</tr>
+<tr>
+<td><code>[matl_freetex]</code>, <code>[useTextTexture]</code>, <code>[useScriptTexture]</code></td>
+<td>String variable or dynamic texture slot. The owner supplies changing pixels.</td>
+</tr>
+<tr>
+<td><code>[texcoordtransX]</code>, <code>[texcoordtransY]</code></td>
+<td>Current script values as UV offsets.</td>
+</tr>
+</tbody>
+</table>
+<h4 id="textures-extending-past-the-mesh">Textures extending past the mesh</h4>
+<p>The <a href="../recovered/src/mc_complobj/TComplObj.c#L4492">recovered reader</a> sets address mode 2 for <code>[matl_texadress_clamp]</code>. The native reader also accepts <code>[matl_texaddress_clamp]</code>, an extra-d spelling found in some scenery. <code>[matl_texadress_border]</code> selects mode 3 and consumes four integer rows. Each row is clipped to [0,255]. The reader packs them from the low byte up, giving D3D blue, green, red and alpha. The native <code>MaterialBinding::border</code> field stores <strong>red, green, blue, alpha</strong>. An absent value preserves ordinary repeat or edge clamp. A transparent black value is a real border. A later <code>[matl_item]</code> can supersede the parent sampler. The unobserved mirror and mirror-once modes remain unsupported.</p>
+<p>This difference is visible on <code>Sceneryobjects/YorkshireCounties/Road-hog123/Addon_British-Style_Roadside_Clutter/BusStopFlag.sco</code>. Its second <code>BusStopFlag.bmp</code> material uses text slot zero. Vertical coordinates span roughly −3.799 to 2.201. Repeating this texture stamped a test label six times across the logo, lettering and footer. With its zero-alpha border only one copy remains, in the yellow strip. The same convention occurs on rollbands, number plates and ticket displays. A scan found 1,009 border directives in the supplied vehicle configuration files and 12 in scenery. These are declarations, including variants that may be inactive or unavailable.</p>
+<p><code>--audit-opacity</code> checks the optional Yorkshire example's border at the twelve outlying indices and the visible centre. <a href="../docs/rendering.md#sampler-identity-and-texture-borders">The rendering contract</a> explains the GPU and CPU sampling paths. The renderer keeps all four bytes in the per-draw sampler identity.</p>
+<h4 id="depth-checking-on-parked-shadows-and-glass">Depth checking on parked shadows and glass</h4>
+<p>A ground shadow can appear as a black stripe across the player bus if the background decal bypasses depth testing. This was visible in a Spandau depot view with stationary D86, SD77 and SD80 vehicles. Their <code>Shadow.tga</code> material combines <code>[matl_alpha] 2</code>, <code>[matl_noZwrite]</code> and <code>[matl_noZcheck]</code>. The native material leaves depth testing enabled and disables writes. The blended shadow is then visible on the yard under the bus. Nearer buses occlude it normally. The rule also applies to other materials using these tags, including shelter glass and sign layers.</p>
+<p>The two original fields are distinct. In the <a href="../recovered/metadata/records.tsv">188-byte material record</a>, <code>Alpha</code> is at <code>+0x5c</code>, <code>noZwrite</code> at <code>+0x5d</code> and <code>noZCheck</code> at <code>+0x5e</code>. The <a href="../recovered/src/mc_MatlMan/TMaterialMan.c#L710">command reader</a> recognizes both flags. Ghidra MCP disassembly confirms the writes at <code>007fbf9c</code> and <code>007fbfbc</code>. <code>LoadMaterial</code> copies the record at <code>007fd9d5</code>, then reads <code>+0x5d</code> at <code>007fe2d4</code> to set <a href="../recovered/src/mc_MatlMan/TMaterialMan.c#L1083">render state 14, depth writes</a>. There is no corresponding read of the copied <code>+0x5e</code> byte in that routine. The importer therefore accepts the second command without forcing a depth-test change. A custom backend must still honour explicit <code>MaterialBinding::depth_test</code> values supplied by other scene producers.</p>
+<h4 id="texture-opacity-and-invisible-geometry">Texture opacity and invisible geometry</h4>
+<p>A textured surface can have a zero diffuse alpha in O3D or X even when it represents solid pavement. The <a href="../recovered/src/mc_MatlMan/TMaterialMan.c#L1358">recovered texture-stage setup</a> selects texture alpha as the first argument (states 5 and 4 both set to 2). A separate branch modulates it by a constant for a scale factor. The <a href="../recovered/src/mc_MatlMan/TMaterialMan.c#L2161">shader parameter path</a> also supplies a separate scale. The <a href="../recovered/src/mc_MatlMan/TMaterialMan.c#L2424">render-state branch</a> enables alpha testing in mode 1, sets the reference byte to <code>0x80</code> and comparison 5 (strictly greater). Mode 2 selects factors 5 and 6, source alpha and one minus source alpha. An alpha byte of 128 fails mode 1 and 129 passes. <a href="../docs/assets.md#initial-exterior-view">Initial exterior framing</a> uses the same comparison for visibility of foliage.</p>
+<p>The native loader uses a narrow compatibility rule. <a href="../native/assets/library.cpp">After resolving the texture</a> it changes an exactly zero imported diffuse alpha to 1 and clears automatic blending for that material. This lets the model records choose between a solid draw, cutout and blending. Positive partial opacity is retained. Untextured surfaces, missing textures, <code>null.bmp</code> control targets and programmatic mesh overrides keep their own opacity. This is an inference for exporters that left the field at zero. A standalone mesh using an intentional zero with a real texture will need an explicit model rule to stay hidden. Model-specific <code>[matl_allcolor]</code> values, including zero, and <code>[alphascale]</code> are applied afterwards to the instance. They do not mutate a mesh shared with another placement.</p>
+<p>A read-only comparison of the installed SCO, BUS, OVH and HUM definitions used the default near LOD, all viewpoints and empty script inputs. It counted a changed batch only when the formerly zero-alpha textured material became fully opaque in the diffuse channel. Batches still gated by an inactive variable stayed out of the counts. Each model filename was evaluated once and a shared component can occur in multiple definitions. These counts measure submitted geometry, before visibility culling, texture cutouts or blending.</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th style="text-align: right;">Changed model files</th>
+<th style="text-align: right;">Batches</th>
+<th style="text-align: right;">Triangles</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SCO with <code>[surface]</code></td>
+<td style="text-align: right;">346</td>
+<td style="text-align: right;">959</td>
+<td style="text-align: right;">103,089</td>
+</tr>
+<tr>
+<td>Other SCO</td>
+<td style="text-align: right;">743</td>
+<td style="text-align: right;">2,538</td>
+<td style="text-align: right;">314,699</td>
+</tr>
+<tr>
+<td>BUS</td>
+<td style="text-align: right;">82</td>
+<td style="text-align: right;">905</td>
+<td style="text-align: right;">218,402</td>
+</tr>
+<tr>
+<td>OVH</td>
+<td style="text-align: right;">33</td>
+<td style="text-align: right;">183</td>
+<td style="text-align: right;">51,544</td>
+</tr>
+<tr>
+<td>Total</td>
+<td style="text-align: right;">1,204</td>
+<td style="text-align: right;">4,585</td>
+<td style="text-align: right;">687,734</td>
+</tr>
+</tbody>
+</table>
+<p>On the installation used here the optional <code>--audit-opacity</code> cases gave the following results.</p>
+<ul>
+<li><code>Streets_Obhf_Muehlenstr_1.sco</code> at the Berlin 300 start drew 508 cutout and 3,556 solid triangles using <code>Ostbahnhof_Parkplatz.dds</code>. The repair affected the cutout batch and 3,516 of those solid triangles. A vertical check at the start found the road at 2.70 m and the bare terrain at −0.173 m. The exterior capture now shows the asphalt and traffic islands below the bus. The vehicle's position did not need a height adjustment.</li>
+<li><code>chatham_bridge_2.sco</code> in HK West Kowloon supplied 1,510 cutout triangles from an ordinary X file.</li>
+<li><code>MAN_DN95.bus</code> supplied 11,279 opaque panel triangles and 854 blended inside-window triangles. The cab capture showed the terminal and its controls. All 1,536 <code>regen.tga</code> triangles had zero diffuse opacity in the dry state. Setting <code>Rain_Window_Norm_Wetness</code>, <code>Rain_Window_Wiped_Wetness</code> and <code>Rain_Window_Front_Wetness</code> to 0.65, 0.32 and 0.81 yielded those respective opacities on 1,256, 96 and 184 triangles. Each region retained its own control.</li>
+</ul>
+<p>To reproduce the two camera checks from a desktop build, run the following with <code>GAME</code> set as above. The capture directory is local to the build.</p>
+<pre><code class="language-sh">SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 \
+  build/omsi-native --game-dir &quot;$GAME&quot; --map &quot;Berlin 300&quot; --schedule none \
+  --camera exterior --no-traffic --range 380 --size 992x558 --frames 1 \
+  --hidden --no-audio --no-ui --capture build/ostbahnhof.png
+SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 \
+  build/omsi-native --game-dir &quot;$GAME&quot; --bus MAN_DN95/MAN_DN95.bus \
+  --camera cab --no-traffic --range 300 --size 1024x600 --frames 2 \
+  --hidden --no-audio --no-ui --capture build/dn95.png
+</code></pre>
+<h4 id="lamp-attachments">Lamp attachments</h4>
+<p><code>Model::lights()</code> returns model-local lamp positions, normalized directions, nominal color normalized to 0 through 1, and intensity. Transform positions by the owner's world matrix as points and directions as vectors. <code>[light_enh]</code> and <code>[light_enh_2]</code> produce flare descriptors. The extended form adds direction, up, rotation mode, inner and outer cone angles in degrees, an omnidirectional flag and cone visibility. The effect flags select star effects with bit 1, fog exclusion with bit 2 and effects-only behavior with bit 4. Size and depth offset use metres. The optional bitmap is resolved as a texture.</p>
+<p><code>[interiorlight]</code> produces an omnidirectional local point source with a radius and script variable. For these lights and flares, intensity already includes the nonnegative script input and any authored factor. Missing names default to dark, with the literal 1 treated as constant illumination. <code>[spotlight]</code> supplies position, direction, range, color and cone angles. The D92 declares two spots in order, main beam at index 0 and dipped beam at index 1. The owner selects the beam based on its electrical state. Time constants are exposed for presentation smoothing. Light sampling currently uses instantaneous animation targets rather than replaying the pose's delay and speed history.</p>
+<p>Typical D92 variables are <code>lights_fern</code>, <code>lights_abbl_bulb_1</code>, <code>lights_abbl_bulb_2</code>, <code>lights_stand</code>, <code>lights_brems</code>, <code>lights_rueck</code>, <code>lights_rueckfahr</code>, <code>lights_nebelschluss</code>, <code>lights_fahrerlicht</code>, <code>lights_beleuchtung_unterdeck</code> and <code>lights_beleuchtung_oberdeck</code>. The left and right indicator bulb channels use the <code>lights_blinker_l_bulb_</code> and <code>lights_blinker_r_bulb_</code> prefixes with numbered suffixes.</p>
+<p><code>[maplight]</code> contributes a static omnidirectional emitter of kind <code>LightKind::Map</code>. It reads three position components, three normalized color factors and a full-intensity radius in metres. This record stays in the object coordinate system across mesh visibility changes and LOD switches. The caller controls environmental brightness and distance attenuation. <code>[nomaplighting]</code> sets <code>ModelInfo::receives_map_light</code> to false on the receiving object. <code>ModelInfo::has_lights</code> includes every light kind, while <code>light_positions</code> retains the visible flare positions used when estimating streetlight shape.</p>
+<p>A scenery or OVH material without an explicit night map, script canvas, text slot or variable texture also checks for a same-stem file in the <code>Night</code> subdirectory beside the diffuse image. The lookup runs when the mesh is first needed. It uses the ordinary texture search and never mutates the shared base material. Three more night images resolved for 15 placements on the supplied Berlin map. Explicit bindings retain priority.</p>
+<h2 id="source-and-further-reading">Source and further reading</h2>
+<ul>
+<li><a href="../native/assets/config.cpp">Model parser</a></li>
+<li><a href="../docs/assets.md">Asset guide</a></li>
+</ul><footer>OMSI Developer Wiki · Based on the OMSIHook native content implementation. Screenshots are from local validation captures.</footer></article></main></div></body></html>

@@ -1,0 +1,85 @@
+' Synthetic constant torque powertrain. All forces are explicit test inputs.
+{init}
+1 (S.L.engine_on) (S.L.antrieb_getr_gangvorwahl) (S.L.bremse_feststell)
+(L.S.SunAlt) (S.L.startup_sun)
+{end}
+
+{frame}
+(L.S.SunAlt) (S.L.frame_sun)
+(L.L.PAX_Entry0_Req) (S.L.test_entry_read)
+(L.L.PAX_Exit0_Req) (S.L.test_exit_read)
+(L.L.PAX_Entry7_Req) (L.L.PAX_Exit7_Req) + (S.L.test_final_lanes)
+(L.L.antrieb_getr_gangvorwahl) 1 >
+{if}
+    3000
+{else}
+    (L.L.antrieb_getr_gangvorwahl) 0 =
+    {if} -1500 {else} 0 {endif}
+{endif}
+(L.L.throttle) * (S.L.m_wheel)
+(L.L.brake) (L.L.bremse_feststell) max 20000 * (S.L.brakeforce)
+(L.L.n_wheel) abs 4 * 600 + (S.L.engine_n)
+(L.L.frames) 1 + (S.L.frames)
+(L.L.engine_stoptimer) 0 >
+{if}
+    (L.L.engine_stoptimer) (L.S.Timegap) - 0 max (S.L.engine_stoptimer) !
+    {if} 0 (S.L.engine_on) {endif}
+{endif}
+{end}
+
+{trigger:kw_m_engineshutdown}
+2 (S.L.engine_stoptimer)
+{end}
+
+{trigger:kw_m_engineshutdown_off}
+(L.L.engine_stoptimer) 0 >
+{if} 1 (S.L.cancelled_shutdown) 0 (S.L.engine_stoptimer) {endif}
+{end}
+
+{trigger:kw_m_enginestart}
+1 (S.L.engine_on) (S.L.test_starter)
+{end}
+
+{trigger:kw_m_enginestart_off}
+0 (S.L.test_starter)
+{end}
+
+{trigger:parking_brake_toggle}
+(L.L.bremse_feststell) ! (S.L.bremse_feststell)
+{end}
+
+{trigger:automatic_n}
+1 (S.L.antrieb_getr_gangvorwahl)
+{end}
+
+{trigger:automatic_d}
+4 (S.L.antrieb_getr_gangvorwahl)
+{end}
+
+{trigger:automatic_r}
+0 (S.L.antrieb_getr_gangvorwahl)
+{end}
+
+{trigger:horn}
+(T.L.test_tone)
+{end}
+
+{trigger:ibis_vor}
+(M.V.GetTTBusstopIndex) (S.L.requested_index)
+(M.V.GetTTDelay) (S.L.requested_delay)
+{end}
+
+{trigger:ibis_rueck}
+(M.V.GetTTBusstopIndex) (S.L.requested_index)
+{end}
+
+{trigger:ibis_vor_stumm}
+(M.V.GetTTBusstopIndex) (S.L.silent_index)
+(M.V.GetTTDelay) (S.L.silent_delay)
+{end}
+
+{trigger:collision}
+(L.L.impacts) 1 + (S.L.impacts)
+(L.S.coll_energy) (S.L.hit_energy)
+(L.S.coll_pos_y) (S.L.hit_forward)
+{end}

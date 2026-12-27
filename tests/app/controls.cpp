@@ -1,0 +1,1144 @@
+#include "rig.hpp"
+#include "app/setup.hpp"
+#include "tutorial/course.hpp"
+
+namespace {
+using namespace openbus::test;
+
+struct Tester:Rig {
+    using Rig::Rig;
+    void verify_input() {
+        key(SDL_SCANCODE_F1);
+        advance(10);
+        check(sim.frame==0 && ui.help,"help should stop simulation");
+        key(SDL_SCANCODE_TAB);
+        const auto help=draw(800,480);
+        check(ui.equipment_help && sim.frame==0 && std::any_of(help.ui.items.begin(),help.ui.items.end(),
+              [](const auto& item){return item.text=="Cab equipment";}),"equipment help");
+        key(SDL_SCANCODE_TAB);
+        check(!ui.equipment_help,"back to driving controls");
+        click(300,100);
+        check(!ui.frozen(),"close help");
+        key(SDL_SCANCODE_P);advance(10);
+        check(sim.frame==0 && ui.paused,"pause should stop simulation");
+        key(SDL_SCANCODE_P);
+        key(SDL_SCANCODE_F2);
+        auto view=draw();
+        check(view.mirrors.size()==3 && scene.interaction_count()>40 && !view.images.empty(),"cab view content");
+        key(SDL_SCANCODE_F3);
+        check(scene.cameras.view==View::Exterior,"exterior");
+        key(SDL_SCANCODE_TAB);
+        check(scene.cameras.view==View::Cab,"tab");
+        key(SDL_SCANCODE_F4);
+        check(scene.cameras.view==View::Passenger,"passenger");
+        key(SDL_SCANCODE_F5);
+        check(scene.cameras.view==View::Map,"map");
+        const auto old=scene.cameras.camera(sim,1).position;
+        scene.cameras.rotate(.2f,.15f);
+        auto moved=scene.cameras.camera(sim,1).position;
+        check(moved.x<old.x && moved.z>old.z,"map drag");
+        key(SDL_SCANCODE_C);
+        check(length(old-scene.cameras.camera(sim,1).position)<.0001f,"map centre");
+        key(SDL_SCANCODE_F6);
+        check(scene.cameras.view==View::Free,"free");
+        check(!ui.aids && draw().ui.items.empty(),"unobstructed driving view");
+        key(SDL_SCANCODE_F8);
+        check(ui.aids && sim.options.ui && !draw().ui.items.empty(),"optional driving aids");
+        key(SDL_SCANCODE_F8);
+        check(!ui.aids && draw().ui.items.empty(),"hide driving aids");
+        key(SDL_SCANCODE_F9);
+        check(ui.stats,"stats");
+        SDL_Event chart{};
+        chart.type=SDL_EVENT_KEY_DOWN;
+        chart.key.down=true;
+        chart.key.mod=SDL_KMOD_SHIFT;
+        chart.key.scancode=SDL_SCANCODE_F9;
+        input.event(chart);
+        check(ui.timings.visible && !ui.frozen(),"frame history shortcut");
+        ui.timings.observe(1000000);
+        ui.timings.observe(18000000);
+        const auto diagnostic=draw();
+        check(std::any_of(diagnostic.ui.items.begin(),diagnostic.ui.items.end(),[](const auto& item) {
+            return item.text.starts_with("P50  17.0") && item.text.find("Peak  17.0")!=item.text.npos;
+        }),"frame interval chart");
+        input.event(chart);
+        check(!ui.timings.visible && ui.stats,"frame history close");
+        key(SDL_SCANCODE_F9);
+        chart.key.mod=SDL_KMOD_CTRL;
+        input.event(chart);
+        check(ui.frozen() && ui.inspector.open(),"scene inspector shortcut");
+        const auto initial=draw();
+        key(SDL_SCANCODE_SPACE);
+        auto filtered=draw();
+        check(filtered.draws.size()<initial.draws.size() && sim.options.hidden_layers[render::index(render::Layer::Terrain)],
+              "geometry layer toggle");
+        advance(10);
+        check(sim.frame==0,"inspector holds the simulation");
+        key(SDL_SCANCODE_RIGHT);
+        const auto totals=draw();
+        check(ui.inspector.table()==TableId::Summary &&
+              std::any_of(totals.ui.items.begin(),totals.ui.items.end(),[](const auto& item){return item.text=="tick";}),
+              "inspector frame totals");
+        for(std::size_t n=2;n<tables.size();++n) {
+            key(SDL_SCANCODE_TAB);
+            auto page=draw(720,480);
+            check(static_cast<std::size_t>(ui.inspector.table())==n && !page.ui.items.empty(),"inspect all categories");
+            key(SDL_SCANCODE_END);
+            key(SDL_SCANCODE_RIGHTBRACKET);
+            draw(720,480);
+        }
+        click(119,130);
+        check(ui.inspector.table()==TableId::Layers,"inspector pointer category");
+        key(SDL_SCANCODE_R);
+        check(sim.options.hidden_layers.none() && draw().draws.size()==initial.draws.size(),"restore presentation");
+        key(SDL_SCANCODE_ESCAPE);
+        check(!ui.frozen(),"close inspector");
+        key(SDL_SCANCODE_ESCAPE);
+        check(ui.menu && ui.selected<0 && draw().ui.items.size()==11,"five-button pause form");
+        click(610,217);
+        check(ui.menu && !ui.setup,"gap between rows");
+        ui.pointer(sim,576,514,1152,675,true);
+        check(ui.menu && ui.menu_pressed==4 && !ui.quit,"quit waits for release");
+        ui.menu_release(sim,575,423,1152,675);
+        check(!ui.quit && ui.menu && !ui.settings.open(),"drag across rows cancels");
+        click(576,424);
+        check(ui.settings.open() && !ui.menu,"options via pause");
+        key(SDL_SCANCODE_ESCAPE);
+        key(SDL_SCANCODE_ESCAPE);
+        click(576,339);
+        check(ui.saves.open() && !ui.menu,"save via pause");
+        key(SDL_SCANCODE_ESCAPE);
+        key(SDL_SCANCODE_ESCAPE);
+        key(SDL_SCANCODE_UP);
+        check(ui.selected==4,"pause wraps to quit");
+        key(SDL_SCANCODE_DOWN);
+        check(ui.selected==0,"pause wraps to continue");
+        click(620,158);
+        check(!ui.frozen(),"continue");
+        sim.time(45000);
+        check(sim.state().time==45000,"clock control");
+        sim.weather(.85f,0,sim.options.temperature);
+        check(sim.options.cloud>.75f,"weather control");
+        check(sim.bus->equipment().retarder && !sim.bus->equipment().retarder_level,"D92 retarder");
+        key(SDL_SCANCODE_KP_PLUS);
+        advance(3);
+        check(sim.bus->equipment().retarder_level==1,"direct retarder on");
+        key(SDL_SCANCODE_MINUS);
+        advance(3);
+        check(sim.bus->equipment().retarder_level==0,"direct retarder off");
+        key(SDL_SCANCODE_BACKSLASH);advance(1);
+        check(sim.bus->equipment().retarder_level==1,"direct retarder toggle");
+        key(SDL_SCANCODE_BACKSLASH);advance(1);
+        key(SDL_SCANCODE_1);
+        key(SDL_SCANCODE_SPACE);
+        key(SDL_SCANCODE_L);
+        key(SDL_SCANCODE_H);
+        advance(10,{.25f,0,0,0});
+        key(SDL_SCANCODE_H,false);
+        key(SDL_SCANCODE_Q);
+        advance(125,{.65f,0,.16f,0});
+        key(SDL_SCANCODE_X);
+        check(sim.state().gear==vehicle::Gear::Drive && !sim.state().parking_brake,"gear and parking brake");
+        check(sim.state().distance>1,"manual movement");
+        advance(175,{0,.95f,0,0});
+        key(SDL_SCANCODE_HOME);
+        advance(8);
+        check(sim.resets==1 && sim.state().parking_brake,"entry reset");
+        key(SDL_SCANCODE_4);
+        key(SDL_SCANCODE_5);
+        key(SDL_SCANCODE_6);
+        SDL_Event focus{};
+        focus.type=SDL_EVENT_WINDOW_FOCUS_LOST;
+        input.event(focus);
+        check(ui.paused,"window focus pause");
+        key(SDL_SCANCODE_P);
+        key(SDL_SCANCODE_F2);
+    }
+    void console() {
+        key(SDL_SCANCODE_GRAVE);
+        check(ui.terminal.open() && !ui.frozen(),"terminal needs live script ticks");
+        auto before=sim.frame;
+        auto tap=[&](Button button) {key(button);advance(3);};
+        tap(SDL_SCANCODE_RIGHTBRACKET);
+        auto labels=draw();
+        check(std::any_of(labels.ui.items.begin(),labels.ui.items.end(),[](const auto& item) {
+            return item.text.starts_with("HOF   7601");
+        }),"first HOF route preview");
+        tap(SDL_SCANCODE_L);
+        for(auto code:{SDL_SCANCODE_0,SDL_SCANCODE_7,SDL_SCANCODE_KP_6,SDL_SCANCODE_KP_0,SDL_SCANCODE_0})
+            tap(code);
+        tap(SDL_SCANCODE_RETURN);
+        click(484,321); // Route on the terminal keypad
+        advance(3);
+        tap(SDL_SCANCODE_0);
+        tap(SDL_SCANCODE_2);
+        tap(SDL_SCANCODE_KP_ENTER);
+        const auto t=sim.bus->terminal();
+        check(sim.frame>before && t.ibis && t.printer && t.line==76 && t.route==2 && t.destination==107,
+              "line 07600 and return route");
+        check(sim.state().line=="76" && sim.state().destination=="Bauernhof" &&
+              sim.bus->host().schedule && sim.bus->host().schedule->target==u"Krankenhaus",
+              "signed return trip preserves assigned service");
+        tap(SDL_SCANCODE_TAB);
+        check(ui.terminal.fares() && draw(800,480).ui.items.size()>62,"terminal fare side at reduced size");
+        tap(SDL_SCANCODE_ESCAPE);
+        check(!ui.menu && !ui.terminal.open(),"close terminal");
+        tap(SDL_SCANCODE_KP_DIVIDE);
+        click(993,70);
+        check(!ui.terminal.open(),"close terminal with pointer");
+    }
+    void products() {
+        check(sim.desk && sim.desk->tickets().size()==10,"ten products in Hamburg pack");
+        key(SDL_SCANCODE_GRAVE);
+        key(SDL_SCANCODE_TAB);
+        key(SDL_SCANCODE_PAGEDOWN);
+        check(ui.terminal.fare_page()==1 && ui.terminal.fares(),"second fare page");
+        auto f=draw(800,480);
+        check(std::any_of(f.ui.items.begin(),f.ui.items.end(),[](const auto& item) {
+            return item.text=="2  /  2";
+        }),"page indicator");
+        const auto terminal=sim.bus->terminal();
+        click(765,129); // previous, between display label and connection state
+        check(ui.terminal.fare_page()==0,"fare pointer page");
+        key(SDL_SCANCODE_PAGEUP);
+        check(ui.terminal.fare_page()==1,"backward fare wrap");
+        key(SDL_SCANCODE_PAGEDOWN);
+        check(!ui.terminal.fare_page() && sim.bus->terminal().fare==terminal.fare &&
+              sim.bus->terminal().destination==terminal.destination,"fare browsing is independent of scripts");
+        key(SDL_SCANCODE_ESCAPE);
+    }
+    void climate() {
+        const int tick0=sim.frame;
+        key(SDL_SCANCODE_Y);
+        check(ui.climate.open() && !ui.frozen(),"live climate panel");
+        check(draw(800,480).ui.items.size()>30,"climate readings");
+        key(SDL_SCANCODE_RETURN);
+        advance(5);
+        check(sim.bus->climate().wiper_mode==1 && sim.frame==tick0+5,"slow wiper");
+        click(791,205);
+        advance(5);
+        check(sim.bus->climate().wiper_mode==2,"normal wiper using mouse");
+        key(SDL_SCANCODE_DOWN);
+        key(SDL_SCANCODE_RETURN);
+        advance(3);
+        check(sim.bus->climate().washing,"washer pulse");
+        advance(45);
+        check(!sim.bus->climate().washing,"washer release");
+        key(SDL_SCANCODE_UP);
+        key(SDL_SCANCODE_LEFT);
+        key(SDL_SCANCODE_SPACE);
+        advance(4);
+        key(SDL_SCANCODE_SPACE);
+        advance(4);
+        check(sim.bus->climate().wiper_mode==0,"wipers off");
+        key(SDL_SCANCODE_PAGEDOWN);
+        check(ui.climate.door_page() && draw().ui.items.size()>28,"doors page");
+        check(sim.bus->door_count()==2,"D92 physical door count");
+        key(SDL_SCANCODE_KP_ENTER);
+        advance(160);
+        check(sim.bus->door_opening(1)>.7f && sim.bus->door_opening(2)<.1f,"front door isolation");
+        key(SDL_SCANCODE_ESCAPE);
+        check(!ui.menu && !ui.climate.open(),"close climate panel");
+        SDL_Event shifted{};
+        shifted.type=SDL_EVENT_KEY_DOWN;
+        shifted.key.down=true;
+        shifted.key.mod=SDL_KMOD_SHIFT;
+        shifted.key.scancode=SDL_SCANCODE_1;
+        input.event(shifted);
+        advance(180);
+        check(sim.bus->door_opening(1)<.1f,"shifted door shortcut");
+        shifted.key.scancode=SDL_SCANCODE_G;
+        input.event(shifted);
+        check(ui.climate.open() && ui.climate.door_page(),"direct door panel");
+        click(567,65);
+        check(!ui.climate.door_page(),"pointer switches panels");
+        key(SDL_SCANCODE_ESCAPE);
+        key(SDL_SCANCODE_KP_PERIOD);
+        click(98,98);
+        check(!ui.climate.open(),"close climate panel with pointer");
+    }
+    void timetable() {
+        key(SDL_SCANCODE_BACKSPACE);
+        const auto f=sim.frame;
+        advance(10);
+        check(ui.frozen() && sim.frame==f && ui.sheet.page()==Sheet::Timetable,"open timetable");
+        check(draw().ui.items.size()>35,"timetable rows");
+        key(SDL_SCANCODE_SLASH);
+        advance(12);
+        check(ui.sheet.page()==Sheet::Report && sim.frame==f && draw().ui.items.size()>30,"paused report");
+        key(SDL_SCANCODE_TAB);
+        check(ui.sheet.page()==Sheet::Timetable,"report to timetable");
+        key(SDL_SCANCODE_TAB);
+        check(ui.sheet.page()==Sheet::Destination && draw().ui.items.size()>27,"sign rows");
+        key(SDL_SCANCODE_9);
+        key(SDL_SCANCODE_2);
+        key(SDL_SCANCODE_HOME);
+        key(SDL_SCANCODE_DOWN);
+        key(SDL_SCANCODE_RETURN);
+        check(!ui.frozen() && sim.state().line=="92" && sim.state().destination=="Betriebsfahrt",
+              "confirmed destination change");
+        check(sim.bus->host().schedule && sim.bus->host().schedule->line==u"76","preserve active timetable");
+        key(SDL_SCANCODE_DELETE);
+        key(SDL_SCANCODE_5);
+        key(SDL_SCANCODE_ESCAPE);
+        check(sim.state().line=="92" && !ui.frozen(),"cancel sign");
+        key(SDL_SCANCODE_DELETE);
+        key(SDL_SCANCODE_7);
+        key(SDL_SCANCODE_6);
+        key(SDL_SCANCODE_HOME);
+        // Depot files can use a custom ordering for the same terminus codes.
+        const auto& terms=sim.bus->host().depot->termini;
+        for(const auto& t:terms) {
+            if(t.code==105) break;
+            key(SDL_SCANCODE_DOWN);
+        }
+        click(853,574);
+        check(sim.state().line=="76" && sim.state().destination=="Krankenhaus","mouse confirmation");
+    }
+    void preferences() {
+        const float initial=sim.options.volume;
+        const auto frame=sim.frame;
+        auto open=[&] {
+            SDL_Event e{};
+            e.type=SDL_EVENT_KEY_DOWN;
+            e.key.down=true;
+            e.key.scancode=SDL_SCANCODE_F2;
+            e.key.mod=SDL_KMOD_SHIFT;
+            input.event(e);
+        };
+        open();advance(10);
+        check(ui.frozen() && ui.settings.open() && sim.frame==frame && draw().ui.items.size()>40,
+              "preferences pause");
+        key(SDL_SCANCODE_RIGHT);
+        key(SDL_SCANCODE_TAB);
+        key(SDL_SCANCODE_LEFT);
+        key(SDL_SCANCODE_ESCAPE);
+        check(!ui.frozen() && sim.options.volume==initial && !sim.options.max_fps,"cancel preferences");
+        open();
+        key(SDL_SCANCODE_RIGHT);
+        key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_DOWN);
+        key(SDL_SCANCODE_RIGHT);
+        key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_DOWN); // View distance
+        key(SDL_SCANCODE_RIGHT);
+        click(460,72); // Sound
+        key(SDL_SCANCODE_LEFT);
+        key(SDL_SCANCODE_TAB);
+        const auto traffic=draw();
+        check(std::any_of(traffic.ui.items.begin(),traffic.ui.items.end(),[](const auto& row){
+            return row.text=="Train formations";
+        }),"AI traffic page");
+        key(SDL_SCANCODE_RETURN);
+        auto next=sim.options;
+        ui.settings.apply_next(next);
+        check(!ui.frozen() && sim.frame==frame && sim.options.max_fps==5 && sim.options.mirror_size==512 &&
+              sim.options.volume<initial && sim.options.range==500 && next.range==550,
+              "live and next-service preferences");
+        open();key(SDL_SCANCODE_HOME);key(SDL_SCANCODE_RETURN);
+        next=sim.options;
+        ui.settings.apply_next(next);
+        check(next.range==500 && next.volume==initial && !next.max_fps,"restore native defaults");
+    }
+    void weather() {
+        auto open=[&] {
+            SDL_Event event{};
+            event.type=SDL_EVENT_KEY_DOWN;
+            event.key.down=true;
+            event.key.mod=SDL_KMOD_SHIFT;
+            event.key.scancode=SDL_SCANCODE_F6;
+            input.event(event);
+        };
+        const auto initial=Atmosphere::current(sim.options).encode();
+        const auto frame=sim.frame;
+        open();
+        advance(5);
+        check(ui.atmosphere.open() && ui.frozen() && sim.frame==frame && draw().ui.items.size()>60,"weather pause");
+        key(SDL_SCANCODE_DOWN);
+        key(SDL_SCANCODE_RIGHT);
+        key(SDL_SCANCODE_PAGEDOWN);
+        key(SDL_SCANCODE_RIGHT);
+        check(ui.atmosphere.preview().temperature==sim.options.temperature+1,"weather preview");
+        key(SDL_SCANCODE_ESCAPE);
+        check(!ui.frozen() && initial==Atmosphere::current(sim.options).encode(),"weather cancel");
+        open();
+        const auto date=sim.state().date;
+        key(SDL_SCANCODE_DOWN);
+        key(SDL_SCANCODE_RIGHT);
+        click(410,111); // Sky and air
+        const auto temperature=sim.options.temperature;
+        click(541,177); // temperature
+        key(SDL_SCANCODE_DOWN);
+        key(SDL_SCANCODE_LEFT);
+        key(SDL_SCANCODE_TAB);
+        key(SDL_SCANCODE_DOWN);
+        key(SDL_SCANCODE_LEFT);
+        key(SDL_SCANCODE_RETURN);
+        check(!ui.frozen() && sim.frame==frame && sim.state().date==date+std::chrono::years(1) &&
+              sim.options.temperature==temperature+1 && sim.options.climate.dewpoint,"calendar and weather apply");
+        sim.calendar(date,sim.state().time);
+        sim.conditions(Atmosphere::decode(initial));
+    }
+    void start_screen() {
+        auto start_options=sim.options;
+        start_options.start_screen=start_options.menu=true;
+        start_options.explicit_time=false;
+        start_options.specified.clear();
+        Setup start(sim.content,start_options);
+        auto click=[&](float x,float y) {
+            if(start.click(x,y,1000,768)) return start.accept();
+            return std::optional<Options>{};
+        };
+        auto has=[&](std::string_view label) {
+            render::Frame form;
+            form.width=1000;form.height=768;
+            start.draw(form);
+            return std::any_of(form.ui.items.begin(),form.ui.items.end(),[&](const auto& i){return i.text==label;});
+        };
+        check(start.home() && has("Start!") && has("Load latest state of map"),"initial startup form");
+        check(!start.click(10,97,1366,768),"ignore letterbox");
+        click(897,32);
+        check(start.leave_page() && start.home(),"map dropdown closes without leaving home");
+        click(135,381);
+        check(has("Select Day and Time..."),"time dialog from start");
+        click(449,336);
+        check(start.leave_page() && !has("Select Day and Time..."),"dismiss time draft");
+        const auto saved=click(91,750);
+        check(saved && openbus::key(saved->situation.filename().string())=="laststn.osn" &&
+              !saved->explicit_time && !saved->menu && !saved->start_screen,"latest state preserved");
+        click(141,380);
+        start.digit(0);start.digit(9);
+        start.tab(1);start.digit(1);start.digit(5);
+        start.tab(1);start.digit(0);start.digit(8);
+        click(40+294,207+281);
+        check(has("9:15:08 AM") && !has("Select Day and Time..."),"apply date and time");
+        const auto changed=click(91,750);
+        check(changed && changed->explicit_time && changed->time==33308 && changed->date==saved->date,
+              "time draft reaches imported situation");
+        click(110,426);
+        const auto restored=click(91,750);
+        check(restored && !restored->explicit_time && restored->time==saved->time,"use saved time again");
+        click(562,750);
+        check(start.requested()==StartScreen::Action::Settings,"open preferences");
+        click(205,227);
+        check(start.requested()==StartScreen::Action::Drivers,"open personnel file");
+        click(205,277);
+        check(start.requested()==StartScreen::Action::NewDriver,"open new driver form");
+        click(357,750);
+        check(!start.home() && start.leave_page() && start.home(),"tutorial picker and back");
+        click(634,101);click(91,750);
+        check(!start.home() && start.leave_page() && start.home(),"vehicle picker and back");
+        click(657,150);
+        if(has("Start opens all saved situations.")) {
+            click(91,750);
+            check(!start.home() && start.leave_page(),"map without saved services can browse all");
+        }
+        if(!sim.content.find("Situations/Linie 5.osn").empty()) {
+            auto berlin_options=start_options;
+            berlin_options.map="Berlin-Spandau";
+            Setup berlin(sim.content,berlin_options);
+            check(!berlin.click(657,150,1000,768),"select saved services");
+            render::Frame form;
+            form.width=1000;form.height=768;
+            berlin.draw(form);
+            check(std::any_of(form.ui.items.begin(),form.ui.items.end(),[](const auto& item){
+                return item.text=="Line 5";
+            }),"Berlin situation names");
+        }
+        click(833,746);
+        check(start.requested()==StartScreen::Action::Quit && start.requested()==StartScreen::Action::None,
+              "close request consumed once");
+        key(SDL_SCANCODE_ESCAPE);
+        Rig::click(576,243);
+        check(ui.new_game && ui.setup && !ui.menu,"pause to start form");
+        ui.new_game=ui.setup=false;
+    }
+    void choice() {
+        start_screen();
+        key(SDL_SCANCODE_F10);
+        check(ui.setup && ui.frozen(),"start chooser");
+        Setup picker(sim.content,sim.options);
+        auto choice=picker.accept();
+        check(choice && choice->selection.trip==0 && choice->spawn==0,"current trip in chooser");
+        picker.move(-5);  // Number of linked trips
+        picker.change(1);
+        picker.move(5);
+        auto multiple=picker.accept();
+        check(multiple && multiple->trip_count==2,"through service selection");
+        picker.move(-5);
+        picker.change(-1);
+        picker.move(1);  // First trip row
+        picker.change(1);
+        picker.move(4);
+        auto next=picker.accept();
+        check(next && next->selection.trip==1 && next->spawn==3 &&
+              next->time!=choice->time && !next->menu && next->save.empty(),"trip change");
+        render::Frame menu;
+        menu.width=1152;menu.height=675;
+        picker.draw(menu);
+        check(picker.click(570,544,1152,675),"start button");
+        check(!picker.click(0,10,1152,675),"chooser margin");
+        check(!menu.ui.items.empty(),"chooser draw");
+        Session candidate(*next);
+        Presentation pending(candidate);
+        check(!pending.build(480,270).draws.empty() &&
+              candidate.state().destination!=sim.state().destination,"replacement ride");
+        check(sim.landscape.start==0,"preview did not alter current service");
+        Setup conditions(sim.content,sim.options);
+        check(!conditions.click(449,83,1152,675),"conditions tab");
+        conditions.change(-1); // 1991
+        conditions.move(1);conditions.change(-2); // April
+        conditions.move(1);conditions.change(1);
+        conditions.move(1);conditions.change(1); // Chrono
+        conditions.move(1);conditions.change(1); // first local preset
+        conditions.move(3);conditions.change(1); // collision
+        conditions.move(1);conditions.change(1); // manual sales
+        conditions.move(1);conditions.change(-1); // light traffic
+        conditions.move(1);conditions.change(1); // manual gearbox
+        conditions.move(1);
+        check(!conditions.accept(),"conditions should return to service chooser");
+        auto applied=conditions.accept();
+        check(applied && date_string(applied->date)=="1991-04-02" &&
+              applied->selection.service_date==applied->date && applied->manual_sales &&
+              applied->manual && applied->collisions && applied->cars==8 && applied->walkers==12 && applied->buses==4,
+              "conditions should reach replacement journey");
+        if(!weather_files(sim.content).empty()) check(!applied->weather_file.empty(),"weather preset");
+        if(!sim.content.find("Situations/Linie 5.osn").empty()) {
+            Setup scenarios(sim.content,sim.options);
+            scenarios.page(-2);
+            render::Frame page;
+            page.width=1152;page.height=675;
+            scenarios.draw(page);
+            check(page.ui.items.size()>22,"situation choices");
+            auto imported=scenarios.accept();
+            check(imported && !imported->situation.empty() && imported->selection.service_date==imported->date &&
+                  !imported->menu && !imported->autodrive,"situation selection");
+            scenarios.move(1);
+            auto second=scenarios.accept();
+            check(second && second->situation!=imported->situation,"situation scrolling");
+        }
+        ui.setup=false;
+    }
+    void sales() {
+        key(SDL_SCANCODE_INSERT);
+        check(sim.desk && !sim.desk->automatic(),"manual sales");
+        key(SDL_SCANCODE_O);
+        for(int i=0;i<9000 && !sim.desk->sale();++i) advance(1);
+        check(ui.manual_sale(sim),"missing passenger purchase");
+        const auto& sale=*sim.desk->sale();
+        for(std::size_t i=0;i<sale.ticket;++i) key(SDL_SCANCODE_PERIOD);
+        check(ui.ticket==sale.ticket,"select fare");
+        const auto before=draw().ui.items.size();
+        click(146,286); // Apply current fare
+        advance(180);
+        if(sim.desk->sale()) {
+            check(sim.desk->sale()->issued,"printer");
+            key(SDL_SCANCODE_END);
+            advance(20);
+        }
+        check(sim.desk->stats().sold>0 && !sim.desk->stats().mistakes,"fare completion");
+        key(SDL_SCANCODE_INSERT);
+        advance(75);
+        check(sim.desk->automatic() && draw().ui.items.size()<before,"resume automatic sales");
+    }
+};
+
+void verify_workshop(Options options,SDL_Window* window,const fs::path& path) {
+    options.fuel=.25f;
+    options.time=23*3600;
+    options.workshop=3193;
+    check(!inspect_or_prepare(options),"open a service site");
+    Tester test(options,window);
+    auto& sim=test.sim;
+    auto open=[&] {
+        SDL_Event event{};
+        event.type=SDL_EVENT_KEY_DOWN;
+        event.key.down=true;
+        event.key.mod=SDL_KMOD_SHIFT;
+        event.key.scancode=SDL_SCANCODE_I;
+        test.input.event(event);
+    };
+    auto state=[&] {return sim.bus->maintenance();};
+    auto enter=[&] {test.key(SDL_SCANCODE_RETURN);};
+    open();
+    test.advance(10);
+    check(test.ui.maintenance.open() && test.ui.frozen() && sim.frame==0 &&
+          test.draw().ui.items.size()>32 && state().on_depot && state().fraction==.25f,"workshop start");
+    enter();
+    test.advance(50);
+    check(!test.ui.frozen() && state().refuelling && state().fraction>.25f,"pump starts");
+    open();
+    enter();
+    check(!state().refuelling && !test.ui.frozen(),"pump stops");
+    open();
+    test.key(SDL_SCANCODE_UP);
+    enter();
+    check(!state().washing && test.ui.frozen(),"clean bus");
+    test.key(SDL_SCANCODE_TAB);
+    enter();
+    check(!state().engine_fault,"test needs confirmation");
+    test.key(SDL_SCANCODE_ESCAPE);
+    check(test.ui.maintenance.open() && !state().engine_fault,"cancel test");
+    enter();enter();
+    check(state().engine_fault && state().repair_minutes==75 && state().callout_minutes==0,"engine test");
+    const auto date=sim.state().date;
+    const auto time=sim.state().time;
+    test.key(SDL_SCANCODE_TAB);
+    test.key(SDL_SCANCODE_DOWN);
+    enter();
+    check(state().engine_fault && time==sim.state().time,"pending repair");
+    enter();
+    check(!state().engine_fault && std::abs(sim.state().time-(time+4500-86400))<.01f &&
+          std::chrono::sys_days{sim.state().date}==std::chrono::sys_days{date}+std::chrono::days(1),
+          "repair time crosses midnight");
+    test.key(SDL_SCANCODE_ESCAPE);
+    test.advance(20);
+    test.run.save(path);
+    Options again;
+    again.root=options.root;
+    again.resume=path;
+    prepare_resume(again);
+    Journey replay(again);
+    check(replay.sim.frame==sim.frame && replay.sim.state().date==sim.state().date &&
+          replay.sim.bus->maintenance().fraction==state().fraction,"workshop replay");
+    std::cout<<"Maintenance, pump, fault and next-day repair replay passed\n";
+}
+
+void verify_lessons(Options options,SDL_Window* window,const fs::path& path) {
+    Content content(options.root);
+    if(tutorial::available(content).empty()) return;
+    Setup menu(content,options);
+    menu.page(-1);
+    auto course=menu.accept();
+    check(course && course->tutorial && course->course && course->reading_lesson && course->pose,
+          "course selection from F10");
+    const auto lang=course->language;
+    menu.change(1);
+    auto second=menu.accept();
+    check(second && (tutorial::languages(content,course->tutorial).size()<2 || second->language!=lang),"language selection");
+    if(course->tutorial!=1) return;
+    course->lesson=2300;
+    Tester test(*course,window);
+    auto& ui=test.ui;
+    auto& o=test.sim.options;
+    check(ui.lesson.open() && ui.frozen(),"lesson should stop simulation");
+    test.advance(6);
+    check(test.sim.frame==0 && test.draw().ui.items.size()>15,"lesson text");
+    test.key(SDL_SCANCODE_TAB);
+    check(test.draw().ui.items.size()<10,"illustration");
+    test.click(420,380);
+    check(test.draw().ui.items.size()>15,"close enlarged illustration");
+    test.key(SDL_SCANCODE_SPACE);
+    test.advance(6);
+    check(!ui.frozen() && !o.reading_lesson && test.sim.frame==6,"practice resumes");
+    test.key(SDL_SCANCODE_F5);
+    check(test.scene.cameras.view==View::Map,"practice map");
+    SDL_Event shift{};
+    shift.type=SDL_EVENT_KEY_DOWN;
+    shift.key.scancode=SDL_SCANCODE_F1;
+    shift.key.down=true;
+    shift.key.mod=SDL_KMOD_SHIFT;
+    test.input.event(shift);
+    const auto frame=test.draw();
+    check(ui.lesson.open() && std::any_of(frame.ui.items.begin(),frame.ui.items.end(),[](const auto& item){
+        return item.text=="CONTROL USED";
+    }),"return to lesson and observe input");
+    test.key(SDL_SCANCODE_PAGEDOWN);
+    check(o.lesson==2400,"next lesson by page ID");
+    test.key(SDL_SCANCODE_HOME);
+    check(o.lesson==o.course->pages.front().id,"intro page");
+    test.key(SDL_SCANCODE_DOWN);
+    test.key(SDL_SCANCODE_UP);
+    test.key(SDL_SCANCODE_END);
+    check(o.lesson==o.course->pages.back().id,"last page");
+    test.click(193,590);
+    check(o.lesson==o.course->pages[o.course->pages.size()-2].id,"previous lesson by pointer");
+    test.click(367,590);
+    check(!ui.frozen(),"practise button");
+    test.click(590,45);
+    check(ui.frozen(),"lesson badge");
+    test.run.save(path);
+    Options open;
+    open.root=options.root;
+    open.resume=path;
+    prepare_resume(open);
+    check(open.course && open.tutorial==o.tutorial && open.language==o.language && open.lesson==o.lesson &&
+          open.reading_lesson,"lesson bookmark");
+    Journey resumed(open);
+    check(resumed.sim.frame==6,"lesson replay");
+    std::cout<<"Lesson selection, navigation, vehicle practice, feedback and bookmark passed\n";
+}
+
+void verify_saves(Options o,SDL_Window* window) {
+    auto location=(fs::temp_directory_path()/"omsi-slot-test-XXXXXX").string();
+    check(mkdtemp(location.data())!=nullptr,"create save fixture");
+    const auto original=std::getenv("XDG_STATE_HOME");
+    const std::string backup=original?original:"";
+    struct Cleanup {
+        std::string where,restore;
+        ~Cleanup() {
+            if(!restore.empty()) setenv("XDG_STATE_HOME",restore.c_str(),1);
+            else unsetenv("XDG_STATE_HOME");
+            std::error_code ec;
+            fs::remove_all(where,ec);
+        }
+    } cleanup{location,backup};
+    setenv("XDG_STATE_HOME",location.c_str(),1);
+    Tester test(o,window);
+    auto& panel=test.ui.saves;
+    auto shortcut=[&](SDL_Scancode key) {
+        SDL_Event e{};
+        e.type=SDL_EVENT_KEY_DOWN;e.key.down=true;
+        e.key.mod=SDL_KMOD_SHIFT;e.key.scancode=key;
+        test.input.event(e);
+    };
+    test.advance(10);
+    shortcut(SDL_SCANCODE_F7);
+    test.advance(10);
+    check(test.sim.frame==10 && panel.open() && panel.saving(),"save panel freezes");
+    test.key(SDL_SCANCODE_N);
+    check(panel.typing(),"save name input");
+    SDL_Event type{};
+    type.type=SDL_EVENT_TEXT_INPUT;
+    type.text.text="Spätdienst Ä";
+    test.input.event(type);
+    test.key(SDL_SCANCODE_BACKSPACE);
+    type.text.text="1";
+    test.input.event(type);
+    test.key(SDL_SCANCODE_RETURN);
+    check(panel.pending() && !panel.typing(),"submit slot name");
+    auto restored=panel.apply(test.run,View::Cab);
+    const auto slot=slot_path(test.sim.content,"Spätdienst 1",false);
+    check(!panel.open() && !restored && preview_journey(slot).ticks==10,"saved journey preview");
+    test.advance(12);
+    shortcut(SDL_SCANCODE_F7);
+    test.click(201,232);
+    test.key(SDL_SCANCODE_RETURN);
+    check(panel.confirming() && !panel.pending(),"existing slot needs confirmation");
+    test.key(SDL_SCANCODE_ESCAPE);
+    check(!panel.confirming() && panel.open(),"cancel overwrite");
+    test.key(SDL_SCANCODE_RETURN);
+    test.key(SDL_SCANCODE_RETURN);
+    test.run.save(slot);
+    fs::last_write_time(slot,fs::last_write_time(slot)+std::chrono::seconds(3));
+    panel.apply(test.run,View::Exterior);
+    check(panel.open() && !panel.pending(),"changed destination");
+    test.key(SDL_SCANCODE_ESCAPE);
+    shortcut(SDL_SCANCODE_F12);
+    check(!panel.saving() && panel.open(),"switch to load");
+    test.key(SDL_SCANCODE_RETURN);
+    check(panel.confirming() && !panel.pending(),"confirm resume");
+    test.key(SDL_SCANCODE_RETURN);
+    restored=panel.apply(test.run,View::Cab);
+    check(restored && restored->checkpoint && restored->view==View::Cab && restored->save.empty(),"resume candidate");
+    Journey loaded(*restored);
+    check(loaded.sim.frame==22,"slot replay tick");
+    test.key(SDL_SCANCODE_ESCAPE);
+    std::cout<<"Named save, Unicode entry, pointer, stale file, cancellation and slot replay passed\n";
+
+    auto& cards=test.ui.drivers;
+    shortcut(SDL_SCANCODE_F4);
+    test.advance(20);
+    check(cards.open() && test.sim.frame==22,"driver selection freezes");
+    test.key(SDL_SCANCODE_N);
+    check(cards.typing() && SDL_TextInputActive(window),"start name entry");
+    type.text.text="Spätdienst Ü";
+    test.input.event(type);
+    test.key(SDL_SCANCODE_BACKSPACE);
+    type.text.text="2";
+    test.input.event(type);
+    test.key(SDL_SCANCODE_TAB);
+    type.text.text="1991-02-29";
+    test.input.event(type);
+    test.key(SDL_SCANCODE_RETURN);
+    check(cards.editing() && DriverCard::list(test.sim.content).empty(),"invalid driver date");
+    test.key(SDL_SCANCODE_DELETE);
+    type.text.text="1968-02-29";
+    test.input.event(type);
+    test.key(SDL_SCANCODE_TAB);
+    test.key(SDL_SCANCODE_RIGHT);
+    check(!cards.typing() && !SDL_TextInputActive(window),"marker input");
+    test.key(SDL_SCANCODE_RETURN);
+    check(cards.open() && !cards.editing() && !test.sim.options.card,"create without activation");
+    const auto record=DriverCard::find(test.sim.content,"Spätdienst 2");
+    test.key(SDL_SCANCODE_A);
+    test.key(SDL_SCANCODE_RETURN);
+    check(DriverCard::find(test.sim.content,record.id).archived,"archive with confirmation");
+    test.key(SDL_SCANCODE_A);
+    test.key(SDL_SCANCODE_RETURN);
+    check(!DriverCard::find(test.sim.content,record.id).archived,"restore with confirmation");
+    check(record.marker=="M" && record.birthday=="1968-02-29" && record.revision==1,"driver fields");
+    test.key(SDL_SCANCODE_RETURN);
+    check(cards.open() && !test.sim.options.card,"explicit driver confirmation");
+    test.key(SDL_SCANCODE_ESCAPE);
+    check(cards.open() && !test.sim.options.card,"cancel driver confirmation");
+    test.key(SDL_SCANCODE_RETURN);
+    test.key(SDL_SCANCODE_RETURN);
+    check(!cards.open() && test.sim.options.card && test.sim.options.driver==record.identity() &&
+          test.sim.report.saved_profile()==record.identity() && !test.sim.report.drive.id.empty(),"claim current drive");
+    const auto id=test.sim.report.drive.id;
+    test.sim.report.commit(test.sim);
+    const auto book=record.logbook(test.sim.content);
+    const auto history=driver::Book::read(book);
+    check(history.entries.size()==1 && history.entries.front().ticks==22 &&
+          history.entries.front().id==id,"practice credited once");
+    shortcut(SDL_SCANCODE_F4);
+    test.key(SDL_SCANCODE_A);
+    check(!DriverCard::find(test.sim.content,record.id).archived,"active driver archive protection");
+    test.key(SDL_SCANCODE_TAB);
+    const auto log=test.draw();
+    check(std::any_of(log.ui.items.begin(),log.ui.items.end(),[](const auto& item) {
+        return item.text=="RECORDED DUTIES";
+    }),"driver history tab");
+    test.key(SDL_SCANCODE_E);
+    type.text.text="Another shift";
+    test.input.event(type);
+    test.key(SDL_SCANCODE_RETURN);
+    check(test.sim.report.display_name=="Another shift" && test.sim.report.drive.id==id &&
+          test.sim.options.logbook==book,"active driver rename");
+    test.key(SDL_SCANCODE_N);
+    type.text.text="Test colleague";
+    test.input.event(type);
+    test.key(SDL_SCANCODE_RETURN);
+    test.key(SDL_SCANCODE_RETURN);
+    test.key(SDL_SCANCODE_RETURN);
+    auto next=test.sim.options;
+    cards.apply_next(next);
+    check(!cards.open() && cards.staged() && next.card && next.card->name=="Test colleague" &&
+          next.driver!=test.sim.options.driver && next.logbook!=book && !fs::exists(next.logbook),
+          "another identity is staged for next service");
+    test.advance(8);
+    test.sim.report.commit(test.sim);
+    check(driver::Book::read(book).total().ticks==30 && !fs::exists(next.logbook),"original book stays current");
+    std::cout<<"Driver browser, date rejection, Unicode name, confirmation, history and next duty passed\n";
+}
+
+void verify_duty(Options o,SDL_Window* window) {
+    o.schedule="none";
+    o.time=4*3600+8*60+10;
+    Tester test(o,window);
+    auto& panel=test.ui.duties;
+    auto& cameras=test.scene.cameras;
+    const auto original=test.draw();
+    const auto open=[&] {
+        SDL_Event e{};
+        e.type=SDL_EVENT_KEY_DOWN;e.key.down=true;
+        e.key.mod=SDL_KMOD_SHIFT;e.key.scancode=SDL_SCANCODE_F5;
+        test.input.event(e);
+    };
+    open();
+    test.advance(30);
+    check(test.sim.frame==0 && panel.open() && panel.nearby() && panel.selected(),"live service search freezes");
+    const auto id=panel.selected()->id;
+    const auto target=panel.selected()->transform.point({0,1.5f,.6f});
+    test.key(SDL_SCANCODE_V);
+    const auto watch=test.draw();
+    const auto* bus=cameras.followed(test.sim);
+    check(bus && bus->id==id && !panel.open() && cameras.view==View::Exterior,"camera watching local service");
+    check(length(watch.camera.position-target)<18 &&
+          length(watch.camera.position-original.camera.position)>10,"camera is near selected bus");
+    test.advance(10);
+    check(test.sim.frame==10 && cameras.followed(test.sim),"camera did not release after tick");
+    test.key(SDL_SCANCODE_F3);
+    check(!cameras.followed(test.sim),"camera back to player");
+    open();
+    test.key(SDL_SCANCODE_RETURN);
+    check(panel.confirming() && !panel.pending(),"new service confirmation");
+    test.key(SDL_SCANCODE_ESCAPE);
+    check(panel.open() && !panel.confirming(),"cancel switch");
+    const auto fleet=test.scene.fleet_assignment(panel.selected()->id);
+    check(fleet && !fleet->number.empty(),"assigned fleet identity");
+    test.key(SDL_SCANCODE_B);
+    test.key(SDL_SCANCODE_RETURN);
+    test.key(SDL_SCANCODE_RETURN);
+    check(panel.pending(),"accept active bus");
+    auto moving=panel.apply(test.sim,test.scene);
+    check(moving && moving->duty && moving->duty->speed>0 && !moving->autodrive && !moving->checkpoint &&
+          moving->save.empty() && moving->drive.empty() && moving->sheet==Sheet::None && moving->view==View::Cab,
+          "new live duty options");
+    check(test.sim.content.require(moving->bus)==fleet->bus && moving->number==fleet->number &&
+          moving->plate==fleet->registration && moving->livery==fleet->paint,"keep visible bus details");
+    Journey joined(*moving);
+    check(joined.sim.state().gear==vehicle::Gear::Drive &&
+          std::abs(joined.sim.state().speed-moving->duty->speed)<.02f &&
+          joined.sim.route.index==moving->stop && joined.sim.scheduled.buses().empty(),"handoff speed, lane and reservation");
+    // The pending ride and the original can coexist. A failed load may
+    // return to the paused browser without mutating the original.
+    test.key(SDL_SCANCODE_TAB);
+    check(!panel.nearby() && panel.selected(),"timetable mode");
+    test.key(SDL_SCANCODE_RIGHT);
+    check(panel.relief() && *panel.relief()==panel.selected()->stop,"next actual platform");
+    test.key(SDL_SCANCODE_END);
+    check(panel.relief() && *panel.relief()==panel.selected()->platforms.size()-1,"final row");
+    test.key(SDL_SCANCODE_HOME);
+    check(!panel.relief(),"join now");
+    test.click(1008,370);
+    check(panel.relief().has_value(),"click next stop");
+    test.key(SDL_SCANCODE_O);
+    test.key(SDL_SCANCODE_L);
+    test.key(SDL_SCANCODE_RETURN);
+    test.key(SDL_SCANCODE_RETURN);
+    auto relief=panel.apply(test.sim,test.scene);
+    check(relief && relief->duty && relief->duty->speed==0 && relief->autodrive && relief->estimate_load && relief->time>o.time,
+          "future passenger call");
+    test.key(SDL_SCANCODE_T);
+    check(panel.selected() && panel.selected()->time>o.time,"find next eligible departure");
+    test.key(SDL_SCANCODE_F5);
+    check(panel.selected() && panel.selected()->time==test.sim.state().time,"refresh current time");
+    test.key(SDL_SCANCODE_ESCAPE);
+    check(!test.ui.frozen() && !test.sim.options.duty && test.sim.frame==10,"original service unaffected");
+    std::cout<<"Scheduled search, live tracking, moving transfer, timetable and relief selection passed\n";
+}
+
+void verify_couplings(Options o,SDL_Window* window) {
+    o.bus="Vehicles/VanHool_A3xx/VHA32598_Main.bus";
+    if(!fs::is_regular_file(o.root/o.bus)) return;
+    Tester test(o,window);
+    check(test.sim.bus->trailers().size()==2,"expected two joints");
+    SDL_Event e{};
+    e.type=SDL_EVENT_KEY_DOWN;
+    e.key.down=true;
+    e.key.scancode=SDL_SCANCODE_F3;
+    e.key.mod=SDL_KMOD_SHIFT;
+    for(auto index:{1u,2u,0u}) {
+        test.input.event(e);
+        check(test.ui.coupling==index && !test.ui.frozen(),"coupling selection");
+        test.advance(2);
+        const auto frame=test.draw();
+        const auto gauge=std::find_if(frame.ui.items.begin(),frame.ui.items.end(),[](const auto& item) {
+            return item.text=="Body forward";
+        });
+        check((gauge!=frame.ui.items.end())==(index!=0),"coupling gauge presence");
+    }
+    check(test.sim.frame==6,"coupling freezes simulation");
+    std::cout<<"Both articulated joints, gauge selection and live simulation passed\n";
+}
+
+void verify_commands(Options o,SDL_Window* window) {
+    using A=MenuAction;
+    Rig test(o,window);
+    auto& menu=test.ui.commands;
+    auto tap=[&]{
+        test.key(SDL_SCANCODE_LALT);
+        test.key(SDL_SCANCODE_LALT,false);
+    };
+    auto type=[&](const char* text) {
+        SDL_Event e{};
+        e.type=SDL_EVENT_TEXT_INPUT;
+        e.text.text=text;
+        test.input.event(e);
+    };
+    auto button=[&](SDL_GamepadButton value){
+        SDL_Event e{};
+        e.type=SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        e.gbutton.button=static_cast<Uint8>(value);
+        test.input.event(e);
+    };
+    tap();
+    test.advance(10);
+    check(menu.open() && test.sim.frame==0 && SDL_TextInputActive(window),"actions pause and text input");
+    check(menu.grid() && menu.size()==15 && menu.selected()==A::NewService,"five by three command grid");
+    const auto view=test.draw(480,270);
+    check(view.ui.items.size()>=17,"all buttons and arrow visible in minimum window");
+    test.key(SDL_SCANCODE_LEFT);
+    check(menu.selected()==A::Autodrive,"wrap on the same row");
+    test.key(SDL_SCANCODE_DOWN);
+    check(menu.selected()==A::Workshop,"keep column when moving vertically");
+    test.key(SDL_SCANCODE_END);
+    check(menu.selected()==A::Report,"last quick action");
+    test.click(900,436);
+    check(menu.grid() && menu.selected()==A::None && !test.ui.quit,"unavailable bus removal");
+    test.key(SDL_SCANCODE_TAB);
+    check(!menu.grid() && menu.selected()==A::NewService,"Tab expands to command list");
+    for(int i=0;i<6;++i) {
+        check(menu.size()>=5 && !test.draw(640,360).ui.items.empty(),"action categories and small window");
+        test.key(SDL_SCANCODE_END);
+        test.key(SDL_SCANCODE_DOWN);
+        check(menu.selection()==0,"action wrap");
+        test.key(SDL_SCANCODE_TAB);
+    }
+    type("für 😀");
+    test.key(SDL_SCANCODE_BACKSPACE);
+    check(menu.query()=="für " && !menu.size(),"codepoint erase and no matches");
+    test.key(SDL_SCANCODE_RETURN);
+    check(menu.open(),"empty search refuses activation");
+    test.key(SDL_SCANCODE_ESCAPE);
+    type("cOuPLing");
+    check(menu.selected()==A::Coupling,"coupling shortcut name");
+    test.key(SDL_SCANCODE_ESCAPE);
+    type("aRTicUlated");
+    check(menu.selected()==A::Coupling,"case-insensitive lookup");
+    test.key(SDL_SCANCODE_RETURN);
+    check(menu.open() && !test.ui.coupling,"missing joint blocked");
+    test.key(SDL_SCANCODE_ESCAPE);
+    type("find a bus");
+    test.key(SDL_SCANCODE_RETURN);
+    check(!menu.open() && test.ui.duties.open() && !SDL_TextInputActive(window),"actions open duty panel");
+    test.key(SDL_SCANCODE_ESCAPE);
+    test.key(SDL_SCANCODE_ESCAPE);
+    check(test.ui.menu,"pause menu before actions");
+    button(SDL_GAMEPAD_BUTTON_NORTH);
+    check(menu.open() && !test.ui.menu,"controller opens actions");
+    button(SDL_GAMEPAD_BUTTON_EAST);
+    check(!menu.open() && test.ui.menu,"action close restores pause menu");
+    test.click(727,45);
+    check(test.ui.menu && !menu.open(),"outside pause form");
+    tap();
+    check(menu.open(),"Alt from pause menu");
+    test.key(SDL_SCANCODE_TAB);
+    test.click(625,215); // camera tab of the second-level list
+    check(menu.selected()==A::Cab,"pointer tab");
+    test.click(355,254); // driver seat
+    check(test.scene.cameras.view==View::Cab && !test.ui.frozen(),"pointer action");
+    test.click(576,667);
+    check(!menu.open(),"no invisible command target over the cab");
+    tap();
+    check(menu.grid(),"Alt reopens actions");
+    test.click(1127,649);
+    check(!menu.open() && menu.arrow(1127,649,1152,675),"collapse quick menu");
+    test.click(1127,649);
+    check(menu.grid(),"reopen quick menu");
+    button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    check(!menu.grid() && menu.selected()==A::Cab,"controller reaches remembered category");
+    button(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    button(SDL_GAMEPAD_BUTTON_SOUTH);
+    check(!menu.open() && test.scene.cameras.view==View::Passenger,"controller activation");
+    tap();
+    type("map text");
+    test.key(SDL_SCANCODE_RETURN);
+    check(menu.labels() && menu.object() && menu.size()>0,"map labels");
+    std::size_t objects=0;
+    for(const auto& entry:map_text(test.sim)) {
+        check(!entry.text.empty() && !entry.matches.empty(),"map label has an object");
+        objects+=entry.matches.size();
+    }
+    check(objects>=menu.size(),"object count");
+    test.key(SDL_SCANCODE_END);
+    check(menu.selection()==menu.size()-1,"text list last entry");
+    test.key(SDL_SCANCODE_HOME);
+    const auto pos=menu.object()->position;
+    test.key(SDL_SCANCODE_RIGHT);
+    test.key(SDL_SCANCODE_LEFT);
+    check(menu.occurrence()==0 && length(menu.object()->position-pos)<.01f,"label occurrences wrap");
+    test.key(SDL_SCANCODE_RETURN);
+    check(test.ui.paused && test.scene.cameras.view==View::Free &&
+          length(test.scene.cameras.free_position-pos)<10 && !SDL_TextInputActive(window),"paused label inspection");
+    test.key(SDL_SCANCODE_P);
+    tap();
+    type("entry points");
+    test.key(SDL_SCANCODE_RETURN);
+    check(menu.places() && menu.size()==test.sim.landscape.map.spawns.size(),"all entry points");
+    test.key(SDL_SCANCODE_RETURN);
+    check(menu.confirming() && test.sim.resets==0,"reset confirmation");
+    test.key(SDL_SCANCODE_DOWN);
+    check(!menu.confirming(),"navigation disarms reset");
+    const auto target=menu.index();
+    test.key(SDL_SCANCODE_RETURN);
+    test.key(SDL_SCANCODE_RETURN);
+    check(!menu.open() && test.sim.resets==1 && test.sim.landscape.start==target,"confirmed entry point");
+    tap();
+    SDL_Event focus{};
+    focus.type=SDL_EVENT_WINDOW_FOCUS_LOST;
+    test.input.event(focus);
+    check(!menu.open() && !SDL_TextInputActive(window) && test.ui.paused,"focus loss releases text input");
+    test.key(SDL_SCANCODE_P);
+    test.key(SDL_SCANCODE_LALT);
+    test.key(SDL_SCANCODE_F9);
+    test.key(SDL_SCANCODE_LALT,false);
+    check(!menu.open(),"Alt chord must not open tray");
+    tap();
+    type("mouse driving");
+    test.key(SDL_SCANCODE_RETURN);
+    check(test.ui.mouse.enabled() && !test.ui.mouse.engaged(),"mouse mode starts neutral");
+    test.click(1151,0);
+    vehicle::Controls request{};
+    for(int n=0;n<50;++n) request=test.input.controls(tick);
+    check(test.ui.mouse.engaged() && request.steer>.99f && request.throttle==1 && !request.brake,
+          "mouse drive axes through SDL");
+    SDL_Event mouse{};
+    mouse.type=SDL_EVENT_MOUSE_MOTION;
+    mouse.motion.x=576;
+    mouse.motion.y=675;
+    test.input.event(mouse);
+    request=test.input.controls(tick);
+    check(!request.steer && !request.throttle && request.brake==1,"mouse braking");
+    test.key(SDL_SCANCODE_P);
+    test.key(SDL_SCANCODE_P);
+    check(test.ui.mouse.enabled() && !test.ui.mouse.engaged(),"pause cancels latched pointer");
+    test.click(576,337);
+    test.input.event(focus);
+    check(!test.ui.mouse.enabled() && test.ui.paused,"mouse driving disarms on focus loss");
+    test.key(SDL_SCANCODE_P);
+    mouse={};
+    mouse.type=SDL_EVENT_KEY_DOWN;
+    mouse.key.down=true;
+    mouse.key.mod=SDL_KMOD_SHIFT;
+    mouse.key.scancode=SDL_SCANCODE_O;
+    test.input.event(mouse);
+    check(test.ui.mouse.enabled() && !test.ui.autodrive,"mouse shortcut");
+    mouse={};
+    mouse.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
+    mouse.button.button=SDL_BUTTON_RIGHT;
+    test.input.event(mouse);
+    check(!test.ui.mouse.enabled(),"right click restores cab input");
+    std::cout<<"Mouse steering and pedals, initial blend, focus and manual takeover passed\n";
+    std::cout<<"Action categories, search, pointer, pad, map labels and confirmed placement passed\n";
+}
+
+void verify_desktop(Options options,SDL_Window* window,const fs::path& path) {
+    Tester test(options,window);
+    test.verify_input();
+    test.climate();
+    test.console();
+    test.timetable();
+    test.preferences();
+    test.weather();
+    test.choice();
+    test.sales();
+    test.run.save(path);
+    Options open;
+    open.root=options.root;
+    open.resume=path;
+    prepare_resume(open);
+    Journey replay(open);
+    check(replay.sim.frame==test.sim.frame && replay.automatic==test.run.automatic,"resume");
+    for(int i=0;i<250;++i) {
+        replay.step(replay.automatic);
+        test.advance(1);
+    }
+    auto a=path.string()+"-a",b=path.string()+"-b";
+    replay.save(a);
+    test.run.save(b);
+    check(read_text(a)==read_text(b),"resumed manual history differs from reference");
+    std::cout<<"Input, pause, views, service switch, cab, fare desk and manual journey replay passed\n";
+}
+}
+
+int main(int argc,char** argv) try {
+    if(argc!=3) throw std::invalid_argument("usage: controls-verify GAME TEMPORARY-SAVE");
+    Options o;
+    o.root=argv[1];
+    // This test drives a hidden window, so SDL never grants it keyboard focus.
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
+    if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD)) throw std::runtime_error(SDL_GetError());
+    struct Quit {~Quit(){SDL_Quit();}} quit;
+    std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Native input test",1152,675,SDL_WINDOW_HIDDEN),SDL_DestroyWindow);
+    if(!window) throw std::runtime_error(SDL_GetError());
+    o.controls="none";
+    verify_commands(o,window.get());
+    verify_desktop(o,window.get(),argv[2]);
+    verify_workshop(o,window.get(),std::string(argv[2])+"-workshop");
+    verify_saves(o,window.get());
+    verify_couplings(o,window.get());
+    verify_duty(o,window.get());
+    verify_hardware(o,window.get(),argv[2]);
+    verify_lessons(o,window.get(),std::string(argv[2])+"-lesson");
+    o.tickets="TicketPacks/Hamburg_109/Hamburg_109.otp";
+    if(fs::is_regular_file(o.root/o.tickets)) {
+        Tester test(o,window.get());
+        test.products();
+        std::cout<<"Ten-product fare panel navigation passed\n";
+    }
+} catch(const std::exception& ex) {
+    std::cerr<<ex.what()<<'\n';
+    return 1;
+}
