@@ -474,12 +474,26 @@ void prepare_resume(Options &o) {
 Journey::Journey(Options options, Progress progress)
     : initial(options), sim(std::move(options), progress),
       automatic(initial.autodrive) {
+  const bool fresh = !initial.checkpoint;
   if (initial.checkpoint) {
     restore(*initial.checkpoint, progress);
     sim.options.checkpoint.reset();
     initial.checkpoint.reset();
   }
   sim.recording = !sim.options.headless || !sim.options.save.empty();
+  // Use the existing tick-zero action journal, so a restored journey
+  // replays exactly the same authored light switch operation.
+  if (fresh && !initial.cold && initial.situation.empty() && !initial.duty &&
+      !initial.demo && initial.drive.empty() &&
+      (initial.auto_start_bus ||
+       (!initial.headless && !initial.frames && !initial.benchmark.samples &&
+        !initial.benchmark.sweep_seconds)) &&
+      sim.bus->program().blocks.contains("trigger:cp_fahrerlicht_toggle")) {
+    const auto &locals = sim.bus->machine().locals;
+    const auto light = locals.find("cp_fahrerlicht_sw");
+    if (light == locals.end() || light->second == 0)
+      sim.action(vehicle::Action::ToggleCabLight);
+  }
   sim.start_trace();
 }
 

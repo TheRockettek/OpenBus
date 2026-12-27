@@ -158,7 +158,7 @@ struct Landscape::Prefetch {
         auto model = assets.model(obj.file);
         auto sample = default_sample(*model);
         result.models.emplace(obj.file, std::move(model));
-        result.samples.emplace(obj.file, ModelSample{std::move(sample), {}});
+        result.samples.emplace(obj.file, ModelSample{std::move(sample), {}, {}});
       } catch (const std::exception &) {
         // Demand preparation handles missing or unreadable definitions.
       }
@@ -347,9 +347,37 @@ void Landscape::place(Region &region, const world::Instance &obj,
       auto sample = samples.find(obj.file);
       if (sample == samples.end())
         sample =
-            samples.emplace(obj.file, ModelSample{default_sample(*model), {}})
+            samples.emplace(obj.file, ModelSample{default_sample(*model), {}, {}})
                 .first;
       const auto &parts = sample->second.parts;
+      // Only authored building categories enter the navigation map.
+      const auto &info = model->info();
+      const bool building = !obj.surface && !info.tree && !info.editor_only &&
+          !info.helper_arrow &&
+          std::none_of(info.groups.begin(), info.groups.end(), [](const auto &group) {
+            return key(group) == "automobile";
+          }) &&
+          std::any_of(info.groups.begin(), info.groups.end(), [](const auto &group) {
+            const auto name = key(group);
+            return name == "buildings" || name == "dbc buildings" ||
+                   name.starts_with("gebaeude") || name == "gebäude";
+          });
+      if (building && !parts.empty() && !sample->second.building_bounds) {
+        constexpr float high = std::numeric_limits<float>::max();
+        Point3 lo{high, high, high}, hi{-high, -high, -high};
+        for (const auto &part : parts)
+          for (const auto &vertex : part.mesh->vertices) {
+            const auto p = part.transform.point(vertex.position);
+            lo = {std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
+            hi = {std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
+          }
+        if (hi.x > lo.x && hi.y > lo.y && hi.z > lo.z)
+          sample->second.building_bounds = assets::Bounds{lo, hi};
+      }
+      if (building && sample->second.building_bounds) {
+        const auto &bounds = *sample->second.building_bounds;
+        region.buildings.push_back({transform, bounds.minimum, bounds.maximum});
+      }
       if (obj.surface)
         for (const auto &part : parts)
           region.tile.surfaces.add(*part.mesh, obj.transform * part.transform);
@@ -538,7 +566,7 @@ Region Landscape::load(std::size_t index) {
       if (prepared[i].model) {
         models.emplace(pending[i], std::move(prepared[i].model));
         samples.emplace(pending[i],
-                        ModelSample{std::move(prepared[i].sample), {}});
+                        ModelSample{std::move(prepared[i].sample), {}, {}});
       }
   }
   for (const auto &obj : region.tile.objects)

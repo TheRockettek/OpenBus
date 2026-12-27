@@ -65,6 +65,7 @@ struct Setup::Data {
   std::unique_ptr<StartScreen> start;
   bool home = false, service_loaded = false, changed_map = false;
   bool has_journey;
+  bool scenario_cold;
   std::optional<Daytime> daytime;
   StartScreen::Action intent = StartScreen::Action::None;
   std::map<std::string, std::vector<std::string>> inventory;
@@ -102,7 +103,7 @@ struct Setup::Data {
 
   Data(const Content &root, const Options &options, bool journey)
       : content(root), assets(content), settings(options),
-        has_journey(journey) {
+        has_journey(journey), scenario_cold(options.specified.contains("--cold")) {
     maps = map_names(content);
     if (maps.empty())
       throw std::runtime_error("no maps with global.cfg found");
@@ -117,6 +118,7 @@ struct Setup::Data {
       home = true;
       settings.start_screen = false;
     }
+    settings.cold = options.specified.contains("--cold") || !settings.auto_start_bus;
     settings.menu = false;
     settings.sheet = Sheet::None;
     settings.terminal = false;
@@ -648,6 +650,8 @@ struct Setup::Data {
     if (learning ? lessons.empty() : saves.empty())
       return {};
     auto result = settings;
+    // A saved situation restores its authored startup state.
+    result.cold = scenario_cold;
     const Options defaults;
     result.selection = {};
     result.specified.clear();
@@ -967,6 +971,7 @@ void Setup::preferences(const Options &options) {
   const auto values = Preferences::current(options);
   for (auto page : {Page::Display, Page::Sound, Page::Simulation})
     values.copy_page(data->settings, page);
+  data->settings.cold = !options.auto_start_bus;
 }
 void Setup::page(int offset) {
   if (data->daytime)

@@ -327,6 +327,8 @@ void errors() {
     reject([](auto& f,auto&){f.contacts.resize(max_contact_shadows+1);},"shadow count");
     reject([&](auto& f,auto&){f.draws[0].bindings.emplace_back().bump=bad;},"offset");
     reject([&](auto& f,auto&){f.ui.text(10,bad,12,"test");},"UI coordinate");
+    reject([&](auto& f,auto&){f.ui.text(10,10,12,"test",rgb(0xffffff),20,Overlay::Align::Center,bad);},"UI rotation");
+    reject([&](auto& f,auto&){f.ui.triangle({0,0,0},{10,0,10},{bad,0,20},rgb(0xffffff));},"UI triangle coordinate");
     reject([](auto& f,auto&){f.particles.emplace_back().opacity=2;},"particle opacity");
     reject([](auto& f,auto&){f.lights.push_back({{},{1,1,1},-1});},"light radius");
     reject([&](auto&,auto& m){m.vertices[0].v=bad;},"UV");

@@ -170,6 +170,14 @@ void setting_profiles() {
     check(profile.encode().find("private")==std::string::npos,"stored personal data");
     for(const auto& s:profile.notes) check(s.find("private")==std::string::npos,"printed personal data");
     check(Preferences::read(saved).encode()==profile.encode(),"preferences round trip");
+    check(!Options{}.auto_start_bus && !Options{}.minimap_3d &&
+          !Options{}.minimap_buildings, "new buses and minimap defaults");
+    auto aids = Options::parse(std::array<std::string_view,3>{
+        "--auto-start-bus","--minimap-3d","--minimap-buildings"});
+    Preferences::current(aids).save(content,saved);
+    const auto configured=Preferences::read(saved).values;
+    check(configured.auto_start_bus && configured.minimap_3d &&
+          configured.minimap_buildings,"driving aid preferences round trip");
     const std::array<std::string_view,8> args{"--volume",".5","--no-traffic","--shadows",
         "--max-fps","100","--preset","City.oop"};
     auto o=Options::parse(args);
@@ -812,7 +820,7 @@ void streamed_regions() {
         <<"[mesh]\nmarker.x\n[matl]\nMarker.bmp\n0\n[matl_alpha]\n1\n";
     std::ofstream(scenery/"model/marker.x")<<R"(xof 0302txt 0032
         Mesh marker {
-            3; 0;0;0;, 1;0;0;, 0;1;0;;
+            3; 0;0;0;, 1;0;0;, 0;1;1;;
             1;3;0,1,2;;
             MeshTextureCoords {3;0;0;,1;0;,0;1;;}
             MeshMaterialList {1;1;0;;
@@ -820,6 +828,12 @@ void streamed_regions() {
             }
         }
     )";
+    std::ofstream(scenery/"building.sco") << "[groups]\n1\nBuildings\n[mesh]\nmarker.x\n";
+    {
+        std::ofstream objects(folder/"tile_0.map",std::ios::app);
+        objects<<"[object]\n0\nScenery/Marker/building.sco\n20\n10\n10\n10\n0\n0\n0\n0\n";
+        objects<<"[object]\n0\nScenery/Marker/marker.sco\n21\n10\n12\n10\n0\n0\n0\n0\n";
+    }
     {
         std::ofstream objects(folder/"tile_2.map",std::ios::app);
         for(int i=0;i<2;++i)
@@ -839,6 +853,9 @@ void streamed_regions() {
     scene.stream({10,10,10});
     check(scene.loaded.size()==1 && scene.loaded.contains(0),
           "initial demand loads only the nearby region");
+    check(scene.loaded.at(0).buildings.size()==1 &&
+          close(scene.loaded.at(0).buildings.front().maximum-scene.loaded.at(0).buildings.front().minimum,{1,1,1}),
+          "minimap bounds include building classification and exclude generic scenery");
     for(int x=50;x<=410;x+=40)
         scene.stream({float(x),11,10});
     check(scene.loaded.contains(1) && !scene.loaded.contains(2),

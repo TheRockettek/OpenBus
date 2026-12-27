@@ -23,13 +23,27 @@ std::string metres(float distance) {
 void minimap(Canvas c, const Session &sim, const Presentation &scene) {
   const auto &state = sim.state();
   const float x = c.w - 199, y = c.h - 199, m = x + 88, n = y + 88;
-  c.box(x, y, 176, 176, rgb(0xe2e8ec), 12);
+  const bool perspective = sim.options.minimap_3d;
+  constexpr auto ground = rgb(0xe2e8ec);
+  c.box(x, y, 176, 176, perspective ? rgb(0xb2d5ed) : ground, 12);
+  if (perspective) {
+    c.box(x, y + 47, 176, 129, ground, 12);
+    c.box(x, y + 47, 176, 20, ground);
+  }
   const auto forward = state.transform().vector({0, 0, 1});
   const auto direction = [&](Point3 v) {
     return Point3{v.x * forward.z - v.z * forward.x, 0,
                   -(v.z * forward.z + v.x * forward.x)};
   };
-  const auto project = [&](Point3 p) {return direction(p - state.position) * .74f;};
+  const auto project = [&](Point3 p) {
+    const auto local = direction(p - state.position);
+    if (!perspective)
+      return local * .74f;
+    // Virtual camera behind the bus, pitched towards the road.
+    const float depth = std::max(5.f, 58.f - local.z);
+    return Point3{local.x * 85.f / depth, 0,
+                  -41.f + (59.f * 58.f - (p.y-state.position.y)*85.f) / depth};
+  };
   const auto inside = [](Point3 p) {
     return std::abs(p.x) < 67 && std::abs(p.z) < 67;
   };
@@ -38,9 +52,22 @@ void minimap(Canvas c, const Session &sim, const Presentation &scene) {
                        float thickness) {
     if (line.size() < 2)
       return;
-    auto a = project(offset + line.front());
+    auto previous = offset + line.front();
     for (std::size_t i = 1; i < line.size(); ++i) {
-      const auto b = project(offset + line[i]);
+      auto start = previous, end = offset + line[i];
+      previous = end;
+      if (perspective) {
+        const float near = 53.f;
+        const float da = direction(start-state.position).z;
+        const float db = direction(end-state.position).z;
+        if (da >= near && db >= near)
+          continue;
+        if (da >= near)
+          start += (end-start)*((da-near)/(da-db));
+        else if (db >= near)
+          end = start+(end-start)*((near-da)/(db-da));
+      }
+      const auto a = project(start), b = project(end);
       const auto d = b - a;
       float lo = 0, hi = 1;
       const auto clip = [&](float p, float q) {
@@ -55,9 +82,10 @@ void minimap(Canvas c, const Session &sim, const Presentation &scene) {
       if (clip(-d.x, a.x + 78) && clip(d.x, 78 - a.x) &&
           clip(-d.z, a.z + 78) && clip(d.z, 78 - a.z)) {
         const auto from = a + d * lo, to = a + d * hi;
-        c.line(m + from.x, n + from.z, m + to.x, n + to.z, color, thickness);
+        const float scale = perspective ?
+            std::clamp(58.f / std::max(5.f,58.f-direction((start+end)*.5f-state.position).z),.15f,1.3f) : 1.f;
+        c.line(m + from.x, n + from.z, m + to.x, n + to.z, color, thickness*scale);
       }
-      a = b;
     }
   };
   struct Road {const world::Path *path; Point3 offset; int tier;};
@@ -86,6 +114,74 @@ void minimap(Canvas c, const Session &sim, const Presentation &scene) {
       if (road.tier == tier)
         draw_path(road.path->points, road.offset, colors[std::size_t(tier)], width);
   }
+  if (perspective && sim.options.minimap_buildings) {
+    struct Face {
+      std::array<Point3,4> points;
+      float depth;
+      render::Color color;
+    };
+    std::vector<Face> faces;
+    constexpr std::array<std::array<unsigned,4>,5> sides{{
+        {0,2,6,4}, {1,5,7,3}, {0,1,3,2}, {4,6,7,5}, {2,3,7,6}}};
+    for (const auto &[id, region] : sim.landscape.loaded)
+      for (const auto &building : region.buildings) {
+        std::array<Point3, 8> corners;
+        std::array<float, 8> depths;
+        bool visible = true;
+        float left=78,right=-78,top=78,bottom=-78;
+        for (unsigned i = 0; i < corners.size(); ++i) {
+          const auto lo = building.minimum, hi = building.maximum;
+          const auto world = building.pose.point({i & 1 ? hi.x : lo.x,
+              i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z});
+          corners[i] = project(world);
+          depths[i] = direction(world-state.position).z;
+          visible &= depths[i] < 53;
+          left=std::min(left,corners[i].x); right=std::max(right,corners[i].x);
+          top=std::min(top,corners[i].z); bottom=std::max(bottom,corners[i].z);
+        }
+        if (!visible || left>=78 || right<=-78 || top>=78 || bottom<=-78)
+          continue;
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+          Face face{{},0,i == 4 ? rgb(0xc4c9ce) :
+                         i < 2 ? rgb(0x9daab4) : rgb(0xb0bbc4)};
+          for (std::size_t j = 0; j < 4; ++j) {
+            const auto index = sides[i][j];
+            face.points[j] = corners[index];
+            face.depth += depths[index];
+          }
+          faces.push_back(face);
+        }
+      }
+    // Paint farther faces first, keeping route cues and bus icons above them.
+    std::stable_sort(faces.begin(),faces.end(),[](const auto &a,const auto &b) {
+      return a.depth < b.depth;
+    });
+    for (const auto &face : faces) {
+      // Clip the projected face to the map rectangle, preserving buildings
+      // that intersect the edge of the view.
+      std::vector<Point3> polygon(face.points.begin(),face.points.end());
+      for (const auto axis : {Point3{1,0,0},Point3{-1,0,0},
+                              Point3{0,0,1},Point3{0,0,-1}}) {
+        if (polygon.empty())
+          break;
+        std::vector<Point3> clipped;
+        auto a=polygon.back();
+        for (const auto b : polygon) {
+          const float da=dot(a,axis)-78, db=dot(b,axis)-78;
+          if ((da<=0)!=(db<=0))
+            clipped.push_back(a+(b-a)*(da/(da-db)));
+          if (db<=0)
+            clipped.push_back(b);
+          a=b;
+        }
+        polygon=std::move(clipped);
+      }
+      for (auto &point : polygon)
+        point=(point+Point3{m,0,n})*c.scale;
+      for (std::size_t i=2;i<polygon.size();++i)
+        c.out.triangle(polygon[0],polygon[i-1],polygon[i],face.color);
+    }
+  }
   for (const auto &path : sim.route.lines)
     draw_path(path, {}, rgb(0x497cfe), 3.2f);
   for (const auto &stop : sim.route.stands) {
@@ -100,39 +196,38 @@ void minimap(Canvas c, const Session &sim, const Presentation &scene) {
     c.box(m + p.x - 2, n + p.z - 2, 4, 4, white, 2);
   }
   const auto marker = [&](const Mat4 &pose, const std::string &line,
-                          render::Color color, bool bus) {
+                          render::Color color) {
     const auto p = project(pose.point({}));
-    if (!inside(p))
+    if ((perspective && direction(pose.point({})-state.position).z >= 53) || !inside(p))
       return;
-    const auto facing = normalized(direction(pose.vector({0, 0, 1})), {0,0,-1});
-    const float w = bus ? 24.f : 6.f, h = bus ? 14.f : 6.f;
+    const auto forward_point = project(pose.point({0,0,5}));
+    const auto facing = normalized(forward_point - p, {0,0,-1});
+    const float w = 14, h = 24;
     const float px = m + p.x, py = n + p.z;
-    c.box(px-w/2, py-h/2, w, h, rgb(0x101010), 1);
-    c.box(px-w/2+1, py-h/2+1, w-2, h-2, color, 0);
-    const float edge = std::min(w*.5f/std::max(.001f,std::abs(facing.x)),
-                                h*.5f/std::max(.001f,std::abs(facing.z)));
-    const auto tip = facing * (edge + (bus ? 5.f : 3.f));
-    const auto side = Point3{-facing.z,0,facing.x} * (bus ? 3.f : 2.f);
-    const auto back = facing * (edge - 1);
-    // Two filled strokes form a compact arrowhead at the rectangle edge.
-    c.line(px+back.x+side.x,py+back.z+side.z,px+tip.x,py+tip.z,ink,3);
-    c.line(px+back.x-side.x,py+back.z-side.z,px+tip.x,py+tip.z,ink,3);
-    c.line(px+back.x+side.x,py+back.z+side.z,px+tip.x,py+tip.z,white,1.8f);
-    c.line(px+back.x-side.x,py+back.z-side.z,px+tip.x,py+tip.z,white,1.8f);
-    c.line(px+back.x,py+back.z,px+tip.x,py+tip.z,white,2.f);
-    if (bus && !line.empty()) {
+    const auto end = facing * (h*.5f);
+    const auto side = Point3{-facing.z,0,facing.x} * 3;
+    c.line(px-end.x,py-end.z,px+end.x,py+end.z,ink,w);
+    c.line(px-end.x+facing.x,py-end.z+facing.z,
+           px+end.x-facing.x,py+end.z-facing.z,color,w-2);
+    const auto tip = end + facing*5;
+    for (float sign : {-1.f,1.f}) {
+      c.line(px+end.x+sign*side.x,py+end.z+sign*side.z,
+             px+tip.x,py+tip.z,ink,3);
+      c.line(px+end.x+sign*side.x,py+end.z+sign*side.z,
+             px+tip.x,py+tip.z,white,1.8f);
+    }
+    if (!line.empty()) {
+      const float rotation = std::atan2(facing.z, facing.x);
       for (auto shift : {Point3{-1,0,0},Point3{1,0,0},Point3{0,0,-1},Point3{0,0,1}})
-        c.out.text((px-w/2+shift.x)*c.scale,(py-6+shift.z)*c.scale,10*c.scale,line,white,w*c.scale,render::Overlay::Align::Center);
-      c.out.text((px-w/2)*c.scale,(py-6)*c.scale,10*c.scale,line,ink,w*c.scale,render::Overlay::Align::Center);
+        c.out.text((px-h/2+shift.x)*c.scale,(py-6+shift.z)*c.scale,10*c.scale,line,white,h*c.scale,render::Overlay::Align::Center,rotation);
+      c.out.text((px-h/2)*c.scale,(py-6)*c.scale,10*c.scale,line,ink,h*c.scale,render::Overlay::Align::Center,rotation);
     }
   };
-  for (const auto &vehicle : sim.landscape.traffic.agents())
-    if (vehicle.kind == 0)
-      marker(vehicle.transform, {}, rgb(0x718694), false);
   for (const auto &bus : sim.scheduled.buses())
     if (inside(project(bus.transform.point({}))))
-      marker(bus.transform, bus.line, scene.service_color(bus.id), true);
-  marker(state.transform(), state.line, scene.player_color(), true);
+      marker(bus.transform, bus.line, scene.service_color(bus.id));
+  marker(state.transform(), state.line, scene.player_color());
+  if (perspective) return;
   c.box(x+8,y+142,160,25,rgb(0xe2e8ec),4);
   c.text(x+13,y+148,11,"100 m",rgb(0x455768));
   c.line(x+83,y+156,x+157,y+156,rgb(0x455768),1.5f);
@@ -249,6 +344,21 @@ void gauges(Canvas c, const Session &sim, const Presentation &scene) {
            rt.layover > 0 ? "Depart in " + clock_string(std::ceil(rt.layover))
                           : "Due " + clock_string(leg.arrival),
            rt.layover > 0 ? amber : mint, 202);
+  }
+  if (const auto &host = sim.bus->host(); host.schedule && !rt.complete &&
+      host.next_stop < host.schedule->stops.size()) {
+    const auto &stop = host.schedule->stops[host.next_stop];
+    const auto delay = std::lround(host.delay_seconds + stop.departure - stop.arrival);
+    const auto seconds = std::abs(delay);
+    std::ostringstream label;
+    label << (delay > 0 ? "Late " : delay < 0 ? "Early " : "On time ");
+    if (seconds >= 3600)
+      label << seconds / 3600 << ':' << std::setw(2) << std::setfill('0');
+    label << seconds / 60 % 60 << ':' << std::setw(2) << std::setfill('0') << seconds % 60;
+    const float top = rt.services.empty() ? 121.f : 165.f;
+    c.box(22, top, 382, 36, panel, 9);
+    c.text(37, top + 8, 14, "Next stop arrival", gray, 180);
+    c.text(220, top + 8, 14, label.str(), delay > 0 ? amber : mint, 174);
   }
   c.box(c.w - 233, 22, 211, 67, panel, 11);
   c.text(c.w - 217, 30, 21, clock_string(s.time), white, 119);

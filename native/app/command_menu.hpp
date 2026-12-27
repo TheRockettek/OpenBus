@@ -10,7 +10,7 @@ struct MenuIcons;
 // Logical operations are shared by search results, pointer hits and the
 // controller. The SDL layer only interprets the operation after the menu closes.
 enum class MenuAction {
-    None,Close,NewService,Duties,Drivers,Save,Load,Pause,PauseMenu,
+    None,Close,NewService,RemoveBus,Duties,Drivers,Save,Load,Pause,PauseMenu,
     Timetable,Destination,Terminal,Sales,Report,Autodrive,Lesson,
     Doors,Climate,Workshop,Equipment,Coupling,Mouse,
     Cab,Passenger,Exterior,Map,Free,PrevView,NextView,Recenter,

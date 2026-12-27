@@ -2,7 +2,7 @@
 
 Tap **Left Alt** for the 5 × 3 command grid at the lower right. Use the arrows and Enter, or press and release on the same icon. The small arrow collapses the grid. To search, begin typing or press **Tab**. Right click or either controller shoulder also switches from the grid to the list. Simulation time stops while you choose. Activating a live panel such as the heater resumes the driving clock.
 
-The [grid](../native/app/quick_commands.cpp) follows the recovered `Tform_menu3` control order. **Remove bus** and **Clear accident** are unavailable. Repair and refuelling use the workshop. **Time** opens the compact date and clock dialog. **Weather** opens the full conditions panel. The driving aids are also available on **F8**.
+The [grid](../native/app/quick_commands.cpp) follows the recovered `Tform_menu3` control order. **Remove bus** ends the current journey and returns to the main menu. **Clear accident** is unavailable. Repair and refuelling use the workshop. **Time** opens the compact date and clock dialog. **Weather** opens the full conditions panel. The driving aids are also available on **F8**.
 
 On first opening the grid, the [icon reader](../native/app/menu_icons.cpp) can read bitmap data from the installation's `Omsi.exe` as a regular file. It does not load or run Windows code. If the image list is missing or invalid, text labels remain available. No extracted icon file is required in the source package.
 

@@ -7,8 +7,7 @@ namespace {
 using A = MenuAction;
 // Tform_menu3.FormCreate allocates column-first. Each event number is
 // column + 5 * row. The final button skips the controller variant at 13.
-// Leave "delete bus" and "clear crash" disabled. Neither has a faithful
-// operation in a driving session which must retain a player vehicle.
+// Removing the player bus ends the journey and returns to the start screen.
 struct Shortcut {
   A command;
   const char *caption;
@@ -17,7 +16,7 @@ struct Shortcut {
 constexpr std::array<Shortcut, 15> shortcuts{
     {{A::NewService, "New bus", "Choose a bus and service"},
      {A::Duties, "Find bus", "Find a bus"},
-     {A::None, "Remove", "Remove bus (unavailable)"},
+     {A::RemoveBus, "Remove", "Remove bus and return to main menu"},
      {A::Places, "Position", "Move bus to an entry point"},
      {A::Autodrive, "AI driver", "Automatic driver"},
      {A::Timetable, "Timetable", "Timetable"},

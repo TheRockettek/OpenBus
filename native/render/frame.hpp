@@ -164,7 +164,7 @@ struct Draw {
 
 // Overlay coordinates are drawable pixels, with the origin at top left.
 struct Overlay {
-    enum class Kind { Box, Line, Text, Picture };
+    enum class Kind { Box, Line, Text, Picture, Triangle };
     enum class Align { Left, Center, Right };
     struct Item {
         Kind kind;
@@ -173,6 +173,8 @@ struct Overlay {
         std::string text;
         std::filesystem::path texture;
         Align align=Align::Left;
+        float rotation=0; // clockwise radians around the text centre
+        Point3 third{}; // third vertex for a filled triangle
     };
     std::vector<Item> items;
     void box(float x, float y, float w, float h, Color color, float radius=0) {
@@ -182,8 +184,13 @@ struct Overlay {
         items.push_back({Kind::Line,x,y,x2,y2,width,color,{},{}});
     }
     void text(float x, float y, float size, std::string value, Color color=rgb(0xffffff),
-              float max_width=0, Align align=Align::Left) {
-        items.push_back({Kind::Text,x,y,max_width,size,0,color,std::move(value),{},align});
+              float max_width=0, Align align=Align::Left, float rotation=0) {
+        items.push_back({Kind::Text,x,y,max_width,size,0,color,std::move(value),{},align,rotation});
+    }
+    void triangle(Point3 a, Point3 b, Point3 c, Color color) {
+        Item item{Kind::Triangle,a.x,a.z,b.x,b.z,0,color,{},{}};
+        item.third=c;
+        items.push_back(std::move(item));
     }
     void picture(float x, float y, float w, float h, std::filesystem::path name, Color tint=rgb(0xffffff)) {
         items.push_back({Kind::Picture,x,y,w,h,0,tint,{},std::move(name)});

@@ -26,6 +26,10 @@ void Input::command(MenuAction action) {
   case A::NewService:
     shortcut(SDL_SCANCODE_F10);
     break;
+  case A::RemoveBus:
+    release();
+    ui.remove_bus = true;
+    break;
   case A::Duties:
     ui.duties.show(sim);
     break;

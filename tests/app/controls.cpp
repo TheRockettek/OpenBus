@@ -51,8 +51,23 @@ struct Tester:Rig {
         const auto aids=draw();
         check(ui.aids && sim.options.ui && !aids.ui.items.empty(),"optional driving aids");
         check(std::any_of(aids.ui.items.begin(),aids.ui.items.end(),[&](const auto& item) {
-            return item.text==sim.state().line && item.x>900 && item.y>450;
-        }),"minimap shows player bus line inside marker");
+            return item.text==sim.state().line && item.x>900 && item.y>450 &&
+                   std::abs(item.rotation)>1.f;
+        }),"minimap shows rotated player bus line inside marker");
+        check(std::any_of(aids.ui.items.begin(),aids.ui.items.end(),[](const auto& item) {
+            return item.text=="Next stop arrival";
+        }),"HUD shows scheduled arrival difference");
+        sim.options.minimap_3d=true;
+        sim.options.minimap_buildings=true;
+        auto& buildings=sim.landscape.loaded.begin()->second.buildings;
+        buildings.push_back({sim.state().transform()*Mat4::translation({15,0,45}),
+                             {-4,0,-4},{4,12,4}});
+        const auto perspective=draw();
+        check(std::any_of(perspective.ui.items.begin(),perspective.ui.items.end(),[](const auto& item) {
+            return item.kind==render::Overlay::Kind::Triangle;
+        }),"perspective minimap draws simplified building faces");
+        buildings.pop_back();
+        sim.options.minimap_3d=sim.options.minimap_buildings=false;
         key(SDL_SCANCODE_F8);
         check(!ui.aids && draw().ui.items.empty(),"hide driving aids");
         key(SDL_SCANCODE_F9);
@@ -468,7 +483,7 @@ struct Tester:Rig {
         check(ui.setup && ui.frozen(),"start chooser");
         Setup picker(sim.content,sim.options);
         auto choice=picker.accept();
-        check(choice && choice->selection.trip==0 && choice->spawn==0,"current trip in chooser");
+        check(choice && choice->selection.trip==0 && choice->spawn==0 && choice->cold,"current trip defaults to cold start");
         picker.move(-5);  // Number of linked trips
         picker.change(1);
         picker.move(5);
@@ -491,8 +506,17 @@ struct Tester:Rig {
         Session candidate(*next);
         Presentation pending(candidate);
         check(!pending.build(480,270).draws.empty() &&
-              candidate.state().destination!=sim.state().destination,"replacement ride");
+              candidate.state().destination!=sim.state().destination && !candidate.state().engine_on,"cold replacement ride");
         check(sim.landscape.start==0,"preview did not alter current service");
+        auto ready_options=sim.options;
+        ready_options.auto_start_bus=true;
+        Setup ready_picker(sim.content,ready_options);
+        auto ready_choice=ready_picker.accept();
+        check(ready_choice && !ready_choice->cold,"auto-start preference prepares new journey");
+        Journey ready(*ready_choice);
+        check(ready.sim.state().engine_on &&
+              ready.sim.bus->machine().locals.at("cp_fahrerlicht_sw")>0,
+              "ready bus starts with driver light");
         Setup conditions(sim.content,sim.options);
         check(!conditions.click(449,83,1152,675),"conditions tab");
         conditions.change(-1); // 1991
@@ -955,7 +979,9 @@ void verify_commands(Options o,SDL_Window* window) {
     test.key(SDL_SCANCODE_END);
     check(menu.selected()==A::Report,"last quick action");
     test.click(900,436);
-    check(menu.grid() && menu.selected()==A::None && !test.ui.quit,"unavailable bus removal");
+    check(!menu.open() && test.ui.remove_bus && !test.ui.quit,"remove current bus requests return to start");
+    test.ui.remove_bus=false;
+    tap();
     test.key(SDL_SCANCODE_TAB);
     check(!menu.grid() && menu.selected()==A::NewService,"Tab expands to command list");
     for(int i=0;i<6;++i) {

@@ -31,6 +31,59 @@ std::uint8_t pixel(const Image& image,int x,int y,int channel) {
     return image.rgba.at((std::size_t(y)*image.width+x)*4+channel);
 }
 
+// Dashboard layers can be separated by less than a millimetre. Translating
+// the camera and both meshes together must preserve which layer is visible.
+void close_depth_at_distance(Device& device) {
+    Frame f;
+    f.width=480; f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.sky_enabled=false;
+    f.environment.shadows=false;
+    f.environment.fog_density=0;
+    f.environment.ambient={1,1,1};
+    f.environment.light={};
+    f.images["near"]=solid(0,255,0);
+    f.images["far"]=solid(255,0,0);
+    auto near=rectangle("near"), far=rectangle("far");
+    for(auto& vertex:near->vertices)
+        vertex.position.z-=.0002f;
+    // The rear layer is intentionally submitted second, exposing depth ties.
+    f.draws.resize(2);
+    f.draws[0].mesh=near;
+    f.draws[1].mesh=far;
+    auto glass=rectangle(":mirror/close-depth");
+    for(auto& vertex:glass->vertices)
+        vertex.position.z-=2;
+    auto check_depth=[&](const char* message) {
+        const auto image=device.capture();
+        for(int y=120;y<=180;y+=10)
+            for(int x=210;x<=270;x+=10)
+                check(pixel(image,x,y,1)>200 && pixel(image,x,y,0)<10,message);
+    };
+    for(const auto position:{Point3{},Point3{8192,64,8192},Point3{8192.5f,64,8192.75f}}) {
+        f.camera.position=position;
+        f.camera.forward=position.x==0 ? Point3{0,0,1} : Point3{.03f,.01f,1};
+        for(auto& draw:f.draws) {
+            draw.world=Mat4::translation(position);
+            draw.model_origin=position;
+        }
+        check(device.render(f).calls==2,"both close depth layers submitted");
+        check_depth("close surfaces retain depth order as camera moves across world");
+
+        // A third panel displays the same scene through the secondary view.
+        auto& monitor=f.draws.emplace_back();
+        monitor.mesh=glass;
+        monitor.world=Mat4::translation(position);
+        auto camera=f.camera;
+        camera.aspect=1;
+        f.mirrors.push_back({":mirror/close-depth",camera,256,256});
+        check(device.render(f).mirrors==1,"close depth layers rendered in mirror");
+        check_depth("secondary view retains close depth order");
+        f.mirrors.clear();
+        f.draws.pop_back();
+    }
+}
+
 void material_lamps(Device& device) {
     Frame f;
     f.width=480;
@@ -665,6 +718,9 @@ int main(int argc,char** argv) try {
     f.ui.text(25,15,21,"Native test • Straße");
     f.ui.line(14,75,110,75,rgb(0xe6bf6a),5);
     f.ui.picture(385,25,44,44,"generated");
+    f.ui.triangle({290,0,10},{350,0,10},{290,0,70},rgb(0xff00ff));
+    f.ui.box(440,10,38,70,rgb(0));
+    f.ui.text(439,35,18,"123",rgb(0xffffff),40,Overlay::Align::Center,1.5707963f);
     auto stats=dev->render(f);
     check(stats.visible==2 && stats.calls==2 && stats.triangles==4 && stats.culled==1,"frustum counts");
     check(stats.resident_meshes==2 && stats.textures==2 && stats.missing_textures==0,"resource counts");
@@ -674,6 +730,15 @@ int main(int argc,char** argv) try {
     check(pixel(first,330,150,0)>130 && pixel(first,330,150,1)<90,"far visible at right");
     check(pixel(first,400,40,1)>190 && pixel(first,400,40,0)<50,"overlay image origin");
     check(pixel(first,20,75,0)>190 && pixel(first,20,75,2)<140,"overlay line");
+    check(pixel(first,300,20,0)>220 && pixel(first,300,20,2)>220 &&
+          pixel(first,300,20,1)<30,"filled overlay triangle");
+    int min_x=480,max_x=0,min_y=300,max_y=0;
+    for(int y=10;y<80;++y) for(int x=440;x<478;++x)
+        if(pixel(first,x,y,0)>180) {
+            min_x=std::min(min_x,x);max_x=std::max(max_x,x);
+            min_y=std::min(min_y,y);max_y=std::max(max_y,y);
+        }
+    check(max_y-min_y>max_x-min_x && max_y>min_y,"rotated overlay text");
     dev->render_frozen(f,false);
     check(dev->capture().rgba==first.rgba,"frozen background matches ordinary frame");
     dev->present();
@@ -815,6 +880,7 @@ int main(int argc,char** argv) try {
     night_lighting(*dev);
     terrain_layers(*dev);
     precipitation_sprite(*dev);
+    close_depth_at_distance(*dev);
     material_lamps(*dev);
     map_priorities(*dev);
     order_at_distance(*dev);

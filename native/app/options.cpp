@@ -492,6 +492,12 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.mirror_interval = parse_number(k, next(), 1, 4);
     else if (k == "--mirror-fps")
       o.mirror_fps = static_cast<int>(count(500));
+    else if (k == "--auto-start-bus" || k == "--no-auto-start-bus")
+      o.auto_start_bus = k == "--auto-start-bus";
+    else if (k == "--minimap-3d" || k == "--no-minimap-3d")
+      o.minimap_3d = k == "--minimap-3d";
+    else if (k == "--minimap-buildings" || k == "--no-minimap-buildings")
+      o.minimap_buildings = k == "--minimap-buildings";
     else if (k == "--dynamic-mirrors" || k == "--no-dynamic-mirrors")
       o.dynamic_mirrors = k == "--dynamic-mirrors";
     else if (k == "--stagger-mirrors" || k == "--no-stagger-mirrors")
@@ -1250,6 +1256,8 @@ Presentation
   --no-scenery-audio         Disable object sound sources in streamed regions
   --range METRES             Scenery range (80 to 1200, default 500)
   --volume N                 Master volume in [0,1]
+  --auto-start-bus            Start new menu-selected buses with driver light
+  --minimap-3d --minimap-buildings  Perspective driving map and building blocks
   --cold --menu --fullscreen --no-vsync --no-audio --no-ui --no-shadows --no-mirrors
   --no-standins              Disable substitute vehicle bodies and scenery
 

@@ -401,9 +401,16 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
                         const ViewPlan &view) {
   const auto &e = f.environment;
   surface.use();
-  surface.set("vp", camera.projection() * camera.view());
-  surface.set("lightVP", light_vp);
-  surface.set("eye", camera.position);
+  // Subtract the camera origin before transforming mesh vertices. Adding a
+  // large tile coordinate to each vertex and subtracting it in the view
+  // matrix rounds away sub-millimetre dashboard and display separation.
+  // Keep world axes for lighting, but express all positions in this view's
+  // local coordinate system, including secondary camera passes.
+  auto orientation = camera.view();
+  orientation.m[12] = orientation.m[13] = orientation.m[14] = 0;
+  surface.set("vp", camera.projection() * orientation);
+  surface.set("lightVP", light_vp * Mat4::translation(camera.position));
+  surface.set("eye", Point3{});
   surface.set("sun", e.sun);
   surface.set("sunlight", e.light);
   surface.set("ambient", e.ambient);
@@ -411,7 +418,7 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
   surface.set("displayLighting", e.light_curves.has_value());
   surface.set("horizon", e.horizon);
   surface.set("fog", e.fog_density);
-  surface.set("lampPosition", e.lamp_position);
+  surface.set("lampPosition", e.lamp_position - camera.position);
   surface.set("lampDirection", e.lamp_direction);
   surface.set("headlights", e.headlights);
   surface.set("lampRange", e.lamp_range);
@@ -422,7 +429,7 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
   const auto count = std::min(f.lights.size(), points.size());
   for (std::size_t i = 0; i < count; ++i) {
     const auto &light = f.lights[i];
-    auto [x, y, z] = light.position;
+    auto [x, y, z] = light.position - camera.position;
     auto [r, g, b] = light.color;
     points[i] = {x, y, z, light.radius};
     intensities[i] = {r, g, b, light.map_light ? 1.f : 0.f};
@@ -436,7 +443,7 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
   std::array<Color, max_contact_shadows> centers{}, shapes{}, strengths{};
   for (std::size_t i = 0; i < f.contacts.size(); ++i) {
     const auto &c = f.contacts[i];
-    const auto [x, y, z] = c.position;
+    const auto [x, y, z] = c.position - camera.position;
     const auto [a, b, d] = c.forward;
     centers[i] = {x, y, z, c.half_length};
     shapes[i] = {a, b, d, c.half_width};
@@ -502,7 +509,11 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
       diffuse[0] *= tint.x;
       diffuse[1] *= tint.y;
       diffuse[2] *= tint.z;
-      surface.set("world", s.draw->world);
+      auto world = s.draw->world;
+      world.m[12] -= camera.position.x;
+      world.m[13] -= camera.position.y;
+      world.m[14] -= camera.position.z;
+      surface.set("world", world);
       surface.set("receiveLamp", s.draw->receives_headlights);
       surface.set("receiveMap", s.draw->receives_map_light);
       surface.set("ground", s.draw->ground);
@@ -567,7 +578,8 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
         const auto glow = std::clamp(.38f - e.sun.y * 5, 0.f, 1.f);
         if (glow > 0) {
           bind(f, 10, map->image, true);
-          surface.set("groundRegion", Color{map->origin.x, map->origin.z,
+          surface.set("groundRegion", Color{map->origin.x - camera.position.x,
+                                            map->origin.z - camera.position.z,
                                             1 / map->width, glow});
           layers |= 1024;
         }
@@ -731,8 +743,26 @@ void OpenGL::interface(const Frame &f) {
       }
       x = std::round(x);
       y = std::round(y);
+      if (item.rotation != 0) {
+        const float cosine = std::cos(item.rotation), sine = std::sin(item.rotation);
+        uy = ux * sine;
+        vx = -vy * sine;
+        ux *= cosine;
+        const float old_height = vy;
+        vy *= cosine;
+        // Keep the aligned glyph centre fixed while rotating its basis.
+        const float old_width = std::hypot(ux, uy);
+        x += (old_width - ux - vx) * .5f;
+        y += (old_height - uy - vy) * .5f;
+      }
       break;
     }
+    case Kind::Triangle:
+      ux = item.w-x;
+      uy = item.h-y;
+      vx = item.third.x-x;
+      vy = item.third.z-y;
+      break;
     case Kind::Picture:
       mode = 2;
       bind(f, 0, item.texture);
@@ -745,7 +775,10 @@ void OpenGL::interface(const Frame &f) {
     overlay.set("extent", ux, vy);
     overlay.set("radius", radius);
     overlay.set("mode", mode);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (item.kind == Kind::Triangle)
+      glDrawArrays(GL_TRIANGLES, 0, 3);
+    else
+      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   }
 }
 

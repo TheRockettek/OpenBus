@@ -26,6 +26,9 @@ struct Widget {
 // Presentation groups follow Tform_options. Live and next-service application
 // remain a property of the preference, independently of the tab it appears on.
 constexpr Widget widgets[]{
+    {0, "auto-start-bus", Type::Check, {28, 505, 369, 19}},
+    {1, "minimap-3d", Type::Check, {20, 500, 260, 21}},
+    {1, "minimap-buildings", Type::Check, {292, 500, 260, 21}},
     {0, "ticket-mode", Type::Spin, {156, 192, 135, 22}},
     {0, "wear", Type::Spin, {375, 256, 132, 22}},
     {0, "collisions", Type::Check, {28, 473, 369, 19}},

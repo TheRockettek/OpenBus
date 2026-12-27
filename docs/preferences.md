@@ -26,6 +26,8 @@ The first line of an import report gives the number of recognized source **recor
 
 To work entirely inside the desktop program, use `./omsi-linux --sheet settings`. Preview a profile, adjust values and press **Ctrl + S**. The default native file is `$XDG_CONFIG_HOME/omsi-native/preferences.omsp`, normally `~/.config/omsi-native/preferences.omsp`. Start the next run with `./omsi-linux --settings saved`. Loading the local profile is explicit, so a new test with no arguments remains reproducible.
 
+New interactive buses start cold by default. Enable **Start new buses** in General settings (or use `--auto-start-bus`) for service-ready startup with the driver light when supported. Conditions also allows choosing Cold start or Service ready for an individual journey. In Graphics settings, enable **Perspective minimap** and optionally **Minimap buildings** to see the horizon and classified buildings. The corresponding command-line options are `--minimap-3d` and `--minimap-buildings`.
+
 ### Panel controls
 
 The Options window has four tabs. **General** covers profiles, ticket sales, wear and collisions. **Graphics** contains frame rate, visibility, mirrors, main/reflected minimum object size, scenery complexity, particle limit and shadows. **Sound** controls volume and the two ambient sources. **AI Traffic** contains vehicle, pedestrian, parking and boarding density settings and the road traffic solver rate. The native panel exposes the supported settings listed below. The original includes additional pages and fields. A tab can mix immediate display changes with simulation values that take effect on the next drive.

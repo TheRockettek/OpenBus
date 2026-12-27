@@ -41,6 +41,8 @@ struct Region {
     std::vector<render::Draw> geometry;
     std::map<fs::path,std::shared_ptr<const Image>> painted_masks;
     std::vector<Placement> animated;
+    struct Building { Mat4 pose; Point3 minimum, maximum; };
+    std::vector<Building> buildings;
     struct ParticleSource {
         std::shared_ptr<const assets::Model> model;
         Mat4 transform;
@@ -96,6 +98,7 @@ private:
     struct ModelSample {
         std::vector<assets::Instance> parts;
         std::vector<render::Draw> static_draws;
+        std::optional<assets::Bounds> building_bounds;
     };
     using ModelSamples = std::map<fs::path,ModelSample>;
     void place(Region&,const world::Instance&,ModelSamples&);

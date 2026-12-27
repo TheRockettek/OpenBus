@@ -60,6 +60,7 @@ struct Options {
     int max_complexity=5, mirror_min_pixels=2;
     bool dynamic_mirrors=true,stagger_mirrors=false,mipmaps=true;
     bool scenery_audio=true,traffic_audio=true;
+    bool auto_start_bus=false, minimap_3d=false, minimap_buildings=false;
     fs::path project_file;
     std::shared_ptr<const editor::Project> project;
     fs::path timetable_project;

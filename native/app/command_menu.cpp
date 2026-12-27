@@ -22,6 +22,7 @@ constexpr std::array<const char *, 6> groups{"Journey", "Service", "Vehicle",
 constexpr Item items[]{
     {0, A::NewService, "Choose a service", "F10",
      "Change map, vehicle, trip or tutorial. Save first to keep this drive."},
+    {0, A::RemoveBus, "Remove current bus", "", "End the journey and return to the main menu."},
     {0, A::Duties, "Find a bus", "Shift + F5",
      "Track a nearby service or take over a scheduled duty."},
     {0, A::Drivers, "Driver cards", "Shift + F4",

@@ -108,6 +108,14 @@ constexpr Preference fields[] = {
     {"wear", "Vehicle lifetime",
      "Controls the wear factor passed to the vehicle's own scripts.",
      simulation, &O::wear_lifespan, 0, 4, 1},
+    {"auto-start-bus", "Start new buses",
+     "Prepare the engine and driver light for a new journey.",
+     simulation, &O::auto_start_bus, 0, 1, 1},
+    {"minimap-3d", "Perspective minimap", "Show the road ahead towards the horizon.",
+     display, &O::minimap_3d, 0, 1, 1},
+    {"minimap-buildings", "Minimap buildings",
+     "Show simplified blocks for classified buildings in perspective mode.",
+     display, &O::minimap_buildings, 0, 1, 1},
 };
 const Preference &field(std::string_view name) {
   for (const auto &f : fields)

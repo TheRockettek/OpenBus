@@ -995,6 +995,11 @@ int desktop(Options options) {
     throw std::runtime_error(SDL_GetError());
   SDL_SetWindowMinimumSize(window.get(), 480, 270);
   std::unique_ptr<Ride> ride;
+  if (!options.menu && !options.frames && !options.benchmark.samples &&
+      !options.benchmark.sweep_seconds &&
+      options.resume.empty() && !options.checkpoint && options.situation.empty() &&
+      !options.duty && !options.demo && !options.autodrive && options.drive.empty())
+    options.cold = options.cold || !options.auto_start_bus;
   const bool start_menu = options.menu && !options.frames &&
                           !options.benchmark.samples &&
                           options.resume.empty() && !options.checkpoint;
@@ -1136,10 +1141,36 @@ int desktop(Options options) {
         last = SDL_GetTicksNS();
         accumulator = 0;
       }
-      while (!ride->ui.quit && !ride->request && SDL_PollEvent(&event))
+      while (!ride->ui.quit && !ride->ui.remove_bus && !ride->request &&
+             SDL_PollEvent(&event))
         dispatch(event);
       if (ride->ui.quit)
         break;
+      if (ride->ui.remove_bus) {
+        if (wheel)
+          wheel->release();
+        options = ride->sim.options;
+        ride->ui.settings.apply_next(options);
+        ride->ui.drivers.apply_next(options);
+        ride->sim.report.commit(ride->sim);
+        options.menu = options.start_screen = true;
+        options.resume.clear();
+        options.checkpoint.reset();
+        menu_content.emplace(ride->sim.content);
+        menu_assets = std::make_unique<assets::Library>(*menu_content);
+        ride.reset();
+        device->reset_cache();
+        ride = startup_menu(options, *menu_content, window.get(), *device,
+                            progress);
+        menu_assets.reset();
+        menu_content.reset();
+        if (!ride)
+          return 0;
+        ride->audio_start();
+        redraw = true;
+        last = SDL_GetTicksNS();
+        accumulator = 0;
+      }
       if (ride->request) {
         if (wheel)
           wheel->release();

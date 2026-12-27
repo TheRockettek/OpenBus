@@ -498,7 +498,8 @@ Report inspect(const Frame &f, const Plan &plan) {
     path(e.precipitation_texture);
   for (const auto &item : f.ui.items) {
     require(finite(item.color) && finite(item.x) && finite(item.y) &&
-                finite(item.w) && finite(item.h) && finite(item.weight),
+                finite(item.w) && finite(item.h) && finite(item.weight) &&
+                finite(item.rotation) && finite(item.third),
             "nonfinite overlay");
     if (item.kind == Overlay::Kind::Picture)
       path(item.texture);
