@@ -178,8 +178,8 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
   }
 }
 
-void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w, int h,
-                            bool down) {
+void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
+                            int h, bool down) {
   if (!visible || !down)
     return;
   const dialog::Layout form(w, h, width, height);

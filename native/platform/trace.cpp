@@ -94,7 +94,8 @@ std::string json_string(const std::string &value) {
 }
 
 // The timeline uses a compact qualified name. Preserve the exact demangled
-// signature separately so overloads and template instantiations remain inspectable.
+// signature separately so overloads and template instantiations remain
+// inspectable.
 std::string short_name(std::string_view signature) {
   if (signature.starts_with("_GLOBAL__sub_I__"))
     return "translation unit initialization";
@@ -105,8 +106,10 @@ std::string short_name(std::string_view signature) {
     unsigned depth = 1;
     auto end = begin + 1;
     while (end < signature.size() && depth) {
-      if (signature[end] == open) ++depth;
-      if (signature[end] == close) --depth;
+      if (signature[end] == open)
+        ++depth;
+      if (signature[end] == close)
+        --depth;
       ++end;
     }
     return depth ? std::string_view::npos : end;
@@ -147,7 +150,8 @@ std::string short_name(std::string_view signature) {
     // Clang uses numbered local closure types.
     if (remaining.starts_with("$_")) {
       auto end = i + 2;
-      while (end < signature.size() && signature[end] >= '0' && signature[end] <= '9')
+      while (end < signature.size() && signature[end] >= '0' &&
+             signature[end] <= '9')
         ++end;
       if (end > i + 2) {
         result += "lambda#";
@@ -178,7 +182,8 @@ std::string short_name(std::string_view signature) {
         continue;
       }
       const auto end = balanced_end(i, '(', ')');
-      if (end != std::string_view::npos && signature.substr(end).starts_with("::")) {
+      if (end != std::string_view::npos &&
+          signature.substr(end).starts_with("::")) {
         i = end - 1;
         continue; // Enclosing function scope, not the final argument list.
       }
@@ -306,15 +311,17 @@ public:
     for (std::size_t i = 0; i < count; ++i) {
       const auto &event = events[i];
       const auto &symbol = symbols_->name(event.function);
-      std::fprintf(file_,
-                   "%s{\"name\":%s,\"cat\":\"function\",\"ph\":\"X\",\"pid\":%"
-                   "lu,\"tid\":%u,"
-                   "\"ts\":%lld.%03lld,\"dur\":%lld.%03lld,\"args\":{\"signature\":%s}}",
-                   first_ ? "" : ",\n", symbol.name.c_str(), pid_, thread,
-                   static_cast<long long>(event.start / 1000),
-                   static_cast<long long>(event.start % 1000),
-                   static_cast<long long>(event.duration / 1000),
-                   static_cast<long long>(event.duration % 1000), symbol.signature.c_str());
+      std::fprintf(
+          file_,
+          "%s{\"name\":%s,\"cat\":\"function\",\"ph\":\"X\",\"pid\":%"
+          "lu,\"tid\":%u,"
+          "\"ts\":%lld.%03lld,\"dur\":%lld.%03lld,\"args\":{\"signature\":%s}}",
+          first_ ? "" : ",\n", symbol.name.c_str(), pid_, thread,
+          static_cast<long long>(event.start / 1000),
+          static_cast<long long>(event.start % 1000),
+          static_cast<long long>(event.duration / 1000),
+          static_cast<long long>(event.duration % 1000),
+          symbol.signature.c_str());
       first_ = false;
     }
   }

@@ -60,7 +60,10 @@ void run() {
     check(counts[index(Layer::Player)]==1 && counts[index(Layer::Passengers)]==1 &&
           counts[index(Layer::Contacts)]==2 && counts[index(Layer::Textures)]==6,"layer counts");
     check(f.draws[1].source.id==101 && f.draws[2].source.id==32,"nested scope IDs");
+    f.draws[0].freeze_materials();
     auto original=f;
+    check(original.draws[0].shared_materials == f.draws[0].shared_materials,
+          "immutable material arrays shared across frames");
     filter(f,parse_layers("player,sky,shadows,precipitation"));
     check(f.draws.size()==1 && f.contacts.size()==1 && f.lights.size()==1 && f.flares.empty() &&
           f.mirrors.empty() && !f.environment.sky_enabled && !f.environment.shadows && f.environment.headlights==0 &&
@@ -72,8 +75,8 @@ void run() {
     check(f.draws.size()==2 && f.contacts.empty() && f.mirrors.empty() &&
           f.draws[0].material(1).texture.empty() && f.draws[0].bindings[1].bump_map.empty() &&
           f.draws[0].bindings[1].extra_light_maps.empty() && f.environment.precipitation_texture.empty() &&
-          original.draws[0].bindings[1].extra_light_maps.size()==1 &&
-          f.draws[0].bindings[1].bump==0 && original.draws[0].bindings[1].bump==.6f,"material overrides");
+          original.draws[0].material_bindings()[1].extra_light_maps.size()==1 &&
+          f.draws[0].bindings[1].bump==0 && original.draws[0].material_bindings()[1].bump==.6f,"material overrides");
     const auto mask=parse_layers("lights,roads,player,sky");
     filter(f,mask);
     filter(f,mask);

@@ -696,6 +696,8 @@ void Session::execute(const Command &c) {
     std::cerr << "Command declined at tick " << frame << ": " << k << "\n";
 }
 
+// Advance one fixed simulation tick. Commands and vehicle physics precede
+// traffic and route updates so passengers and reports see the same bus state.
 void Session::step(vehicle::Controls c, bool automatic) {
   while (cursor < commands.size() && commands[cursor].frame == frame)
     execute(commands[cursor++]);

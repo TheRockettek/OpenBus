@@ -1,6 +1,6 @@
 # Native bus simulation
 
-The C++20 library **omsi_vehicle** owns a player bus. It loads the selected installation's vehicle specification and original script files, runs the native stack machine, drives wheels over a supplied road surface, and exposes the resulting state to the application. The public header is [vehicle.hpp](../native/vehicle/vehicle.hpp). The library has no dependency on a window system, a graphics API, an audio device, Windows libraries, or an external process.
+The C++23 library **omsi_vehicle** owns a player bus. It loads the selected installation's vehicle specification and original script files, runs the native stack machine, drives wheels over a supplied road surface, and exposes the resulting state to the application. The public header is [vehicle.hpp](../native/vehicle/vehicle.hpp). The library has no dependency on a window system, a graphics API, an audio device, Windows libraries, or an external process.
 
 The stock MAN SD202 D92 and SD200 SD77, low-floor MAN NL202 EN92 and articulated NG272 GN92 provide repeatable powertrain and service tests. Van Hool AG280s from 1979 and 1981 exercise a second articulated design. The VHA32598 and VHA52501 each add a second joint and a third body. The most detailed control and service checks use the D92 and Grundorf. Independent tests use original constant-torque, manual and articulated fixtures in [tests/vehicle](../tests/vehicle). Installed vehicles, maps, fonts, skins, sounds and script files remain in the user's installation.
 
@@ -248,7 +248,7 @@ The generic interface `trigger("horn")` accepts a case-insensitive trigger ident
 
 ## Build and verify
 
-A headless build only needs the native script dependencies and C++20. Run these commands from the project root.
+A headless build only needs the native script dependencies and C++23. Run these commands from the project root.
 
 ```sh
 cmake -S . -B build/vehicle-check -DOMSI_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release

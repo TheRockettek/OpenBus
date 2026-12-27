@@ -77,6 +77,7 @@ struct Landscape {
     std::size_t start{}, revision{};
     float repair_time_min=10;
     Landscape(const Content&,const Selection&,const Options&,assets::Library&);
+    ~Landscape();
     Spawn spawn(std::size_t index) const;
     void stream(Point3 focus,const Progress& progress={});
     std::optional<Surface> sample(float x,float z) const;
@@ -89,7 +90,15 @@ private:
     std::vector<DepotSite> sites(const world::Tile&,Point3 origin);
     void refresh_ground_lights();
     Region load(std::size_t index);
-    void place(Region&,const world::Instance&);
+    struct ModelSample {
+        std::vector<assets::Instance> parts;
+        std::vector<render::Draw> static_draws;
+    };
+    using ModelSamples = std::map<fs::path,ModelSample>;
+    void place(Region&,const world::Instance&,ModelSamples&);
+    struct Prefetch;
+    std::unique_ptr<Prefetch> prefetch;
+    void prefetch_next(Point3 focus);
 };
 
 render::Draw draw_instance(const Mat4& pose,assets::Instance part);

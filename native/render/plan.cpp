@@ -9,15 +9,20 @@
 
 namespace openbus::render {
 namespace {
+constexpr float primary_refine_radius = 20.f;
 OPENBUS_TRACE_LEAF void require(bool holds, const char *what) {
   if (!holds)
     throw std::invalid_argument(what);
 }
 OPENBUS_TRACE_LEAF bool finite(float x) { return std::isfinite(x); }
-OPENBUS_TRACE_LEAF bool finite(Point3 p) { return finite(p.x) && finite(p.y) && finite(p.z); }
-template <std::size_t N> OPENBUS_TRACE_LEAF bool finite(const std::array<float, N> &a) {
+OPENBUS_TRACE_LEAF bool finite(Point3 p) {
+  return finite(p.x) && finite(p.y) && finite(p.z);
+}
+template <std::size_t N>
+OPENBUS_TRACE_LEAF bool finite(const std::array<float, N> &a) {
   for (float x : a)
-    if (!finite(x)) return false;
+    if (!finite(x))
+      return false;
   return true;
 }
 void check_camera(const Camera &c) {
@@ -95,7 +100,9 @@ void validate_frame(const Frame &f) {
 
 const MaterialBinding &Packet::layers() const {
   static const MaterialBinding empty;
-  return draw->bindings.empty() ? empty : draw->bindings.at(part->material);
+  return draw->material_bindings().empty()
+             ? empty
+             : draw->material_bindings().at(part->material);
 }
 
 OPENBUS_TRACE_LEAF bool Packet::night_enabled(const Environment &sky) const {
@@ -114,7 +121,8 @@ Stats Plan::stats() const {
   s.calls = main.opaque.size() + main.transparent.size();
   s.triangles = main.triangles;
   for (const auto &mirror : mirrors) {
-    if (mirror.updated) ++s.mirrors;
+    if (mirror.updated)
+      ++s.mirrors;
     s.mirror_triangles += mirror.triangles;
   }
   return s;
@@ -127,12 +135,17 @@ void Planner::reset() {
   submissions.clear();
 }
 
-const Plan &Planner::prepare(const Frame &f, std::span<const std::uint8_t> mirror_updates) {
+// Resolve geometry and transform its bounds once, then reuse those entries
+// for the primary view and every due mirror. The returned plan borrows f.
+const Plan &Planner::prepare(const Frame &f,
+                             std::span<const std::uint8_t> mirror_updates) {
   require(mirror_updates.empty() || mirror_updates.size() == f.mirrors.size(),
           "invalid mirror update mask");
-  const bool prepare_mirrors = !f.mirrors.empty() &&
-      (mirror_updates.empty() || std::any_of(mirror_updates.begin(), mirror_updates.end(),
-                                             [](auto update) { return update != 0; }));
+  const bool prepare_mirrors =
+      !f.mirrors.empty() &&
+      (mirror_updates.empty() ||
+       std::any_of(mirror_updates.begin(), mirror_updates.end(),
+                   [](auto update) { return update != 0; }));
   validate_frame(f);
   // Pointer reuse is legal between frames. Discard expired owners before
   // using raw pointers as lookup keys.
@@ -153,33 +166,17 @@ const Plan &Planner::prepare(const Frame &f, std::span<const std::uint8_t> mirro
       validate(*draw.mesh);
       for (const auto &material : draw.mesh->materials)
         check_material(material);
-      it = cache.emplace(draw.mesh.get(), Entry{draw.mesh, bounds(*draw.mesh), {}})
+      it = cache
+               .emplace(draw.mesh.get(),
+                        Entry{draw.mesh, bounds(*draw.mesh), {}})
                .first;
     }
-    if (prepare_mirrors && it->second.parts.empty()) {
-      const auto &mesh = *draw.mesh;
-      auto &parts = it->second.parts;
-      parts.reserve(mesh.parts.size());
-      for (const auto &part : mesh.parts) {
-        if (part.index_count == 0) {
-          parts.push_back({{}, {}});
-          continue;
-        }
-        Point3 lo = mesh.vertices[mesh.indices[part.first_index]].position;
-        Point3 hi = lo;
-        const auto end = std::size_t(part.first_index) + part.index_count;
-        for (auto i = std::size_t(part.first_index); i < end; ++i) {
-          const auto p = mesh.vertices[mesh.indices[i]].position;
-          lo = {std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
-          hi = {std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
-        }
-        parts.push_back({(lo+hi)*.5f,(hi-lo)*.5f});
-      }
-    }
     const auto size = draw.mesh->materials.size();
-    require(draw.overrides.empty() || draw.overrides.size() == size,
+    require(draw.material_overrides().empty() ||
+                draw.material_overrides().size() == size,
             "incomplete draw material overrides");
-    require(draw.bindings.empty() || draw.bindings.size() == size,
+    require(draw.material_bindings().empty() ||
+                draw.material_bindings().size() == size,
             "incomplete draw material bindings");
     require(finite(draw.world.m) && finite(draw.tint),
             "invalid draw transform or tint");
@@ -197,7 +194,29 @@ const Plan &Planner::prepare(const Frame &f, std::span<const std::uint8_t> mirro
         diagnostic << ' ' << x;
       throw std::invalid_argument(diagnostic.str());
     }
-    world.push_back(b);
+    if ((prepare_mirrors ||
+         (b.radius >= primary_refine_radius && draw.mesh->parts.size() > 1)) &&
+        it->second.parts.empty()) {
+      const auto &mesh = *draw.mesh;
+      auto &parts = it->second.parts;
+      parts.reserve(mesh.parts.size());
+      for (const auto &part : mesh.parts) {
+        if (part.index_count == 0) {
+          parts.push_back({{}, {}});
+          continue;
+        }
+        Point3 lo = mesh.vertices[mesh.indices[part.first_index]].position;
+        Point3 hi = lo;
+        const auto end = std::size_t(part.first_index) + part.index_count;
+        for (auto i = std::size_t(part.first_index); i < end; ++i) {
+          const auto p = mesh.vertices[mesh.indices[i]].position;
+          lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+          hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+        parts.push_back({(lo + hi) * .5f, (hi - lo) * .5f});
+      }
+    }
+    world.push_back({b, &it->second});
   }
   result.casters.clear();
   result.mirrors.resize(f.mirrors.size());
@@ -218,6 +237,8 @@ const Plan &Planner::prepare(const Frame &f, std::span<const std::uint8_t> mirro
   return result;
 }
 
+// Cull whole draws first, then refine secondary views by primitive bounds.
+// Primary-view shadow casters may lie outside the visible frustum.
 void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
                    bool secondary) {
   const Frustum frustum(camera);
@@ -241,25 +262,42 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
                    });
   for (std::size_t i = 0; i < f.draws.size(); ++i) {
     const auto &draw = f.draws[i];
-    const auto b = world[i];
-    const float distance = length(b.center - camera.position);
-    const bool cast = !secondary && f.environment.shadows &&
-                      draw.casts_shadow && distance <= 118 + b.radius;
+    const auto &prepared = world[i];
+    const auto b = prepared.sphere;
     const bool visible = frustum.visible(b.center, b.radius);
+    const bool may_cast =
+        !secondary && f.environment.shadows && draw.casts_shadow;
     if (visible)
       ++plan.visible;
     else
       ++plan.culled;
+    if (!visible && !may_cast)
+      continue;
+    // Distance affects shadow range and packet order, so rejected mirror
+    // draws need no square root or mesh-cache lookup.
+    const float distance = length(b.center - camera.position);
+    const bool cast = may_cast && distance <= 118 + b.radius;
     if (!visible && !cast)
       continue;
     const float model_distance =
-        draw.model_origin ? length(*draw.model_origin - camera.position) : 0;
-    const auto *part_bounds = secondary ? &cache.at(draw.mesh.get()).parts : nullptr;
-    const auto local_view = secondary ? frustum.local_view(draw.world) : Mat4{};
-    for (std::size_t part_index = 0; part_index < draw.mesh->parts.size(); ++part_index) {
+        visible && draw.model_origin
+            ? length(*draw.model_origin - camera.position)
+            : 0;
+    // Large primary meshes can span an entire street or tile. Refine their
+    // visible packets without dropping offscreen shadow casters.
+    const bool refine_primary = !secondary && visible &&
+                                b.radius >= primary_refine_radius &&
+                                draw.mesh->parts.size() > 1;
+    const auto *part_bounds =
+        secondary || refine_primary ? &prepared.mesh->parts : nullptr;
+    const auto local_view =
+        part_bounds ? frustum.local_view(draw.world) : Mat4{};
+    for (std::size_t part_index = 0; part_index < draw.mesh->parts.size();
+         ++part_index) {
       const auto &part = draw.mesh->parts[part_index];
-      if (part_bounds) {
-        if (!part.index_count) continue;
+      if (secondary) {
+        if (!part.index_count)
+          continue;
         const auto &box = (*part_bounds)[part_index];
         if (!frustum.visible_box(box.center, box.half, local_view))
           continue;
@@ -276,6 +314,13 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
         result.casters.push_back(sub);
       if (!visible)
         continue;
+      if (refine_primary) {
+        if (!part.index_count)
+          continue;
+        const auto &box = (*part_bounds)[part_index];
+        if (!frustum.visible_box(box.center, box.half, local_view))
+          continue;
+      }
       // Authored models can deliberately alternate glass, an opaque
       // [matl_noZwrite] panel and a registration label. Preserve that
       // sequence even when the animated parts have different bounds.
@@ -314,7 +359,8 @@ void MirrorScheduler::reset() {
   frame_ns = 0;
 }
 
-std::span<const std::uint8_t> MirrorScheduler::select(const Frame &f, std::uint64_t now) {
+std::span<const std::uint8_t> MirrorScheduler::select(const Frame &f,
+                                                      std::uint64_t now) {
   if (f.mirrors.empty()) {
     reset();
     return updates;
@@ -325,16 +371,22 @@ std::span<const std::uint8_t> MirrorScheduler::select(const Frame &f, std::uint6
   }
   previous = now;
   ++frame;
-  const auto interval = static_cast<std::uint64_t>(std::clamp(f.mirror_settings.interval, 1, 4));
+  const auto interval =
+      static_cast<std::uint64_t>(std::clamp(f.mirror_settings.interval, 1, 4));
   const auto cap = std::clamp(f.mirror_settings.max_fps, 0, 500);
   // Round the period up so even a boundary update respects the absolute cap.
-  const auto period = cap ? (std::uint64_t{1000000000} + static_cast<unsigned>(cap) - 1) /
-                               static_cast<unsigned>(cap) : 0;
+  const auto period =
+      cap ? (std::uint64_t{1000000000} + static_cast<unsigned>(cap) - 1) /
+                static_cast<unsigned>(cap)
+          : 0;
   const double fps = frame_ns > 0 ? 1e9 / frame_ns : 0;
-  const bool stagger_frames = f.mirror_settings.stagger && interval > 1 &&
-                              fps >= std::max(60., 15. * static_cast<double>(interval));
-  const bool stagger_cap = f.mirror_settings.stagger && interval == 1 && cap > 0 &&
-                           fps >= std::max(60., static_cast<double>(cap) * static_cast<double>(f.mirrors.size()));
+  const bool stagger_frames =
+      f.mirror_settings.stagger && interval > 1 &&
+      fps >= std::max(60., 15. * static_cast<double>(interval));
+  const bool stagger_cap =
+      f.mirror_settings.stagger && interval == 1 && cap > 0 &&
+      fps >= std::max(60., static_cast<double>(cap) *
+                               static_cast<double>(f.mirrors.size()));
   std::erase_if(last, [&](const auto &entry) {
     return std::none_of(f.mirrors.begin(), f.mirrors.end(), [&](const auto &m) {
       return m.texture == entry.first;
@@ -346,9 +398,9 @@ std::span<const std::uint8_t> MirrorScheduler::select(const Frame &f, std::uint6
     auto [it, fresh] = last.try_emplace(f.mirrors[i].texture);
     const auto &entry = it->second;
     if (!fresh && (frame - entry.frame < interval ||
-                  (period && now - entry.ns < period) ||
-                  (stagger_frames && frame % interval != i % interval) ||
-                  (stagger_cap && scheduled)))
+                   (period && now - entry.ns < period) ||
+                   (stagger_frames && frame % interval != i % interval) ||
+                   (stagger_cap && scheduled)))
       continue;
     updates[i] = 1;
     it->second = {frame, now};
@@ -434,7 +486,7 @@ Report inspect(const Frame &f, const Plan &plan) {
       check_material(m);
       path(m.texture);
     }
-    for (const auto &b : d.bindings) {
+    for (const auto &b : d.material_bindings()) {
       require(finite(b.light) && finite(b.reflection) && finite(b.bump) &&
                   finite(b.u_offset) && finite(b.v_offset) &&
                   finite(b.texture_scale) && finite(b.detail_scale) &&

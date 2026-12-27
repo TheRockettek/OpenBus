@@ -95,6 +95,10 @@ void mirror_schedule() {
     f.draws.emplace_back().mesh=split;
     f.draws.back().world=Mat4::translation({0,0,-5});
     check(planner.prepare(f).mirrors[0].triangles==1,"per-primitive mirror bounds reject offscreen sections");
+    f.draws.back().world=Mat4::translation({0,0,5});
+    const auto& primary=planner.prepare(f,skip);
+    check(primary.main.triangles==1 && primary.casters.size()==2,
+          "large primary draws refine primitive visibility while retaining shadow casters");
 
 }
 

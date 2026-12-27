@@ -29,7 +29,7 @@ The last column identifies boundaries that remain relevant even after a passing 
 
 | Area | Native behavior available | Limits and assumptions |
 |---|---|---|
-| [Launcher and build](build.md) | CMake C++20 binaries, direct ELF startup, installation or explicit content tree, CLI and SDL desktop | Requires compatible Linux dependencies and data. There is no bundled original executable or content |
+| [Launcher and build](build.md) | CMake C++23 binaries, direct ELF startup, installation or explicit content tree, CLI and SDL desktop | Requires compatible Linux dependencies and data. There is no bundled original executable or content |
 | [Content readers](runtime.md) | Windows-path separators, unambiguous case folding, localized strings, UTF conversion, HOF, TTL/TTP/TTR and terrain data | Missing references, ambiguous names and invalid roots are reported. Add-on dialects vary |
 | [Script machine](runtime.md) | Numeric and string stacks, variables, named events, constants, curves, macros, conditionals and simulation callbacks | Host state and supported callbacks are bounded. A zero unhandled count covers only the code paths actually executed |
 | [Compatibility policy](compatibility.md) | Strict and installed modes, handling of observed script variations, shared-section programs, narrow fallbacks | Permissive parsing can differ from the original. AI-only controllers may have no meaningful player path. Diagnose with strict mode and script notes |

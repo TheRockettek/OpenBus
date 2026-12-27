@@ -1,6 +1,6 @@
 # Native service selection and automatic driving
 
-The player route, timetable catalog and automatic driver are CPU-side C++20 components. The driver is a test operator for a simulated bus. It follows station-link geometry through the same throttle, brake, steering, gear and button interfaces as an interactive operator. The vehicle still runs its installed scripts, generates wheel forces, negotiates the suspension and samples the current road. This controller has no application to a real vehicle.
+The player route, timetable catalog and automatic driver are CPU-side C++23 components. The driver is a test operator for a simulated bus. It follows station-link geometry through the same throttle, brake, steering, gear and button interfaces as an interactive operator. The vehicle still runs its installed scripts, generates wheel forces, negotiates the suspension and samples the current road. This controller has no application to a real vehicle.
 
 ## Running a complete service
 

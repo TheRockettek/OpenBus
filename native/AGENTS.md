@@ -1,6 +1,6 @@
 # Purpose
 
-C++20 simulator, content readers and tools.
+C++23-compatible simulator, content readers and tools, built in C++26 mode when available.
 
 ## Ownership
 
@@ -13,6 +13,7 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 ## Work Guidance
 
 - Use the `openbus` C++ namespace for project APIs.
+- Document function contracts for non-obvious work, particularly ownership, ordering, coordinate conventions and hot paths. Explain the reason for an optimization near its implementation.
 - Keep script execution and run boundaries visible in focused traces. Aggregate individual VM operations and stack manipulation into those scopes.
 
 ## Verification

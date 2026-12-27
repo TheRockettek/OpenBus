@@ -14,6 +14,7 @@
 #include "app/menu_icons.hpp"
 #include "app/dialog.hpp"
 
+#include <bit>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -761,6 +762,92 @@ void landscape_geometry() {
     check(close(locations[0],{}) && close(locations[1],{900,0,600}) && close(locations[2],{-300,0,-600}),"signed tile offsets");
 }
 
+void streamed_regions() {
+    Workspace w;
+    const auto folder=w.root/"Maps/Test";
+    fs::create_directories(folder);
+    {
+        std::ofstream cfg(folder/"global.cfg");
+        cfg<<"[entrypoints]\n1\n-1\n0\n0\n10\n0\n10\n0\n1\n0\n0\n0\nStart\n";
+        for (int i=0;i<3;++i)
+            cfg<<"[map]\n"<<i<<"\n0\ntile_"<<i<<".map\n";
+    }
+    for (int i=0;i<3;++i) {
+        const auto name="tile_"+std::to_string(i)+".map";
+        std::ofstream(folder/name)<<"[version]\n14\n[terrain]\n";
+        std::ofstream grid(folder/(name+".terrain"),std::ios::binary);
+        const auto word=[&](std::uint32_t value) {
+            for(int bit=0;bit<32;bit+=8)
+                grid.put(static_cast<char>((value>>bit)&255));
+        };
+        word(60);
+        for(int n=0;n<3721;++n)
+            word(std::bit_cast<std::uint32_t>(float(10+i)));
+    }
+    const auto scenery=w.root/"Scenery/Marker";
+    fs::create_directories(scenery/"model");
+    fs::create_directories(scenery/"Texture");
+    std::ofstream(scenery/"Texture/Marker.bmp");
+    std::ofstream(scenery/"marker.sco")
+        <<"[mesh]\nmarker.x\n[matl]\nMarker.bmp\n0\n[matl_alpha]\n1\n";
+    std::ofstream(scenery/"model/marker.x")<<R"(xof 0302txt 0032
+        Mesh marker {
+            3; 0;0;0;, 1;0;0;, 0;1;0;;
+            1;3;0,1,2;;
+            MeshTextureCoords {3;0;0;,1;0;,0;1;;}
+            MeshMaterialList {1;1;0;;
+                Material {1;1;1;1;; 8; 0;0;0;; 0;0;0;; TextureFilename {"Marker.bmp";}}
+            }
+        }
+    )";
+    {
+        std::ofstream objects(folder/"tile_2.map",std::ios::app);
+        for(int i=0;i<2;++i)
+            objects<<"[object]\n0\nScenery/Marker/marker.sco\n"<<10+i
+                   <<"\n"<<10+i<<"\n10\n12\n0\n0\n0\n0\n";
+    }
+    Content content(w.root);
+    assets::Library library(content);
+    Selection selection;
+    selection.map=folder;
+    Options options;
+    options.range=80;
+    options.collisions=false;
+    options.shadows=false;
+    options.standins=false;
+    Landscape scene(content,selection,options,library);
+    scene.stream({10,10,10});
+    check(scene.loaded.size()==1 && scene.loaded.contains(0),
+          "initial demand loads only the nearby region");
+    for(int x=50;x<=410;x+=40)
+        scene.stream({float(x),11,10});
+    check(scene.loaded.contains(1) && !scene.loaded.contains(2),
+          "speculative tile is not visible before demand");
+    const auto revision=scene.revision;
+    scene.stream({410,11,10});
+    check(scene.revision==revision && !scene.loaded.contains(2),
+          "waiting for prefetch does not publish a tile");
+    scene.stream({485,11,10});
+    check(scene.loaded.contains(2) && scene.revision>revision,
+          "demand activates the prefetched tile");
+    const auto &region=scene.loaded.at(2);
+    std::vector<const render::Draw*> markers;
+    for (const auto &draw : region.geometry)
+        if (draw.source.layer==render::Layer::Scenery)
+            markers.push_back(&draw);
+    check(markers.size()==2 && markers[0]->mesh==markers[1]->mesh &&
+          markers[0]->shared_materials &&
+          markers[0]->shared_materials==markers[1]->shared_materials &&
+          markers[0]->material(0).alpha_test,
+          "repeated streamed models share immutable material snapshots");
+    const auto height=scene.sample(605,10);
+    check(height && close(height->elevation,12.f),
+          "prefetched region retains its terrain");
+    scene.stream({10,10,10});
+    check(scene.loaded.contains(0) && !scene.loaded.contains(2),
+          "teleport retires the previously streamed region");
+}
+
 void initial_framing() {
     const std::array<FramingBox,1> box{{{Mat4{},{2.f,3.f,8.f}}}};
     std::array<render::Camera,2> candidates;
@@ -991,6 +1078,7 @@ int main() try {
     parsing();
     frame_math();
     landscape_geometry();
+    streamed_regions();
     initial_framing();
     body_geometry();
     std::cout<<"Native host paths, CLI, commands, scene, cameras, terrain and picking passed\n";

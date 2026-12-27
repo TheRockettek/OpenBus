@@ -38,8 +38,14 @@
   [
     "disable-mirror-primitive-cull",
     "native/render/plan.cpp",
-    "if (!frustum.visible_box(box.center, box.half, local_view))",
-    "if (false && !frustum.visible_box(box.center, box.half, local_view))"
+    "if (!frustum.visible_box(box.center, box.half, local_view))\n          continue;\n      }\n      const Packet",
+    "if (false && !frustum.visible_box(box.center, box.half, local_view))\n          continue;\n      }\n      const Packet"
+  ],
+  [
+    "disable-primary-primitive-cull",
+    "native/render/plan.cpp",
+    "if (refine_primary) {",
+    "if (false && refine_primary) {"
   ],
   [
     "force-depth-write",

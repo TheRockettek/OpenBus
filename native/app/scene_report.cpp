@@ -149,9 +149,9 @@ void textures(SceneTable &out, const Session &sim, const render::Frame &f) {
       add(d.ground_light->image, "ground");
     for (std::size_t i = 0; i < d.mesh->materials.size(); ++i) {
       add(d.material(i).texture, "base");
-      if (d.bindings.empty())
+      if (d.material_bindings().empty())
         continue;
-      const auto &b = d.bindings.at(i);
+      const auto &b = d.material_bindings().at(i);
       add(b.light_map, "light");
       add(b.night_map, "night");
       for (const auto &map : b.extra_light_maps)

@@ -58,14 +58,17 @@ OPENBUS_TRACE_LEAF bool Frustum::visible(Point3 center, float radius) const {
          std::abs(p.y) <= ty_ * p.z + radius * ny_;
 }
 
-OPENBUS_TRACE_LEAF bool Frustum::visible_box(Point3 center, Point3 half, const Mat4 &m) const {
+OPENBUS_TRACE_LEAF bool Frustum::visible_box(Point3 center, Point3 half,
+                                             const Mat4 &m) const {
   const auto p = m.point(center);
   // The camera-space AABB contains the entire transformed local box,
   // including nonuniform scale and shear.
-  const Point3 h{
-      std::abs(m.m[0]) * half.x + std::abs(m.m[4]) * half.y + std::abs(m.m[8]) * half.z,
-      std::abs(m.m[1]) * half.x + std::abs(m.m[5]) * half.y + std::abs(m.m[9]) * half.z,
-      std::abs(m.m[2]) * half.x + std::abs(m.m[6]) * half.y + std::abs(m.m[10]) * half.z};
+  const Point3 h{std::abs(m.m[0]) * half.x + std::abs(m.m[4]) * half.y +
+                     std::abs(m.m[8]) * half.z,
+                 std::abs(m.m[1]) * half.x + std::abs(m.m[5]) * half.y +
+                     std::abs(m.m[9]) * half.z,
+                 std::abs(m.m[2]) * half.x + std::abs(m.m[6]) * half.y +
+                     std::abs(m.m[10]) * half.z};
   return p.z + h.z >= near_ && p.z - h.z <= far_ &&
          std::abs(p.x) <= tx_ * (p.z + h.z) + h.x &&
          std::abs(p.y) <= ty_ * (p.z + h.z) + h.y;

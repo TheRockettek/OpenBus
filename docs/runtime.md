@@ -4,7 +4,7 @@
 
 ## Pick the right entry point
 
-Use **`omsi-core`** to reduce an unexpected result to an expression, script block, data file or callback. Use **`omsi-native`** to test a driving outcome. Both link the same C++20 library, `omsi_script`. The first can run a standalone script without a game directory, GPU, audio device or window system. The second supplies a vehicle, ground contacts, passengers, clocks, signals, sound events and a journey.
+Use **`omsi-core`** to reduce an unexpected result to an expression, script block, data file or callback. Use **`omsi-native`** to test a driving outcome. Both link the same C++23 library, `omsi_script`. The first can run a standalone script without a game directory, GPU, audio device or window system. The second supplies a vehicle, ground contacts, passengers, clocks, signals, sound events and a journey.
 
 | Question | First command or source file |
 |---|---|

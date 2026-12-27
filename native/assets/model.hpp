@@ -73,6 +73,10 @@ struct ModelData {
     std::size_t slots = 0;
     std::size_t failed = 0;
     std::mutex mutex;
+    // Scratch storage is reused under mutex and never escapes the sample.
+    enum class PartUse : std::uint8_t { Hidden, Ancestor, Visible };
+    std::vector<PartUse> part_use;
+    std::vector<Mat4> part_transforms;
     std::vector<Instance> sample(const Numbers& vars, float screen_ratio, View view,
                                  std::vector<float>* history = nullptr, float dt = 0, int frame = -1,
                                  std::vector<std::size_t>* sources = nullptr);

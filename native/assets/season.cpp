@@ -63,7 +63,7 @@ Library::Path Library::seasonal_texture(const Path &file, Season season) const {
   if (season == Season::Summer)
     return base;
   const auto variant = [&](std::string_view directory) {
-    return detail::variant(content, base, directory);
+    return data_->cache->texture_variant(base, directory);
   };
   fs::path selected;
   switch (season) {

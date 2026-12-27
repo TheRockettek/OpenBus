@@ -1,6 +1,7 @@
 #include "ambient.hpp"
 #include "graph.hpp"
 #include "platform/platform.hpp"
+#include "platform/trace_detail.hpp"
 #include "speech.hpp"
 #include "traffic_audio.hpp"
 #include "vehicle/announcement.hpp"
@@ -157,35 +158,48 @@ struct Voice {
   void mix_frames(std::span<float> out, std::size_t count,
                   const Sample *pcm) noexcept {
     const auto length = static_cast<double>(count);
-    const auto sample = [&](std::size_t at) {
+    const auto sample = [&](std::size_t at) OPENBUS_TRACE_LEAF {
       if constexpr (std::is_same_v<Sample, std::int16_t>)
         return static_cast<float>(pcm[at]) / 32768;
       else
         return pcm[at];
     };
+    // Keep the recurrent voice state local to the loop so output buffer
+    // stores cannot force the compiler to reload it through this pointer.
+    auto cursor = position;
+    auto pitch = rate;
+    auto gain_l = left, gain_r = right;
+    const auto desired_pitch = target_rate;
+    const auto desired_l = target_left, desired_r = target_right;
+    const bool repeating = loop;
     for (std::size_t i = 0; i + 1 < out.size(); i += 2) {
-      const auto a = static_cast<std::size_t>(position);
-      const auto b = a + 1 < count ? a + 1 : loop ? 0 : a;
-      const float f = static_cast<float>(position - static_cast<double>(a));
-      left += (target_left - left) * 0.008f;
-      right += (target_right - right) * 0.008f;
-      rate += (target_rate - rate) * 0.004;
-      const auto interpolate_channel = [&](std::size_t channel) {
-        const auto begin = sample(channels * a + channel);
-        return begin + f * (sample(channels * b + channel) - begin);
-      };
+      const auto a = static_cast<std::size_t>(cursor);
+      const auto b = a + 1 < count ? a + 1 : repeating ? 0 : a;
+      const float f = static_cast<float>(cursor - static_cast<double>(a));
+      gain_l += (desired_l - gain_l) * 0.008f;
+      gain_r += (desired_r - gain_r) * 0.008f;
+      pitch += (desired_pitch - pitch) * 0.004;
+      const auto interpolate_channel =
+          [&](std::size_t channel) OPENBUS_TRACE_LEAF {
+            const auto begin = sample(channels * a + channel);
+            return begin + f * (sample(channels * b + channel) - begin);
+          };
       const auto first = interpolate_channel(0);
-      out[i] += left * first;
-      out[i + 1] += right * (channels == 1 ? first : interpolate_channel(1));
-      position += rate;
-      if (position >= length) {
-        if (!loop) {
+      out[i] += gain_l * first;
+      out[i + 1] += gain_r * (channels == 1 ? first : interpolate_channel(1));
+      cursor += pitch;
+      if (cursor >= length) {
+        if (!repeating) {
           clip = nullptr;
           break;
         }
-        position = std::fmod(position, length);
+        cursor = std::fmod(cursor, length);
       }
     }
+    position = cursor;
+    rate = pitch;
+    left = gain_l;
+    right = gain_r;
   }
 };
 
@@ -875,8 +889,8 @@ struct Mixer::Impl {
         auto graph = detail::Graph::read(content, file);
         const auto folder = content.find("Sounds/Passengers");
         std::erase_if(graph.nodes, [&](const Node &node) {
-          return std::ranges::find(node.triggers, "step") ==
-                     node.triggers.end() ||
+          return !std::ranges::contains(node.triggers,
+                                        std::string_view{"step"}) ||
                  !step_filename(key(node.file)) ||
                  content.find(folder, node.file).parent_path() != folder;
         });
@@ -1144,6 +1158,9 @@ struct Mixer::Impl {
       ++stats.dropped;
   }
 
+  // Update mixer targets from a simulation snapshot under the stream lock.
+  // The callback consumes those targets independently, including silence
+  // while paused. No spatial computation is needed for a paused scene.
   void update(const Machine &vm, Point3 local_listener, bool cab, float volume,
               bool pause, const Scene &scene) {
     if (pending)

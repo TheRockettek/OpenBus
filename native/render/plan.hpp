@@ -65,9 +65,15 @@ class Planner {
         Bounds local{};
         std::vector<PartBounds> parts;
     };
+    struct WorldDraw {
+        Bounds sphere;
+        // The cache owns this entry and unordered_map rehash preserves its
+        // address. It is borrowed only for the current prepare() call.
+        const Entry* mesh;
+    };
     std::unordered_map<const Mesh*,Entry> cache;
     Plan result;
-    std::vector<Bounds> world;
+    std::vector<WorldDraw> world;
     std::vector<Submission> submissions;
 public:
     const Plan& prepare(const Frame&,std::span<const std::uint8_t> mirror_updates={});

@@ -1,8 +1,8 @@
 #include "camera.hpp"
 #include "render/sampling.hpp"
 
-#include <numbers>
 #include <limits>
+#include <numbers>
 #include <unordered_map>
 
 namespace openbus::app {
@@ -80,10 +80,12 @@ vehicle::Camera fit_side_mirror(const vehicle::Camera &settings,
 int mirror_resolution(const render::Frame &frame, const render::Draw &draw,
                       const Primitive &section, int maximum) {
   const auto view = frame.camera.view() * draw.world;
-  const float vertical = std::tan(frame.camera.vertical_fov * std::numbers::pi_v<float> / 360.f);
+  const float vertical =
+      std::tan(frame.camera.vertical_fov * std::numbers::pi_v<float> / 360.f);
   const float horizontal = vertical * frame.camera.aspect;
   float left = std::numeric_limits<float>::infinity(), right = -left;
-  float bottom = left, top = -left, u0 = left, u1 = -left, v0 = left, v1 = -left;
+  float bottom = left, top = -left, u0 = left, u1 = -left, v0 = left,
+        v1 = -left;
   bool behind = false, in_front = false;
   const auto end = std::size_t(section.first_index) + section.index_count;
   for (auto i = std::size_t(section.first_index); i < end; ++i) {
@@ -96,21 +98,27 @@ int mirror_resolution(const render::Frame &frame, const render::Draw &draw,
     in_front = true;
     const float x = p.x / (horizontal * p.z);
     const float y = p.y / (vertical * p.z);
-    left = std::min(left, x); right = std::max(right, x);
-    bottom = std::min(bottom, y); top = std::max(top, y);
-    u0 = std::min(u0, vertex.u); u1 = std::max(u1, vertex.u);
-    v0 = std::min(v0, vertex.v); v1 = std::max(v1, vertex.v);
+    left = std::min(left, x);
+    right = std::max(right, x);
+    bottom = std::min(bottom, y);
+    top = std::max(top, y);
+    u0 = std::min(u0, vertex.u);
+    u1 = std::max(u1, vertex.u);
+    v0 = std::min(v0, vertex.v);
+    v1 = std::max(v1, vertex.v);
   }
   // Near-plane intersections can have a large footprint. Keep the maximum
   // rather than guessing the projected extent of clipped triangles.
-  if (!in_front || (!behind && (right < -1 || left > 1 || top < -1 || bottom > 1)))
+  if (!in_front ||
+      (!behind && (right < -1 || left > 1 || top < -1 || bottom > 1)))
     return std::min(64, maximum);
   if (behind || u1 - u0 < .01f || v1 - v0 < .01f)
     return maximum;
   // Mirror panels often show only a crop of the target. Account for that UV
   // coverage so reducing the attachment does not undersample visible glass.
-  const float pixels = std::max((right - left) * static_cast<float>(frame.width) * .5f,
-                                (top - bottom) * static_cast<float>(frame.height) * .5f);
+  const float pixels =
+      std::max((right - left) * static_cast<float>(frame.width) * .5f,
+               (top - bottom) * static_cast<float>(frame.height) * .5f);
   const float coverage = std::min({1.f, u1 - u0, v1 - v0});
   const float needed = pixels / coverage;
   int size = std::min(64, maximum);
@@ -455,9 +463,10 @@ float blocked(const render::Camera &eye, Point3 target,
         // Tree card triangles include substantial clear areas. Use the
         // actual local texture when available, otherwise a soft cost.
         weight = .58f;
-        const auto *layer = block.source->bindings.empty()
-                                ? nullptr
-                                : &block.source->bindings.at(tri.material);
+        const auto *layer =
+            block.source->material_bindings().empty()
+                ? nullptr
+                : &block.source->material_bindings().at(tri.material);
         if (alpha || (layer && layer->border)) {
           const auto &mesh = *block.source->mesh;
           const auto vertex = [&](std::size_t i) -> const Vertex & {

@@ -188,6 +188,7 @@ public:
     const std::vector<Livery>& liveries() const;
     // Resolve supported placement-specific [CTC] textures without changing
     // the source meshes or consuming shared simulation random numbers.
+    bool has_scenery_textures() const;
     void apply_scenery_textures(std::span<Instance>, std::uint32_t placement, std::uint32_t seed) const;
     std::vector<Light> lights(const Numbers& vars = {}, float screen_ratio = 1,
                               View view = View::Exterior) const;
@@ -219,6 +220,7 @@ class Library {
 public:
     explicit Library(const Content& content);
     std::shared_ptr<const Mesh> mesh(const Path& file);
+    // Decode an installed image on demand. Unused decoded pixels can be reclaimed.
     std::shared_ptr<const Image> image(const Path& file);
     std::shared_ptr<const Image> image(const Path& file, Season season);
     Path seasonal_texture(const Path& file, Season season) const;
@@ -230,7 +232,8 @@ public:
     Path texture(const Path& source, const Path& name) const;
     // Register a caller-supplied replacement before loading the model.
     void override_mesh(const Path& file, std::shared_ptr<const Mesh> mesh, Mat4 origin = {});
-    const std::vector<std::string>& warnings() const;
+    // Copy under the cache lock because an upcoming tile may be preparing.
+    std::vector<std::string> warnings() const;
 private:
     friend class ParkingLot;
     std::shared_ptr<detail::LibraryData> data_;

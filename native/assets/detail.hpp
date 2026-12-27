@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <mutex>
@@ -35,14 +36,22 @@ struct Reader {
         return {reinterpret_cast<const char*>(b.data()), n};
     }
     OPENBUS_TRACE_LEAF std::uint8_t u8() { require(1); return data[pos++]; }
-    OPENBUS_TRACE_LEAF std::uint16_t u16() {
-        const auto a = u8();
-        return static_cast<std::uint16_t>(a + (u8() << 8));
+    // The formats store little-endian words, often at unaligned offsets.
+    // Copy an entire checked word and byteswap only on big-endian targets.
+    template<class T>
+    OPENBUS_TRACE_LEAF T word() {
+        static_assert(std::endian::native == std::endian::little ||
+                      std::endian::native == std::endian::big);
+        require(sizeof(T));
+        T value;
+        std::memcpy(&value, data.data() + pos, sizeof(T));
+        pos += sizeof(T);
+        if constexpr(std::endian::native == std::endian::big)
+            return std::byteswap(value);
+        return value;
     }
-    OPENBUS_TRACE_LEAF std::uint32_t u32() {
-        const std::uint32_t a = u16();
-        return a | (std::uint32_t(u16()) << 16);
-    }
+    OPENBUS_TRACE_LEAF std::uint16_t u16() { return word<std::uint16_t>(); }
+    OPENBUS_TRACE_LEAF std::uint32_t u32() { return word<std::uint32_t>(); }
     OPENBUS_TRACE_LEAF std::uint32_t integer(bool wide) { return wide ? u32() : u16(); }
     OPENBUS_TRACE_LEAF float real() {
         const auto v = std::bit_cast<float>(u32());
@@ -82,12 +91,14 @@ struct Cache {
     std::unordered_map<fs::path, Geometry> meshes;
     std::unordered_map<fs::path, std::weak_ptr<const Image>> images;
     std::unordered_map<fs::path, std::unordered_map<fs::path, fs::path>> textures;
+    std::unordered_map<fs::path, std::unordered_map<std::string, fs::path>> variants, variant_folders;
     std::unordered_set<std::string> reported;
     std::vector<std::string> warnings;
     std::shared_ptr<FontIndex> fonts;
 
     Geometry mesh(const fs::path& path);
     fs::path texture(const fs::path& source, const fs::path& name);
+    fs::path texture_variant(const fs::path& base, std::string_view directory);
     void warn(const std::string& message);
 };
 
@@ -97,7 +108,6 @@ struct LibraryData {
     std::unordered_map<fs::path, std::shared_ptr<const Model>> models;
 };
 
-fs::path variant(const Content& content, const fs::path& base, std::string_view directory);
 inline constexpr auto parking_texture=":standin/vehicle";
 const std::shared_ptr<const Image>& parking_image();
 std::shared_ptr<const Mesh> parking_standin(const ModelInfo& info);

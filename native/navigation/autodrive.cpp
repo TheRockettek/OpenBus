@@ -295,6 +295,8 @@ Clearance clearance_offset(const app::Landscape &landscape, const Guide &guide,
 
 void Driver::reset() { *this = {}; }
 
+// The route-following policy produces driver inputs. A manual gearbox adds
+// clutch and lever decisions while the installed vehicle script owns torque.
 vehicle::Controls Driver::update(app::Session &session, float dt) {
   auto controls = follow(session, dt);
   if (session.state().manual)

@@ -30,9 +30,9 @@ Rows description(const fs::path &file) {
 }
 
 bool declares(const Rows &rows, std::string_view target) {
-  const auto sound = std::ranges::find(rows, "[sound]");
+  const auto sound = std::ranges::find(rows, std::string_view{"[sound]"});
   return sound != rows.end() && sound + 1 != rows.end() && sound[1] == target &&
-         std::ranges::count(rows, "[sound]") == 1;
+         std::ranges::count(rows, std::string_view{"[sound]"}) == 1;
 }
 } // namespace
 
@@ -61,12 +61,13 @@ Replacement alternate_scenery(const Content &content, const fs::path &root,
   const auto b = description(alternate);
   if (relative == rain) {
     // A second cube fixes two names, including a .cfg listed as a script.
-    const auto script = std::ranges::find(a, "[script]");
+    const auto script = std::ranges::find(a, std::string_view{"[script]"});
     if (!declares(a, "sound\\newrainy_sound.cfg") || a.end() - script < 3 ||
         script[1] != "1" || script[2] != "new_rainy_sound.cfg" ||
         !content.find(object.parent_path(), script[2]).empty())
       return {};
-    std::ranges::find(a, "[sound]")[1] = "sound\\new_rainy_sound.cfg";
+    std::ranges::find(a, std::string_view{"[sound]"})[1] =
+        "sound\\new_rainy_sound.cfg";
     script[2] = "script\\newrainy.osc";
     if (a == b)
       return {alternate, alternate};
@@ -74,7 +75,8 @@ Replacement alternate_scenery(const Content &content, const fs::path &root,
     // The separate Numazu root version has different crossing phases.
     // Match the complete TrafficLight declaration only.
     if (declares(a, "sound\\pedestrian_numazu_sound.cfg") && a == b &&
-        std::ranges::find(a, "script\\ampel_sidewalk.osc") != a.end()) {
+        std::ranges::find(a, std::string_view{"script\\ampel_sidewalk.osc"}) !=
+            a.end()) {
       const bool local =
           !content.find(object.parent_path(), "script/ampel_sidewalk.osc")
                .empty();
@@ -83,10 +85,10 @@ Replacement alternate_scenery(const Content &content, const fs::path &root,
   } else {
     // Fehrbelliner changes the groups, display name and detail factor.
     // The escalator script, mesh and material block must still match.
-    const auto begin = std::ranges::find(a, "[varnamelist]");
-    const auto end = std::ranges::find(a, "[fixed]");
-    const auto base = std::ranges::find(b, "[varnamelist]");
-    const auto last = std::ranges::find(b, "[fixed]");
+    const auto begin = std::ranges::find(a, std::string_view{"[varnamelist]"});
+    const auto end = std::ranges::find(a, std::string_view{"[fixed]"});
+    const auto base = std::ranges::find(b, std::string_view{"[varnamelist]"});
+    const auto last = std::ranges::find(b, std::string_view{"[fixed]"});
     if (!declares(a, "sound\\rolltreppe_sound.cfg") || begin >= end ||
         end == a.end() || base >= last || last == b.end() ||
         !std::equal(begin, end, base, last))

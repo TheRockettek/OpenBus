@@ -6,7 +6,7 @@
 
 The [Windows forms and Linux features guide](forms.md) pairs each recovered form with user actions and source files. Open the private [form explorer](../recovered/forms.html) to search design-time captions, names, field offsets and handler addresses. Select a method to open the corresponding C-like listing. Links in the source browser's **Form events** section return directly to the component.
 
-There are two independent products in this workspace. The **reference export** describes machine code from one supplied 32-bit Windows build. The **Linux source** in [native/](../native/) implements the supported workflows in C++20. No generated source file, class layout or Windows import stub is included in the Linux executable. The desktop and simulation tests work with the entire `recovered/` directory absent.
+There are two independent products in this workspace. The **reference export** describes machine code from one supplied 32-bit Windows build. The **Linux source** in [native/](../native/) implements the supported workflows in C++23. No generated source file, class layout or Windows import stub is included in the Linux executable. The desktop and simulation tests work with the entire `recovered/` directory absent.
 
 For source-level investigation open [recovered/index.html](../recovered/index.html) from this checkout. It is an offline browser. The JavaScript data shards live under `recovered/browser/`. Keep the file tree together and permit scripts from local files. No HTTP server, Steam process or Java runtime is needed to browse. If a local browser policy disables scripts, the tab-separated indexes and ordinary text files under `recovered/src/` remain accessible. See also the generated [landmark index](../recovered/README.md).
 

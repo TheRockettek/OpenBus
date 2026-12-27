@@ -1,6 +1,6 @@
 # Native map editor
 
-`omsi-editor` edits map properties, terrain, ground layers and independent scenery from a local installation. It can add fresh terrain tiles beyond the original grid. Save the changes as a small external project and pass it to `omsi-native --project FILE`. The editor and simulator share a C++20 project reader. They load the ordinary map and model files from the installation and apply the journal in memory. Neither application needs a Windows process.
+`omsi-editor` edits map properties, terrain, ground layers and independent scenery from a local installation. It can add fresh terrain tiles beyond the original grid. Save the changes as a small external project and pass it to `omsi-native --project FILE`. The editor and simulator share a C++23 project reader. They load the ordinary map and model files from the installation and apply the journal in memory. Neither application needs a Windows process.
 
 The installation remains the source of the scenery, textures, roads and base elevations. A project stores references, numeric edits, user-entered text and undo history. To return to the installed map, start the simulator without `--project`. No map export or replacement of original files is needed.
 

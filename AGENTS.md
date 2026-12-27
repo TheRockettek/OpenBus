@@ -78,6 +78,9 @@ Default section order:
 ## User Preferences
 
 - Keep the root README focused on OpenBus, its capabilities, setup, usage and developer documentation. Maintain agent workflow instructions in AGENTS.md.
+- Prefer the newest supported C++ language mode. Use portable standard-library features, clear function names, and concise function and inline comments explaining contracts, invariants and non-obvious algorithms. Preserve measured behavior and benchmark performance changes.
+
+- Preserve visual parity for performance changes. Expose substantial visual trade-offs as an optional named implementation alongside Vanilla. Prepare assets concurrently when safe and retain deterministic publication and initial terrain availability.
 
 When the user requests a durable behavior change, record it here or in the relevant child AGENTS.md
 
@@ -86,7 +89,7 @@ When the user requests a durable behavior change, record it here or in the relev
 - Preserve a reproducible baseline for visual and behavioral comparisons. Use data-driven regressions, targeted mutation checks and repeatable graphics and AI benchmarks for subsequent development.
 - Keep native function tracing opt-in through `OPENBUS_ENABLE_TRACING` (default OFF). Tracing builds record completed calls of at least 1 µs in Perfetto-compatible JSON, with generated symbol maps alongside executables. Aggregate high-frequency leaf implementation work in its caller by default. Preserve a detailed build option for investigating those leaves. Keep normal builds free of instrumentation.
 - `build.sh` and `build-trace.sh` configure separate Release desktop builds under `build/dev-desktop` and `build/trace-desktop`, explicitly selecting the tracing state. Both accept CMake build arguments and respect `CMAKE_BUILD_PARALLEL_LEVEL` (default 4).
-- Root owns build options, launchers, cross-domain integration and release decisions. Keep CMake 3.20+, C++20 and the display-free build working on Linux and Windows. Preserve public CLI and content formats or document migrations.
+- Root owns build options, launchers, cross-domain integration and release decisions. Keep CMake 3.20+, C++23 source compatibility and the display-free build working on Linux and Windows. Select C++26 automatically when the compiler and CMake advertise support, with explicit 23 and 26 modes for reproducibility. Preserve public CLI and content formats or document migrations.
 - Treat installed game files as read-only. Keep builds, captures and local analysis in ignored output. Never package game data, private recovery exports or user profiles.
 - Scope every change to an observable requirement. Add a regression for changed behavior, run affected tests and the default suite, document compatibility gaps and report skipped checks. Review visual differences before accepting a new baseline. Compare performance on the same machine with matching workloads.
 - Use tests/quality/README.md for the baseline workflow. Root retains ownership of unlisted paths including private build, analysis, recovered and local-baselines trees.
@@ -100,7 +103,7 @@ When the user requests a durable behavior change, record it here or in the relev
 
 ## Child DOX Index
 
-- [native/AGENTS.md](native/AGENTS.md) covers C++20 simulator, content readers and tools.
+- [native/AGENTS.md](native/AGENTS.md) covers the native simulator, content readers and tools.
 - [tests/AGENTS.md](tests/AGENTS.md) covers Synthetic and installed-content regression tests.
 - [tools/AGENTS.md](tools/AGENTS.md) covers Offline documentation, analysis, packaging and profiling utilities.
 - [docs/AGENTS.md](docs/AGENTS.md) covers Operator and implementation manual.

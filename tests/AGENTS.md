@@ -16,6 +16,10 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - The host startup-menu regression uses a map fixture without vehicles or tiles, and exercises standalone preferences and driver selection. The OpenGL display regression compares frozen background reuse with a fresh render, including changing overlay content after presentation.
 
+- Asset regressions verify shared texture identity and animation history across hidden parts. The GL display tests check linear and color variants independently alongside material and view state transitions.
+
+- Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
+
 ## Work Guidance
 
 - Run native Linux and Windows presets. Include the Linux headless sanitizer preset in CI, with sanitizer errors treated as test failures. Skip only unavailable platform-specific fixtures and record the missing capability.

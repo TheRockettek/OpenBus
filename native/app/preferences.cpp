@@ -24,18 +24,23 @@ constexpr Preference fields[] = {
      "Render the vehicle's mirror cameras when looking through the cab.",
      display, &O::mirrors, 0, 1, 1},
     {"mirror-size", "Maximum mirror resolution",
-     "Maximum square mirror target. Larger textures cost more.",
-     display, &O::mirror_size, 64, 1024, 1},
+     "Maximum square mirror target. Larger textures cost more.", display,
+     &O::mirror_size, 64, 1024, 1},
     {"mirror-interval", "Mirror update interval",
-     "Update each mirror every one to four drawn frames.", display, &O::mirror_interval, 1, 4, 1},
+     "Update each mirror every one to four drawn frames.", display,
+     &O::mirror_interval, 1, 4, 1},
     {"mirror-fps", "Mirror FPS limit",
-     "Absolute refresh cap per mirror. Zero is unlimited.", display, &O::mirror_fps, 0, 500, 1},
+     "Absolute refresh cap per mirror. Zero is unlimited.", display,
+     &O::mirror_fps, 0, 500, 1},
     {"dynamic-mirrors", "Dynamic mirror resolution",
-     "Choose a smaller target when the projected glass needs fewer pixels.", display, &O::dynamic_mirrors, 0, 1, 1},
+     "Choose a smaller target when the projected glass needs fewer pixels.",
+     display, &O::dynamic_mirrors, 0, 1, 1},
     {"stagger-mirrors", "Stagger mirror updates",
-     "Spread eligible updates across frames when frame rate permits.", display, &O::stagger_mirrors, 0, 1, 1},
+     "Spread eligible updates across frames when frame rate permits.", display,
+     &O::stagger_mirrors, 0, 1, 1},
     {"mipmaps", "Texture mipmaps",
-     "Generate and sample reduced-resolution texture levels.", display, &O::mipmaps, 0, 1, 1},
+     "Generate and sample reduced-resolution texture levels.", display,
+     &O::mipmaps, 0, 1, 1},
     {"shadows", "Shadows",
      "Directional shadows and nearby contact patches under vehicles and "
      "people.",
@@ -187,15 +192,16 @@ std::string Preference::display(const Options &o) const {
   if (name == "parking" || name == "volume")
     return std::to_string(std::lround(get(o) * 100)) + " %";
   if (name == "mirror-interval") {
-    constexpr std::array labels{"Every frame", "Every 2 frames", "Every 3 frames", "Every 4 frames"};
+    constexpr std::array labels{"Every frame", "Every 2 frames",
+                                "Every 3 frames", "Every 4 frames"};
     return labels.at(static_cast<std::size_t>(o.mirror_interval - 1));
   }
   if ((name == "max-fps" || name == "mirror-fps") && get(o) == 0)
     return "Unlimited";
-  const auto suffix = name == "range"         ? " m"
+  const auto suffix = name == "range"                               ? " m"
                       : (name == "max-fps" || name == "mirror-fps") ? " fps"
-                      : name == "mirror-size" ? " px"
-                                              : "";
+                      : name == "mirror-size"                       ? " px"
+                                                                    : "";
   return std::to_string(std::lround(get(o))) + suffix;
 }
 

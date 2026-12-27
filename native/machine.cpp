@@ -15,7 +15,8 @@ template <class T> OPENBUS_TRACE_LEAF void pop(std::array<T, 8> &values) {
     values[i - 1] = values[i];
 }
 
-template <class T> OPENBUS_TRACE_LEAF void insert(std::array<T, 8> &values, T value) {
+template <class T>
+OPENBUS_TRACE_LEAF void insert(std::array<T, 8> &values, T value) {
   for (std::size_t i = values.size() - 1; i != 0; --i)
     values[i] = std::move(values[i - 1]);
   values[0] = std::move(value);
@@ -298,6 +299,8 @@ void Machine::run(const Program &program, const std::string &entry,
   execute(program, key(entry), budget, 0);
 }
 
+// Execute one linked script block. Macro calls share the caller's remaining
+// instruction budget, and errors retain the original source line and block.
 void Machine::execute(const Program &program, const std::string &entry,
                       std::size_t &budget, unsigned depth) {
   if (depth >= 64)
@@ -310,6 +313,8 @@ void Machine::execute(const Program &program, const std::string &entry,
   std::size_t pc = block.first;
   while (pc < block.instructions.size()) {
     const auto &op = block.instructions[pc];
+    // The linker resolves normal successors and conditional jumps up front.
+    // Advance before dispatch so a branch can simply replace the successor.
     pc = op.next;
     const auto &name = op.name;
     try {

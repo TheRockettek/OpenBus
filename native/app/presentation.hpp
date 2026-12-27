@@ -49,6 +49,7 @@ class Presentation {
     void fare_pieces(render::Frame&);
     render::Camera last_camera;
     std::vector<render::Frustum> view_frusta;
+    std::size_t previous_draw_count{};
     std::map<fs::path,MirrorScale> mirror_scales;
     bool visible_in_views(Point3,float) const;
     std::optional<render::LayerCounts> original_layers;

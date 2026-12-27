@@ -2,6 +2,7 @@
 
 #include "scene.hpp"
 #include "layers.hpp"
+#include "platform/trace_detail.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -129,8 +130,34 @@ struct Draw {
     // All parts of an authored instance share this point before local
     // animations. Keep their material sequence intact across blend changes.
     std::optional<Point3> model_origin;
+    // Streamed scenery retains immutable material arrays across frames.
+    struct Materials {
+        std::vector<Material> overrides;
+        std::vector<MaterialBinding> bindings;
+    };
+    std::shared_ptr<const Materials> shared_materials;
+    OPENBUS_TRACE_LEAF const std::vector<Material>& material_overrides() const {
+        return shared_materials ? shared_materials->overrides : overrides;
+    }
+    OPENBUS_TRACE_LEAF const std::vector<MaterialBinding>& material_bindings() const {
+        return shared_materials ? shared_materials->bindings : bindings;
+    }
+    void freeze_materials() {
+        if (!shared_materials && (!overrides.empty() || !bindings.empty()))
+            shared_materials = std::make_shared<Materials>(
+                Materials{std::move(overrides), std::move(bindings)});
+    }
+    // Debug layer filters may change a frame without changing streamed tiles.
+    void edit_materials() {
+        if (shared_materials) {
+            overrides = shared_materials->overrides;
+            bindings = shared_materials->bindings;
+            shared_materials.reset();
+        }
+    }
     const Material& material(std::size_t i) const {
-        return overrides.empty()?mesh->materials.at(i):overrides.at(i);
+        const auto& values = material_overrides();
+        return values.empty()?mesh->materials.at(i):values.at(i);
     }
 };
 
@@ -208,6 +235,8 @@ struct Frame {
     std::vector<Mirror> mirrors;
     MirrorSettings mirror_settings;
     bool mipmaps=true;
+    // Incremented by the host when the streamed static scene changes.
+    std::uint64_t scenery_revision{};
     std::vector<LocalLight> lights;
     std::vector<ContactShadow> contacts;
     std::vector<Flare> flares;
@@ -246,6 +275,8 @@ public:
     virtual void present() = 0;
     virtual std::string adapter() const = 0;
     virtual void reset_cache() = 0;
+    // Opt in only when the supplied image loader supports concurrent calls.
+    virtual void enable_parallel_image_loading() {}
     // Used at the boundaries of a measured run only. Report false when
     // the host cannot tell if queued work has completed.
     virtual bool wait_idle() {return false;}

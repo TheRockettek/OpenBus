@@ -768,6 +768,8 @@ void Cabin::update(float dt, unsigned target, vehicle::Bus &bus) {
   impl_->advance(dt, target, bus.state().door_front, bus.state().door_rear);
   impl_->publish(bus);
 }
+// Reconcile cumulative route transfers with the animated cabin population.
+// Publish the completed seat and standing distribution back to vehicle physics.
 void Cabin::update(float dt, unsigned target, vehicle::Bus &bus,
                    std::uint64_t boarded, std::uint64_t alighted) {
   validate_time(dt);

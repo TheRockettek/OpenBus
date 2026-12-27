@@ -392,9 +392,9 @@ fs::path Presentation::road_source(std::uint32_t id, bool bus) const {
 }
 
 bool Presentation::visible_in_views(Point3 position, float radius) const {
-  return std::any_of(view_frusta.begin(), view_frusta.end(), [&](const auto &view) {
-    return view.visible(position, radius);
-  });
+  return std::any_of(
+      view_frusta.begin(), view_frusta.end(),
+      [&](const auto &view) { return view.visible(position, radius); });
 }
 
 void Presentation::agents(render::Frame &f, float dt) {
@@ -492,6 +492,7 @@ void Presentation::agents(render::Frame &f, float dt) {
 }
 
 void Presentation::scenery(render::Frame &f) {
+  f.scenery_revision = sim.landscape.revision;
   sim.landscape.render_static(f);
   for (const auto &[tile, region] : sim.landscape.loaded) {
     for (const auto &parked : region.parked_bodies) {
@@ -729,10 +730,13 @@ void Presentation::player(render::Frame &f, float dt) {
         // the resolution estimate without changing its established UV basis.
         if (material.texture.generic_string().starts_with(":mirror/")) {
           if (sim.options.dynamic_mirrors) {
-            const auto existing = std::find_if(f.mirrors.begin(), f.mirrors.end(),
-                            [&](const auto &mirror) { return mirror.texture == material.texture; });
+            const auto existing = std::find_if(
+                f.mirrors.begin(), f.mirrors.end(), [&](const auto &mirror) {
+                  return mirror.texture == material.texture;
+                });
             if (existing != f.mirrors.end())
-              existing->width = existing->height = std::max(existing->width,
+              existing->width = existing->height = std::max(
+                  existing->width,
                   mirror_resolution(f, draw, section, sim.options.mirror_size));
           }
           continue;
@@ -766,13 +770,16 @@ void Presentation::player(render::Frame &f, float dt) {
               draw.bindings.resize(draw.mesh->materials.size());
             draw.bindings[section.material].reverse_u = true;
           }
-          const auto size = sim.options.dynamic_mirrors
-                                ? mirror_resolution(f, draw, section, sim.options.mirror_size)
-                                : sim.options.mirror_size;
-          const auto existing = std::find_if(f.mirrors.begin(), f.mirrors.end(),
-                          [&](const auto &mirror) { return mirror.texture == texture; });
+          const auto size =
+              sim.options.dynamic_mirrors
+                  ? mirror_resolution(f, draw, section, sim.options.mirror_size)
+                  : sim.options.mirror_size;
+          const auto existing = std::find_if(
+              f.mirrors.begin(), f.mirrors.end(),
+              [&](const auto &mirror) { return mirror.texture == texture; });
           if (existing != f.mirrors.end()) {
-            existing->width = existing->height = std::max(existing->width, size);
+            existing->width = existing->height =
+                std::max(existing->width, size);
             break;
           }
           auto &mirror = f.mirrors.emplace_back();
@@ -890,11 +897,15 @@ void Presentation::player(render::Frame &f, float dt) {
   }
 }
 
+// Assemble the scene once per rendered frame. The simulation clock determines
+// animation and particle advancement, while camera visibility is per view.
 render::Frame Presentation::build(int w, int h) {
   const float dt = static_cast<float>(sim.frame - last_frame) * tick;
   last_frame = sim.frame;
   const auto &state = sim.state();
   render::Frame f;
+  // Nearby tile and vehicle counts are stable between most frames.
+  f.draws.reserve(previous_draw_count);
   f.width = w;
   f.height = h;
   const float aspect = static_cast<float>(w) / static_cast<float>(h);
@@ -910,7 +921,8 @@ render::Frame Presentation::build(int w, int h) {
   e.shadows = e.shadows && sim.options.shadows && cameras.view != View::Map;
   e.headlights = state.headlights ? 1.f : 0.f;
   const auto transform = state.transform();
-  f.mirror_settings = {sim.options.mirror_interval, sim.options.mirror_fps, sim.options.stagger_mirrors};
+  f.mirror_settings = {sim.options.mirror_interval, sim.options.mirror_fps,
+                       sim.options.stagger_mirrors};
   f.mipmaps = sim.options.mipmaps;
   // Scene assembly precedes mirror mesh discovery. Treat potential mirror
   // frusta as part of the visibility union so objects behind the driver
@@ -928,7 +940,9 @@ render::Frame Presentation::build(int w, int h) {
       add(spec.mirrors[i]);
       if (body && i < 2 && spec.default_camera < spec.driver_cameras.size()) {
         const auto [width, height] = body->side_mirror_half_size();
-        add(fit_side_mirror(spec.mirrors[i], spec.driver_cameras[spec.default_camera], width / height));
+        add(fit_side_mirror(spec.mirrors[i],
+                            spec.driver_cameras[spec.default_camera],
+                            width / height));
       }
     }
   }
@@ -980,12 +994,13 @@ render::Frame Presentation::build(int w, int h) {
   player(f, dt);
   if (sim.options.dynamic_mirrors) {
     std::erase_if(mirror_scales, [&](const auto &entry) {
-      return std::none_of(f.mirrors.begin(), f.mirrors.end(), [&](const auto &mirror) {
-        return mirror.texture == entry.first;
-      });
+      return std::none_of(
+          f.mirrors.begin(), f.mirrors.end(),
+          [&](const auto &mirror) { return mirror.texture == entry.first; });
     });
     for (auto &mirror : f.mirrors)
-      mirror.width = mirror.height = mirror_scales[mirror.texture].update(mirror.width, sim.options.mirror_size);
+      mirror.width = mirror.height = mirror_scales[mirror.texture].update(
+          mirror.width, sim.options.mirror_size);
   } else
     mirror_scales.clear();
   if (!sim.options.shadows || cameras.view == View::Map)
@@ -1033,6 +1048,7 @@ render::Frame Presentation::build(int w, int h) {
       clickable.clear();
   } else
     original_layers.reset();
+  previous_draw_count = f.draws.size();
   return f;
 }
 

@@ -59,8 +59,9 @@ bool visible(assets::Library &assets, const render::Draw &draw,
   const auto &m = draw.material(material);
   if (!m.alpha_test && !m.blend)
     return m.diffuse[3] > .02f;
-  const auto binding =
-      draw.bindings.empty() ? nullptr : &draw.bindings.at(material);
+  const auto binding = draw.material_bindings().empty()
+                           ? nullptr
+                           : &draw.material_bindings().at(material);
   const auto &file = binding && !binding->transparency.empty()
                          ? binding->transparency
                          : m.texture;

@@ -66,6 +66,10 @@ class OpenGL final : public Device {
   std::vector<Sprite> sprites;
   std::unordered_map<const Mesh *, Geometry> geometry;
   Images images;
+  GLuint active_vao = 0;
+  std::array<GLuint, 14> bound_textures{};
+  unsigned active_unit = 14;
+  bool cache_bindings = false;
   Fonts fonts;
   DepthBuffer depth;
   ViewBuffer mirror_target;
@@ -77,7 +81,6 @@ class OpenGL final : public Device {
   int frozen_width{}, frozen_height{};
   bool frozen_valid = false;
   Stats frozen_stats;
-
 
 public:
   OpenGL(SDL_Window *window, ImageLoader load, bool vsync)
@@ -205,6 +208,9 @@ public:
       return {};
     return std::make_unique<ElapsedQuery>();
   }
+  void enable_parallel_image_loading() override {
+    images.parallel_loading = true;
+  }
   void reset_cache() override {
     frozen_valid = false;
     planner.reset();
@@ -238,10 +244,14 @@ private:
     }
     active_sampler = next;
   }
-  void submit(const Packet &packet) {
+  OPENBUS_TRACE_LEAF void submit(const Packet &packet) {
     const auto &mesh = packet.draw->mesh;
-    const auto &gpu = geometry.try_emplace(mesh.get(), mesh).first->second;
-    glBindVertexArray(gpu.vao);
+    const auto [it, inserted] = geometry.try_emplace(mesh.get(), mesh);
+    const auto &gpu = it->second;
+    if (inserted || active_vao != gpu.vao) {
+      glBindVertexArray(gpu.vao);
+      active_vao = gpu.vao;
+    }
     const auto offset =
         std::uintptr_t(packet.part->first_index) * sizeof(std::uint32_t);
     glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(packet.part->index_count),
@@ -257,10 +267,18 @@ private:
   Stats render_scene(const Frame &, bool cache);
   void save_background();
   void restore_background();
-  OPENBUS_TRACE_LEAF void bind(const Frame &f, unsigned unit, const std::filesystem::path &p,
-            bool linear = false) {
-    glActiveTexture(GL_TEXTURE0 + unit);
-    glBindTexture(GL_TEXTURE_2D, images.get(f, p, linear).id);
+  OPENBUS_TRACE_LEAF void bind(const Frame &f, unsigned unit,
+                               const std::filesystem::path &p,
+                               bool linear = false) {
+    if (!cache_bindings || active_unit != unit) {
+      glActiveTexture(GL_TEXTURE0 + unit);
+      active_unit = unit;
+    }
+    const auto id = images.get(f, p, linear).id;
+    if (!cache_bindings || bound_textures[unit] != id) {
+      glBindTexture(GL_TEXTURE_2D, id);
+      bound_textures[unit] = id;
+    }
   }
 };
 
@@ -275,6 +293,7 @@ void OpenGL::shadow_map(const Frame &f, const Plan &plan) {
   glEnable(GL_POLYGON_OFFSET_FILL);
   glPolygonOffset(1.7f, 3);
   shadow.use();
+  active_vao = 0;
   for (const auto &s : plan.casters) {
     auto &m = s.material();
     shadow.set("transform", light_vp * s.draw->world);
@@ -376,6 +395,8 @@ void OpenGL::background(const Frame &f, const Camera &camera, int w,
   }
 }
 
+// Submit the planner's ordered passes with the camera's lighting and material
+// state. Authored depth/blend ordering is preserved across every view.
 void OpenGL::draw_world(const Frame &f, const Camera &camera,
                         const ViewPlan &view) {
   const auto &e = f.environment;
@@ -438,6 +459,16 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, depth.depth);
 
+  // The background, mirror attachment and overlay also bind resources.
+  // Track bindings only inside the world pass where all changes are known.
+  active_vao = 0;
+  active_unit = 14;
+  bound_textures.fill(0);
+  cache_bindings = true;
+
+  // background() and shadow_map() also touch these states. Start unknown
+  // for each view, then avoid reissuing identical per-packet state.
+  std::optional<bool> double_sided, depth_test, depth_write;
   for (const auto &pass : view.passes) {
     const bool blend = pass.blend;
     if (blend)
@@ -448,15 +479,24 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
     for (const auto &s : view.packets(pass)) {
       const Material &m = s.material();
       const MaterialBinding &b = s.layers();
-      if (m.double_sided)
-        glDisable(GL_CULL_FACE);
-      else
-        glEnable(GL_CULL_FACE);
-      if (b.depth_test)
-        glEnable(GL_DEPTH_TEST);
-      else
-        glDisable(GL_DEPTH_TEST);
-      glDepthMask(s.depth_write(blend));
+      if (double_sided != m.double_sided) {
+        double_sided = m.double_sided;
+        if (m.double_sided)
+          glDisable(GL_CULL_FACE);
+        else
+          glEnable(GL_CULL_FACE);
+      }
+      if (depth_test != b.depth_test) {
+        depth_test = b.depth_test;
+        if (b.depth_test)
+          glEnable(GL_DEPTH_TEST);
+        else
+          glDisable(GL_DEPTH_TEST);
+      }
+      if (depth_write != s.depth_write(blend)) {
+        depth_write = s.depth_write(blend);
+        glDepthMask(s.depth_write(blend));
+      }
       auto diffuse = m.diffuse;
       const auto &tint = s.draw->tint;
       diffuse[0] *= tint.x;
@@ -478,7 +518,10 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
       surface.set("reflection", b.reflection);
       surface.set("bump", b.bump);
       bind(f, 0, m.texture);
-      int layers = m.texture.generic_string().starts_with(":mirror/") ? 256 : 0;
+      int layers = !m.texture.empty() && m.texture.native().front() == ':' &&
+                           m.texture.generic_string().starts_with(":mirror/")
+                       ? 256
+                       : 0;
       if (b.text_index >= 0)
         layers |= 512;
       if (b.reverse_u)
@@ -534,6 +577,7 @@ void OpenGL::draw_world(const Frame &f, const Camera &camera,
       submit(s);
     }
   }
+  cache_bindings = false;
   address({});
   glDepthMask(GL_TRUE);
 }
@@ -760,12 +804,11 @@ void OpenGL::restore_background() {
   glViewport(0, 0, width, height);
 }
 
-Stats OpenGL::render(const Frame &f) {
-  return render_scene(f, false);
-}
+Stats OpenGL::render(const Frame &f) { return render_scene(f, false); }
 
 Stats OpenGL::render_frozen(const Frame &f, bool reuse) {
-  if (!reuse || !frozen_valid || frozen_width != f.width || frozen_height != f.height) {
+  if (!reuse || !frozen_valid || frozen_width != f.width ||
+      frozen_height != f.height) {
     frozen_stats = render_scene(f, true);
     return frozen_stats;
   }
@@ -799,8 +842,10 @@ Stats OpenGL::render_scene(const Frame &f, bool cache) {
   images.sweep();
   fonts.sweep();
   const auto &plan = planner.prepare(f, mirrors.select(f));
+  images.prefetch(f, plan);
   Stats stats = plan.stats();
-  const bool overlay_only = !f.environment.sky_enabled && !f.environment.shadows &&
+  const bool overlay_only =
+      !f.environment.sky_enabled && !f.environment.shadows &&
       f.environment.rain <= .001f && f.draws.empty() && f.mirrors.empty() &&
       f.flares.empty() && f.particles.empty();
   if (overlay_only) {
@@ -817,7 +862,7 @@ Stats OpenGL::render_scene(const Frame &f, bool cache) {
     save_background();
   interface(f);
   stats.resident_meshes = geometry.size();
-  stats.textures = images.cache.size();
+  stats.textures = images.size();
   stats.missing_textures = images.errors;
   if (const auto error = glGetError(); error != GL_NO_ERROR)
     throw std::runtime_error("OpenGL error " + std::to_string(error));

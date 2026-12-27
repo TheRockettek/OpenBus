@@ -1,6 +1,6 @@
 # OpenBus
 
-OpenBus is an open-source bus simulation engine written in C++20 for Linux and Windows. Its goal is to provide a native platform for driving buses, operating scheduled transport services and creating simulation content, with support for existing OMSI 2 maps, vehicles, scripts and timetables.
+OpenBus is an open-source bus simulation engine written in modern C++ (C++23 or newer) for Linux and Windows. Its goal is to provide a native platform for driving buses, operating scheduled transport services and creating simulation content, with support for existing OMSI 2 maps, vehicles, scripts and timetables.
 
 The engine runs natively on Linux and 64-bit Windows with SDL3 and OpenGL. A display-free simulation mode supports automated testing, vehicle script development and route validation.
 
@@ -20,7 +20,7 @@ OpenBus is under active development. Many installed OMSI 2 assets and workflows 
 
 ### Requirements
 
-- Linux or 64-bit Windows 10/11 and a C++20 compiler.
+- Linux or 64-bit Windows 10/11 and a compiler with C++23 standard-library support. The build selects C++26 mode automatically where supported.
 - CMake 3.20 or newer and Ninja.
 - Development packages for SDL3, SDL3_ttf, libepoxy, Fontconfig and libpng. Linux also uses iconv.
 - A locally installed OMSI 2 content directory for driving and installed-content tests.

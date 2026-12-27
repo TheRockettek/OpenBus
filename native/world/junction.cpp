@@ -69,6 +69,8 @@ struct Field {
     return points[static_cast<std::size_t>(j * cols + i)];
   }
 
+  // Sweep only the grid rectangle intersecting this segment and margin.
+  // Use indices because deck() can append to points while visiting a cell.
   template <class F> void each(Point3 a, Point3 b, float margin, F update) {
     auto cell = [&](float x, float origin, int limit) {
       return int(std::clamp((x - origin) / step, 0.0f, float(limit - 1)));
@@ -77,9 +79,12 @@ struct Field {
         x2 = cell(std::max(a.x, b.x) + margin, x0, cols);
     int z1 = cell(std::min(a.z, b.z) - margin, z0, rows),
         z2 = cell(std::max(a.z, b.z) + margin, z0, rows);
-    for (int z = z1; z <= z2; ++z)
-      for (int x = x1; x <= x2; ++x)
-        update(at(x, z));
+    for (int z = z1; z <= z2; ++z) {
+      const auto first = static_cast<std::size_t>(z * cols + x1);
+      const auto end = first + static_cast<std::size_t>(x2 - x1 + 1);
+      for (auto i = first; i < end; ++i)
+        update(points[i]);
+    }
   }
 
   // A single SCO can include a street, tunnel and elevated deck that
@@ -122,19 +127,28 @@ struct Field {
     return &points.back();
   }
 
+  // Rasterize a swept lane, updating pavement distances and the closest
+  // measured elevation independently. The broader search finds adjacent lanes.
   void lane(Point3 a, Point3 b, float radius, bool pedestrian, int direction) {
     auto dir = b - a;
     const float squared = dir.x * dir.x + dir.z * dir.z;
     if (squared < 1e-8f)
       return;
     const auto axis = Point3{dir.x, 0, dir.z} / std::sqrt(squared);
-    each(a, b, radius + std::max(max_gap + step, 2 * step), [&](Sample &first) {
+    const float search = radius + std::max(max_gap + step, 2 * step);
+    const float height_search = radius + 2 * step;
+    const auto heading = direction == 0 ? axis : axis * -1;
+    each(a, b, search, [&](Sample &first) {
       const float along =
           ((first.x - a.x) * dir.x + (first.z - a.z) * dir.z) / squared;
       const float t = std::clamp(along, 0.0f, 1.0f);
       const auto q = a + dir * t;
-      const float distance = std::hypot(q.x - first.x, q.z - first.z);
-      if (distance > radius + std::max(max_gap + step, 2 * step))
+      // Junction extents are bounded to 4096 m. A double-precision
+      // square root preserves float distance precision without hypot's
+      // general overflow/underflow handling on every grid sample.
+      const double dx = q.x - first.x, dz = q.z - first.z;
+      const float distance = static_cast<float>(std::sqrt(dx * dx + dz * dz));
+      if (distance > search)
         return;
       const auto height = q.y - (pedestrian ? .15f : 0.f);
       auto *layer = deck(first, height);
@@ -150,7 +164,6 @@ struct Field {
       const float gap = distance - radius;
       if (!pedestrian && (direction == 0 || direction == 1) && t == along &&
           gap > 0 && gap < max_lane_gap) {
-        const auto heading = direction == 0 ? axis : axis * -1;
         const auto x = (p.x - q.x) * heading.z - (p.z - q.z) * heading.x;
         auto &side = nearest[p.index].sides[x > 0];
         if (gap < side.gap)
@@ -166,7 +179,7 @@ struct Field {
         footprint = {q, t == along ? axis : Point3{}};
       }
       // The proximity search is wider than the height search.
-      if (distance > radius + 2 * step)
+      if (distance > height_search)
         return;
       // Prefer a measured vehicle lane over a crossing's footpath.
       const float cost = distance + (pedestrian ? 8 : 0);
@@ -498,7 +511,8 @@ struct Junction {
       }
     }
   }
-  OPENBUS_TRACE_LEAF void cut(const Sample &a, const Sample &b, const Sample &c) {
+  OPENBUS_TRACE_LEAF void cut(const Sample &a, const Sample &b,
+                              const Sample &c) {
     const bool trim = std::min({a.mouth, b.mouth, c.mouth}) < 0;
     const bool road = trim || std::max({a.road, b.road, c.road}) >= 0;
     const bool walk = trim || (std::max({a.walk, b.walk, c.walk}) >= 0 &&
@@ -611,6 +625,9 @@ struct Junction {
 
 } // namespace
 
+// Generate missing junction geometry from authored path and approach data.
+// The first sweep uses a single height field. A second, layered sweep is
+// needed only when overlapping lanes have incompatible elevations.
 void Tile::add_junction(const Instance &object) {
   if (!object.surface || object.editor_only)
     return;

@@ -393,6 +393,7 @@ void scenery_textures(const Fixture& f) {
     const Content content(f.root);
     Library lib(content);
     const auto hut = lib.model("Stops/Hut.sco");
+    check(hut->has_scenery_textures(), "placement-specific advertisement requires a material copy");
     auto first = hut->instances();
     hut->apply_scenery_textures(first, 23, 1);
     const auto image = first.at(0).material(0).texture.filename();
@@ -408,6 +409,8 @@ void scenery_textures(const Fixture& f) {
           "changing the seed leaves the other instance and source mesh intact");
     for (const auto name : {"Stops/Other.sco", "Stops/Empty.sco"}) {
         const auto other = lib.model(name);
+        check(other->has_scenery_textures() == (std::string_view(name)=="Stops/Empty.sco"),
+              "only the supported advertisement controller varies placement textures");
         auto parts = other->instances();
         other->apply_scenery_textures(parts, 23, 1);
         check(parts.at(0).material(0).texture.filename() == "Base.bmp", "other or absent catalogue uses base material");
@@ -600,6 +603,11 @@ origin_rot_y
     const auto frame = model->animate(pose, .1f, vars, 1, View::Cab);
     check(near(frame.at(0).transform.m[12], .2f), "delay and maxspeed");
     check(near(model->animate(pose, .1f, vars, 1, View::Cab).at(0).transform.m[12], .4f), "pose history");
+    vars["enabled"] = 0;
+    check(model->animate(pose, .1f, vars, 1, View::Cab).empty(), "hidden animated mesh");
+    vars["enabled"] = .8f;
+    check(near(model->animate(pose, .1f, vars, 1, View::Cab).at(0).transform.m[12], .8f),
+          "hidden animation advances parent pose history");
     check(near(model->instances(vars, .1f).at(0).transform.m[13], 18), "far LOD and origin_rot_y");
     auto tree = library.model("Art/tree.sco");
     check(tree->info().tree && tree->info().fixed && tree->instances().size() == 1 &&

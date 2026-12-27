@@ -100,6 +100,7 @@ void filter(Frame &f, LayerMask mask) {
     if (!d.mesh)
       continue;
     if (textures) {
+      d.edit_materials();
       if (d.overrides.empty())
         d.overrides = d.mesh->materials;
       for (auto &m : d.overrides)
@@ -122,6 +123,7 @@ void filter(Frame &f, LayerMask mask) {
         if (!path.empty() &&
             std::any_of(f.mirrors.begin(), f.mirrors.end(),
                         [&](const auto &m) { return path == m.texture; })) {
+          d.edit_materials();
           if (d.overrides.empty())
             d.overrides = d.mesh->materials;
           d.overrides[i].texture.clear();

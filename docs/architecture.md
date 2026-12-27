@@ -4,7 +4,7 @@ This chapter follows the native program from a shell command to a moving bus, a 
 
 ## Map of the source tree
 
-The runtime and both editors use C++20. The applications share the content readers and can run their command-line workflows without a graphics context.
+The runtime and both editors target C++26 mode where supported, with C++23 as the portable source baseline. The applications share the content readers and can run their command-line workflows without a graphics context.
 
 | Start here | Purpose | Runtime dependencies |
 |---|---|---|
@@ -125,6 +125,8 @@ The [measurement loop](profiling.md) follows a separate rule. `--benchmark N` pe
 A CSV row marked `0` contains the **result** of the first update. The first command marked `0` ran **before** that update. A save at tick `N` has completed `N` updates. A discrete input received just before saving can already be represented at exactly `N`.
 
 ### Terrain and streaming
+
+Distinct models in each demanded tile are prepared on up to four CPU workers. Placement, collision and traffic publication retain authored order on the session thread. Initial terrain is available before the vehicle starts. After movement, an independent reader can prepare one upcoming installed tile and its models using a projected position 96 m ahead. The live scene receives the result only at the normal streaming boundary. An early demand stops further speculative model work and finishes remaining preparation synchronously. Editor projects use the live reader.
 
 The world stores metres with +X right, +Y up and +Z forward. Terrain sampling in the host is performed in decoded coordinates. The world importer converts the file's axis order once. Do not swap axes again in a GPU vertex shader. See [world geometry](world.md) for spline and tile math.
 

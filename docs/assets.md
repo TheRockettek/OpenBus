@@ -1,12 +1,12 @@
 # Native assets, animation and texture import
 
-The C++20 target **omsi_assets** reads the user's local content into immutable scene geometry, material records, transforms, font atlases and RGBA images. Its public interfaces are [assets.hpp](../native/assets/assets.hpp), [standins.hpp](../native/assets/standins.hpp), [depot_sites.hpp](../native/assets/depot_sites.hpp) and [particles.hpp](../native/assets/particles.hpp). [scene.hpp](../native/scene.hpp) defines the data a graphics backend consumes. All file access goes through the installation-scoped [Content](../native/content.hpp) resolver.
+The C++23 target **omsi_assets** reads the user's local content into immutable scene geometry, material records, transforms, font atlases and RGBA images. Its public interfaces are [assets.hpp](../native/assets/assets.hpp), [standins.hpp](../native/assets/standins.hpp), [depot_sites.hpp](../native/assets/depot_sites.hpp) and [particles.hpp](../native/assets/particles.hpp). [scene.hpp](../native/scene.hpp) defines the data a graphics backend consumes. All file access goes through the installation-scoped [Content](../native/content.hpp) resolver.
 
 The library runs in a Linux process. It uses the C++ standard library, the shared native text reader, and optional image decoding libraries. It requires no graphics context, D3DX runtime, Windows process, DLL loading, Wine, or running simulator. No game files are installed, rewritten, unpacked into the repository or embedded in the tests. Protected O3D files stop at a fixed-header eligibility check. Their payload is never parsed. A protected entry remains unavailable unless the caller supplies independently created geometry.
 
 ## Reproduce the checks
 
-Configure a headless build from the repository root with a C++20 compiler, CMake 3.20 or newer and Iconv. The optional image libraries are libpng with the simplified read API and libjpeg-turbo with the TurboJPEG API. The latter is discovered through the `libturbojpeg` pkg-config module. A build without either library retains the native DDS, BMP and TGA decoders. A request for a missing codec raises a descriptive exception.
+Configure a headless build from the repository root with a C++23 compiler, CMake 3.20 or newer and Iconv. The optional image libraries are libpng with the simplified read API and libjpeg-turbo with the TurboJPEG API. The latter is discovered through the `libturbojpeg` pkg-config module. A build without either library retains the native DDS, BMP and TGA decoders. A request for a missing codec raises a descriptive exception.
 
 ```sh
 cmake -S . -B build/assets-local -DOMSI_BUILD_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -117,12 +117,12 @@ The caller supplies the vehicle world matrix, script state, clock and renderer. 
 | `Library::mesh(path)` | Imports a single X or O3D. Returns shared immutable geometry. A missing, protected or malformed top-level mesh throws. |
 | `Library::model(path)` | Accepts BUS, OVH, HUM, CFG, SCO, X or O3D. Reads configuration records immediately. Mesh references are resolved on demand. A bare mesh wrapped as a model also follows this lazy policy. |
 | `Library::image(path)` | Decodes by file signature, with an extension hint for TGA. Returns a shared immutable image. The cache holds a weak reference so unused decoded pixels can be reclaimed. |
-| `Library::image(path, season)`, `seasonal_texture(path, season)` | Select the best available variant of an existing base image. The latter returns only its resolved path. |
+| `Library::image(path, season)`, `seasonal_texture(path, season)` | Select the best available variant of an existing base image. The latter returns only its resolved path. Seasonal and night variants, including missing candidates and their directory lookups, are cached for the lifetime of the library. |
 | `Library::season_for_day(map, day)` | Reads the calendar in a map directory's global.cfg. Use once when creating or changing a service date. |
 | `Library::texture(source, name)` | Resolves an authored name beside a known source, including the model owner's Texture directory and game-wide Texture fallback. Returns an empty path on a miss. |
 | `Library::glyph(font, character)` | Uses the declared OFT font name and one UTF-16 code unit. Returns a glyph rectangle with a shared atlas or an empty optional. |
 | `Model::info()` | Metadata for the source, groups, declared bounds, fixed, tree, surface and helper flags, LOD levels, text slots, light positions, emitter declarations, rail turnout segments, time-dependent flags and human metrics. |
-| `Model::instances(values, ratio, view)` | Stateless target transforms, script-selected visibility and materials for one view. |
+| `Model::instances(values, ratio, view)` | Stateless target transforms, script-selected visibility and materials for one view. Streamed scenery reuses default model samples within each tile. |
 | `Model::animate(pose, dt, values, ratio, view)` | Stateful sampling with per-animation delay and rate limits. The time step is in seconds. |
 | `Model::lights(values, ratio, view)` | Model-space point, spot and effect descriptors. Includes entries with intensity zero. |
 | `Model::standing(ratio)`, `walk(cycle, ratio)`, `seated(ratio)` | Shared CPU-skinned human poses. |
@@ -133,9 +133,9 @@ The caller supplies the vehicle world matrix, script state, clock and renderer. 
 | `tree_transform(info, seed)` | Stable local size and yaw for tree cards. Identity for other models. |
 | `ParkingLot::instances(id, repetition, seed, label, occupancy)` | Deterministic selection of stationary low-detail geometry and paint. Returns an empty list for a vacant marker. |
 | `Model::failed_mesh_count()` | Number of failed component load attempts across every sampled view and LOD. Hidden geometry that has never been requested does not increment this count. |
-| `Library::warnings()` | Deduplicated warnings for optional or missing content. Read the returned reference after loading workers have finished. |
+| `Library::warnings()` | Deduplicated warnings for optional or missing content. Returns a snapshot under the cache lock, including while a prospective tile is preparing. |
 
-The library stores shared geometry and configurations for its lifetime. Models retain their underlying geometry cache and remain usable when a temporary library handle goes out of scope. The cache has separate synchronization for path lookup, library objects, font indexing and per-model evaluation. Each simulation object owns a separate `Pose`. Concurrent mutation of a single pose, instance or material vector is the caller's responsibility. Reusing a pose with a different model clears its history. Recreate the library after changing files on disk. There is no background file watcher.
+The library stores shared geometry and configurations for its lifetime. Models retain their underlying geometry cache and remain usable when a temporary library handle goes out of scope. The cache has separate synchronization for path lookup, library objects, font indexing and per-model evaluation. Model sampling reuses temporary animation and visibility arrays under the per-model mutex, and reserves returned instances for the selected LOD and view. Each simulation object owns a separate `Pose`, including animation history for temporarily hidden parts. Concurrent mutation of a single pose, instance or material vector is the caller's responsibility. Reusing a pose with a different model clears its history. Recreate the library after changing files on disk. There is no background file watcher.
 
 ### Renderer handoff
 

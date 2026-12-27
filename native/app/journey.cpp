@@ -475,6 +475,8 @@ Journey::Journey(Options options, Progress progress)
   sim.start_trace();
 }
 
+// Record input changes at tick boundaries before applying the selected driver.
+// Replay reconstructs the same controls and fixed-step simulation history.
 void Journey::step(bool use_driver, vehicle::Controls manual) {
   if (use_driver != automatic) {
     automatic = use_driver;

@@ -8,7 +8,7 @@ The compiler consumes the files under `native/` and the CMake target definitions
 
 | Component | Build dependency | Runtime role |
 |---|---|---|
-| C++20 and platform headers | Compiler with library support for floating `from_chars`, `span`, `numbers`, `filesystem` and `erase_if` | Native host, simulation and loaders |
+| C++23 or newer and platform headers | Compiler with library support for floating `from_chars`, `span`, `filesystem`, `byteswap` and `ranges::contains` | Native host, simulation and loaders |
 | CMake and a build tool | CMake 3.20+, Ninja or Make | Build only |
 | iconv | CMake `FindIconv`, included with glibc on this machine | Text conversions |
 | SDL3 | `sdl3` in pkg-config | Window, events, controllers and sound device |
@@ -20,6 +20,8 @@ The compiler consumes the files under `native/` and the CMake target definitions
 | libjpeg-turbo | Optional `libturbojpeg` via pkg-config | Some add-on JPEG textures |
 | Python | Optional Python 3.10+ | Integration tests and recovery tools |
 | Local content | A readable installation of the files selected at runtime | Maps, models, audio, timetables, scripts and fonts |
+
+CMake selects C++26 mode when the compiler advertises support and otherwise selects C++23. CMake 3.20 or newer supports the C++23 configuration. The C++26 mode requires CMake support for that standard (3.25 or newer) and a compatible compiler. For a reproducible build, configure with `-DOPENBUS_CXX_STANDARD=23` or `-DOPENBUS_CXX_STANDARD=26`. Explicit requests fail configuration if the requested mode is unavailable. The shared source stays compatible with C++23 and uses no compiler-specific language extensions.
 
 The simulation-only build removes the SDL, OpenGL, libepoxy, Fontconfig and screenshot requirements. The core model and terrain readers still build. The image library can use PNG or turbojpeg if already installed. To diagnose missing modules, run these commands in the same environment used to configure CMake.
 
@@ -175,6 +177,7 @@ Use a separate directory per build type or provider. The generated build system 
 | `BUILD_TESTING` | `ON` | Enable the unit and component tests. The opt-in installed checks below depend on this switch |
 | `OPENBUS_ENABLE_TRACING` | `OFF` | Instrument native functions and emit Perfetto JSON for qualifying calls lasting at least 1 µs. Requires GCC or Clang, the toolchain `nm` utility and static project libraries. See [function tracing](profiling.md#capture-native-function-timings) |
 | `OPENBUS_TRACE_DETAILED` | `OFF` | In a tracing build, include high-frequency leaf functions that focused traces aggregate into their callers |
+| `OPENBUS_CXX_STANDARD` | `AUTO` | Select the highest supported mode (26 or 23), or explicitly require 23 or 26 |
 | `OMSI_BUILD_DESKTOP` | `ON` | Build the SDL3 device host, real-time input and audio, PNG capture and desktop graphics. Turning it off retains CPU presentation, inspection and journal support |
 | `OMSI_BACKEND_DIR` | Empty | Use the bundled OpenGL provider when empty. An absolute directory containing a `CMakeLists.txt` can supply a replacement `omsi_graphics` target in a desktop build |
 | `OMSI_TEST_GAME_DIR` | Empty | Register `installed-host` with an explicit content directory and the current build directory. Needs Python 3.10+. Enabling it can exercise a large content tree |

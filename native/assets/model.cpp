@@ -212,7 +212,7 @@ void ModelData::prepare(Part &part) {
                                   !rule.binding.texture_variable.empty());
                         }))
           continue;
-        auto night = variant(cache->content, base, "Night");
+        auto night = cache->texture_variant(base, "Night");
         if (night.empty())
           continue;
         auto &rule = part.rules.emplace_back();
@@ -227,6 +227,9 @@ void ModelData::prepare(Part &part) {
   }
 }
 
+// Resolve the visible LOD and all animation ancestors before loading meshes.
+// Parent indices precede their children. Pose history is caller-owned so
+// different vehicles sharing this model advance independently.
 std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
                                         View view, std::vector<float> *history,
                                         float dt, int frame,
@@ -235,7 +238,9 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
   if (info.editor_only && !info.tree)
     return {};
   std::lock_guard lock(mutex);
-  std::vector<bool> visible(parts.size()), needed(parts.size());
+  part_use.assign(parts.size(), PartUse::Hidden);
+  std::size_t visible_count = 0;
+  // Walk backwards so an attached visible mesh marks every earlier parent.
   for (std::size_t i = parts.size(); i-- != 0;) {
     const auto &p = parts[i];
     if (!p.excluded && (p.lod < 0 || static_cast<std::size_t>(p.lod) == lod) &&
@@ -243,25 +248,32 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
          (static_cast<unsigned>(p.view) & static_cast<unsigned>(view))) &&
         (p.visible.empty() || std::nearbyint(value(vars, p.visible)) ==
                                   static_cast<float>(p.visible_value))) {
-      visible[i] = needed[i] = true;
+      part_use[i] = PartUse::Visible;
+      ++visible_count;
     }
-    if (needed[i] && p.parent)
-      needed[*p.parent] = true;
+    if (part_use[i] != PartUse::Hidden && p.parent &&
+        part_use[*p.parent] == PartUse::Hidden)
+      part_use[*p.parent] = PartUse::Ancestor;
   }
 
-  std::vector<Mat4> transforms(parts.size());
+  part_transforms.assign(parts.size(), Mat4{});
   std::vector<Instance> out;
-  out.reserve(parts.size());
+  out.reserve(visible_count);
+  std::vector<std::size_t> selected;
+  // Evaluate parents in declaration order, retaining animation progress
+  // even when an LOD or view temporarily hides a part.
+
   for (std::size_t i = 0; i < parts.size(); ++i) {
     auto &p = parts[i];
-    if (needed[i])
+    const bool needed = part_use[i] != PartUse::Hidden;
+    if (needed)
       prepare(p);
-    auto &transform = transforms[i];
+    auto &transform = part_transforms[i];
     for (const auto &a : p.animations) {
-      if (!needed[i] && !history)
+      if (!needed && !history)
         continue;
       const float amount = sample_animation(a, vars, history, dt);
-      if (amount == 0 || !needed[i])
+      if (amount == 0 || !needed)
         continue;
       try {
         transform = animate(a, amount, p.geometry.origin) * transform;
@@ -270,9 +282,10 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
                     e.what());
       }
     }
-    if (p.parent)
-      transform = transforms[*p.parent] * transform;
-    if (!visible[i] || !p.geometry.mesh || p.geometry.mesh->indices.empty())
+    if (needed && p.parent)
+      transform = part_transforms[*p.parent] * transform;
+    if (part_use[i] != PartUse::Visible || !p.geometry.mesh ||
+        p.geometry.mesh->indices.empty())
       continue;
     if (sources)
       sources->push_back(i);
@@ -289,10 +302,9 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
     instance.transform = transform;
     // A selected [matl_item] snapshots the base state at its definition.
     // Later edits to the base do not retroactively modify the snapshot.
-    std::vector<std::size_t> selected;
+    selected.clear();
     for (const auto &rule : p.rules) {
-      if (std::find(selected.begin(), selected.end(), rule.index) !=
-          selected.end())
+      if (std::ranges::contains(selected, rule.index))
         continue;
       if (!rule.selector.empty()) {
         // A static tile is sampled once, often during daylight.

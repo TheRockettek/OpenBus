@@ -989,6 +989,8 @@ struct Traffic::Data {
     return true;
   }
 
+  // Refresh the player collision envelope, advance traffic in bounded time
+  // slices, and publish agent poses only after the population is consistent.
   void step(float seconds, const Mat4 &transform, float bus_length,
             float bus_width, std::span<const Agent> sections) {
     if (!(seconds >= 0 && seconds <= 60 && bus_length > 0 && bus_width > 0 &&

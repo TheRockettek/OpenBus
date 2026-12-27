@@ -609,6 +609,8 @@ Program Program::expression(View source) {
   return program;
 }
 
+// Resolve the script owner for an authored vehicle. Shared trailer scripts
+// follow the declared coupling chain and retain the owner's file context.
 Program Program::vehicle(const fs::path &input, const fs::path &parent,
                          ScriptPolicy policy) {
   Program program;
@@ -627,9 +629,9 @@ Program Program::vehicle(const fs::path &input, const fs::path &parent,
       const auto cfg = read_text(section);
       const auto parts = lines(cfg);
       if (section != front &&
-          std::ranges::find(parts, "[scriptshare]") == parts.end())
+          !std::ranges::contains(parts, View{"[scriptshare]"}))
         throw std::runtime_error("intermediate vehicle lacks [scriptshare]");
-      const auto link = std::ranges::find(parts, "[couple_back]");
+      const auto link = std::ranges::find(parts, View{"[couple_back]"});
       if (link == parts.end() || link + 1 == parts.end())
         throw std::runtime_error(
             "front vehicle does not list this trailer in [couple_back]");

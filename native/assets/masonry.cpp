@@ -32,8 +32,8 @@ OPENBUS_TRACE_LEAF float cloud(int x, int y, int period) {
   const auto a = x / period, b = y / period;
   const float u = ease(x, period), v = ease(y, period);
   const auto top = std::lerp(noise(a, b), noise((a + 1) % n, b), u);
-  const auto bottom = std::lerp(noise(a, (b + 1) % n),
-                                noise((a + 1) % n, (b + 1) % n), u);
+  const auto bottom =
+      std::lerp(noise(a, (b + 1) % n), noise((a + 1) % n, (b + 1) % n), u);
   return std::lerp(top, bottom, v);
 }
 OPENBUS_TRACE_LEAF Point3 rgb(unsigned v) {

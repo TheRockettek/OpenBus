@@ -526,7 +526,8 @@ struct Ride {
     render::Frame fresh;
     if (!reuse) {
       frozen_frame.reset();
-      if (chooser && chooser->home() && !final && !bench && !sim.options.frames) {
+      if (chooser && chooser->home() && !final && !bench &&
+          !sim.options.frames) {
         fresh.width = w;
         fresh.height = h;
         fresh.environment.shadows = fresh.environment.sky_enabled = false;
@@ -825,6 +826,7 @@ int desktop(Options options) {
         return ride->sim.library.image(file, ride->sim.season);
       },
       options.vsync && options.frames == 0);
+  device->enable_parallel_image_loading();
   std::cout << backend.name << " " << device->adapter() << std::endl;
   std::uint64_t last_load = 0;
   const auto progress = [&](std::string_view name, float fraction) {

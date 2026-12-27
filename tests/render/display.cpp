@@ -3,6 +3,10 @@
 #include "render/gl_resources.hpp"
 
 #include <SDL3/SDL.h>
+#include <atomic>
+#include <mutex>
+#include <set>
+#include <thread>
 #include <iostream>
 #include <stdexcept>
 
@@ -588,6 +592,65 @@ int main(int argc,char** argv) try {
     int loads=0;
     auto dev=opengl(window.get(),[&](const auto&){++loads;return solid(235,40,37);},false);
     std::cout<<dev->adapter()<<'\n';
+    {
+        gl::Images textures([](const auto&){return solid(90,120,160);});
+        Frame empty;
+        auto& color_texture=textures.get(empty,"same",false);
+        auto& linear_texture=textures.get(empty,"same",true);
+        check(color_texture.id!=linear_texture.id && textures.size()==2,
+              "color and linear textures remain independent");
+        check(textures.get(empty,"same",false).id==color_texture.id &&
+              textures.get(empty,"same",true).id==linear_texture.id,
+              "both formats reuse their own upload");
+        textures.set_mipmaps(false);
+        check(!textures.mipmaps,"mipmap switch applies to both texture maps");
+        textures.clear();
+        check(textures.size()==0,"clear both texture formats");
+    }
+    {
+        std::atomic_int loads=0;
+        std::mutex decoder_mutex;
+        std::set<std::thread::id> decoder_threads;
+        gl::Images textures([&](const auto& path) -> std::shared_ptr<const Image> {
+            ++loads;
+            {
+                std::lock_guard guard(decoder_mutex);
+                decoder_threads.insert(std::this_thread::get_id());
+            }
+            if (path=="missing")
+                return {};
+            return solid(90,120,160);
+        });
+        textures.parallel_loading=true;
+        Frame f;
+        f.width=480; f.height=300;
+        f.environment.shadows=false;
+        for (int i=0;i<12;++i)
+            f.draws.emplace_back().mesh=rectangle("texture"+std::to_string(i));
+        f.draws.emplace_back().mesh=rectangle("missing");
+        f.draws.emplace_back().mesh=rectangle("generated");
+        f.images["generated"]=solid(0,0,0);
+        f.draws.emplace_back().mesh=f.draws.front().mesh;
+        auto& binding=f.draws.back().bindings.emplace_back();
+        binding.coverage_mask="texture0";
+        Planner planner;
+        textures.prefetch(f,planner.prepare(f));
+        check(loads==13 && textures.size()==14 && textures.errors==1,
+              "parallel decode deduplicates paths by color space and retains missing status");
+        check(!decoder_threads.empty() && decoder_threads.size()<=4,
+              "cold texture batches reuse a bounded number of workers");
+        check(textures.get(f,"texture0").id!=textures.get(f,"texture0",true).id &&
+              textures.get(f,"missing").id==textures.white.id && loads==13,
+              "prefetched textures are reused without further loader calls");
+        textures.get(f,"generated");
+        check(loads==13,"generated image bypasses parallel decoder");
+        for (int i=0;i<8;++i)
+            f.draws.emplace_back().mesh=rectangle("streamed"+std::to_string(i));
+        ++f.scenery_revision;
+        textures.prefetch(f,planner.prepare(f));
+        check(loads==21 && textures.size()==23,
+              "new streamed region triggers cold decoding before submission");
+    }
     Frame f;
     f.width=480;f.height=300;
     f.camera.aspect=1.6f;

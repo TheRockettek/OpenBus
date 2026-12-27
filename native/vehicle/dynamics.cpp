@@ -349,6 +349,8 @@ float Dynamics::friction() const {
   return value >= 2 ? 0.25f : value >= 1 ? 0.55f : 0.85f;
 }
 
+// Integrate steering, axle forces and body motion for one physics substep.
+// Available tyre grip is apportioned between cornering and longitudinal forces.
 void Dynamics::update(float dt, float steering) {
   const float previous = state.speed;
   const float speed = std::abs(previous);

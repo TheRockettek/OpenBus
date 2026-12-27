@@ -123,6 +123,13 @@ const std::vector<Livery> &Model::liveries() const {
   return data_->liveries;
 }
 
+bool Model::has_scenery_textures() const {
+  return std::any_of(data_->changes.begin(), data_->changes.end(),
+                     [](const auto &group) {
+                       return group.mode == 0 && key(group.name) == "werbung";
+                     });
+}
+
 void Model::apply_scenery_textures(std::span<Instance> parts,
                                    std::uint32_t placement,
                                    std::uint32_t seed) const {

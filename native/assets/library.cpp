@@ -98,9 +98,8 @@ fs::path find_texture(const Content &content, fs::path directory,
 }
 } // namespace
 
-fs::path variant(const Content &content, const fs::path &base,
-                 std::string_view directory) {
-  const auto folder = content.find(base.parent_path(), directory);
+static fs::path variant(const Content &content, const fs::path &base,
+                        const fs::path &folder) {
   if (folder.empty())
     return {};
   // A DDS summer tree can have only a TGA counterpart in the winter folder.
@@ -131,6 +130,41 @@ fs::path Cache::texture(const fs::path &source, const fs::path &name) {
   const auto result = find_texture(content, folder, name);
   std::lock_guard lock(mutex);
   return textures[folder].emplace(name, result).first->second;
+}
+
+// Seasonal and night variants depend only on installed asset paths.
+fs::path Cache::texture_variant(const fs::path &base,
+                                std::string_view directory) {
+  const std::string name(directory);
+  {
+    std::lock_guard lock(mutex);
+    if (const auto found = variants.find(base); found != variants.end())
+      if (const auto value = found->second.find(name);
+          value != found->second.end())
+        return value->second;
+  }
+  const auto parent = base.parent_path();
+  fs::path folder;
+  bool known = false;
+  {
+    std::lock_guard lock(mutex);
+    if (const auto found = variant_folders.find(parent);
+        found != variant_folders.end())
+      if (const auto value = found->second.find(name);
+          value != found->second.end()) {
+        folder = value->second;
+        known = true;
+      }
+  }
+  if (!known) {
+    folder = content.find(parent, directory);
+    std::lock_guard lock(mutex);
+    folder =
+        variant_folders[parent].emplace(name, std::move(folder)).first->second;
+  }
+  auto result = variant(content, base, folder);
+  std::lock_guard lock(mutex);
+  return variants[base].emplace(name, std::move(result)).first->second;
 }
 
 void Cache::warn(const std::string &message) {
@@ -241,9 +275,13 @@ std::shared_ptr<const Image> Library::image(const Path &file) {
   const auto path = cache.content.require(file);
   {
     std::lock_guard lock(cache.mutex);
-    if (auto existing = cache.images[path].lock())
-      return existing;
+    const auto it = cache.images.find(path);
+    if (it != cache.images.end())
+      if (auto existing = it->second.lock())
+        return existing;
   }
+  // Decode outside the lock so other asset requests can proceed. Recheck
+  // on publication because another caller may have decoded the same file.
   std::shared_ptr<const Image> image;
   try {
     image = std::make_shared<Image>(detail::read_image(path));
@@ -287,7 +325,8 @@ void Library::override_mesh(const Path &file, std::shared_ptr<const Mesh> mesh,
     throw std::logic_error("mesh already cached or replaced");
 }
 
-const std::vector<std::string> &Library::warnings() const {
+std::vector<std::string> Library::warnings() const {
+  std::lock_guard lock(data_->cache->mutex);
   return data_->cache->warnings;
 }
 

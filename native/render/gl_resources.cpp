@@ -3,9 +3,13 @@
 #include "platform/platform.hpp"
 #include <fontconfig/fontconfig.h>
 
+#include <atomic>
+#include <barrier>
 #include <cstring>
+#include <exception>
 #include <iostream>
 #include <limits>
+#include <thread>
 
 namespace openbus::render {
 namespace {
@@ -105,7 +109,8 @@ Geometry::~Geometry() {
   glDeleteVertexArrays(1, &vao);
 }
 
-void Texture::upload(const Image &pixels, bool text, bool linear, bool mipmaps) {
+void Texture::upload(const Image &pixels, bool text, bool linear,
+                     bool mipmaps) {
   validate(pixels);
   GLint max_dimension = 0;
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_dimension);
@@ -128,7 +133,8 @@ void Texture::upload(const Image &pixels, bool text, bool linear, bool mipmaps) 
   missing = false;
 }
 void Texture::set_mipmaps(bool enabled) {
-  if (!id || render_target) return;
+  if (!id || render_target)
+    return;
   glBindTexture(GL_TEXTURE_2D, id);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
                   enabled ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
@@ -147,13 +153,14 @@ void Texture::set_mipmaps(bool enabled) {
 Images::Images(ImageLoader loader) : load(std::move(loader)) {
   white.upload({1, 1, {255, 255, 255, 255}});
 }
+// Resolve generated images by owner identity and installed images by their
+// path and color space. Missing files use the same white fallback per mode.
 Texture &Images::get(const Frame &f, const std::filesystem::path &path,
                      bool linear) {
   if (path.empty())
     return white;
-  auto &t =
-      cache[linear ? std::filesystem::path("linear:" + path.generic_string())
-                   : path];
+  auto &textures = linear ? linear_cache : cache;
+  auto &t = textures[path];
   t.last = frame;
   const auto local = f.images.find(path);
   if (local != f.images.end()) {
@@ -162,11 +169,13 @@ Texture &Images::get(const Frame &f, const std::filesystem::path &path,
       t.owner = local->second;
     }
   } else if (!t.id && !t.missing) {
+    ++cold_loads;
     load_file(t, path, linear);
   }
   return t.id && !t.missing ? t : white;
 }
-void Images::load_file(Texture &t, const std::filesystem::path &path, bool linear) {
+void Images::load_file(Texture &t, const std::filesystem::path &path,
+                       bool linear) {
   try {
     const auto img = load ? load(path) : nullptr;
     if (!img)
@@ -178,22 +187,201 @@ void Images::load_file(Texture &t, const std::filesystem::path &path, bool linea
     t.missing = true;
   }
 }
+// Decode the cold textures needed by selected views in bounded batches.
+// Only the context thread publishes and uploads textures, in stable order.
+void Images::prefetch(const Frame &f, const Plan &plan) {
+  if (f.draws.empty())
+    return;
+  if (!parallel_loading || !load ||
+      (!prefetch_next && cold_loads < 4 &&
+       scenery_revision == f.scenery_revision)) {
+    cold_loads = 0;
+    return;
+  }
+  prefetch_next = false;
+  scenery_revision = f.scenery_revision;
+  cold_loads = 0;
+  using Path = std::filesystem::path;
+  struct Request {
+    Path path;
+    unsigned modes;
+  };
+  std::vector<Request> requests;
+  std::unordered_map<Path, std::size_t> seen;
+  const auto add = [&](const Path &path, bool linear = false) {
+    if (path.empty() || f.images.contains(path) ||
+        std::any_of(f.mirrors.begin(), f.mirrors.end(),
+                    [&](const auto &m) { return m.texture == path; }))
+      return;
+    const auto &textures = linear ? linear_cache : cache;
+    if (const auto it = textures.find(path);
+        it != textures.end() && (it->second.id || it->second.missing))
+      return;
+    const auto [it, inserted] = seen.try_emplace(path, requests.size());
+    const auto mode = 1u << unsigned(linear);
+    if (inserted)
+      requests.push_back({path, mode});
+    else
+      requests[it->second].modes |= mode;
+  };
+  const auto cutout = [&](const Packet &packet) {
+    const auto &m = packet.material();
+    if (!m.alpha_test)
+      return;
+    add(m.texture);
+    const auto &b = packet.layers();
+    add(b.transparency, true);
+    add(b.coverage_mask, true);
+  };
+  if (f.environment.shadows)
+    for (const auto &packet : plan.casters)
+      cutout(packet);
+  const auto view = [&](const ViewPlan &v) {
+    for (const auto *list : {&v.opaque, &v.transparent})
+      for (const auto &packet : *list) {
+        const auto &m = packet.material();
+        const auto &b = packet.layers();
+        add(m.texture);
+        if (packet.night_enabled(f.environment))
+          add(b.night_map);
+        if (b.light >= .5f)
+          add(b.light_map, true);
+        for (std::size_t i = 0; i < 3 && i < b.extra_light_maps.size(); ++i)
+          add(b.extra_light_maps[i], true);
+        if (!b.environment.empty() && b.reflection > 0) {
+          add(b.environment);
+          add(b.environment_mask, true);
+        }
+        add(b.transparency, true);
+        if (b.bump != 0)
+          add(b.bump_map, true);
+        add(b.coverage_mask, true);
+        add(b.detail_map);
+        const auto &d = *packet.draw;
+        if (d.ground_light && d.ground && d.receives_map_light &&
+            .38f - f.environment.sun.y * 5 > 0)
+          add(d.ground_light->image, true);
+      }
+  };
+  for (const auto &mirror : plan.mirrors)
+    if (mirror.updated)
+      view(mirror);
+  view(plan.main);
+  // Small misses are cheaper through the normal synchronous lookup.
+  if (requests.size() < 8)
+    return;
+  constexpr std::size_t batch_size = 4;
+  struct Decoded {
+    std::shared_ptr<const Image> image;
+    std::exception_ptr failure;
+  };
+  std::array<Decoded, batch_size> decoded;
+  std::size_t first = 0, count = 0;
+  std::atomic_size_t next{0};
+  bool stopping = false;
+  const auto decode = [&] {
+    for (;;) {
+      const auto i = next.fetch_add(1, std::memory_order_relaxed);
+      if (i >= count)
+        return;
+      try {
+        decoded[i].image = load(requests[first + i].path);
+      } catch (...) {
+        decoded[i].failure = std::current_exception();
+      }
+    }
+  };
+  // Keep the same workers through all batches and hold no more than four
+  // decoded images at once. The two barriers publish the next batch and
+  // its finished images without polling or concurrent OpenGL operations.
+  const auto workers = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+  std::barrier rendezvous(static_cast<std::ptrdiff_t>(workers));
+  const auto work = [&] {
+    for (;;) {
+      rendezvous.arrive_and_wait();
+      if (stopping)
+        return;
+      decode();
+      rendezvous.arrive_and_wait();
+    }
+  };
+  std::vector<std::jthread> threads;
+  threads.reserve(workers - 1);
+  try {
+    for (unsigned i = 1; i < workers; ++i)
+      threads.emplace_back(work);
+  } catch (const std::system_error &) {
+    // Reduce the barrier's participant count for workers not started.
+    for (auto i = threads.size() + 1; i < workers; ++i)
+      rendezvous.arrive_and_drop();
+  }
+  const auto finish = [&] {
+    stopping = true;
+    rendezvous.arrive_and_wait();
+  };
+  try {
+    for (first = 0; first < requests.size(); first += batch_size) {
+      count = std::min(batch_size, requests.size() - first);
+      next.store(0, std::memory_order_relaxed);
+      rendezvous.arrive_and_wait();
+      decode();
+      rendezvous.arrive_and_wait();
+      for (std::size_t i = 0; i < count; ++i) {
+        const auto &request = requests[first + i];
+        // Both GPU color spaces can use the same decoded pixels.
+        for (unsigned mode = 0; mode < 2; ++mode) {
+          if (!(request.modes & (1u << mode)))
+            continue;
+          auto &texture = (mode ? linear_cache : cache)[request.path];
+          texture.last = frame;
+          try {
+            if (decoded[i].failure)
+              std::rethrow_exception(decoded[i].failure);
+            if (!decoded[i].image)
+              throw std::runtime_error("image unavailable");
+            texture.upload(*decoded[i].image, false, mode != 0, mipmaps);
+          } catch (const std::exception &ex) {
+            if (++errors <= 12)
+              std::cerr << "Texture " << request.path << ": " << ex.what()
+                        << '\n';
+            texture.missing = true;
+          }
+        }
+        decoded[i] = {};
+      }
+    }
+  } catch (...) {
+    // Workers are waiting at the next batch boundary, even if publishing
+    // an image fails. Release them before unwinding and joining.
+    finish();
+    throw;
+  }
+  finish();
+}
+
 void Images::set_mipmaps(bool enabled) {
-  if (mipmaps == enabled) return;
+  if (mipmaps == enabled)
+    return;
   mipmaps = enabled;
   white.set_mipmaps(enabled);
-  for (auto &[path, texture] : cache)
-    texture.set_mipmaps(enabled);
+  for (auto *textures : {&cache, &linear_cache})
+    for (auto &[path, texture] : *textures)
+      texture.set_mipmaps(enabled);
 }
 void Images::clear() {
   cache.clear();
+  linear_cache.clear();
   errors = 0;
+  cold_loads = 0;
+  prefetch_next = true;
 }
 void Images::sweep() {
   ++frame;
   if (frame % 60 == 0)
-    std::erase_if(
-        cache, [this](const auto &it) { return frame - it.second.last > 300; });
+    for (auto *textures : {&cache, &linear_cache})
+      std::erase_if(*textures, [this](const auto &it) {
+        return frame - it.second.last > 300;
+      });
 }
 
 namespace {
@@ -286,9 +474,7 @@ void Fonts::sweep() {
   }
 }
 
-ViewBuffer::ViewBuffer() {
-  glGenFramebuffers(1, &fbo);
-}
+ViewBuffer::ViewBuffer() { glGenFramebuffers(1, &fbo); }
 ViewBuffer::~ViewBuffer() {
   glDeleteFramebuffers(1, &fbo);
   for (auto &[size, depth] : depths)
@@ -308,10 +494,12 @@ void ViewBuffer::attach(Images &images, const Mirror &target) {
     if (fresh) {
       glGenRenderbuffers(1, &it->second);
       glBindRenderbuffer(GL_RENDERBUFFER, it->second);
-      glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+      glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width,
+                            height);
       if (depths.size() > 8) {
         auto old = depths.begin();
-        if (old == it) ++old;
+        if (old == it)
+          ++old;
         glDeleteRenderbuffers(1, &old->second);
         depths.erase(old);
       }

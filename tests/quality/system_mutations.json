@@ -747,8 +747,8 @@
       [
         "audio-ignore-loop-end",
         "native/audio/mixer.cpp",
-        "if (!loop) {\n          clip = nullptr;",
-        "if (false && !loop) {\n          clip = nullptr;"
+        "if (!repeating) {\n          clip = nullptr;",
+        "if (false && !repeating) {\n          clip = nullptr;"
       ],
       [
         "audio-half-pcm-amplitude",

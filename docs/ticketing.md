@@ -1,6 +1,6 @@
 # Native fares, ticket sales and change
 
-The `omsi_ticketing` C++20 library connects a route's passenger count to the installed ticket pack, money system, vehicle scripts and cash controls. It owns one driver's counter and one pending customer per `Desk`. Building and testing it requires no display or sound hardware. All configuration paths go through [Content](../native/content.hpp). Local assets stay in the installation.
+The `omsi_ticketing` C++23 library connects a route's passenger count to the installed ticket pack, money system, vehicle scripts and cash controls. It owns one driver's counter and one pending customer per `Desk`. Building and testing it requires no display or sound hardware. All configuration paths go through [Content](../native/content.hpp). Local assets stay in the installation.
 
 ## Operating the counter
 
