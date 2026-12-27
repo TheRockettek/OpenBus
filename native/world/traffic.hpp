@@ -103,6 +103,24 @@ public:
     RoadReading road(Point3 nose,Point3 forward) const;
 };
 
+// One persistent civilian solver worker. The caller owns Traffic and must
+// finish the tick before reading or mutating it, including streaming.
+class TrafficWorker {
+    struct Data;
+    std::unique_ptr<Data> data;
+public:
+    struct Spawn {
+        std::size_t cars{}, people{};
+        Point3 near{};
+        float radius{};
+    };
+    explicit TrafficWorker(bool enabled=true);
+    ~TrafficWorker();
+    void begin(Traffic&,float seconds,const Agent& player,
+               std::span<const Agent> trailers={},std::optional<Spawn> spawn={});
+    void finish();
+};
+
 class RoadMonitor {
     RoadReport result;
     RoadReading pending;

@@ -183,8 +183,7 @@ void connect_crossing(std::vector<Lane> &lanes, Index a, Index b) {
           (q.x > high.x && next.x > high.x) ||
           (q.y < low.y && next.y < low.y) ||
           (q.y > high.y && next.y > high.y) ||
-          (q.z < low.z && next.z < low.z) ||
-          (q.z > high.z && next.z > high.z))
+          (q.z < low.z && next.z < low.z) || (q.z > high.z && next.z > high.z))
         continue;
       const auto v = next - q;
       if (turns && dot(u, v) < -.8f * length(u) * length(v)) {
@@ -1305,6 +1304,101 @@ void Traffic::set_update_interval(unsigned ticks) {
 void Traffic::set_parallel_preparation(bool enabled) {
   data->parallel_preparation = enabled;
 }
+struct TrafficWorker::Data {
+  std::binary_semaphore request{0}, complete{0};
+  Traffic *traffic{};
+  Agent player;
+  std::vector<Agent> trailers;
+  std::optional<Spawn> spawn;
+  float seconds{};
+  bool enabled, stopping = false, pending = false;
+  std::exception_ptr failure;
+  std::jthread thread;
+
+  explicit Data(bool requested)
+      : enabled(requested && std::thread::hardware_concurrency() > 1) {}
+  void start() {
+    if (enabled && !thread.joinable())
+      try {
+        thread = std::jthread([this] {
+          for (;;) {
+            request.acquire();
+            if (stopping)
+              return;
+            try {
+              run();
+            } catch (...) {
+              failure = std::current_exception();
+            }
+            complete.release();
+          }
+        });
+      } catch (const std::system_error &) {
+        // A constrained host can still run the same authoritative solver.
+        enabled = false;
+      }
+  }
+  void run() {
+    traffic->step(seconds, player.transform, player.length, player.width,
+                  trailers);
+    if (spawn)
+      traffic->spawn(spawn->cars, spawn->people, spawn->near, spawn->radius);
+  }
+  void finish() {
+    if (pending) {
+      complete.acquire();
+      pending = false;
+      if (failure)
+        std::rethrow_exception(failure);
+    }
+  }
+  ~Data() {
+    if (thread.joinable()) {
+      if (pending)
+        complete.acquire();
+      stopping = true;
+      request.release();
+      thread.join();
+    }
+  }
+};
+
+TrafficWorker::TrafficWorker(bool enabled)
+    : data(std::make_unique<Data>(enabled)) {}
+TrafficWorker::~TrafficWorker() = default;
+void TrafficWorker::begin(Traffic &traffic, float seconds, const Agent &player,
+                          std::span<const Agent> trailers,
+                          std::optional<Spawn> spawn) {
+  auto &d = *data;
+  if (d.pending)
+    throw std::logic_error("traffic tick still pending");
+  // Small populations finish faster locally than a worker handoff. A
+  // replenishment of a busy scene can qualify even before actors exist.
+  constexpr std::size_t worker_population = 64;
+  const bool busy =
+      traffic.agents().size() >= worker_population ||
+      (spawn && (spawn->cars >= worker_population ||
+                 spawn->people >= worker_population - spawn->cars));
+  if (busy)
+    d.start();
+  if (!busy || !d.thread.joinable()) {
+    traffic.step(seconds, player.transform, player.length, player.width,
+                 trailers);
+    if (spawn)
+      traffic.spawn(spawn->cars, spawn->people, spawn->near, spawn->radius);
+    return;
+  }
+  d.traffic = &traffic;
+  d.seconds = seconds;
+  d.player = player;
+  d.trailers.assign(trailers.begin(), trailers.end());
+  d.spawn = spawn;
+  d.failure = {};
+  d.pending = true;
+  d.request.release();
+}
+void TrafficWorker::finish() { data->finish(); }
+
 Mat4 interpolate_pose(const Mat4 &previous, const Mat4 &current, float alpha) {
   if (alpha >= 1)
     return current;

@@ -737,30 +737,52 @@ void Session::step(vehicle::Controls c, bool automatic) {
     landscape.stream(stream_center);
   }
   auto &traffic = landscape.traffic;
-  step_traffic(traffic, tick, *bus);
+  const auto player = traffic_player(*bus);
+  std::optional<world::TrafficWorker::Spawn> spawn;
   if (frame % 150 == 0)
-    traffic.spawn(options.cars, options.walkers, s.position, options.range);
-  scheduled.step(tick, landscape, *bus);
-  peak_services = std::max(peak_services, scheduled.buses().size());
-  if (desk)
-    desk->update(tick, *bus);
-  const auto served = route.served_count;
-  const auto calling = s.next_stop;
-  const auto delay = bus->host().delay_seconds;
-  route.step(tick, landscape, *bus, desk.get());
-  report.step(*this, automatic, served, calling, delay);
-  if (cabin) {
-    const auto *stand = route.current();
-    if (stand && !route.complete &&
-        std::hypot(stand->position.x - s.position.x,
-                   stand->position.z - s.position.z) < 90.f)
-      cabin->queue(route.waiting(), stand->position, route.stand_heading(),
-                   route.leaving, stand->waiting);
-    else
-      cabin->queue(0, {}, 0);
-    cabin->buyer(desk && desk->sale());
-    cabin->update(tick, route.onboard, *bus, route.boarded, route.alighted);
+    spawn = world::TrafficWorker::Spawn{options.cars, options.walkers,
+                                        s.position, options.range};
+  traffic_worker.begin(traffic, tick, player.head, player.parts(), spawn);
+  Route::Observation observation;
+  unsigned served{};
+  std::size_t calling{};
+  float delay{};
+  try {
+    // These updates use only player, route and cabin state. The road
+    // observation is evaluated against completed traffic below.
+    if (desk)
+      desk->update(tick, *bus);
+    served = route.served_count;
+    calling = s.next_stop;
+    delay = bus->host().delay_seconds;
+    observation = route.prepare_step(landscape, *bus);
+    route.step_service(tick, landscape, *bus, desk.get(), cabin.get());
+    if (cabin) {
+      const auto *stand = route.current();
+      if (stand && !route.complete &&
+          std::hypot(stand->position.x - s.position.x,
+                     stand->position.z - s.position.z) < 90.f)
+        cabin->queue(route.waiting(), stand->position, route.stand_heading(),
+                     route.leaving, stand->waiting);
+      else
+        cabin->queue(0, {}, 0);
+      cabin->buyer(desk && desk->sale());
+      cabin->update(tick, route.onboard, *bus, route.boarded, route.alighted);
+    }
+  } catch (...) {
+    try {
+      traffic_worker.finish();
+    } catch (...) {
+    }
+    throw;
   }
+  traffic_worker.finish();
+  // Scheduled services depend on the civilian collision snapshot and may
+  // load terrain routes. Keep their ordered commit on the session thread.
+  scheduled.step(tick, landscape, player);
+  peak_services = std::max(peak_services, scheduled.buses().size());
+  route.observe_road(tick, traffic, observation);
+  report.step(*this, automatic, served, calling, delay);
   peak_speed = std::max(peak_speed, std::abs(s.speed_kmh));
   if (status_seconds > 0)
     status_seconds -= tick;

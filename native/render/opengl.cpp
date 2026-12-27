@@ -744,7 +744,8 @@ void OpenGL::interface(const Frame &f) {
       x = std::round(x);
       y = std::round(y);
       if (item.rotation != 0) {
-        const float cosine = std::cos(item.rotation), sine = std::sin(item.rotation);
+        const float cosine = std::cos(item.rotation),
+                    sine = std::sin(item.rotation);
         uy = ux * sine;
         vx = -vy * sine;
         ux *= cosine;
@@ -758,10 +759,10 @@ void OpenGL::interface(const Frame &f) {
       break;
     }
     case Kind::Triangle:
-      ux = item.w-x;
-      uy = item.h-y;
-      vx = item.third.x-x;
-      vy = item.third.z-y;
+      ux = item.w - x;
+      uy = item.h - y;
+      vx = item.third.x - x;
+      vy = item.third.z - y;
       break;
     case Kind::Picture:
       mode = 2;

@@ -91,7 +91,13 @@ void apply(const MaterialRule &rule, Instance &instance, const Numbers &vars,
     material.blend = rule.alpha == 2;
   }
   if (!rule.opacity.empty()) {
-    const auto base = rule.opacity == "envir_brightness" ? 1.0f : 0.0f;
+    // The ICU400 declares its screen opacity but never writes it in the
+    // installed controller. Its script texture supplies the display mask.
+    const auto base = rule.opacity == "envir_brightness" ||
+                              (rule.opacity == "signcontroller_alphascale" &&
+                               src.script_alpha_index >= 0)
+                          ? 1.0f
+                          : 0.0f;
     material.diffuse[3] *=
         std::clamp(value(vars, rule.opacity, base), 0.0f, 1.0f);
     material.blend = true;
@@ -306,7 +312,7 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
     for (const auto &rule : p.rules) {
       if (std::ranges::contains(selected, rule.index))
         continue;
-      if (!rule.selector.empty()) {
+      if (!rule.selector.empty() && rule.state > 0) {
         // A static tile is sampled once, often during daylight.
         // Defer the scenery night mask to the renderer so a change
         // of clock does not require rebuilding all the tile meshes.
@@ -318,8 +324,8 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
           apply(deferred, instance, vars, info.night_mode);
           continue;
         }
-        if (rule.state == 0 || std::nearbyint(value(vars, rule.selector)) !=
-                                   static_cast<float>(rule.state))
+        if (std::nearbyint(value(vars, rule.selector)) !=
+            static_cast<float>(rule.state))
           continue;
         selected.push_back(rule.index);
       }
@@ -447,6 +453,64 @@ bool scenery_time(Numbers &vars, const ModelInfo &info, float seconds,
 Model::Model(std::shared_ptr<detail::ModelData> data)
     : data_(std::move(data)) {}
 const ModelInfo &Model::info() const { return data_->info; }
+
+std::optional<Bounds> Model::scenery_bounds() const {
+  std::call_once(data_->scenery_bounded, [&] {
+    std::lock_guard lock(data_->mutex);
+    // Script-driven transforms have no guaranteed finite envelope.
+    if (std::ranges::any_of(data_->parts, [](const auto &part) {
+          return !part.animations.empty();
+        }))
+      return;
+    std::optional<Bounds> bound;
+    const auto include = [&](Point3 point) {
+      if (!bound)
+        bound = Bounds{point, point};
+      auto &lo = bound->minimum;
+      auto &hi = bound->maximum;
+      lo = {std::min(lo.x, point.x), std::min(lo.y, point.y),
+            std::min(lo.z, point.z)};
+      hi = {std::max(hi.x, point.x), std::max(hi.y, point.y),
+            std::max(hi.z, point.z)};
+    };
+    for (auto &part : data_->parts) {
+      if (part.excluded)
+        continue;
+      data_->prepare(part);
+      if (!part.geometry.mesh)
+        return;
+      for (const auto &vertex : part.geometry.mesh->vertices)
+        include(vertex.position);
+    }
+    for (const auto &attachment : data_->attachments) {
+      const auto &light = attachment.light;
+      // Scenery map lights affect surfaces within their displayed radius,
+      // including when the source is offscreen. Cab-only lights are ignored.
+      if (light.kind != LightKind::Map && light.kind != LightKind::Flare)
+        continue;
+      const float radius =
+          light.kind == LightKind::Map
+              ? std::clamp(light.radius * 3, 3.f, 55.f)
+              : std::abs(light.depth_offset) + std::max(.02f, light.size);
+      const Point3 extent{radius, radius, radius};
+      include(light.position - extent);
+      include(light.position + extent);
+    }
+    data_->scenery_bound = bound;
+  });
+  return data_->scenery_bound;
+}
+
+Numbers road_signal_variables(int phase, float seconds) {
+  const bool flash = std::fmod(std::max(0.f, seconds), .75f) < .375f;
+  return {{"main_red", phase >= 0 && phase <= 5 ? 1.f : 0.f},
+          {"main_yellow", ((phase >= 3 && phase <= 5) ||
+                           (phase == 8 && flash) || (phase >= 9 && phase <= 11))
+                              ? 1.f
+                              : 0.f},
+          {"main_green", phase == 6 || phase == 7 ? 1.f : 0.f},
+          {"supp_green", phase == 1 || phase == 4 || phase == 7 ? 1.f : 0.f}};
+}
 
 std::vector<Dependency> Model::dependencies() const {
   using Kind = Dependency::Kind;

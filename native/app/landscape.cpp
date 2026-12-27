@@ -21,6 +21,12 @@ float distance_xz(Point3 p, Point3 origin, float width) {
   return std::hypot(std::max({-v.x, 0.f, v.x - width}),
                     std::max({-v.z, 0.f, v.z - width}));
 }
+bool dynamic_scenery(const assets::Model &model, int signal = -1) {
+  const auto &info = model.info();
+  return signal >= 0 || !info.text_textures.empty() || info.has_lights ||
+         info.scenery_updates;
+}
+
 std::vector<assets::Instance> default_sample(const assets::Model &model) {
   // Prime seasonal models in their visible state, including missing meshes
   // that may need a substitute when the month changes.
@@ -40,6 +46,20 @@ void static_mesh(Region &region, Mesh &mesh, bool ground) {
                  region.tile.index};
 }
 } // namespace
+
+bool Placement::visible(Point3 camera, bool shadows,
+                        std::span<const render::Frustum> views,
+                        float range) const {
+  // Unknown bounds must reach the renderer; nearby offscreen geometry may cast
+  // shadows.
+  if (!bounds)
+    return true;
+  const float nearest = length(bounds->center - camera) - bounds->radius;
+  return (shadows && nearest <= 118) ||
+         (nearest <= range && std::ranges::any_of(views, [&](const auto &view) {
+            return view.visible(bounds->center, bounds->radius);
+          }));
+}
 
 render::Draw draw_instance(const Mat4 &pose, assets::Instance part) {
   render::Draw out;
@@ -156,9 +176,12 @@ struct Landscape::Prefetch {
         continue;
       try {
         auto model = assets.model(obj.file);
+        if (dynamic_scenery(*model, obj.signal))
+          (void)model->scenery_bounds();
         auto sample = default_sample(*model);
         result.models.emplace(obj.file, std::move(model));
-        result.samples.emplace(obj.file, ModelSample{std::move(sample), {}, {}});
+        result.samples.emplace(obj.file,
+                               ModelSample{std::move(sample), {}, {}});
       } catch (const std::exception &) {
         // Demand preparation handles missing or unreadable definitions.
       }
@@ -303,7 +326,8 @@ void Landscape::place(Region &region, const world::Instance &obj,
           }
         const auto size = hi - lo;
         if (size.x > .1f && size.y > .1f && size.z > .1f)
-          region.parked_bodies.push_back({obj.id, pose, size, (hi + lo) * .5f, obj.complexity});
+          region.parked_bodies.push_back(
+              {obj.id, pose, size, (hi + lo) * .5f, obj.complexity});
       }
       if (options.needs_scene())
         for (auto &part : parts) {
@@ -336,40 +360,54 @@ void Landscape::place(Region &region, const world::Instance &obj,
                 obj.id ^ (static_cast<unsigned>(obj.repetition) * 0x9e3779b9u) ^
                     options.seed);
       const bool dynamic =
-          options.needs_scene() &&
-          (obj.signal >= 0 || !model->info().text_textures.empty() ||
-           model->info().has_lights || model->info().scenery_updates);
+          options.needs_scene() && dynamic_scenery(*model, obj.signal);
       if (dynamic) {
+        std::optional<render::Bounds> bound;
+        if (const auto local = model->scenery_bounds()) {
+          const auto center = (local->minimum + local->maximum) * .5f;
+          const float radius = length(local->maximum - local->minimum) * .5f;
+          bound = render::transform({center, radius}, transform);
+          // The renderer scales mesh geometry but retains world-space lamp
+          // sizes.
+          bound->radius = std::max(bound->radius, radius);
+        }
         region.animated.push_back({model, transform, obj.id,
                                    obj.variable_parent, obj.signal, obj.labels,
-                                   obj.surface, obj.complexity});
+                                   obj.surface, obj.complexity, bound});
       }
       auto sample = samples.find(obj.file);
       if (sample == samples.end())
         sample =
-            samples.emplace(obj.file, ModelSample{default_sample(*model), {}, {}})
+            samples
+                .emplace(obj.file, ModelSample{default_sample(*model), {}, {}})
                 .first;
       const auto &parts = sample->second.parts;
       // Only authored building categories enter the navigation map.
       const auto &info = model->info();
       const bool building = !obj.surface && !info.tree && !info.editor_only &&
-          !info.helper_arrow &&
-          std::none_of(info.groups.begin(), info.groups.end(), [](const auto &group) {
-            return key(group) == "automobile";
-          }) &&
-          std::any_of(info.groups.begin(), info.groups.end(), [](const auto &group) {
-            const auto name = key(group);
-            return name == "buildings" || name == "dbc buildings" ||
-                   name.starts_with("gebaeude") || name == "gebäude";
-          });
+                            !info.helper_arrow &&
+                            std::none_of(info.groups.begin(), info.groups.end(),
+                                         [](const auto &group) {
+                                           return key(group) == "automobile";
+                                         }) &&
+                            std::any_of(info.groups.begin(), info.groups.end(),
+                                        [](const auto &group) {
+                                          const auto name = key(group);
+                                          return name == "buildings" ||
+                                                 name == "dbc buildings" ||
+                                                 name.starts_with("gebaeude") ||
+                                                 name == "gebäude";
+                                        });
       if (building && !parts.empty() && !sample->second.building_bounds) {
         constexpr float high = std::numeric_limits<float>::max();
         Point3 lo{high, high, high}, hi{-high, -high, -high};
         for (const auto &part : parts)
           for (const auto &vertex : part.mesh->vertices) {
             const auto p = part.transform.point(vertex.position);
-            lo = {std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
-            hi = {std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y),
+                  std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y),
+                  std::max(hi.z, p.z)};
           }
         if (hi.x > lo.x && hi.y > lo.y && hi.z > lo.z)
           sample->second.building_bounds = assets::Bounds{lo, hi};
@@ -450,7 +488,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
                                        : render::Layer::Scenery,
                            obj.id};
             draw.placement = obj.id;
-          draw.complexity = obj.surface ? 0 : obj.complexity;
+            draw.complexity = obj.surface ? 0 : obj.complexity;
             draw.bindings =
                 assets::standin_bindings(*draw.mesh, model->info().night_mode);
             draw.world = transform;
@@ -464,8 +502,9 @@ void Landscape::place(Region &region, const world::Instance &obj,
       if (found && plume) {
         const auto repeated =
             static_cast<std::uint64_t>(std::max(0, obj.repetition));
-        region.particle_sources.push_back(
-            {model, transform, (repeated << 32) | obj.id, obj.surface ? 0 : obj.complexity});
+        region.particle_sources.push_back({model, transform,
+                                           (repeated << 32) | obj.id,
+                                           obj.surface ? 0 : obj.complexity});
       }
     }
   } catch (const std::exception &ex) {
@@ -518,11 +557,13 @@ Region Landscape::load(std::size_t index) {
   // distinct models. Publish the results before placing objects in authored
   // order; collision, traffic and GL resources remain on the caller thread.
   std::vector<fs::path> pending;
-  std::set<fs::path> unique;
+  std::set<fs::path> unique, signal_models;
   for (const auto &obj : region.tile.objects) {
     if (obj.carpark_p || obj.editor_only || obj.file.empty() ||
         (!options.needs_scene() && !obj.surface) || models.contains(obj.file))
       continue;
+    if (obj.signal >= 0)
+      signal_models.insert(obj.file);
     if (unique.insert(obj.file).second)
       pending.push_back(obj.file);
   }
@@ -540,6 +581,9 @@ Region Landscape::load(std::size_t index) {
           return;
         try {
           auto model = assets.model(pending[i]);
+          if (options.needs_scene() &&
+              (dynamic_scenery(*model) || signal_models.contains(pending[i])))
+            (void)model->scenery_bounds();
           auto sample = default_sample(*model);
           prepared[i] = {std::move(model), std::move(sample)};
         } catch (const std::exception &) {
@@ -822,7 +866,8 @@ void Landscape::render_static(render::Frame &f) const {
       continue;
     f.images.insert(region.painted_masks.begin(), region.painted_masks.end());
     if (options.max_complexity == 5)
-      f.draws.insert(f.draws.end(), region.geometry.begin(), region.geometry.end());
+      f.draws.insert(f.draws.end(), region.geometry.begin(),
+                     region.geometry.end());
     else
       for (const auto &draw : region.geometry)
         if (draw.complexity <= options.max_complexity)

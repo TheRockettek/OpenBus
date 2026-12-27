@@ -306,6 +306,79 @@ void door_interlock(Config config) {
     check(!bus.command(Action::ToggleDoorFront) && vars.at("test_door_presses")==1,
           "moving vehicle cannot pulse the door");
 }
+void automatic_rear_closure(Config config) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-rear-timer-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    fs::copy_file(config.bus.parent_path()/"test.osc",root/"test.osc");
+    {
+        std::ofstream script(root/"test.osc",std::ios::app);
+        script << R"(
+{trigger:bus_dooraft}
+1 (S.L.bremse_halte_sw)
+{end}
+{trigger:cp_schalter_kinderwagen}
+(L.L.test_rear_holds) 1 + (S.L.test_rear_holds)
+{end}
+{trigger:door_haltewunsch}
+{end}
+)";
+    }
+    config.bus=root/"test.bus";
+    Bus bus(config);
+    auto& vars=bus.machine().locals;
+    vars["elec_busbar_main"]=1;
+    vars["door_2"]=.5f;
+    bus.step(.02f,{});
+    check(bus.state().door_rear>.05f && bus.command(Action::ToggleDoorRear),
+          "automatic door is finishing its closure");
+    check(!vars.contains("test_rear_holds"),"closure must not re-latch rear hold");
+    vars["door_2"]=0;
+    bus.step(.02f,{});
+    check(bus.command(Action::ToggleDoorRear) && vars.at("test_rear_holds")==1,
+          "fully closed rear door permits a new opening request");
+}
+
+void sign_controller(Config config) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-sign-controller-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    fs::copy_file(config.bus.parent_path()/"test.osc",root/"test.osc");
+    {
+        std::ofstream script(root/"test.osc",std::ios::app);
+        script << R"(
+{macro:signController_init}
+{end}
+{macro:powerblind_frame}
+{end}
+{macro:powerblind_settarget}
+(L.L.ai_target_index) (S.L.test_blind_target)
+{end}
+{trigger:ai_scheduled_settarget}
+(M.L.powerblind_settarget)
+{end}
+)";
+    }
+    config.bus=root/"test.bus";
+    config.auto_start=false;
+    Bus bus(config);
+    auto& depot=bus.host().depot.emplace();
+    depot.termini.push_back({7,u"Park",false,{}});
+    depot.termini.push_back({8,u"Town",false,{}});
+    depot.routes.push_back({201,u"Park",7,u"2",{}});
+    depot.routes.push_back({202,u"Town",8,u"2",{}});
+    auto& vars=bus.machine().locals;
+    near(vars.at("powerblind_signcontroller_input"),-1);
+    check(bus.set_sign("3",8),"select ICU400 display independent of HOF index");
+    near(vars.at("_signcontroller_routeindex"),2);
+    near(vars.at("_signcontroller_destinationindex"),2);
+    near(vars.at("test_blind_target"),1);
+    near(vars.at("_signcontroller_sentdatatosign"),1);
+    near(vars.at("powerblind_signcontroller_input"),-1);
+}
+
 void forces(Config config) {
     config.instruments.odometer_km=0;
     Bus a(config);
@@ -1309,9 +1382,11 @@ int main(int argc, char** argv) try {
     specification(c);
     odometer(c);
     instruments(c);
+    sign_controller(c);
     ignition(c);
     equipment();
     door_interlock(c);
+    automatic_rear_closure(c);
     forces(c);
     steering(c);
     articulation(c);

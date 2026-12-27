@@ -8,13 +8,14 @@ struct FleetRecord {
     fs::path bus;
     std::string group,number,registration,paint;
     int first{},last{};
+    std::string hof;
     bool active(std::chrono::year_month_day date) const;
 };
 
 std::vector<FleetRecord> read_fleet(const Content& content,const fs::path& file);
 
 // A small cache of the visual metadata for local scheduled services. Each
-// vehicle moves on the timetable driver's transform, with no player VM.
+// vehicle moves on the timetable driver's transform, with a cached, isolated display-script snapshot.
 class Fleet {
 public:
     struct Unit {
@@ -22,6 +23,7 @@ public:
         const assets::Livery* paint=nullptr;
         std::unordered_map<std::string,Text> signs;
         Numbers variables;
+        std::vector<std::shared_ptr<const Image>> scripts;
         std::string run;
         float wheel=0;
         bool substitute=false;
@@ -52,6 +54,12 @@ private:
     std::vector<FleetRecord> records;
     std::map<fs::path,Type> types;
     std::map<std::uint32_t,Unit> units;
+    std::map<fs::path, std::optional<Program>> programs;
+    std::map<fs::path, Depot> depots;
+    std::map<std::string, fs::path> shared_hofs;
+    VehicleHost font_host;
+    fs::path find_hof(const fs::path&, std::string);
+    void set_destination(Unit&, const ScheduledBus&, const std::string& hof);
     const Type& load(const fs::path&);
     Unit choose(const ScheduledBus&);
 };

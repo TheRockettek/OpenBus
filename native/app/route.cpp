@@ -943,8 +943,7 @@ void Route::select_service(vehicle::Bus &bus, bool at_boundary) {
   service = selected;
 }
 
-void Route::step(float dt, const Landscape &l, vehicle::Bus &bus,
-                 ticketing::Desk *desk) {
+Route::Observation Route::prepare_step(const Landscape &l, vehicle::Bus &bus) {
   if (revision != l.revision)
     refresh(l, bus);
   const auto &state = bus.state();
@@ -956,8 +955,22 @@ void Route::step(float dt, const Landscape &l, vehicle::Bus &bus,
   const Point3 travel{std::sin(state.heading), 0, std::cos(state.heading)};
   const auto nose =
       state.position + travel * (.5f * bus.spec().size.z + bus.spec().centre.z);
-  monitor.step(l.traffic, nose, travel, state.speed, dt,
-               road_ahead(*this, nose, travel));
+  return {nose, travel, state.speed, road_ahead(*this, nose, travel)};
+}
+void Route::observe_road(float dt, const world::Traffic &traffic,
+                         const Observation &o) {
+  monitor.step(traffic, o.nose, o.forward, o.speed, dt, o.guided);
+}
+void Route::step(float dt, const Landscape &l, vehicle::Bus &bus,
+                 ticketing::Desk *desk, const passengers::Cabin *cabin) {
+  const auto observation = prepare_step(l, bus);
+  observe_road(dt, l.traffic, observation);
+  step_service(dt, l, bus, desk, cabin);
+}
+void Route::step_service(float dt, const Landscape &l, vehicle::Bus &bus,
+                         ticketing::Desk *desk,
+                         const passengers::Cabin *cabin) {
+  const auto &state = bus.state();
   const auto *stand = current();
   if (!stand || complete)
     return;
@@ -1037,7 +1050,9 @@ void Route::step(float dt, const Landscape &l, vehicle::Bus &bus,
     service_clock += dt;
     if (service_clock >= .72f) {
       service_clock -= .72f;
-      if (leaving && (state.door_rear > .6f || state.door_front > .65f)) {
+      if (leaving &&
+          (cabin ? cabin->exit_available(bus)
+                 : state.door_rear > .6f || state.door_front > .65f)) {
         --leaving;
         --onboard;
         ++alighted;

@@ -82,7 +82,15 @@ struct Route {
     void start(const Landscape&,vehicle::Bus&,const fs::path& timetable);
     void seek(vehicle::Bus&,std::size_t stop);
     void refresh(const Landscape&,const vehicle::Bus&);
-    void step(float dt,const Landscape&,vehicle::Bus&,ticketing::Desk* desk=nullptr);
+    struct Observation {
+        Point3 nose,forward;
+        float speed{};
+        world::RoadReading guided;
+    };
+    Observation prepare_step(const Landscape&,vehicle::Bus&);
+    void observe_road(float dt,const world::Traffic&,const Observation&);
+    void step_service(float dt,const Landscape&,vehicle::Bus&,ticketing::Desk*,const passengers::Cabin*);
+    void step(float dt,const Landscape&,vehicle::Bus&,ticketing::Desk* desk=nullptr,const passengers::Cabin* cabin=nullptr);
     const Stand* current() const;
     unsigned waiting() const;
     float stand_heading() const; // radians, positive from +Z towards +X

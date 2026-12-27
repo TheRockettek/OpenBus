@@ -45,13 +45,14 @@ Input::~Input() {
     SDL_CloseGamepad(gamepad);
 }
 void Input::update_cursor() {
-  const bool driving = ui.mouse.enabled() && !ui.frozen() &&
-                       !ui.live_panel() && !ui.manual_sale(sim);
+  const bool driving = ui.mouse.enabled() && !ui.frozen() && !ui.live_panel() &&
+                       !ui.manual_sale(sim);
   if (driving == cursor_driving)
     return;
   if (driving && !driving_cursor)
     driving_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
-  SDL_SetCursor(driving && driving_cursor ? driving_cursor : SDL_GetDefaultCursor());
+  SDL_SetCursor(driving && driving_cursor ? driving_cursor
+                                          : SDL_GetDefaultCursor());
   cursor_driving = driving;
 }
 void Input::open_pad(SDL_JoystickID id) {

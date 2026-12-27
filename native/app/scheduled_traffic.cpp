@@ -608,18 +608,22 @@ struct TimetableRoutes {
 };
 } // namespace
 
-void step_traffic(world::Traffic &traffic, float dt, const vehicle::Bus &bus) {
-  const auto head = player(bus);
-  if (bus.trailers().empty()) {
-    traffic.step(dt, head.transform, head.length, head.width);
-    return;
-  }
-  std::array<Agent, 32> parts;
-  Index n = 0;
+TrafficPlayer traffic_player(const vehicle::Bus &bus) {
+  TrafficPlayer snapshot;
+  snapshot.head = player(bus);
+  const auto &state = bus.state();
+  snapshot.position = state.position;
+  snapshot.date = state.date;
+  snapshot.time = state.time;
   for (const auto &t : bus.trailers())
-    parts.at(n++) = player_part(t.transform(), t.spec, t.speed, true);
-  traffic.step(dt, head.transform, head.length, head.width,
-               std::span(parts).first(n));
+    snapshot.trailers.at(snapshot.trailer_count++) =
+        player_part(t.transform(), t.spec, t.speed, true);
+  return snapshot;
+}
+void step_traffic(world::Traffic &traffic, float dt, const vehicle::Bus &bus) {
+  const auto snapshot = traffic_player(bus);
+  traffic.step(dt, snapshot.head.transform, snapshot.head.length,
+               snapshot.head.width, snapshot.parts());
 }
 
 struct ScheduledTraffic::Data : TimetableRoutes {
@@ -984,9 +988,8 @@ struct ScheduledTraffic::Data : TimetableRoutes {
     }
   }
 
-  void step(float dt, Landscape &landscape, const vehicle::Bus &vehicle) {
-    const auto &state = vehicle.state();
-    const auto observer = player(vehicle);
+  void step(float dt, Landscape &landscape, const TrafficPlayer &state) {
+    const auto &observer = state.head;
     if (dt == 0) {
       active.clear();
       deferred.clear();
@@ -1065,7 +1068,7 @@ void ScheduledTraffic::start(const Content &content, const Selection &selection,
       data->player_stands.insert(call.object_id);
   try {
     data->index(content, selection, options, landscape);
-    data->step(0, landscape, vehicle);
+    data->step(0, landscape, traffic_player(vehicle));
   } catch (const std::runtime_error &error) {
     data->warnings.emplace_back(error.what());
     data->limit = 0;
@@ -1073,10 +1076,14 @@ void ScheduledTraffic::start(const Content &content, const Selection &selection,
 }
 void ScheduledTraffic::step(float dt, Landscape &landscape,
                             const vehicle::Bus &bus) {
+  step(dt, landscape, traffic_player(bus));
+}
+void ScheduledTraffic::step(float dt, Landscape &landscape,
+                            const TrafficPlayer &snapshot) {
   if (!(dt >= 0 && dt <= 1))
     throw std::invalid_argument("invalid scheduled traffic step");
   if (data->limit || data->rail_enabled)
-    data->step(dt, landscape, bus);
+    data->step(dt, landscape, snapshot);
 }
 void ScheduledTraffic::release_duty() noexcept {
   data->reserved = nullptr;

@@ -1,4 +1,5 @@
 #include "navigation/catalog.hpp"
+#include "navigation/autodrive.hpp"
 #include "navigation/recovery.hpp"
 #include "navigation/service_day.hpp"
 #include "app/route.hpp"
@@ -254,6 +255,24 @@ void duty_search() {
     const auto changed=app::find_duties(content,o);
     CHECK(changed.size()==1 && changed.front().platforms.back().waypoint);
     CHECK(rejects([&]{app::take_duty(content,o,changed.front(),1);}));
+}
+
+void berth_approach() {
+    app::Guide guide;
+    guide.points={{0,0,0},{0,0,20},{0,0,30},{3,0,38},{3,0,42}};
+    guide.distances={0,20,30,30+std::hypot(3.f,8.f),34+std::hypot(3.f,8.f)};
+    const float stop=guide.distances.back();
+    const auto distant=navigation::berth_aim(guide,0,stop,8);
+    CHECK(distant.point.x==0 && distant.alignment==0);
+    const auto approach=navigation::berth_aim(guide,stop-8,stop,8);
+    CHECK(guide.sample(stop-8).x<2 && std::abs(approach.point.x-3)<.001f);
+    CHECK(approach.alignment==1);
+    CHECK(std::abs(approach.point.z-guide.sample(stop-8).z)<.001f);
+    app::Guide straight;
+    straight.points={{0,0,0},{0,0,40}};
+    straight.distances={0,40};
+    const auto ordinary=navigation::berth_aim(straight,35,40,8);
+    CHECK(ordinary.alignment==0 && ordinary.point.z==35);
 }
 
 void lane_change() {
@@ -586,7 +605,7 @@ void test() {
 
 int main() {
     try {
-        test(); calendar(); lane_change(); legacy_track(); timetable_layers(); updated_junction();
+        test(); calendar(); berth_approach(); lane_change(); legacy_track(); timetable_layers(); updated_junction();
         common_projection(); platform_start(); short_approach(); joined_tour(); rail_offsets(); duty_search();
     }
     catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

@@ -331,26 +331,50 @@ struct Cabin::Impl {
     }
   }
 
-  std::vector<std::size_t> portals(bool leaving, bool front, bool rear) const {
+  bool exit_available(const vehicle::Bus &bus) const {
+    if (layout.exits.empty())
+      return bus.state().door_front >= .65f;
+    const bool individual = door_count == bus.door_count();
+    for (const auto &exit : layout.exits) {
+      const auto door = door_numbers[exit.point];
+      const float opening = individual  ? bus.door_opening(door)
+                            : door == 1 ? bus.state().door_front
+                                        : bus.state().door_rear;
+      if (opening >= (door == 1 ? .65f : .60f))
+        return true;
+    }
+    return false;
+  }
+
+  std::vector<std::size_t> portals(bool leaving, bool front, bool rear,
+                                   bool accepted = false) const {
     std::vector<std::size_t> result;
-    if (leaving && rear) {
-      // A service transfer may already have been accepted just as the
-      // door closed. Retain the last physical exit for that crossing.
-      const bool known =
-          individual_doors &&
-          std::ranges::any_of(last_open, [](bool value) { return value; });
+    if (leaving && !layout.exits.empty()) {
       for (std::size_t i = 0; i < layout.exits.size(); ++i) {
         const auto point = layout.exits[i].point;
-        if (known && !last_open[door_numbers[point]])
-          continue;
-        if (exit_lanes.none() || (i < 8 && exit_lanes[i]))
+        const auto door = door_numbers[point];
+        const bool available = individual_doors ? open[door]
+                               : door == 1      ? front
+                                                : rear;
+        if (available && (exit_lanes.none() || (i < 8 && exit_lanes[i])))
           result.push_back(point);
       }
+      // Saved or already accepted transfers may arrive after the door shut.
+      // Retain an authored exit instead of sending riders through an entry.
+      if (result.empty() && accepted) {
+        for (const auto &exit : layout.exits)
+          if (!individual_doors || last_open[door_numbers[exit.point]])
+            result.push_back(exit.point);
+        if (result.empty())
+          for (const auto &exit : layout.exits)
+            result.push_back(exit.point);
+      }
+      return result;
     }
-    if (result.empty() && front) {
+    if (front || accepted) {
       for (std::size_t i = 0; i < layout.entries.size(); ++i) {
         const auto point = layout.entries[i].point;
-        if (individual_doors && door_numbers[point] != 1)
+        if (door_numbers[point] != 1)
           continue;
         if (entry_lanes.none() || (i < 8 && entry_lanes[i]))
           result.push_back(point);
@@ -375,7 +399,7 @@ struct Cabin::Impl {
       return;
     std::vector<std::size_t> gates;
     for (const auto &entry : layout.entries)
-      if (entry.ticket_sale)
+      if (entry.ticket_sale && door_numbers[entry.point] == 1)
         gates.push_back(entry.point);
     if (gates.empty())
       return;
@@ -478,8 +502,8 @@ struct Cabin::Impl {
     return point;
   }
 
-  bool leave(bool front, bool rear) {
-    const auto exits = portals(true, front, rear);
+  bool leave(bool front, bool rear, bool accepted = false) {
+    const auto exits = portals(true, front, rear, accepted);
     if (!onboard || exits.empty())
       return false;
     const auto routes = network.routes(exits, true);
@@ -520,7 +544,7 @@ struct Cabin::Impl {
       current = routes[current].via;
     }
     motion.outside = layout.next_vehicle != current;
-    motion.rear_exit = rear && !layout.exits.empty();
+    motion.rear_exit = door_numbers[current] > 1;
     motion.exit_door = door_numbers[current];
     // A late counter change records an already accepted crossing. A
     // second request here would reopen the last stop's closed door.
@@ -688,7 +712,7 @@ struct Cabin::Impl {
                   static_cast<std::uint64_t>(std::min(target, onboard))});
     const auto remove = (onboard > target ? onboard - target : 0) + swaps;
     for (std::uint64_t i = 0; i < remove; ++i)
-      if (!leave(true, rear >= 0.60f || front < 0.65f))
+      if (!leave(front >= .65f, rear >= .60f, true))
         break;
     while (onboard < target && board()) {
     }
@@ -749,9 +773,19 @@ bool Cabin::crossing_doors() const {
   for (std::size_t i = 0; i < impl_->riders.size(); ++i) {
     const auto &rider = impl_->riders[i];
     const auto &motion = impl_->motions[i];
-    if (rider.alighting || (rider.walking && motion.index < motion.entrance_steps))
+    if (rider.alighting ||
+        (rider.walking && motion.index < motion.entrance_steps))
       return true;
   }
+  return false;
+}
+bool Cabin::exit_available(const vehicle::Bus &bus) const {
+  return impl_->exit_available(bus);
+}
+bool Cabin::rear_crossing() const {
+  for (std::size_t i = 0; i < impl_->riders.size(); ++i)
+    if (impl_->riders[i].alighting && impl_->motions[i].rear_exit)
+      return true;
   return false;
 }
 unsigned Cabin::onboard() const { return impl_->onboard; }

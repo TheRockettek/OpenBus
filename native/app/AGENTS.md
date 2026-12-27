@@ -26,6 +26,12 @@ Keep simulation ticks independent of render time. Document option defaults in he
 
 - Mouse driving uses a system cursor alone. Release manual input on focus loss; automatic driving continues unless explicitly paused or a modal panel is open. Skip interactive presentation and suspend spatial audio for a minimized or hidden window while continuing simulation ticks. The driving-aids minimap uses clipped, speed-tiered roads, heading-aligned bus markers and cached material/livery paint colors with rotated route numbers. Show next-stop arrival earliness/lateness from the timetable service clock. Perspective minimap and classified building bounding blocks are optional display preferences. New interactive journeys default to cold starts; the General preference enables service-ready startup with the supported driver light control recorded at tick zero in journey history. Removing the player bus commits the report, releases the journey, and returns to the standalone start screen.
 
+- Cull dynamic scenery against cached world-space model bounds in the primary and active mirror frusta, with the range measured from the nearest point on the bound. Retain nearby shadow casters and defer unknown bounds to the renderer. Derive Road-hog123 signal variables from the authoritative traffic phase and simulation time.
+
+- Use the cabin's authored exit availability to credit passenger departures. Resolve scheduled AI depot rosters, including indexed legacy lists, and their HOF destinations. Cache one isolated authored sign-script result per assigned vehicle and trip, including generated textures. Preserve the timetable driver as the authority for motion.
+
+- Submit civilian traffic after player physics and terrain streaming, overlapping route service, ticketing and cabin updates. Capture the player footprint and guided road observation before passenger service changes them. Synchronize before the scheduled-service commit, road monitor, reporting and presentation. Scheduled services share the terrain reader and consume completed civilian positions.
+
 ## Work Guidance
 
 - Use native/platform/ for file locks, user folders, clocks and arguments. Preserve save formats and safe publication.

@@ -3,10 +3,24 @@
 #include "landscape.hpp"
 #include "rail.hpp"
 
+#include <array>
+
 namespace openbus::app {
 
 // Transfer every body of the player vehicle into the civilian obstacle
 // model before spawning, moving or publishing other scheduled services.
+struct TrafficPlayer {
+    world::Agent head;
+    std::array<world::Agent,32> trailers;
+    std::size_t trailer_count{};
+    Point3 position{};
+    std::chrono::year_month_day date{};
+    float time{};
+    std::span<const world::Agent> parts() const {
+        return std::span(trailers).first(trailer_count);
+    }
+};
+TrafficPlayer traffic_player(const vehicle::Bus&);
 void step_traffic(world::Traffic&,float dt,const vehicle::Bus&);
 
 struct ScheduledBus {
@@ -58,6 +72,7 @@ public:
     ScheduledTraffic& operator=(ScheduledTraffic&&) noexcept;
     void start(const Content&,const Selection&,const Options&,Landscape&,const vehicle::Bus&,std::size_t limit=8);
     void step(float dt,Landscape&,const vehicle::Bus&);
+    void step(float dt,Landscape&,const TrafficPlayer&);
     // Return the player's previous service to dispatch on the next
     // positive tick, preserving active actors, delay memory and trains.
     void release_duty() noexcept;

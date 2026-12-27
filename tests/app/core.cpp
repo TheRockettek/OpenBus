@@ -3,6 +3,7 @@
 #include "app/camera.hpp"
 #include "input/mouse.hpp"
 #include "app/displays.hpp"
+#include "app/fleet.hpp"
 #include "app/body.hpp"
 #include "assets/instruments.hpp"
 #include "app/setup.hpp"
@@ -790,6 +791,51 @@ void landscape_geometry() {
     check(close(locations[0],{}) && close(locations[1],{900,0,600}) && close(locations[2],{-300,0,-600}),"signed tile offsets");
 }
 
+void fleet_rosters() {
+    Workspace w;
+    fs::create_directories(w.root/"Vehicles");
+    std::ofstream(w.root/"Vehicles/City.bus");
+    std::ofstream(w.root/"Vehicles/Older.bus");
+    const auto list=w.root/"ailists.cfg";
+    std::ofstream(list) << "[ailist]\n0\n-1\n1\nVehicles\\Older.bus\n"
+                           "[aigroup_depot]\nLegacy\nTown\n[aigroup_depot_typgroup]\n0\n"
+                           "101\nPlate101\n[end]\n"
+                           "[aigroup_depot]\nModern\nCity.hof\n[aigroup_depot_typgroup_2]\n"
+                           "Vehicles\\City.bus\n202\tPlate202\tBlue\n[end]\n";
+    const auto fleet=read_fleet(Content(w.root),list);
+    check(fleet.size()==2 && fleet[0].bus.filename()=="Older.bus" &&
+          fleet[0].hof=="Town" && fleet[0].number=="101", "legacy indexed depot roster and HOF");
+    check(fleet[1].bus.filename()=="City.bus" && fleet[1].hof=="City.hof" &&
+          fleet[1].paint=="Blue", "modern depot roster and HOF");
+}
+
+void scenery_frusta() {
+    Placement object;
+    object.transform = Mat4::translation({100, 0, 110});
+    object.bounds = render::Bounds{{0, 0, 110}, 2};
+    render::Camera camera;
+    camera.forward = {0, 0, 1};
+    camera.aspect = 1;
+    const std::array views{render::Frustum(camera)};
+    check(!views.front().visible(object.transform.point({}), 20) &&
+          object.visible(camera.position, false, views, 500),
+          "offset scenery survives origin outside the frustum");
+    camera.forward = {0, 0, -1};
+    const std::array behind{render::Frustum(camera)};
+    check(!object.visible(camera.position, false, behind, 500) &&
+          object.visible(camera.position, true, behind, 500),
+          "offscreen scenery preserves nearby shadow casters");
+    const std::array mirrors{behind.front(), views.front()};
+    check(object.visible(camera.position, false, mirrors, 500),
+          "secondary frustum retains reflected scenery");
+    check(object.visible(camera.position, false, views, 109) &&
+          !object.visible(camera.position, false, views, 100),
+          "scenery range uses nearest bound edge");
+    object.bounds.reset();
+    check(object.visible(camera.position, false, behind, 500),
+          "unbounded animations reach renderer");
+}
+
 void streamed_regions() {
     Workspace w;
     const auto folder=w.root/"Maps/Test";
@@ -1128,6 +1174,8 @@ int main() try {
     parsing();
     frame_math();
     landscape_geometry();
+    fleet_rosters();
+    scenery_frusta();
     streamed_regions();
     initial_framing();
     body_geometry();

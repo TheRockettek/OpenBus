@@ -19,6 +19,8 @@ struct Placement {
     std::vector<std::string> labels;
     bool ground=false;
     int complexity=0;
+    std::optional<render::Bounds> bounds;
+    bool visible(Point3 camera, bool shadows, std::span<const render::Frustum> views, float range) const;
 };
 
 struct ParkedBody {

@@ -14,6 +14,10 @@ Bound input sizes. Report missing and substituted resources separately. Keep ima
 
 - Cache installed seasonal and night texture variants and their directory lookups, including absent variants, for the life of the installation-scoped library. Concurrent model and image preparation uses the existing cache mutexes and per-model mutex. Return warning snapshots under the cache lock while speculative preparation is active.
 
+- Cache conservative scenery bounds across every fixed-transform mesh, LOD, visibility state, flare and map light influence. Return unknown for animated transforms or missing geometry. Preserve the ICU400 script texture opacity when its unassigned alpha variable is absent. Support the Road-hog123 main and supplementary UK signal channels with deterministic flashing amber.
+
+- Retain base material channels under [matl_change] while applying the selected [matl_item], including AI sign free textures and UV offsets.
+
 ## Work Guidance
 
 ## Verification

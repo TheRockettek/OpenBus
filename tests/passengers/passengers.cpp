@@ -272,10 +272,13 @@ void partial_exit(const Content& game,vehicle::Config config) {
     cabin.reset(3);
     const auto rear=cabin.riders().back().id;
     bus.machine().locals["door_0"]=1;
+    bus.step(.02f,{});
+    check(!cabin.exit_available(bus), "an open front entry is not an exit");
     bus.machine().locals["door_2"]=.7f;
     bus.step(.02f,{});
     check(bus.state().door_front>.95f && bus.state().door_rear>.6f && bus.state().door_rear<.9f,
           "partially open rear exit fixture");
+    check(cabin.exit_available(bus), "authored rear exit is available");
     cabin.update(.02f,2,bus,0,1);
     const auto rider=std::find_if(cabin.riders().begin(),cabin.riders().end(),[](const auto& p){return p.alighting;});
     check(rider!=cabin.riders().end() && rider->id==rear,"accepted transfer chooses the open rear exit");
@@ -298,7 +301,7 @@ void transitions(Cabin& cabin) {
     cabin.update(5, 0, 0, 0);
     check(cabin.onboard() == 3, "closed exits");
     cabin.update(5, 0, 1, 0);
-    check(cabin.onboard() == 2, "one-way aisle was traversed backwards");
+    check(cabin.onboard() == 3, "front entry cannot discharge passengers through a closed rear exit");
     cabin.update(10, 0, 0, 1);
     check(cabin.riders().empty(), "rear exit");
 }

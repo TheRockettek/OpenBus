@@ -293,6 +293,37 @@ Clearance clearance_offset(const app::Landscape &landscape, const Guide &guide,
 
 } // namespace
 
+BerthAim berth_aim(const app::Guide &guide, float preview, float station,
+                   float door_to_pivot) {
+  const auto point = guide.sample(preview);
+  const float remaining = station - preview;
+  // A long vehicle stops its rear axle before the station. Complete a
+  // parallel lane change before that point, blending over the approach.
+  const float approach = std::max(15.f, 4.f * door_to_pivot);
+  const float u =
+      std::clamp((door_to_pivot + approach - remaining) / approach, 0.f, 1.f);
+  if (u <= 0)
+    return {point, 0};
+  const auto platform = guide.sample(station);
+  const auto forward = normalized(flat(platform - guide.sample(station - 1.5f)),
+                                  tangent(guide, station));
+  // Preserve a curved approach when the berth immediately follows a turn.
+  const auto incoming = tangent(guide, station - door_to_pivot - 8);
+  if (dot(incoming, forward) < .9f)
+    return {point, 0};
+  const Point3 right{forward.z, 0, -forward.x};
+  // Leave normal steering intact unless the rear-axle stopping station
+  // is materially displaced from the final lane.
+  const auto axle = guide.sample(station - door_to_pivot);
+  if (std::abs(dot(platform - axle, right)) < .75f)
+    return {point, 0};
+  const float blend = u * u * (3 - 2 * u);
+  const float offset = dot(platform - point, right);
+  // Only adjust the lateral target; longitudinal braking retains the
+  // authored station and the physical distance from the axle to the door.
+  return {point + right * (offset * blend), blend};
+}
+
 void Driver::reset() { *this = {}; }
 
 // The route-following policy produces driver inputs. A manual gearbox adds
@@ -431,6 +462,9 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   const float lookahead = std::clamp(3.4f + 0.65f * speed, 4.5f, 10.5f);
   const float preview = std::max(0.0f, progress + lookahead);
   const auto direction = tangent(guide, preview);
+  const auto berth = !waypoint && target && stop_index > 0
+                         ? berth_aim(guide, preview, goal, front - 1.25f)
+                         : BerthAim{guide.sample(preview)};
   const auto bend =
       bend_offset(guide, progress + .5f * lookahead, front, bus.size.x);
   const auto clearance =
@@ -441,10 +475,10 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   const float deck = deck_offset(session.landscape, guide, progress, bend,
                                  speed, front, bus.size.x);
   const float limit = 1.25f + clearance.extra + std::abs(deck);
-  const auto aim =
-      guide.sample(preview) +
-      Point3{direction.z, 0, -direction.x} *
-          std::clamp(bend + clearance.offset + deck, -limit, limit);
+  const auto aim = berth.point + Point3{direction.z, 0, -direction.x} *
+                                     std::clamp(bend * (1 - berth.alignment) +
+                                                    clearance.offset + deck,
+                                                -limit, limit);
   const auto delta = flat(aim - pivot);
   const float curvature =
       2 * dot(delta, right) / std::max(2.0f, dot(delta, delta));
@@ -490,6 +524,13 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   if (phase == Phase::loading) {
     message =
         route.layover > 0 ? "Waiting for departure" : "Passenger exchange";
+    if (session.cabin && session.bus->door_count() > 1 &&
+        (route.leaving || session.cabin->rear_crossing()) &&
+        !session.cabin->exit_available(*session.bus) && state.door_rear < .1f &&
+        issue(Action::ToggleDoorRear)) {
+      retry = 3;
+      return c;
+    }
     if (route.served && (!session.cabin || !session.cabin->crossing_doors())) {
       if (stop_index + 1 == route.stands.size()) {
         if (!state.manual)
@@ -505,6 +546,8 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   if (phase == Phase::closing) {
     message = "Closing doors";
     if (state.door_front > 0.2f && issue(Action::ToggleDoorFront))
+      retry = 4;
+    else if (state.door_rear > .2f && issue(Action::ToggleDoorRear))
       retry = 4;
     return c;
   }

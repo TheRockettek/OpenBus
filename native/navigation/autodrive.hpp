@@ -4,6 +4,15 @@
 
 namespace openbus::navigation {
 
+struct BerthAim {
+    Point3 point;
+    float alignment{};
+};
+
+// Align the rear-axle steering target with the bus-stop lane before the
+// front door reaches its authored station.
+BerthAim berth_aim(const app::Guide&, float preview, float station, float door_to_pivot);
+
 // A feedback controller for interactive testing. Call update before each
 // fixed simulation step, then pass the returned controls to Session::step.
 class Driver {

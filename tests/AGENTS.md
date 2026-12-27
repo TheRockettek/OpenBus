@@ -22,13 +22,17 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
 
-- Traffic regressions compare serial and worker-prepared solver outcomes at high population, and check half-rate motion, interpolation, reset behavior, and crossing clearance with separated segments and grazing opposing turns.
+- Traffic regressions compare serial, worker-prepared and session-worker solver outcomes at high population, including replenishment and articulated footprints at both update intervals, and check half-rate motion, interpolation, reset behavior, and crossing clearance with separated segments and grazing opposing turns.
 
 - Host option regressions verify the Kowloon sweep scenario, duration override and incompatible execution modes.
 
 - Check projected mirror visibility, independent primary and reflected size culling, passenger doorway completion, and automatic focus-loss behavior in the respective host, planner, passenger and desktop fixtures.
 
 - Verify cold-start and minimap preference defaults and serialization, rotated markers, perspective building faces, arrival timing labels, and removal requests in the host and desktop control fixtures.
+
+- Asset and host regressions cover scenery bounds across hidden meshes, offset origins, unknown animation envelopes, reflected visibility, retained shadows and UK LED signal phase channels, map light influence, ICU400 script opacity and blind selection. Navigation regressions cover the lateral berth target for a long vehicle on a late lane change.
+
+- Verify rear-only exit availability, accepted-transfer exit selection, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states.
 
 ## Work Guidance
 

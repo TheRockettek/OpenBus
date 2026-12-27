@@ -294,11 +294,9 @@ void Platform::publish(vehicle::Bus &bus, const Layout &layout,
   auto remaining = leaving;
   for (std::size_t i = 0;
        remaining && i < std::min<std::size_t>(8, layout.exits.size()); ++i) {
-    const auto door = door_numbers[layout.exits[i].point];
-    if (bus.door_opening(door) > .4f) {
-      bus.request_exit(i);
-      --remaining;
-    }
+    // Request the authored exit even before its controller opens it.
+    bus.request_exit(i);
+    --remaining;
   }
 }
 

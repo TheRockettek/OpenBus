@@ -10,6 +10,8 @@ Owns native/passengers/ and its unlisted descendants.
 
 Preserve stop and path identity, capacity and section-local coordinates. Track pending doorway crossings separately from interior walking to seats, so automatic services can hold doors safely.
 
+- Board through authored front entries and discharge through authored available exits. Request exit lanes before doors open, and retain authored exit identity for accepted transfers.
+
 ## Work Guidance
 
 ## Verification

@@ -43,8 +43,9 @@ void validate_frame(const Frame &f) {
   require(f.width > 0 && f.height > 0, "invalid viewport");
   check_camera(f.camera);
   require(finite(f.min_object_size) && f.min_object_size >= 0 &&
-          finite(f.min_mirror_object_size) && f.min_mirror_object_size >= 0 &&
-          finite(f.mirror_min_pixels) && f.mirror_min_pixels >= 0,
+              finite(f.min_mirror_object_size) &&
+              f.min_mirror_object_size >= 0 && finite(f.mirror_min_pixels) &&
+              f.mirror_min_pixels >= 0,
           "invalid object culling thresholds");
   const auto &sky = f.environment;
   if (const auto &curves = sky.light_curves)
@@ -250,9 +251,9 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
   const float pixel_ratio =
       2 * std::tan(camera.vertical_fov * std::numbers::pi_v<float> / 360.f) /
       static_cast<float>(view_height);
-  const float minimum = secondary
-      ? std::max(f.min_mirror_object_size, f.mirror_min_pixels * pixel_ratio)
-      : f.min_object_size;
+  const float minimum = secondary ? std::max(f.min_mirror_object_size,
+                                             f.mirror_min_pixels * pixel_ratio)
+                                  : f.min_object_size;
   const auto forward = normalized(camera.forward);
   plan.updated = true;
   plan.opaque.clear();
@@ -276,7 +277,8 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
     const auto &draw = f.draws[i];
     const auto &prepared = world[i];
     const auto b = prepared.sphere;
-    // Use a conservative near edge of the bound; preserve ground and cab geometry.
+    // Use a conservative near edge of the bound; preserve ground and cab
+    // geometry.
     const bool size_culling = minimum > 0 && !draw.ground &&
                               draw.stage != RenderStage::Cab &&
                               draw.stage > RenderStage::Surface;
@@ -312,9 +314,11 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
     const auto local_view =
         part_bounds ? frustum.local_view(draw.world) : Mat4{};
     // Reuse the conservative transform scale already computed for the draw.
-    // Tiny submeshes on a large object can disappear in a low-resolution mirror.
+    // Tiny submeshes on a large object can disappear in a low-resolution
+    // mirror.
     const float scale = prepared.mesh->local.radius > 0
-                            ? b.radius / prepared.mesh->local.radius : 1.f;
+                            ? b.radius / prepared.mesh->local.radius
+                            : 1.f;
     const auto small_part = [&](const PartBounds &box) {
       if (!size_culling)
         return false;
@@ -329,7 +333,8 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
         if (!part.index_count)
           continue;
         const auto &box = (*part_bounds)[part_index];
-        if (!frustum.visible_box(box.center, box.half, local_view) || small_part(box))
+        if (!frustum.visible_box(box.center, box.half, local_view) ||
+            small_part(box))
           continue;
       }
       const Packet sub{&draw, &part, distance};
@@ -348,7 +353,8 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
         if (!part.index_count)
           continue;
         const auto &box = (*part_bounds)[part_index];
-        if (!frustum.visible_box(box.center, box.half, local_view) || small_part(box))
+        if (!frustum.visible_box(box.center, box.half, local_view) ||
+            small_part(box))
           continue;
       }
       // Authored models can deliberately alternate glass, an opaque

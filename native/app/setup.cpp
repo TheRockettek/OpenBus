@@ -102,8 +102,8 @@ struct Setup::Data {
   Index course = 0, language = 0;
 
   Data(const Content &root, const Options &options, bool journey)
-      : content(root), assets(content), settings(options),
-        has_journey(journey), scenario_cold(options.specified.contains("--cold")) {
+      : content(root), assets(content), settings(options), has_journey(journey),
+        scenario_cold(options.specified.contains("--cold")) {
     maps = map_names(content);
     if (maps.empty())
       throw std::runtime_error("no maps with global.cfg found");
@@ -118,7 +118,8 @@ struct Setup::Data {
       home = true;
       settings.start_screen = false;
     }
-    settings.cold = options.specified.contains("--cold") || !settings.auto_start_bus;
+    settings.cold =
+        options.specified.contains("--cold") || !settings.auto_start_bus;
     settings.menu = false;
     settings.sheet = Sheet::None;
     settings.terminal = false;

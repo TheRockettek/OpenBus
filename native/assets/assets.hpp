@@ -109,6 +109,9 @@ Mat4 tree_transform(const ModelInfo& info, std::uint32_t seed);
 // including optional substitutes, in months outside its active period.
 bool scenery_time(Numbers& vars, const ModelInfo& info, float seconds, unsigned month);
 
+// Road-hog123 vehicular signal channels, including supplementary arrows.
+Numbers road_signal_variables(int phase, float seconds);
+
 using ::openbus::MaterialBinding;
 
 struct Instance {
@@ -185,6 +188,9 @@ class Pose {
 class Model {
 public:
     const ModelInfo& info() const;
+    // All LODs and visibility states for fixed-transform scenery. Unknown
+    // bounds defer rejection to the renderer (animations or missing meshes).
+    std::optional<Bounds> scenery_bounds() const;
     const std::vector<Livery>& liveries() const;
     // Resolve supported placement-specific [CTC] textures without changing
     // the source meshes or consuming shared simulation random numbers.

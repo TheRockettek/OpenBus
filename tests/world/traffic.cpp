@@ -635,6 +635,58 @@ void parallel_traffic() {
     }
 }
 
+void worker_traffic() {
+    Tile tile;
+    for (unsigned i=0;i<32;++i)
+        tile.paths.push_back(lane(i+1,float(i)*8,400));
+    for (unsigned interval : {1u,2u}) {
+        Traffic threaded(42), serial(42);
+        TrafficWorker worker, synchronous(false);
+        Agent player;
+        player.transform=Mat4::translation({-100,0,0});
+        player.length=12;
+        player.width=2.55f;
+        Agent trailer=player;
+        trailer.kind=2;
+        trailer.transform=Mat4::translation({-100,0,-10});
+        for (auto* traffic : {&threaded,&serial}) {
+            traffic->add(tile,{});
+            traffic->set_update_interval(interval);
+        }
+        for (int tick=0;tick<24;++tick) {
+            std::optional<TrafficWorker::Spawn> spawn;
+            if (tick%6==0)
+                spawn=TrafficWorker::Spawn{tick==0?20u:350u,0,{120,0,200},300};
+            worker.begin(threaded,.02f,player,std::span(&trailer,1),spawn);
+            synchronous.begin(serial,.02f,player,std::span(&trailer,1),spawn);
+            synchronous.finish();
+            worker.finish();
+            const auto& a=threaded.agents();
+            const auto& b=serial.agents();
+            CHECK(a.size()==b.size() && a.size()>0);
+            if (tick>=6)
+                CHECK(a.size()>=256);
+            CHECK(threaded.trailers().size()==1);
+            for (std::size_t i=0;i<a.size();++i) {
+                CHECK(a[i].id==b[i].id && a[i].speed==b[i].speed &&
+                      a[i].stopped==b[i].stopped);
+                const auto p=a[i].transform.point({}), q=b[i].transform.point({});
+                CHECK(p.x==q.x && p.y==q.y && p.z==q.z);
+            }
+        }
+        bool failed=false;
+        try {
+            worker.begin(threaded,-1,player);
+            worker.finish();
+        } catch (const std::invalid_argument&) {
+            failed=true;
+        }
+        CHECK(failed);
+        worker.begin(threaded,.02f,player);
+        worker.finish();
+    }
+}
+
 void interpolated_traffic() {
     Tile tile;
     tile.paths.push_back(lane(1,0,200));
@@ -688,7 +740,7 @@ int main() {
         signals_and_streaming(); avoidance(); warnings(); scheduled_footprints(); crossing_clearance();
         crossing_clearance(true); queue_beyond_crossing();
         opposing_turns(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
-        closed_lane(); parallel_traffic(); interpolated_traffic(); road_observer(); merging_car(); articulated_player();
+        closed_lane(); parallel_traffic(); worker_traffic(); interpolated_traffic(); road_observer(); merging_car(); articulated_player();
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Native lane traversal, signals, streaming and avoidance tests passed\n";

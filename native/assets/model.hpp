@@ -66,7 +66,8 @@ struct ModelData {
     Human human;
     std::vector<ChangeGroup> changes;
     std::vector<Livery> liveries;
-    std::once_flag catalogued;
+    std::once_flag catalogued, scenery_bounded;
+    std::optional<Bounds> scenery_bound;
     std::vector<AttachedLight> attachments;
     std::array<int, 4> light_counts{};
     std::vector<Part> parts;

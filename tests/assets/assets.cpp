@@ -442,6 +442,15 @@ void texture_opacity(const Fixture& f) {
     check(near(dry.material(0).diffuse[3], 0) && wet.material(0).blend && near(wet.material(0).diffuse[3], .6f) &&
           near(wet.material(1).diffuse[3], 0) && near(wet.material(1).power, 3) &&
           near(deck.material(0).diffuse[3], 1), "model opacity rules override defaults per instance");
+    f.put("Art/Controller.sco", "[mesh]\ndeck.o3d\n[matl]\nGrass.bmp\n0\n"
+                              "[matl_transmap]\n\\S:0\n[alphascale]\nsignController_alphaScale\n"
+                              "[matl_alpha]\n2\n");
+    const auto controller = lib.model("Art/Controller.sco");
+    const auto ready = controller->instances().at(0);
+    check(ready.bindings[0].script_alpha_index == 0 && near(ready.material(0).diffuse[3], 1),
+          "unassigned ICU400 opacity preserves script mask");
+    check(near(controller->instances({{"signcontroller_alphascale", 0}}).at(0).material(0).diffuse[3], 0),
+          "explicit screen opacity remains authoritative");
     const auto glass = lib.mesh("Art/Model/glass.o3d");
     check(near(glass->materials[0].diffuse[3], .3f) && glass->materials[0].blend &&
           near(glass->materials[1].diffuse[3], 0) && glass->materials[1].alpha_test,
@@ -449,6 +458,20 @@ void texture_opacity(const Fixture& f) {
     const auto missing = lib.mesh("Art/Model/unresolved.o3d");
     check(near(missing->materials[0].diffuse[3], 0) && near(missing->materials[1].diffuse[3], 0),
           "unresolved and untextured O3D opacity preserved");
+}
+
+void sign_material_base(const Fixture& f) {
+    f.put("Art/AiSign.sco", "[mesh]\none.o3d\n[matl_change]\nGrass.bmp\n0\nlights_stand\n"
+          "[matl_freetex]\nGrass.bmp\nRollband_Tex_V\n[texcoordtransY]\nOffset\n"
+          "[matl_item]\n[matl_lightmap]\nGrass.bmp\n");
+    Library library{Content(f.root)};
+    const auto model=library.model("Art/AiSign.sco");
+    for(float night : {0.f,1.f}) {
+        const auto part=model->instances({{"lights_stand",night},{"offset",.25f}}).at(0);
+        check(part.bindings[0].texture_variable=="rollband_tex_v" &&
+              near(part.bindings[0].v_offset,.25f),"AI sign keeps base free texture in both light states");
+        check(part.bindings[0].light_map.empty()==(night==0),"AI sign lighting selection");
+    }
 }
 
 void configs(const Fixture& f) {
@@ -1081,6 +1104,40 @@ void scenery_time_inputs(const Fixture& f) {
           "shelter refreshes light map after sunset");
 }
 
+void scenery_visibility(const Fixture& f) {
+    f.put("Art/Model/offset.x", R"(xof 0302txt 0032
+        Mesh offset {
+            3; 60;0;0;, 61;0;0;, 60;1;1;;
+            1;3;0,1,2;;
+        }
+    )");
+    f.put("Art/Bounded.sco", "[mesh]\none.o3d\n[mesh]\noffset.x\n[visible]\nmain_Red\n1\n");
+    f.put("Art/MapLamp.sco", "[mesh]\none.o3d\n[maplight]\n60\n0\n0\n1\n1\n1\n10\n");
+    f.put("Art/Unbounded.sco", "[mesh]\none.o3d\n[newanim]\nanim_trans\nShift\n1\n");
+    Library library{Content(f.root)};
+    const auto model = library.model("Art/Bounded.sco");
+    const auto bound = model->scenery_bounds();
+    check(bound && bound->maximum.x >= 60 && bound->minimum.x <= 1,
+          "conservative bounds include hidden geometry far from the origin");
+    const auto lamp = library.model("Art/MapLamp.sco")->scenery_bounds();
+    check(lamp && lamp->maximum.x >= 90, "offscreen map light includes its illumination radius");
+    check(!library.model("Art/Unbounded.sco")->scenery_bounds(),
+          "unknown animation envelope defers rejection");
+    for (int phase = -1; phase <= 12; ++phase) {
+        const auto vars = road_signal_variables(phase, 0);
+        check(vars.at("main_red") == (phase >= 0 && phase <= 5) &&
+              vars.at("main_green") == (phase == 6 || phase == 7) &&
+              vars.at("main_yellow") == ((phase >= 3 && phase <= 5) || (phase >= 8 && phase <= 11)) &&
+              vars.at("supp_green") == (phase == 1 || phase == 4 || phase == 7),
+              "UK LED signal controller phase channels");
+        check(model->instances(vars).size() == (vars.at("main_red") ? 2u : 1u),
+              "authored signal lens visibility");
+    }
+    check(road_signal_variables(8, .5f).at("main_yellow") == 0 &&
+          road_signal_variables(8, .8f).at("main_yellow") == 1,
+          "flashing amber has both states");
+}
+
 void particles(const Fixture& f) {
     f.put("Art/Emitter.sco",
           "[smoke]\n1\n3\n2\n0\n1\n0\nExhaustVelocity\n0\nRate\n2\n1\n0\n.5\n1\n.8\n10\n.4\n.5\n.6\n"
@@ -1668,11 +1725,13 @@ int main() try {
     scenery_textures(f);
     texture_opacity(f);
     configs(f);
+    sign_material_base(f);
     seasons_and_config_variants(f);
     parking(f);
     font_and_standins(f);
     terrain_lighting(f);
     scenery_time_inputs(f);
+    scenery_visibility(f);
     particles(f);
     chimney_standins();
     rail_turnout(f);

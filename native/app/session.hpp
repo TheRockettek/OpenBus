@@ -93,5 +93,6 @@ private:
     Point3 stream_center{};
     void execute(const Command&);
     void refresh_season();
+    world::TrafficWorker traffic_worker;
 };
 } // namespace openbus::app

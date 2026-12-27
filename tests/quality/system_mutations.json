@@ -366,8 +366,8 @@
       [
         "passenger-exit-door-threshold",
         "native/passengers/passenger.cpp",
-        "rear >= 0.60f || front < 0.65f",
-        "rear >= 0.90f || front < 0.95f"
+        "opening >= (door == 1 ? .65f : .60f)",
+        "opening >= (door == 1 ? .65f : .90f)"
       ]
     ]
   },

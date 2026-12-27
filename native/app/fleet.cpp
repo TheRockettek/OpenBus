@@ -1,5 +1,6 @@
 #include "fleet.hpp"
 #include "timetable/ai.hpp"
+#include "vehicle/script_texture.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -51,18 +52,51 @@ std::vector<FleetRecord> read_fleet(const Content &content,
   if (file.empty())
     return out;
   std::istringstream input(read_text(content.require(file)));
-  std::string line, group;
+  std::string line, group, hof;
   fs::path bus;
+  std::vector<fs::path> legacy_models;
+  bool legacy = false;
   while (std::getline(input, line)) {
     if (line.empty())
       continue;
     if (line[0] == '[') {
       bus.clear();
+      legacy = false;
       const auto tag = key(trimmed(line));
-      if (tag == "[aigroup_depot]") {
+      if (tag == "[ailist]") {
+        // Legacy depots reference the zero-based installation vehicle list.
+        if (!std::getline(input, line) || !std::getline(input, line) ||
+            !std::getline(input, line))
+          break;
+        unsigned count = 0;
+        line = trimmed(line);
+        const auto [end, error] =
+            std::from_chars(line.data(), line.data() + line.size(), count);
+        if (error != std::errc{} || end != line.data() + line.size() ||
+            count > 65536)
+          continue;
+        for (unsigned i = 0; i < count && std::getline(input, line); ++i)
+          legacy_models.push_back(content.find(trimmed(line)));
+      } else if (tag == "[aigroup_depot]") {
         if (!std::getline(input, line))
           break;
         group = key(trimmed(line));
+        if (!std::getline(input, line))
+          break;
+        hof = trimmed(line);
+      } else if (tag == "[aigroup_depot_typgroup]") {
+        if (!std::getline(input, line))
+          break;
+        line = trimmed(line);
+        unsigned index = 0;
+        const auto [end, error] =
+            std::from_chars(line.data(), line.data() + line.size(), index);
+        if (error == std::errc{} && end == line.data() + line.size() &&
+            index < legacy_models.size() &&
+            key(legacy_models[index].extension().string()) == ".bus") {
+          bus = legacy_models[index];
+          legacy = true;
+        }
       } else if (tag == "[aigroup_depot_typgroup_2]") {
         if (!std::getline(input, line))
           break;
@@ -74,6 +108,13 @@ std::vector<FleetRecord> read_fleet(const Content &content,
     }
     if (bus.empty())
       continue;
+    if (legacy) {
+      const auto number = trimmed(line);
+      if (!std::getline(input, line))
+        break;
+      out.push_back({bus, group, number, trimmed(line), {}, 0, 0, hof});
+      continue;
+    }
     std::array<std::string, 5> cols;
     std::istringstream cells(line);
     for (auto &field : cols) {
@@ -84,7 +125,7 @@ std::vector<FleetRecord> read_fleet(const Content &content,
     if (cols[0].empty() || cols[0].starts_with("'"))
       continue;
     out.push_back({bus, group, cols[0], cols[1], cols[2], stamp(cols[3]),
-                   stamp(cols[4])});
+                   stamp(cols[4]), hof});
   }
   return out;
 }
@@ -112,7 +153,8 @@ Fleet::Fleet(Session &s) : sim(s) {
         const auto bus = s.content.find(member.file);
         if (!bus.empty())
           records.push_back({bus, key(group.name), member.number, member.plate,
-                             member.paint, member.first, member.last});
+                             member.paint, member.first, member.last,
+                             group.hof});
       }
     }
 }
@@ -158,7 +200,9 @@ Fleet::Unit Fleet::choose(const ScheduledBus &bus) {
   for (const auto &r : records)
     if (r.group == group && r.active(sim.state().date))
       active.push_back(&r);
-  std::string number = std::to_string(3000 + id % 1000), plate;
+  std::string number = std::to_string(3000 + id % 1000), plate, hof;
+  if (!active.empty())
+    hof = active.front()->hof;
   for (std::size_t n = 0; n < active.size(); ++n) {
     auto &entry = *active[(id % active.size() + n) % active.size()];
     const auto &type = load(entry.bus);
@@ -174,6 +218,7 @@ Fleet::Unit Fleet::choose(const ScheduledBus &bus) {
         }
     number = entry.number;
     plate = entry.registration;
+    hof = entry.hof;
     break;
   }
   if (!unit.model && sim.options.standins) {
@@ -202,7 +247,192 @@ Fleet::Unit Fleet::choose(const ScheduledBus &bus) {
     label += u'@';
   signs["matrix_terminus"] = std::move(label);
   signs["ibis_cabindisplay"] = from_utf8(bus.destination);
+  set_destination(unit, bus, hof);
   return unit;
+}
+
+fs::path Fleet::find_hof(const fs::path &bus, std::string name) {
+  if (name.empty())
+    name = sim.selection.map.filename().string();
+  if (key(fs::path(name).extension().string()) != ".hof")
+    name += ".hof";
+  if (auto local = sim.content.find(bus.parent_path(), name); !local.empty())
+    return local;
+  auto [found, fresh] = shared_hofs.try_emplace(key(name));
+  if (fresh) {
+    const auto player = sim.selection.vehicle.depot;
+    if (!player.empty() && key(player.filename().string()) == key(name))
+      found->second = player;
+    else {
+      std::vector<fs::path> folders;
+      if (const auto vehicles = sim.content.find("Vehicles"); !vehicles.empty())
+        for (const auto &item : fs::directory_iterator(vehicles))
+          if (item.is_directory())
+            folders.push_back(item.path());
+      std::sort(folders.begin(), folders.end());
+      for (const auto &folder : folders)
+        if (auto file = sim.content.find(folder, name); !file.empty()) {
+          found->second = file;
+          break;
+        }
+    }
+  }
+  return found->second;
+}
+
+void Fleet::set_destination(Unit &unit, const ScheduledBus &bus,
+                            const std::string &hof) {
+  if (!unit.model)
+    return;
+  const auto &info = unit.model->info();
+  try {
+    const auto file = find_hof(info.source, hof);
+    if (file.empty())
+      return;
+    auto depot = depots.find(file);
+    if (depot == depots.end())
+      depot = depots.emplace(file, Depot::load(file)).first;
+    const auto &terms = depot->second.termini;
+    const auto destination = key(trimmed(bus.destination));
+    const auto qualified = key(trimmed(bus.line + " " + bus.destination));
+    const auto matches = [&](const auto &item, const std::string &name) {
+      return key(trimmed(to_utf8(item.name))) == name;
+    };
+    auto term = std::ranges::find_if(
+        terms, [&](const auto &item) { return matches(item, qualified); });
+    if (term == terms.end())
+      term = std::ranges::find_if(
+          terms, [&](const auto &item) { return matches(item, destination); });
+    if (term == terms.end())
+      return;
+    auto [entry, fresh] = programs.try_emplace(info.source);
+    if (fresh)
+      entry->second = Program::vehicle(info.source);
+    if (!entry->second)
+      return;
+    const auto &program = *entry->second;
+    VehicleHost host;
+    host.depot = depot->second;
+    if (!info.script_textures.empty()) {
+      if (font_host.fonts.empty())
+        if (const auto folder = sim.content.find("Fonts"); !folder.empty())
+          font_host.load_fonts(folder);
+      host.fonts = font_host.fonts;
+    }
+    vehicle::Config config;
+    config.script_textures = info.script_textures;
+    config.glyph = [&](std::string_view font,
+                       char16_t ch) -> std::optional<vehicle::ScriptGlyph> {
+      if (auto glyph = sim.library.glyph(font, ch))
+        return vehicle::ScriptGlyph{glyph->atlas,  glyph->x,
+                                    glyph->y,      glyph->width,
+                                    glyph->height, glyph->advance};
+      return {};
+    };
+    config.texture_source =
+        [&](std::string_view name) -> std::shared_ptr<const Image> {
+      auto image = sim.library.texture(info.source, name);
+      return image.empty() ? nullptr : sim.library.image(image);
+    };
+    vehicle::detail::ScriptTextures textures(config);
+    textures.bind(host);
+    Machine vm;
+    vm.seed = sim.options.seed;
+    vm.locals = unit.variables;
+    vm.string_vars = unit.signs;
+    vm.string_vars["yard"] = host.depot->name;
+    vm.system["timegap"] = .1f;
+    vm.system["gettime"] = sim.state().time;
+    vm.locals["ai"] = 1;
+    vm.locals["wearlifespan"] = 1;
+    vm.callback = [&](std::string_view name, Machine &machine) {
+      return textures.handle(name, machine) || host.handle(name, machine);
+    };
+    const auto run = [&](const std::string &name, unsigned limit = 1000000) {
+      if (program.blocks.contains(name))
+        vm.run(program, name, limit);
+    };
+    run("init", 8000000);
+    vm.locals["ai"] = 1;
+    vm.locals["elec_busbar_main"] = vm.locals["elec_busbar_avail"] = 1;
+    const float index = static_cast<float>(term - terms.begin());
+    vm.locals["ai_target_index"] = vm.locals["target_index_int"] =
+        vm.locals["ibis_terminusindex"] = index;
+    vm.locals["ibis_terminuscode"] = static_cast<float>(term->code);
+    int line_number = 0;
+    std::from_chars(bus.line.data(), bus.line.data() + bus.line.size(),
+                    line_number);
+    const auto &routes = depot->second.routes;
+    const bool powerblind =
+        program.blocks.contains("macro:signcontroller_init") &&
+        program.blocks.contains("macro:powerblind_settarget");
+    const auto route = std::ranges::find_if(routes, [&](const auto &entry) {
+      return entry.terminus_code == term->code &&
+             (powerblind || entry.code / 100 == line_number ||
+              key(to_utf8(entry.line)) == key(bus.line));
+    });
+    vm.locals["ibis_liniekurs"] = static_cast<float>(line_number);
+    vm.locals["ibis_linie_complex"] = 100 * vm.locals["ibis_liniekurs"];
+    vm.locals["ibis_routeindex"] =
+        route == routes.end() ? -1.f
+                              : static_cast<float>(route - routes.begin());
+    vm.locals["ibis_route"] =
+        route == routes.end() ? 0.f : static_cast<float>(route->code % 100);
+    vm.string_vars["setlineto"] = upper(bus.line);
+    if (vm.string_vars["setlineto"].size() < 3)
+      vm.string_vars["setlineto"].insert(
+          0, 3 - vm.string_vars["setlineto"].size(), u' ');
+    run("trigger:ai_scheduled_settarget");
+    // AI frame scripts own the sign updates. Older vehicles without an AI
+    // frame expose the sign macros directly; never simulate player physics.
+    for (int i = 0; i < 3; ++i) {
+      textures.begin_frame();
+      if (program.blocks.contains("frame_ai"))
+        run("frame_ai");
+      else {
+        run("macro:powerblind_frame");
+        run("macro:rollband_frame");
+        run("macro:matrix_frame");
+      }
+    }
+    unit.variables = std::move(vm.locals);
+    if (unit.paint)
+      for (const auto &[name, value] : unit.paint->variables)
+        unit.variables[name] = value;
+    // Preserve the generic timetable text for a matrix script that did
+    // not produce a usable label, while retaining all authored blind data.
+    for (auto name : {"matrix_nr", "matrix_terminus"}) {
+      auto &value = vm.string_vars[name];
+      if (value.find_first_not_of(u" @\t\r\n") == Text::npos)
+        value = unit.signs.at(name);
+    }
+    unit.signs = std::move(vm.string_vars);
+    // The installed Kowloon HOF names the MB_HKWK bitmap set. Legacy
+    // Enviro scripts address HANOVER, while the supplied full-size
+    // artwork is installed under HANOVER_ORANGE_FULL.
+    if (key(file.stem().string()) == "hk west kowloon")
+      for (auto name : {"rollband_tex_v", "rollband_tex_h"}) {
+        auto image = unit.signs.find(name);
+        if (image == unit.signs.end())
+          continue;
+        auto path = to_utf8(image->second);
+        const auto family = key(path).find("hanover\\");
+        if (family == std::string::npos ||
+            sim.library.texture(info.source, path) != fs::path{})
+          continue;
+        path.replace(family, 7, "HANOVER_ORANGE_FULL");
+        if (!sim.library.texture(info.source, path).empty())
+          image->second = from_utf8(path);
+      }
+    unit.scripts.resize(info.script_textures.size());
+    for (std::size_t i = 0; i < unit.scripts.size(); ++i)
+      if (const auto *image = textures.image(i);
+          image && textures.revision(i) > 1)
+        unit.scripts[i] = std::make_shared<Image>(*image);
+  } catch (const std::exception &error) {
+    sim.landscape.warn("Fleet destination " + info.source.filename().string() +
+                       ": " + error.what());
+  }
 }
 
 std::optional<FleetRecord> Fleet::assignment(std::uint32_t id) const {
@@ -229,6 +459,7 @@ Fleet::Unit &Fleet::update(const ScheduledBus &bus, float dt, bool night) {
   unit.wheel = std::fmod(unit.wheel + dt * bus.speed / .51f,
                          2 * std::numbers::pi_v<float>);
   auto &vars = unit.variables;
+  vars["ai"] = 1;
   vars["velocity"] = bus.speed * 3.6f;
   vars["elec_busbar_main"] = 1;
   vars["elec_busbar_avail"] = 1;

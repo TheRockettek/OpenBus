@@ -186,6 +186,8 @@ struct Bus::Impl {
     }
     clocks();
     run("init");
+    if (program.blocks.contains("macro:powerblind_frame"))
+      vars.try_emplace("powerblind_signcontroller_input", -1.f);
     climate.after_frame();
     controls();
     identify_doors(c.bus);
@@ -1074,8 +1076,10 @@ struct Bus::Impl {
       }
       return pulse("cp_schalter_kinderwagen");
     }
-    if (v["doortarget_23"] != 0)
-      return true; // closing on the script's timer
+    // A released automatic rear door can take several seconds to finish
+    // its timer and travel. Repeated close requests must not latch it open.
+    if (v["doortarget_23"] != 0 || state.door_rear > .05f)
+      return true;
     rear_hold = pulse("cp_schalter_kinderwagen");
     if (dynamics.trailer()) {
       pulse("cp_schalter_kinderwagen_2");
@@ -1670,11 +1674,13 @@ struct Bus::Impl {
         uses("trigger:ibis_eingabe", "ibis_routeindex");
     const int number = blank ? 0 : numeric_line(line);
     const auto &routes = host.depot->routes;
+    const bool icu400 = program.blocks.contains("macro:signcontroller_init") &&
+                        program.blocks.contains("macro:powerblind_settarget");
     const auto route =
         blank ? routes.end()
               : std::find_if(routes.begin(), routes.end(), [&](const auto &r) {
                   return r.terminus_code == code &&
-                         (r.code / 100 == number ||
+                         (icu400 || r.code / 100 == number ||
                           (!line.empty() && to_utf8(r.line) == line));
                 });
     auto &v = vm.locals;
@@ -1706,6 +1712,20 @@ struct Bus::Impl {
       vm.string_vars["ibis_busstop_name"].clear();
     run("macro:ibis_refreshterminustext");
     run("macro:ibis_setcomplexlinestring");
+    if (icu400) {
+      // ICU400 HOF route codes enumerate the available blind displays,
+      // independently of the advertised route number.
+      if (route != routes.end()) {
+        v["_signcontroller_routeindex"] = static_cast<float>(route->code / 100);
+        v["_signcontroller_destinationindex"] =
+            static_cast<float>(route->code % 100);
+      }
+      v["_signcontroller_sentdatatosign"] = 1;
+      v["powerblind_signcontroller_input"] = -1;
+      trigger("ai_scheduled_settarget");
+      if (v["_signcontroller_on"] == 13)
+        run("macro:_signcontroller_processdisplaystring");
+    }
     return true;
   }
 };

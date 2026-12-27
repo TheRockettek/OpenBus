@@ -116,6 +116,8 @@ public:
     const std::vector<Rider>& outside() const;
     // True while an accepted passenger still needs an open doorway.
     bool crossing_doors() const;
+    bool exit_available(const vehicle::Bus&) const;
+    bool rear_crossing() const;
     unsigned onboard() const;
     unsigned capacity() const;
 

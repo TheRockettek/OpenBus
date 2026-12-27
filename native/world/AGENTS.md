@@ -16,6 +16,8 @@ Preserve tile-local coordinates, path indices and seeded traffic. Test seams and
 - Reject disjoint junction lane and segment bounds before narrow-phase crossing tests. Retain a margin for opposing-turn closest passes and preserve the original crossing selection order.
 - Publish completed traffic snapshots for presentation interpolation. The default solver runs at 50 Hz. The selectable 25 Hz mode keeps player footprint and signal updates at 50 Hz and advances civilian motion in 40 ms steps.
 
+- The session-owned persistent civilian worker starts lazily for populations of at least 64 actors (including large replenishments) and receives copied player footprints and replenishment parameters. Smaller populations use the direct solver to avoid handoff overhead. Complete the tick before traffic queries, publication, reset or terrain streaming. Keep ordered actor movement and seeded spawning on the same solver. Future parallel work can partition read-only approach and spatial preparation, with stable actor-index outputs and ordered collision commits. Measure contention and tail latency before adding workers.
+
 ## Work Guidance
 
 ## Verification

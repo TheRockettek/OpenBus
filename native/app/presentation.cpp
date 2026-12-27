@@ -322,9 +322,11 @@ void Presentation::rail(render::Frame &f, float dt) {
     for (std::size_t i = 0; i < train.cars.size(); ++i) {
       const auto &car = train.cars[i];
       const float d = length(car.transform.point({}) - f.camera.position);
-      const float shadow_range = f.environment.shadows ? 118 + car.length : 95.f;
+      const float shadow_range =
+          f.environment.shadows ? 118 + car.length : 95.f;
       if (d > sim.options.range + car.length * .5f || car.vehicle.empty() ||
-          (d > shadow_range && !visible_in_views(car.transform.point({}), car.length)))
+          (d > shadow_range &&
+           !visible_in_views(car.transform.point({}), car.length)))
         continue;
       const auto *visual = stock(car.vehicle, sim.options.standins);
       if (!visual)
@@ -404,7 +406,8 @@ bool Presentation::visible_in_views(Point3 position, float radius) const {
 render::Color Presentation::paint_color(const Material &material) const {
   if (material.texture.empty())
     return material.diffuse;
-  if (const auto found = paint_colors.find(material.texture); found != paint_colors.end())
+  if (const auto found = paint_colors.find(material.texture);
+      found != paint_colors.end())
     return found->second;
   auto color = material.diffuse;
   try {
@@ -413,9 +416,10 @@ render::Color Presentation::paint_color(const Material &material) const {
       std::map<unsigned, unsigned> colors;
       for (int y = 0; y < image->height; y += std::max(1, image->height / 48))
         for (int x = 0; x < image->width; x += std::max(1, image->width / 48)) {
-          const auto i = 4 * (std::size_t(y) * std::size_t(image->width) + std::size_t(x));
+          const auto i =
+              4 * (std::size_t(y) * std::size_t(image->width) + std::size_t(x));
           const auto *p = image->rgba.data() + i;
-          if (p[3] < 192 || std::max({p[0],p[1],p[2]}) < 45)
+          if (p[3] < 192 || std::max({p[0], p[1], p[2]}) < 45)
             continue;
           const unsigned bin = (unsigned(p[0] >> 4) << 8) |
                                (unsigned(p[1] >> 4) << 4) | unsigned(p[2] >> 4);
@@ -423,9 +427,13 @@ render::Color Presentation::paint_color(const Material &material) const {
         }
       if (!colors.empty()) {
         const auto best = std::max_element(colors.begin(), colors.end(),
-            [](const auto &a, const auto &b) {return a.second < b.second;})->first;
-        color = render::rgb(((best >> 8) * 17 << 16) |
-                            (((best >> 4) & 15) * 17 << 8) | ((best & 15) * 17));
+                                           [](const auto &a, const auto &b) {
+                                             return a.second < b.second;
+                                           })
+                              ->first;
+        color =
+            render::rgb(((best >> 8) * 17 << 16) |
+                        (((best >> 4) & 15) * 17 << 8) | ((best & 15) * 17));
       }
     }
   } catch (const std::exception &) {
@@ -444,10 +452,14 @@ render::Color Presentation::body_color(std::span<const assets::Instance> parts,
   for (const auto &part : parts)
     for (const auto &section : part.mesh->parts) {
       const auto &material = part.material(section.material);
-      if (material.blend || material.diffuse[3] < .95f || material.texture.empty())
+      if (material.blend || material.diffuse[3] < .95f ||
+          material.texture.empty())
         continue;
-      const bool painted = livery && std::any_of(livery->textures.begin(), livery->textures.end(),
-          [&](const auto &entry) {return entry.second == material.texture;});
+      const bool painted =
+          livery && std::any_of(livery->textures.begin(),
+                                livery->textures.end(), [&](const auto &entry) {
+                                  return entry.second == material.texture;
+                                });
       if ((painted && !replacement) ||
           (painted == replacement && section.index_count > largest)) {
         paint = &material;
@@ -462,7 +474,8 @@ render::Color Presentation::body_color(std::span<const assets::Instance> parts,
 // loads an otherwise unneeded exterior or repaint for the marker.
 render::Color Presentation::player_color() const {
   if (!player_map_color) {
-    auto exterior = vehicle->instances(sim.bus->machine().locals, 1, assets::View::Exterior);
+    auto exterior = vehicle->instances(sim.bus->machine().locals, 1,
+                                       assets::View::Exterior);
     if (sim.livery)
       for (auto &part : exterior)
         assets::apply_livery(part, *sim.livery);
@@ -478,7 +491,8 @@ render::Color Presentation::service_color(std::uint32_t id) const {
   if (!unit->map_color) {
     auto parts = unit->model->instances(unit->variables, 1, assets::View::AI);
     if (parts.empty())
-      parts = unit->model->instances(unit->variables, 1, assets::View::Exterior);
+      parts =
+          unit->model->instances(unit->variables, 1, assets::View::Exterior);
     if (unit->paint)
       for (auto &part : parts)
         assets::apply_livery(part, *unit->paint);
@@ -499,8 +513,9 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
       continue;
     const float d = length(pose.point({}) - f.camera.position);
     const float shadow_range = f.environment.shadows ? 130.f : 75.f;
-    const bool visible = d <= sim.options.range &&
-                         (d <= shadow_range || visible_in_views(pose.point({}), 12));
+    const bool visible =
+        d <= sim.options.range &&
+        (d <= shadow_range || visible_in_views(pose.point({}), 12));
     if (!visible)
       continue;
     const auto ratio = std::clamp(11.5f / std::max(1.f, d), .01f, 1.f);
@@ -520,7 +535,7 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
     const auto id = "service" + std::to_string(bus.id);
     for (auto &part : parts) {
       auto draw = draw_instance(pose, std::move(part));
-      displays.apply(f, draw, unit.model->info(), id, unit.signs);
+      displays.apply(f, draw, unit.model->info(), id, unit.signs, unit.scripts);
       f.draws.push_back(std::move(draw));
     }
     if (unit.driver && unit.driver->seated()) {
@@ -595,13 +610,15 @@ void Presentation::scenery(render::Frame &f) {
   sim.landscape.render_static(f);
   for (const auto &[tile, region] : sim.landscape.loaded) {
     for (const auto &parked : region.parked_bodies) {
-      if (sim.options.max_complexity < 5 && parked.complexity > sim.options.max_complexity)
+      if (sim.options.max_complexity < 5 &&
+          parked.complexity > sim.options.max_complexity)
         continue;
       render::LayerScope body_tag(f, render::Layer::Parked, parked.id);
       footprint(f, parked.world, parked.size.x, parked.size.z, parked.centre);
     }
     for (const auto &source : region.particle_sources) {
-      if (sim.options.max_complexity < 5 && source.complexity > sim.options.max_complexity)
+      if (sim.options.max_complexity < 5 &&
+          source.complexity > sim.options.max_complexity)
         continue;
       const auto &info = source.model->info();
       if (info.summer_only) {
@@ -614,17 +631,20 @@ void Presentation::scenery(render::Frame &f) {
       particles.emit(info.emitters, {}, source.transform, source.id, {}, true);
     }
     for (const auto &a : region.animated) {
-      if (!a.ground && sim.options.max_complexity < 5 && a.complexity > sim.options.max_complexity)
+      if (!a.ground && sim.options.max_complexity < 5 &&
+          a.complexity > sim.options.max_complexity)
+        continue;
+      if (!a.visible(f.camera.position, f.environment.shadows, view_frusta,
+                     sim.options.range))
         continue;
       render::LayerScope object_tag(
           f, a.ground ? render::Layer::Roads : render::Layer::Scenery, a.id);
       const float d = length(a.transform.point({}) - f.camera.position);
-      if (d > sim.options.range ||
-          (d > 95 && !visible_in_views(a.transform.point({}), 20)))
-        continue;
       const auto phase =
           a.signal < 0 ? -1 : sim.landscape.traffic.aspect(a.parent, a.signal);
       auto variables = lamp_variables(phase);
+      if (phase >= 0)
+        variables.merge(assets::road_signal_variables(phase, sim.state().time));
       // The roadwork lamp varies its pulse period by up to 190 ms.
       const float period = 1.f + float((a.id * 2654435761u) % 20u) * .01f;
       variables["rw_flash"] =
@@ -854,7 +874,8 @@ void Presentation::player(render::Frame &f, float dt) {
         for (std::size_t i = 0; i < cameras_spec.size() && i < 6; ++i) {
           if (name != "reflexion" + std::to_string(i) + ".bmp")
             continue;
-          const auto projected = mirror_resolution(f, draw, section, sim.options.mirror_size);
+          const auto projected =
+              mirror_resolution(f, draw, section, sim.options.mirror_size);
           if (!projected)
             continue;
           auto texture = ":mirror/" + std::to_string(i);
@@ -879,8 +900,7 @@ void Presentation::player(render::Frame &f, float dt) {
             draw.bindings[section.material].reverse_u = true;
           }
           const auto size =
-              sim.options.dynamic_mirrors
-                  ? projected : sim.options.mirror_size;
+              sim.options.dynamic_mirrors ? projected : sim.options.mirror_size;
           const auto existing = std::find_if(
               f.mirrors.begin(), f.mirrors.end(),
               [&](const auto &mirror) { return mirror.texture == texture; });
