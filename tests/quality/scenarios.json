@@ -1,0 +1,1297 @@
+{
+  "visual": [
+    {
+      "id": "grundorf-cab",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "grundorf-exterior",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "grundorf-passenger",
+      "args": [
+        "--camera",
+        "passenger",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "grundorf-map",
+      "args": [
+        "--camera",
+        "map",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "grundorf-free",
+      "args": [
+        "--camera",
+        "free",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "weather-sunrise",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--time",
+        "05:30"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "weather-sunset",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--time",
+        "20:30"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "weather-night",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--time",
+        "23:00",
+        "--drive",
+        "tests/app/lamps.drive"
+      ],
+      "frames": 20
+    },
+    {
+      "id": "weather-overcast",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--cloud",
+        "1"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "weather-rain",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--rain",
+        "1",
+        "--wetness",
+        "1",
+        "--drive",
+        "tests/app/lamps.drive"
+      ],
+      "frames": 20
+    },
+    {
+      "id": "weather-fog",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--visibility",
+        "70"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "weather-snow",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--season",
+        "snow",
+        "--precipitation",
+        "snow",
+        "--rain",
+        "0.9"
+      ],
+      "frames": 20
+    },
+    {
+      "id": "weather-autumn",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--season",
+        "autumn"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "weather-spring",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--season",
+        "spring"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "vehicle-front",
+      "args": [
+        "--no-ui",
+        "--look-at",
+        "bus",
+        "8",
+        "3",
+        "10",
+        "0",
+        "1.5",
+        "0",
+        "55"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "vehicle-rear",
+      "args": [
+        "--no-ui",
+        "--look-at",
+        "bus",
+        "-6",
+        "3",
+        "-10",
+        "0",
+        "1.5",
+        "0",
+        "55"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "vehicle-side",
+      "args": [
+        "--no-ui",
+        "--look-at",
+        "bus",
+        "12",
+        "3",
+        "0",
+        "0",
+        "1.5",
+        "0",
+        "55"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "vehicle-wheel",
+      "args": [
+        "--no-ui",
+        "--look-at",
+        "bus",
+        "2.5",
+        "1",
+        "2",
+        "0",
+        "0.5",
+        "2",
+        "55"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "vehicle-dashboard",
+      "args": [
+        "--no-ui",
+        "--look-at",
+        "bus",
+        "0.6",
+        "1.9",
+        "4.8",
+        "0.6",
+        "1.2",
+        "5.6",
+        "65"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "layer-terrain",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "terrain"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-roads",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "roads"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-scenery",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "scenery"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-parked",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "parked"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-cars",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "cars"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-pedestrians",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "pedestrians"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-player",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "player"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-mirrors",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "mirrors"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-shadows",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "shadows"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-contacts",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "contacts"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-lights",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "lights"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-flares",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "flares"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-headlights",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "headlights"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-ground-lights",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "ground-lights"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-sky",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "sky"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-fog",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "fog"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-textures",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "textures"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-precipitation",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "precipitation"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-particles",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "particles"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-drivers",
+      "args": [
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "drivers"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "layer-passengers",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--time",
+        "20:00",
+        "--rain",
+        ".5",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--hide",
+        "passengers"
+      ],
+      "frames": 12
+    },
+    {
+      "id": "ui-timetable",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "timetable"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-destination",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "destination"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-report",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "report"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-equipment",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "equipment"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-doors",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "doors"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-climate",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "climate"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-weather",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "weather"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-maintenance",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "maintenance"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-settings",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "settings"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-drivers",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "drivers"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-duties",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "duties"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-inspector",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "inspector"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-actions",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "actions"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-labels",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "labels"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-pause",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "pause"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-save",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "save"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-load",
+      "args": [
+        "--camera",
+        "cab",
+        "--sheet",
+        "load"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "menu-start",
+      "args": [
+        "--menu-page",
+        "start"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "menu-daytime",
+      "args": [
+        "--menu-page",
+        "daytime"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "menu-service",
+      "args": [
+        "--menu-page",
+        "service"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "menu-conditions",
+      "args": [
+        "--menu-page",
+        "conditions"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "menu-situations",
+      "args": [
+        "--menu-page",
+        "situations"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "menu-tutorials",
+      "args": [
+        "--menu-page",
+        "tutorials"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-terminal",
+      "args": [
+        "--camera",
+        "cab",
+        "--terminal"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "ui-input",
+      "args": [
+        "--input-setup"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "vehicle-articulated",
+      "args": [
+        "--bus",
+        "MAN_NL_NG/MAN_GN92_main.bus",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "vehicle-single-deck",
+      "args": [
+        "--bus",
+        "MAN_NL_NG/MAN_EN92_main.bus",
+        "--camera",
+        "passenger",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "vehicle-sign-change",
+      "args": [
+        "--camera",
+        "exterior",
+        "--drive",
+        "examples/terminal.drive",
+        "--no-ui"
+      ],
+      "frames": 140
+    },
+    {
+      "id": "vehicle-driving",
+      "args": [
+        "--camera",
+        "exterior",
+        "--demo",
+        "--no-ui"
+      ],
+      "frames": 100
+    },
+    {
+      "id": "berlin-urban",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "0",
+        "--time",
+        "12:00",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "berlin-depot",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "18",
+        "--time",
+        "12:00",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "berlin-rail-crossing",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "44",
+        "--time",
+        "05:01:16",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "berlin-underground",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "41",
+        "--time",
+        "04:05:55",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "berlin-station",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "49",
+        "--time",
+        "04:03:36",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "berlin-historic",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--chrono",
+        "--date",
+        "1986-09-29",
+        "--camera",
+        "cab",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "berlin-saved-cab",
+      "args": [
+        "--situation",
+        "Linie 5.osn",
+        "--camera",
+        "cab",
+        "--no-ui"
+      ],
+      "frames": 2
+    }
+  ],
+  "benchmark": [
+    {
+      "id": "gpu-idle",
+      "args": [
+        "--no-traffic",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-normal",
+      "args": [
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-traffic-100",
+      "args": [
+        "--cars",
+        "100",
+        "--walkers",
+        "100",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-traffic-500",
+      "args": [
+        "--cars",
+        "500",
+        "--walkers",
+        "500",
+        "--buses",
+        "64",
+        "--trains",
+        "16",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-wide-range",
+      "args": [
+        "--range",
+        "1200",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-urban",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--range",
+        "900",
+        "--cars",
+        "250",
+        "--walkers",
+        "250",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-mirrors",
+      "args": [
+        "--camera",
+        "cab",
+        "--mirror-size",
+        "1024",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-rain-night",
+      "args": [
+        "--time",
+        "23:00",
+        "--rain",
+        "1",
+        "--wetness",
+        "1",
+        "--drive",
+        "tests/app/lamps.drive",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-no-shadows",
+      "args": [
+        "--no-shadows",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-no-mirrors",
+      "args": [
+        "--camera",
+        "cab",
+        "--no-mirrors",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-no-textures",
+      "args": [
+        "--hide",
+        "textures",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-collision",
+      "args": [
+        "--cars",
+        "500",
+        "--walkers",
+        "500",
+        "--collisions",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "gpu-rail",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "44",
+        "--time",
+        "05:01:16",
+        "--trains",
+        "16",
+        "--no-ui"
+      ],
+      "cpu": false
+    },
+    {
+      "id": "cpu-traffic-0",
+      "args": [
+        "--cars",
+        "0",
+        "--walkers",
+        "0",
+        "--buses",
+        "64",
+        "--trains",
+        "16",
+        "--no-ui"
+      ],
+      "cpu": true
+    },
+    {
+      "id": "cpu-traffic-100",
+      "args": [
+        "--cars",
+        "100",
+        "--walkers",
+        "100",
+        "--buses",
+        "64",
+        "--trains",
+        "16",
+        "--no-ui"
+      ],
+      "cpu": true
+    },
+    {
+      "id": "cpu-traffic-500",
+      "args": [
+        "--cars",
+        "500",
+        "--walkers",
+        "500",
+        "--buses",
+        "64",
+        "--trains",
+        "16",
+        "--no-ui"
+      ],
+      "cpu": true
+    },
+    {
+      "id": "cpu-streaming",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--range",
+        "1200",
+        "--autodrive",
+        "--no-ui"
+      ],
+      "cpu": true
+    }
+  ],
+  "extended": [
+    {
+      "id": "occupied-cabin",
+      "args": [
+        "--time",
+        "12:08:10",
+        "--take-duty",
+        "33",
+        "--estimate-load",
+        "--camera",
+        "passenger",
+        "--no-ui"
+      ],
+      "frames": 2,
+      "expect_min": {
+        "onboard": 1
+      }
+    },
+    {
+      "id": "scheduled-bus",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "0",
+        "--time",
+        "12:00",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2,
+      "expect_min": {
+        "scheduled_buses": 1
+      }
+    },
+    {
+      "id": "rail-visible",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "41",
+        "--time",
+        "04:05:55",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2,
+      "expect_min": {
+        "scheduled_trains": 1
+      }
+    },
+    {
+      "id": "rail-hidden",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "41",
+        "--time",
+        "04:05:55",
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--hide",
+        "rail"
+      ],
+      "frames": 2,
+      "expect_min": {
+        "scheduled_trains": 1
+      }
+    },
+    {
+      "id": "water-overview",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "14",
+        "--no-ui",
+        "--look-at",
+        "tile",
+        "2396",
+        "11283",
+        "150",
+        "100",
+        "150",
+        "150",
+        "0",
+        "150",
+        "55"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "urban-dense-traffic",
+      "args": [
+        "--map",
+        "Berlin-Spandau",
+        "--spawn",
+        "0",
+        "--time",
+        "12:00",
+        "--camera",
+        "exterior",
+        "--cars",
+        "250",
+        "--walkers",
+        "250",
+        "--buses",
+        "64",
+        "--no-ui"
+      ],
+      "frames": 2,
+      "expect_min": {
+        "agents": 100
+      }
+    }
+  ]
+}

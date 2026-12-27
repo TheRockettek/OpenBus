@@ -1,0 +1,170 @@
+[
+  {
+    "args": [
+      "eval",
+      "10 0 /"
+    ],
+    "number": 0
+  },
+  {
+    "args": [
+      "eval",
+      "-7 2 %"
+    ],
+    "number": -1
+  },
+  {
+    "args": [
+      "eval",
+      "7 0 %"
+    ],
+    "number": 0
+  },
+  {
+    "args": [
+      "eval",
+      "2 2 <="
+    ],
+    "number": 1
+  },
+  {
+    "args": [
+      "eval",
+      "2 2 >="
+    ],
+    "number": 1
+  },
+  {
+    "args": [
+      "eval",
+      "0 0 ||"
+    ],
+    "number": 0
+  },
+  {
+    "args": [
+      "eval",
+      "1 -5 &&"
+    ],
+    "number": 1
+  },
+  {
+    "args": [
+      "eval",
+      "-1.9 trunc"
+    ],
+    "number": -1
+  },
+  {
+    "args": [
+      "eval",
+      "4 s0 3 * l0 +"
+    ],
+    "number": 16
+  },
+  {
+    "args": [
+      "eval",
+      "0 {if} 1 {else} 7 {endif}"
+    ],
+    "number": 7
+  },
+  {
+    "args": [
+      "eval",
+      "pi 2 / sin"
+    ],
+    "number": 1
+  },
+  {
+    "args": [
+      "eval",
+      "\"-5.75\" $StrToFloat"
+    ],
+    "number": -5.75
+  },
+  {
+    "args": [
+      "eval",
+      "\"bad\" $StrToFloat"
+    ],
+    "number": 0
+  },
+  {
+    "args": [
+      "eval",
+      "\"Aä🚌\" $length"
+    ],
+    "number": 4
+  },
+  {
+    "args": [
+      "eval",
+      "3 \"04\" $IntToStrEnh"
+    ],
+    "string": "0003"
+  },
+  {
+    "args": [
+      "eval",
+      "\"a\" \"b\" $+"
+    ],
+    "string": "ab"
+  },
+  {
+    "args": [
+      "eval",
+      "\"abcd\" 2 $cutEnd"
+    ],
+    "string": "ab"
+  },
+  {
+    "args": [
+      "eval",
+      "unknown_op"
+    ],
+    "error": true
+  },
+  {
+    "args": [
+      "eval",
+      "\"unterminated"
+    ],
+    "error": true
+  },
+  {
+    "args": [
+      "eval",
+      "(C.L.missing)"
+    ],
+    "error": true
+  },
+  {
+    "args": [
+      "eval",
+      "0 1 &&"
+    ],
+    "number": 0
+  },
+  {
+    "args": [
+      "eval",
+      "1 0 &&"
+    ],
+    "number": 0
+  },
+  {
+    "args": [
+      "eval",
+      "0 1 ||"
+    ],
+    "number": 1
+  },
+  {
+    "args": [
+      "eval",
+      "1 0 ||"
+    ],
+    "number": 1
+  }
+]

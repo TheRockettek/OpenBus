@@ -14,7 +14,7 @@ Keep simulation ticks independent of render time. Document option defaults in he
 
 ## Verification
 
-- `ctest --test-dir build -R "host|benchmark|save-slots"`
+- `ctest --preset desktop -R "host|benchmark|save-slots"`
 
 ## Child DOX Index
 

@@ -14,7 +14,7 @@ Label content-specific examples with their dependencies. Keep counter.osc standa
 
 ## Verification
 
-- `ctest --test-dir build -R demo`
+- `ctest --preset desktop -R demo`
 
 ## Child DOX Index
 

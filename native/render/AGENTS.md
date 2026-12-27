@@ -14,7 +14,7 @@ Keep frame plans free of backend handles. Compare affected layers with fixed cam
 
 ## Verification
 
-- `ctest --test-dir build -R "render-|sky|display"`
+- `ctest --preset desktop -R "render-|sky|display"`
 
 ## Child DOX Index
 

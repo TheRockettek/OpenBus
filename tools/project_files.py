@@ -4,8 +4,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # The two generated data trees, installed content and build trees are never
 # walked. Restrict non-source formats to the explicit synthetic fixtures.
-TOP = {"README.md", "CMakeLists.txt", "omsi-linux", "omsi-proton", ".gitignore"}
+TOP = {"README.md", "AGENTS.md", "LICENSE", "CMakeLists.txt", "CMakePresets.json", "omsi-linux", "omsi-proton", ".gitignore"}
 FIXTURES = {
+    "tests/quality/data.json", "tests/quality/mutations.json", "tests/quality/scenarios.json",
+    "tests/quality/README.md", "tests/quality/AGENTS.md",
     "examples/coupling.drive", "examples/counter.osc", "examples/climate.drive", "examples/maintenance.drive", "examples/doors.drive", "examples/manual.drive", "examples/terminal.drive", "examples/wheel.controls", "tests/app/lamps.drive",
     "tests/passengers/cabin.cfg", "tests/passengers/curve.cfg", "tests/passengers/fixture.bus", "tests/passengers/head.cfg",
     "tests/passengers/middle.cfg", "tests/passengers/paths.cfg", "tests/passengers/rear.cfg",
@@ -28,7 +30,7 @@ def project_files(manual=False):
         names.add("docs/index.html")
     for directory, suffixes in FORMATS.items():
         for path in (ROOT/directory).rglob("*"):
-            if path.name == "CMakeLists.txt" or path.suffix in suffixes:
+            if path.name in ("CMakeLists.txt", "AGENTS.md") or path.suffix in suffixes:
                 names.add(path.relative_to(ROOT).as_posix())
     for name in sorted(names):
         file = ROOT / name
@@ -39,5 +41,5 @@ def project_files(manual=False):
 
 def source_texts():
     for name, file in project_files():
-        if file.suffix != ".md" and name != ".gitignore":
+        if (file.suffix != ".md" and name != ".gitignore") or name == "tests/quality/README.md":
             yield name, file.read_text(encoding="utf-8")

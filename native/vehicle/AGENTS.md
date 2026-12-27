@@ -14,8 +14,8 @@ Keep section-local coordinates and callback stack effects explicit. Test cold an
 
 ## Verification
 
-- `ctest --test-dir build -R vehicle`
+- `ctest --preset desktop -R vehicle`
 
 ## Child DOX Index
 
-None.
+- [feedback/AGENTS.md](feedback/AGENTS.md) covers Steering wheel feedback.

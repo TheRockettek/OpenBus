@@ -77,6 +77,8 @@ Default section order:
 
 ## User Preferences
 
+- Keep the root README focused on OpenBus, its capabilities, setup, usage and developer documentation. Maintain agent workflow instructions in AGENTS.md.
+
 When the user requests a durable behavior change, record it here or in the relevant child AGENTS.md
 
 ## Maintenance requirements
@@ -88,6 +90,9 @@ When the user requests a durable behavior change, record it here or in the relev
 - Use tests/quality/README.md for the baseline workflow. Root retains ownership of unlisted paths including private build, analysis, recovered and local-baselines trees.
 
 - Keep preserved reference snapshots and comparison captures under ignored build/ or local-baselines/. Maintain source, documentation, test fixtures and the Git index independently of generated outputs.
+
+- Use the existing simulator component boundaries under native/ and test directories under tests/. Keep scenario manifests and quality automation under tests/quality/. Require deterministic reproductions and diagnostics for changes to rendering, physics, traffic or script behavior.
+- Use CMakePresets.json desktop, headless and sanitize configurations to isolate development builds. Build and test both desktop and headless configurations for shared API changes. Performance review uses median and p95 sample times with the matching draw counts and machine configuration.
 
 ## Child DOX Index
 

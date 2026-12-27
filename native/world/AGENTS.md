@@ -14,7 +14,7 @@ Preserve tile-local coordinates, path indices and seeded traffic. Test seams and
 
 ## Verification
 
-- `ctest --test-dir build -R "world|traffic|chrono"`
+- `ctest --preset desktop -R "world|traffic|chrono"`
 
 ## Child DOX Index
 

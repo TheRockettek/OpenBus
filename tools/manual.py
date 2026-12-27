@@ -60,6 +60,8 @@ def link_to(path, href, sources):
     target = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(link.path))) if link.path else path
     if target == "docs/index.html":
         return "#overview"
+    if target == "wiki/index.html":
+        return "../wiki/index.html"
     frag = unquote(link.fragment)
     if target in PAGES:
         return "#" + PAGES[target][0] + ("--" + frag if frag else "")
@@ -117,6 +119,8 @@ def render_chapter(path, slug, label, group, sources, targets, ids):
                 continue
         href = link_to(path, a["href"], sources)
         a["href"] = href
+        if href == "../wiki/index.html":
+            continue
         if href.startswith("../"):
             a["class"] = "private"
             a["title"] = "Separate local output in your workspace"

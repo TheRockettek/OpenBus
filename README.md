@@ -1,118 +1,134 @@
-# OMSI on native Linux
+# OpenBus
 
-This project runs a C++20 simulation against a local OMSI 2 content directory. The desktop program is a Linux executable with SDL3 input and audio, an OpenGL renderer, and a separate CPU simulation. The executable can also run the simulation without opening a window. The C++ port reads the vehicle, model, map, script and timetable files directly. It does not start `Omsi.exe`, Steam, Proton, Wine or a Windows DLL.
+OpenBus is an open-source bus simulation engine written in C++20 for Linux. Its goal is to provide a native platform for driving buses, operating scheduled transport services and creating simulation content, with support for existing OMSI 2 maps, vehicles, scripts and timetables.
 
-**[Open the offline manual](docs/index.html)** for full-text search, keyboard controls, service examples, a source browser and the Diligent porting guide.
+The engine runs directly on Linux with SDL3 and OpenGL. A display-free simulation mode supports automated testing, vehicle script development and route validation.
 
-The [visual parity plan](docs/visual-parity.md) lists the remaining work, acceptance checks and stopping point. See [London waiting passengers](docs/waiting.md), [road edges](docs/roads.md) and [lighting comparisons](docs/lighting.md) for the measurements and limits.
+## Features
 
-**Start here.** From this workspace with the existing build, launch a MAN D92 at Nordspitze Bauernhof in Grundorf.
+- **Bus driving** — automatic and manual transmissions, articulated vehicles, steering, suspension, braking, collision detection and vehicle maintenance.
+- **Interactive cabins** — doors, dashboard instruments, mirrors, heating, ventilation, wipers, destination displays and route computers.
+- **Transport operations** — timetables, scheduled AI buses, rail traffic, passenger boarding, ticket sales, driver duties and journey saves.
+- **World simulation** — terrain, road splines, junctions, traffic signals, pedestrians, seasonal scenery, weather, daylight and night lighting.
+- **Content compatibility** — native readers for OMSI 2 map, vehicle, model, sound, script, timetable and depot files.
+- **Authoring tools** — a map editor, timetable workbench, human pose inspector and script interpreter.
+- **Developer tools** — scene inspection, deterministic input replay, screenshots, performance profiling and automated regression testing.
 
-```sh
-./omsi-linux --camera cab
-```
+OpenBus is under active development. Many installed OMSI 2 assets and workflows are supported, with compatibility varying across vehicles, maps and add-ons. The [coverage guide](docs/coverage.md) describes implemented behavior and known limitations.
 
-Press **1** for drive, **Space** to release the parking brake, then use **W / S** to accelerate and brake and **A / D** to steer. **Tab** switches between the cab and exterior. **F / G** operate the doors. Tap **Left Alt** for the [command grid](docs/actions.md) and type to search. **F8** shows the optional driving aids. **F1** shows the controls, **Ctrl F1** configures input devices, **Esc** opens the menu, and **O** toggles the route-following test driver.
+## Getting started
 
-Run `./omsi-linux` without arguments for the start screen. Choose **Choose bus and service** for a fresh run. **F10** opens the service chooser directly during a drive.
+### Requirements
 
-**Learn the controls.** Open [the four original courses](docs/tutorials.md) with `./omsi-linux --menu-page tutorials`. Use **Space** to practise a lesson, **Shift + F1** to return to the reader and **F7** to save your place. The Linux controls appear alongside the installed text.
+- Linux and a C++20 compiler.
+- CMake 3.20 or newer and Ninja.
+- Development packages for SDL3, SDL3_ttf, libepoxy, Fontconfig, libpng and iconv.
+- A locally installed OMSI 2 content directory for driving and installed-content tests.
 
-Press **Y** for the live heater and wipers, **Shift + G** for doors and body controls, and **/** for the driver's report. Use **Shift + F4** to create or choose a [native driver card](docs/drivers.md#native-driver-cards). Each card has its own logbook. Guest driving is also available. For a scheduled drive with a persistent history, try `./omsi-linux --match-trip --hold-for-time --driver "Sample driver" --logbook build/duties.logbook --camera cab`.
+See the [build guide](docs/build.md) for dependency installation and troubleshooting.
 
-Press **Shift + F2** for [preferences](docs/preferences.md). View an installed profile without starting the simulator with `./omsi-linux --preset current --inspect-settings`. Original settings load only on request.
+### Build
 
-Press **Shift + F6** to [edit time and weather](docs/conditions.md) or **Shift + I** to [check the fuel level, wash or repair the bus](docs/workshop.md). Start at a pump with `./omsi-linux --workshop 3193 --fuel .25 --sheet maintenance`. To make a separate copy of your terrain or scenery changes, use the [native map editor](docs/editor.md) and open its project with `--project FILE`.
-
-To watch the native vehicle follow the line 76 timetable paths, or check the same run with the graphics subsystem disabled, use either command.
-
-```sh
-./omsi-linux --autodrive --camera exterior
-./omsi-linux --headless --autodrive --trace build/outbound.csv
-./omsi-linux --verify-trip --trip-count 3 --match-trip
-./omsi-linux --inspect-frame --camera cab
-```
-
-The test driver steers, selects gears, operates the pedals and opens the doors through the regular vehicle interface. In the installed Grundorf test it served eight stops outbound and seven inbound. Read [the validation guide](docs/validation.md) for the exact checks and their limits.
-
-**Scope.** The implemented workflows run natively. Original application parity is incomplete. This is an independently implemented runtime informed by local Ghidra analysis. The generated C is a reference. The program requires legally available game content, skips protected meshes and can use explicitly identified substitutes. Original saves, add-ons and Windows plugins are separate compatibility questions. See [the coverage table](docs/coverage.md) before relying on a particular feature.
-
-## Build
-
-Install a C++20 compiler, CMake 3.20+, Ninja or Make, iconv, and the development packages for SDL3, SDL3_ttf, libepoxy, Fontconfig and libpng. PNG and turbojpeg texture support are detected separately. Use a system font such as Noto Sans. The [build and troubleshooting guide](docs/build.md) includes dependency checks, a display-free configuration and a clean-room test.
+From the repository root:
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 4
-ctest --test-dir build --output-on-failure
-./build/omsi-native --help
+cmake --preset desktop
+cmake --build --preset desktop --parallel 4
 ```
 
-Set `OMSI_DIR` or pass `--game-dir` if the library cannot be discovered automatically. The directory must contain `maps` and `Vehicles`. No copy of the executable or the asset tree belongs in this repository.
+The desktop executable is created at `build/dev-desktop/omsi-native`. Set the content location if your installation is outside the default Steam library.
 
 ```sh
 export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
-./omsi-linux --list
-./omsi-linux --map Berlin-Spandau --list
-./omsi-linux --trip 1 --spawn 3 --autodrive --camera cab
-./build/omsi-core eval '6 7 *'
+./build/dev-desktop/omsi-native --menu
+```
+
+The content directory should contain the `maps` and `Vehicles` folders. You can also specify it with `--game-dir`. OpenBus uses local game content as input.
+
+### Driving
+
+Start a reference vehicle in Grundorf:
+
+```sh
+./build/dev-desktop/omsi-native --camera cab
+```
+
+| Control | Action |
+| --- | --- |
+| W / S | Accelerate / brake |
+| A / D | Steer |
+| 1 | Select drive |
+| Space | Parking brake |
+| F / G | Operate doors |
+| Tab | Switch camera |
+| F1 | Show controls |
+| Esc | Open menu |
+
+The [player manual](docs/native.md) covers full controls, vehicle selection, service operation and journey saving.
+
+### Other ways to run
+
+```sh
+# List installed maps
+./build/dev-desktop/omsi-native --list-maps
+
+# Watch a scheduled route with the automatic driver
+./build/dev-desktop/omsi-native --autodrive --camera exterior
+
+# Evaluate a script expression
+./build/dev-desktop/omsi-core eval '6 7 *'
+
+# Run a route without a desktop window
+./build/dev-desktop/omsi-native --headless --autodrive --trace build/drive.csv
 ```
 
 ## Documentation
 
-| I want to… | Guide |
-|---|---|
-| Save a named journey or inspect it before restoring | [Save browser](docs/saves.md) |
-| Drive, change the weather, choose a bus, replay an input file | [Player and operator manual](docs/native.md) |
-| Operate individual doors, body controls, wipers or heating | [Cab equipment and climate](docs/cab.md) |
-| Create a driver card, import a profile, record duties and check punctuality | [Drivers, reports and logbooks](docs/drivers.md) |
-| Change date and weather, inspect clouds or save a local OWT | [Time and weather](docs/conditions.md) |
-| Refuel a vehicle or test faults and repair times | [Service and repairs](docs/workshop.md) |
-| Author a timetable and test a new duty | [Timetable workbench](docs/timetable.md) |
-| Edit terrain or scenery in a separate project | [Native map editor](docs/editor.md) |
-| Choose graphics, sound and simulation preferences | [Preferences and presets](docs/preferences.md) |
-| Search actions, steer with the mouse or find map labels | [Actions and mouse driving](docs/actions.md) |
-| Configure a wheel, pedals, shifter or keyboard | [Input devices](docs/controls.md) |
-| Build, run offline or diagnose a platform failure | [Build and deployment](docs/build.md) |
-| Check exactly what is implemented | [Coverage and limitations](docs/coverage.md) |
-| Reproduce functional, rendering and read-only checks | [Validation](docs/validation.md) |
-| Follow startup and one frame through the code | [Architecture and data flow](docs/architecture.md) |
-| Check time zones, sun, moon, stars and illumination | [Sky and lighting](docs/sky.md) |
-| Inspect people, joint motion and skinning data | [Human pose inspector](docs/actors.md) |
-| Measure and compare frames, export charts | [Performance measurements](docs/profiling.md) |
-| Change or replace the renderer | [Rendering contract and Diligent Engine migration](docs/rendering.md) |
-| Understand the script VM, file formats and host callbacks | [Script runtime and data readers](docs/runtime.md) |
-| Inspect live layers, script values, frame resources and traffic | [Scene inspector and JSON](docs/inspector.md) |
-| Inspect vehicle dynamics, driver actions and scripts | [Vehicle](docs/vehicle.md) |
-| Inspect model, material, texture and font import | [Assets](docs/assets.md) |
-| Compare supported vehicle scripts and unresolved files | [Vehicle compatibility](docs/compatibility.md) |
-| Import an original save or a weather preset | [Situation and weather import](docs/situation.md) |
-| Load map changes and timetables for a historical date | [Chrono](docs/chrono.md) |
-| Understand terrain, splines, junctions and traffic | [World](docs/world.md) |
-| Follow a route or test the automatic driver | [Navigation](docs/navigation.md) |
-| Find, follow or take over a scheduled bus | [Driver changes and rolling starts](docs/duties.md) |
-| Inspect surrounding timetable-driven buses | [Scheduled traffic](docs/scheduled-traffic.md) |
-| Inspect passenger trains, freight traffic and level crossings | [Rail traffic](docs/rail.md) |
-| Understand contact detection and vehicle response | [Collision model](docs/collision.md) |
-| Set up the route computer and printer | [On-board controls](docs/terminal.md) |
-| Operate or extend ticket sales, fares and change | [Ticketing](docs/ticketing.md) |
-| Follow boarding, seats and door paths | [Passengers](docs/passengers.md) |
-| Understand the WAV mixer and the sound graph | [Audio](docs/audio.md) |
-| Match each original Windows form to Linux controls and code | [Form and event guide](docs/forms.md) |
-| Find recovered routines, repeat analysis and check provenance | [Recovery procedure](docs/recovery.md) |
+| Guide | Description |
+| --- | --- |
+| [Offline manual](docs/index.html) | Searchable operator and technical documentation |
+| [Content developer wiki](wiki/index.html) | Map, vehicle and script authoring, plus a searchable keyword reference |
+| [Map editor](docs/editor.md) | Terrain, scenery and map project workflows |
+| [Timetable workbench](docs/timetable.md) | Services, routes and timetable authoring |
+| [Architecture](docs/architecture.md) | Engine components and data flow |
+| [Script runtime](docs/runtime.md) | Script execution and content formats |
+| [Rendering](docs/rendering.md) | Rendering architecture and backend integration |
+| [Quality testing](tests/quality/README.md) | Visual baselines, data-driven tests, mutation testing and stress benchmarks |
 
-Press **Shift + F5** to follow a nearby bus or take over a scheduled service. Press **F10** to choose a service, adjust conditions, load a local situation or select a course. **Backspace** opens the timetable, **Delete** opens the destination panel, **keypad divide** opens the live [on-board console](docs/terminal.md), **F7** saves and **F12** restores a native drive. Try `./omsi-linux --menu-page situations` or `./omsi-linux --situation 'Linie 5.osn' --camera cab` with the matching content installed.
+## Development
 
-For a different renderer, use `-DOMSI_BACKEND_DIR=` with a provider source directory. [The alternate provider example](examples/normals/) builds a software geometry viewer using the public frame interface. The default build uses OpenGL. Diligent Engine is a future integration.
+OpenBus has a separate simulation and presentation architecture, with public C++ APIs under the `openbus` namespace. The repository is organised into the following areas.
 
-## Local analysis
+| Directory | Purpose |
+| --- | --- |
+| `native/` | Simulator, content readers, rendering and authoring tools |
+| `tests/` | Unit, integration and installed-content tests |
+| `tests/quality/` | Visual regression tests, mutation tests and benchmark scenarios |
+| `examples/` | Example scripts, control recordings and backend integration |
+| `docs/` | Operator and engine documentation |
+| `wiki/` | Content creation reference |
+| `tools/` | Supporting development and documentation utilities |
 
-Open [the offline source browser](recovered/index.html) or the [Ghidra project](recovered/ghidra/OMSI-Linux.gpr) on this machine. The project needs the adjacent `OMSI-Linux.rep` directory. The source browser supports method, form, import, string and interior instruction searches. Try `005d4b00`, `form_menu2.Panel1.OnClick`, `d3d9.dll!Direct3DCreate9` or `options.cfg`. Select **Show x86** to inspect the instructions behind a listing.
+Run the desktop test suite with:
 
-The verified export has 14,474 ordinary function entries and 686 separate exception fragments. Its [local guide](recovered/README.md) and [verification report](recovered/metadata/verification.json) describe the database. The recovered code, project, local test captures and binary content remain private under ignored output directories.
+```sh
+ctest --preset desktop
+```
 
-## Earlier compatibility testing
+For work on simulation logic, use the headless configuration:
 
-The optional [Windows-build comparison procedure](docs/linux.md) is preserved separately as `./omsi-proton`. The native launcher never invokes it.
+```sh
+cmake --preset headless
+cmake --build --preset headless --parallel 4
+ctest --preset headless
+```
 
-An early compatibility experiment linked asset folders back to the installed copy. That run wrote [60 cache and texture files](docs/early-test-writes.tsv) there, including 47 pre-existing files and 13 new ones. The earlier bytes were unavailable, so those files were left in place. Later compatibility tests used a private clone. The native path treats game content as read-only. The inventory comparison uses a baseline taken **after** the early writes, with 245,949 file and directory metadata records and 99 selected content hashes.
+A `sanitize` preset provides AddressSanitizer and UndefinedBehaviorSanitizer coverage. The quality suite also captures reference screenshots, measures CPU and graphics workload, and checks deterministic behavior against the preserved baseline. See the [quality testing guide](tests/quality/README.md) for commands and requirements.
+
+## Project status
+
+The long-term goal is a maintainable native bus simulation platform with broad compatibility, extensible rendering and tools for content developers. Current priorities are improving compatibility, validating simulation behavior, expanding authoring tools and preserving performance and visual quality through regression tests.
+
+## License
+
+OpenBus source code is available under the [MIT License](LICENSE). OMSI 2 and third-party content have their own licensing terms. Game executables, proprietary assets and local installation data are supplied separately by the user.

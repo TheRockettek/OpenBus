@@ -14,7 +14,7 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 ## Verification
 
-- `ctest --test-dir build --output-on-failure`
+- `ctest --preset desktop --output-on-failure`
 
 ## Child DOX Index
 

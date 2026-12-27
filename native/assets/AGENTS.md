@@ -14,7 +14,7 @@ Bound input sizes. Report missing and substituted resources separately.
 
 ## Verification
 
-- `ctest --test-dir build -R assets`
+- `ctest --preset desktop -R assets`
 
 ## Child DOX Index
 

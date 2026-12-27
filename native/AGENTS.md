@@ -16,7 +16,7 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 
 ## Verification
 
-- `ctest --test-dir build --output-on-failure`
+- `ctest --preset desktop`
 
 ## Child DOX Index
 
@@ -25,3 +25,13 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 - [world/AGENTS.md](world/AGENTS.md) covers Tiles, splines, surfaces, Chrono and local traffic.
 - [vehicle/AGENTS.md](vehicle/AGENTS.md) covers Vehicle physics, cab, script feedback and articulation.
 - [assets/AGENTS.md](assets/AGENTS.md) covers Meshes, textures, fonts, animation and visual substitutes.
+- [audio/AGENTS.md](audio/AGENTS.md) covers Sound graph, mixing and spatial audio.
+- [editor/AGENTS.md](editor/AGENTS.md) covers Terrain and scenery authoring.
+- [timetable/AGENTS.md](timetable/AGENTS.md) covers Timetable authoring and interchange.
+- [passengers/AGENTS.md](passengers/AGENTS.md) covers Passenger demand, boarding and cabin paths.
+- [navigation/AGENTS.md](navigation/AGENTS.md) covers Service route discovery and automatic driving.
+- [ticketing/AGENTS.md](ticketing/AGENTS.md) covers Fare products, tender and change.
+- [situation/AGENTS.md](situation/AGENTS.md) covers Installed situation records and initial state.
+- [input/AGENTS.md](input/AGENTS.md) covers Input mapping and device calibration.
+- [driver/AGENTS.md](driver/AGENTS.md) covers Driver identity, logbook and saved records.
+- [tutorial/AGENTS.md](tutorial/AGENTS.md) covers Tutorial course reader and progress.

@@ -1,0 +1,62 @@
+[
+  [
+    "add-subtract",
+    "native/machine.cpp",
+    "result = b + t;",
+    "result = b - t;"
+  ],
+  [
+    "subtract-reverse",
+    "native/machine.cpp",
+    "result = b - t;",
+    "result = t - b;"
+  ],
+  [
+    "multiply-add",
+    "native/machine.cpp",
+    "result = b * t;",
+    "result = b + t;"
+  ],
+  [
+    "divide-zero",
+    "native/machine.cpp",
+    "result = t == 0 ? 0 : b / t;",
+    "result = t == 0 ? 1 : b / t;"
+  ],
+  [
+    "less-inclusive",
+    "native/machine.cpp",
+    "result = b < t;",
+    "result = b <= t;"
+  ],
+  [
+    "and-or",
+    "native/machine.cpp",
+    "result = b != 0 && t != 0;",
+    "result = b != 0 || t != 0;"
+  ],
+  [
+    "negation",
+    "native/machine.cpp",
+    "result = -t;",
+    "result = t;"
+  ],
+  [
+    "min-max",
+    "native/machine.cpp",
+    "result = std::min(t, b);",
+    "result = std::max(t, b);"
+  ],
+  [
+    "terrain-transpose",
+    "native/terrain.cpp",
+    "z * stride + x",
+    "x * stride + z"
+  ],
+  [
+    "terrain-normal-sign",
+    "native/terrain.cpp",
+    "static_cast<float>(-sx / norm)",
+    "static_cast<float>(sx / norm)"
+  ]
+]
