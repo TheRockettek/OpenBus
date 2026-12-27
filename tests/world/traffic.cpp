@@ -261,7 +261,7 @@ void scheduled_footprints() {
     CHECK(failed);
 }
 
-void crossing_clearance() {
+void crossing_clearance(bool dense = false) {
     Tile tile;
     auto vertical=lane(300,0,60);
     vertical.points[0].z=-60;
@@ -269,6 +269,16 @@ void crossing_clearance() {
     turning.points={{-60,0,0},{60,0,0}};
     turning.index=1;
     turning.blinker=2;
+    if(dense) {
+        // Keep the crossing inside segments, with many disjoint segment pairs.
+        // Broad-phase rejection must retain the same early yielding decision.
+        vertical.points.clear();
+        turning.points.clear();
+        for(int s : {-60,-56,-52,-48,-44,-40,-36,36,40,44,48,52,56,60}) {
+            vertical.points.push_back({0,0,float(s)});
+            turning.points.push_back({float(s),0,0});
+        }
+    }
     tile.paths={vertical,turning};
     const auto observer=Mat4::translation({100,0,100});
     // Search a small deterministic seed range for two simultaneous
@@ -676,7 +686,7 @@ void closed_lane() {
 int main() {
     try {
         signals_and_streaming(); avoidance(); warnings(); scheduled_footprints(); crossing_clearance();
-        queue_beyond_crossing();
+        crossing_clearance(true); queue_beyond_crossing();
         opposing_turns(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
         closed_lane(); parallel_traffic(); interpolated_traffic(); road_observer(); merging_car(); articulated_player();
     }

@@ -139,6 +139,14 @@ void connect_crossing(std::vector<Lane> &lanes, Index a, Index b) {
   auto &y = lanes[b];
   if (x.kind == 1 && y.kind == 1)
     return;
+  // Reject separated paths before checking their segment pairs. Keep a
+  // two-metre margin for the closest-pass rule (1.8 m), including rounding
+  // at tile seams. The original tests still decide every surviving pair.
+  constexpr float margin = 2.f;
+  if (x.high.x + margin < y.low.x || y.high.x + margin < x.low.x ||
+      x.high.y + margin < y.low.y || y.high.y + margin < x.low.y ||
+      x.high.z + margin < y.low.z || y.high.z + margin < x.low.z)
+    return;
   if (length(x.points.front() - y.points.front()) < 1 ||
       length(x.points.back() - y.points.back()) < 1)
     return;
@@ -162,9 +170,23 @@ void connect_crossing(std::vector<Lane> &lanes, Index a, Index b) {
     station_y = swap ? here : there;
   };
   for (Index i = 1; i < x.points.size(); ++i) {
-    const auto p = x.points[i - 1], u = x.points[i] - p;
+    const auto p = x.points[i - 1], end = x.points[i], u = end - p;
+    const Point3 low{std::min(p.x, end.x) - margin,
+                     std::min(p.y, end.y) - margin,
+                     std::min(p.z, end.z) - margin};
+    const Point3 high{std::max(p.x, end.x) + margin,
+                      std::max(p.y, end.y) + margin,
+                      std::max(p.z, end.z) + margin};
     for (Index j = 1; j < y.points.size(); ++j) {
-      const auto q = y.points[j - 1], v = y.points[j] - q;
+      const auto q = y.points[j - 1], next = y.points[j];
+      if ((q.x < low.x && next.x < low.x) ||
+          (q.x > high.x && next.x > high.x) ||
+          (q.y < low.y && next.y < low.y) ||
+          (q.y > high.y && next.y > high.y) ||
+          (q.z < low.z && next.z < low.z) ||
+          (q.z > high.z && next.z > high.z))
+        continue;
+      const auto v = next - q;
       if (turns && dot(u, v) < -.8f * length(u) * length(v)) {
         pass(p, q, v, x.lengths[i - 1], y.lengths[j - 1],
              y.lengths[j] - y.lengths[j - 1], false);

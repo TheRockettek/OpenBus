@@ -22,7 +22,7 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
 
-- Traffic regressions compare serial and worker-prepared solver outcomes at high population, and check half-rate motion, interpolation and reset behavior.
+- Traffic regressions compare serial and worker-prepared solver outcomes at high population, and check half-rate motion, interpolation, reset behavior, and crossing clearance with separated segments and grazing opposing turns.
 
 - Host option regressions verify the Kowloon sweep scenario, duration override and incompatible execution modes.
 
