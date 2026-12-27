@@ -8,6 +8,7 @@
 /analysis/
 /Testing/
 /.cache/
+openbus-trace-*.json
 
 # CMake and Ninja generated files
 CMakeFiles/

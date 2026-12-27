@@ -1,0 +1,418 @@
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+extern "C" void __cyg_profile_func_enter(void *, void *) noexcept;
+extern "C" void __cyg_profile_func_exit(void *, void *) noexcept;
+
+namespace openbus::trace {
+namespace {
+using Clock = std::chrono::steady_clock;
+using Nanoseconds = std::chrono::nanoseconds;
+using Address = std::uintptr_t;
+constexpr std::int64_t minimum_duration_ns = 1000;
+constexpr std::size_t stack_capacity = 2048;
+constexpr std::size_t batch_capacity = 1024;
+#ifdef __clang__
+constexpr bool recover_unwinding = true;
+#else
+constexpr bool recover_unwinding = false;
+#endif
+
+struct Frame {
+  Address function;
+  std::int64_t start;
+  Address call_frame;
+};
+struct Event {
+  Address function;
+  std::int64_t start;
+  std::int64_t duration;
+};
+
+std::int64_t now_ns() noexcept {
+  return std::chrono::duration_cast<Nanoseconds>(
+             Clock::now().time_since_epoch())
+      .count();
+}
+
+std::filesystem::path executable_path() {
+#ifdef _WIN32
+  std::wstring path(32768, L'\0');
+  const auto length =
+      GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (length == 0 || length >= path.size())
+    return {};
+  path.resize(length);
+  return path;
+#else
+  std::error_code error;
+  return std::filesystem::read_symlink("/proc/self/exe", error);
+#endif
+}
+
+unsigned long process_id() noexcept {
+#ifdef _WIN32
+  return GetCurrentProcessId();
+#else
+  return static_cast<unsigned long>(getpid());
+#endif
+}
+
+std::string json_string(const std::string &value) {
+  std::string result = "\"";
+  for (const char byte : value) {
+    const auto character = static_cast<unsigned char>(byte);
+    if (character == '"' || character == '\\') {
+      result += '\\';
+      result += static_cast<char>(character);
+    } else if (character < 32) {
+      char escaped[7];
+      std::snprintf(escaped, sizeof(escaped), "\\u%04x",
+                    static_cast<unsigned>(character));
+      result += escaped;
+    } else {
+      result += static_cast<char>(character);
+    }
+  }
+  result += '"';
+  return result;
+}
+
+// The symbol file contains link-time addresses. Translate with the address of
+// our entry hook to account for executable relocation (PIE and Windows ASLR).
+class Symbols {
+  Address anchor_ = 0;
+  std::unordered_map<Address, std::string> names_;
+
+public:
+  Symbols() {
+    auto path = executable_path();
+    if (path.empty())
+      return;
+    path += ".symbols";
+    std::ifstream input(path);
+    std::string line;
+    while (std::getline(input, line)) {
+      char *end = nullptr;
+      const auto address =
+          static_cast<Address>(std::strtoull(line.c_str(), &end, 16));
+      if (end == line.c_str() || *end != ' ' || end[1] == '\0' || end[2] != ' ')
+        continue;
+      const char type = end[1];
+      if (type != 'T' && type != 't' && type != 'W' && type != 'w')
+        continue;
+      const std::string name(end + 3);
+      if (name == "__cyg_profile_func_enter")
+        anchor_ = address;
+      names_.try_emplace(address, json_string(name));
+    }
+  }
+
+  const std::string &name(Address function) {
+    const auto address =
+        anchor_
+            ? function - reinterpret_cast<Address>(&__cyg_profile_func_enter) +
+                  anchor_
+            : function;
+    auto found = names_.find(address);
+    if (found != names_.end())
+      return found->second;
+    char label[2 + sizeof(Address) * 2 + 1];
+    std::snprintf(label, sizeof(label), "0x%llx",
+                  static_cast<unsigned long long>(address));
+    return names_.emplace(address, json_string(label)).first->second;
+  }
+};
+
+class Writer {
+  std::mutex mutex_;
+  std::FILE *file_ = nullptr;
+  std::FILE *spool_ = nullptr;
+  bool first_ = true;
+  Symbols *symbols_ = nullptr;
+  const unsigned long pid_ = process_id();
+
+public:
+  const std::int64_t epoch = now_ns();
+  std::atomic<unsigned> next_thread{1};
+  std::atomic<bool> enabled{false};
+
+  Writer() {
+#ifdef _WIN32
+    const wchar_t *configured = _wgetenv(L"OPENBUS_TRACE_FILE");
+    if (configured && std::wstring_view(configured) == L"off")
+      return;
+#else
+    const char *configured = std::getenv("OPENBUS_TRACE_FILE");
+    if (configured && std::string_view(configured) == "off")
+      return;
+#endif
+    const auto path =
+        configured && *configured
+            ? std::filesystem::path(configured)
+            : std::filesystem::path("openbus-trace-" + std::to_string(pid_) +
+                                    ".json");
+#ifdef _WIN32
+    file_ = _wfopen(path.c_str(), L"wb");
+#else
+    file_ = std::fopen(path.c_str(), "wb");
+#endif
+    if (!file_) {
+      std::fprintf(stderr, "OpenBus: cannot open function trace output\n");
+      return;
+    }
+    // Store compact timing records during execution and defer JSON
+    // formatting and name resolution until shutdown.
+    spool_ = std::tmpfile();
+    if (spool_)
+      std::setvbuf(spool_, nullptr, _IOFBF, 256 * 1024);
+    std::setvbuf(file_, nullptr, _IOFBF, 256 * 1024);
+    std::fputs("{\"traceEvents\":[\n", file_);
+    enabled.store(true, std::memory_order_relaxed);
+  }
+
+  void write_json(unsigned thread, const Event *events, std::size_t count) {
+    if (!symbols_)
+      symbols_ = new Symbols;
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto &event = events[i];
+      const auto &name = symbols_->name(event.function);
+      std::fprintf(file_,
+                   "%s{\"name\":%s,\"cat\":\"function\",\"ph\":\"X\",\"pid\":%"
+                   "lu,\"tid\":%u,"
+                   "\"ts\":%lld.%03lld,\"dur\":%lld.%03lld}",
+                   first_ ? "" : ",\n", name.c_str(), pid_, thread,
+                   static_cast<long long>(event.start / 1000),
+                   static_cast<long long>(event.start % 1000),
+                   static_cast<long long>(event.duration / 1000),
+                   static_cast<long long>(event.duration % 1000));
+      first_ = false;
+    }
+  }
+
+  void write(unsigned thread, const Event *events, std::size_t count) {
+    if (count == 0)
+      return;
+    std::lock_guard lock(mutex_);
+    if (!file_)
+      return;
+    if (spool_) {
+      if (std::fwrite(&thread, sizeof(thread), 1, spool_) != 1 ||
+          std::fwrite(&count, sizeof(count), 1, spool_) != 1 ||
+          std::fwrite(events, sizeof(Event), count, spool_) != count) {
+        std::fprintf(stderr, "OpenBus: function trace buffer write failed\n");
+        enabled.store(false, std::memory_order_relaxed);
+      }
+    } else {
+      write_json(thread, events, count);
+    }
+  }
+
+  void close() noexcept {
+    enabled.store(false, std::memory_order_relaxed);
+    std::lock_guard lock(mutex_);
+    if (!file_)
+      return;
+    if (spool_) {
+      std::rewind(spool_);
+      Event events[batch_capacity];
+      unsigned thread;
+      std::size_t count;
+      try {
+        while (std::fread(&thread, sizeof(thread), 1, spool_) == 1 &&
+               std::fread(&count, sizeof(count), 1, spool_) == 1 &&
+               count <= batch_capacity &&
+               std::fread(events, sizeof(Event), count, spool_) == count) {
+          write_json(thread, events, count);
+        }
+      } catch (...) {
+        std::fprintf(stderr, "OpenBus: function trace conversion failed\n");
+      }
+      std::fclose(spool_);
+      spool_ = nullptr;
+    }
+    std::fputs("\n],\"displayTimeUnit\":\"ns\"}\n", file_);
+    const bool failed = std::ferror(file_) != 0;
+    if (std::fclose(file_) != 0 || failed)
+      std::fprintf(stderr, "OpenBus: function trace write failed\n");
+    file_ = nullptr;
+    delete symbols_;
+    symbols_ = nullptr;
+  }
+};
+
+// All hot-path state is thread-local. No allocation, symbol lookup or lock is
+// needed to discard a short function; only complete events fill the batch.
+struct ThreadState {
+  Writer *writer = nullptr;
+  unsigned id = 0;
+  std::size_t depth = 0;
+  std::size_t overflow = 0;
+  std::size_t count = 0;
+  Frame stack[stack_capacity];
+  Event events[batch_capacity];
+  bool busy = false;
+  bool finalized = false;
+  bool initialized = false;
+};
+constinit thread_local ThreadState thread{};
+constinit std::atomic<Writer *> output{nullptr};
+
+void flush(ThreadState &state) noexcept {
+  if (!state.writer || !state.count)
+    return;
+  // Instrumented weak inline definitions may be shared with the runtime.
+  // Suppress any such re-entry while the profiler does its own work.
+  const bool was_busy = state.busy;
+  state.busy = true;
+  try {
+    state.writer->write(state.id, state.events, state.count);
+  } catch (...) {
+    std::fprintf(stderr, "OpenBus: cannot write function trace events\n");
+    state.writer->enabled.store(false, std::memory_order_relaxed);
+  }
+  state.count = 0;
+  state.busy = was_busy;
+}
+
+struct ThreadFinalizer {
+  ~ThreadFinalizer() {
+    flush(thread);
+    thread.finalized = true;
+  }
+};
+thread_local ThreadFinalizer finalizer;
+
+void finish() noexcept {
+  thread.busy = true;
+  flush(thread);
+  if (auto *writer = output.load(std::memory_order_acquire))
+    writer->close();
+}
+
+// Register before ordinary static constructors so their destructors can also
+// emit events during an orderly process shutdown.
+__attribute__((constructor(101))) void register_finalizer() {
+  std::atexit(finish);
+}
+
+Writer *initialize() {
+  // Intentionally process-lifetime storage, since instrumented static
+  // destructors may still run after normal C++ object destruction.
+  static Writer *const writer = [] {
+    auto *value = new Writer;
+    output.store(value, std::memory_order_release);
+    return value;
+  }();
+  return writer;
+}
+
+bool ready(ThreadState &state) noexcept {
+  if (state.initialized)
+    return state.writer &&
+           state.writer->enabled.load(std::memory_order_relaxed);
+  state.initialized = true;
+  try {
+    state.writer = initialize();
+    state.id =
+        state.writer->next_thread.fetch_add(1, std::memory_order_relaxed);
+    (void)finalizer;
+  } catch (...) {
+    std::fprintf(stderr, "OpenBus: cannot initialize function tracing\n");
+  }
+  return state.writer && state.writer->enabled.load(std::memory_order_relaxed);
+}
+} // namespace
+
+void enter(Address function, Address call_frame) noexcept {
+  auto &state = thread;
+  if (state.busy)
+    return;
+  state.busy = true;
+  if (ready(state)) {
+    if constexpr (recover_unwinding) {
+      // Linux and Windows stacks grow downward. A sibling or ancestor's
+      // frame indicates that any deeper entries have already unwound.
+      while (state.depth &&
+             state.stack[state.depth - 1].call_frame <= call_frame)
+        --state.depth;
+      if (state.depth < stack_capacity)
+        state.overflow = 0;
+    }
+    if (state.depth == stack_capacity)
+      ++state.overflow;
+    else
+      state.stack[state.depth++] = {function, now_ns(), call_frame};
+  }
+  state.busy = false;
+}
+
+void leave(Address function, Address call_frame) noexcept {
+  auto &state = thread;
+  if (state.busy || !state.writer || !state.depth)
+    return;
+  if (state.overflow) {
+    if (!recover_unwinding ||
+        call_frame < state.stack[state.depth - 1].call_frame) {
+      --state.overflow;
+      return;
+    }
+    state.overflow = 0;
+  }
+  state.busy = true;
+  const auto end = now_ns();
+  // Recover if a compiler omits an exit hook during exception unwinding.
+  auto depth = state.depth;
+  while (depth && (state.stack[depth - 1].function != function ||
+                   (recover_unwinding &&
+                    state.stack[depth - 1].call_frame != call_frame)))
+    --depth;
+  if (depth) {
+    const auto frame = state.stack[depth - 1];
+    state.depth = depth - 1;
+    const auto elapsed = end - frame.start;
+    if (elapsed >= minimum_duration_ns &&
+        state.writer->enabled.load(std::memory_order_relaxed)) {
+      state.events[state.count++] = {
+          function, frame.start - state.writer->epoch, elapsed};
+      if (state.count == batch_capacity || state.finalized)
+        flush(state);
+    }
+  }
+  state.busy = false;
+}
+} // namespace openbus::trace
+
+extern "C" void __cyg_profile_func_enter(void *function, void *) noexcept {
+#ifdef __clang__
+  const auto frame =
+      reinterpret_cast<std::uintptr_t>(__builtin_frame_address(1));
+#else
+  constexpr std::uintptr_t frame = 0;
+#endif
+  openbus::trace::enter(reinterpret_cast<std::uintptr_t>(function), frame);
+}
+extern "C" void __cyg_profile_func_exit(void *function, void *) noexcept {
+#ifdef __clang__
+  const auto frame =
+      reinterpret_cast<std::uintptr_t>(__builtin_frame_address(1));
+#else
+  constexpr std::uintptr_t frame = 0;
+#endif
+  openbus::trace::leave(reinterpret_cast<std::uintptr_t>(function), frame);
+}

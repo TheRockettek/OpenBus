@@ -75,6 +75,8 @@ Extract the ZIP to a new folder and run OpenBus.exe. Keep the supplied dependenc
 
 ## Recommended release build
 
+Run `./build.sh` for the regular Release desktop build in `build/dev-desktop`, or `./build-trace.sh` for its instrumented counterpart in `build/trace-desktop`. Both default to four parallel jobs and accept extra CMake build arguments. Set `CMAKE_BUILD_PARALLEL_LEVEL` to override the job count.
+
 Use the repository root as the current working directory throughout this guide. `build/` is the path used by `./omsi-linux`. Alternate build directories have their own executables. A fresh build directory avoids accidentally reusing flags from an earlier compiler or a different graphics configuration.
 
 ```sh
@@ -171,6 +173,7 @@ Use a separate directory per build type or provider. The generated build system 
 |---|---|---|
 | `CMAKE_BUILD_TYPE` | Generator specific | For a single-configuration generator choose `Release`, `Debug` or `RelWithDebInfo`. With a multi-configuration generator also pass `--config` to the build and install commands |
 | `BUILD_TESTING` | `ON` | Enable the unit and component tests. The opt-in installed checks below depend on this switch |
+| `OPENBUS_ENABLE_TRACING` | `OFF` | Instrument native functions and emit Perfetto JSON for calls lasting at least 1 µs. Requires GCC or Clang, the toolchain `nm` utility and static project libraries. See [function tracing](profiling.md#capture-native-function-timings) |
 | `OMSI_BUILD_DESKTOP` | `ON` | Build the SDL3 device host, real-time input and audio, PNG capture and desktop graphics. Turning it off retains CPU presentation, inspection and journal support |
 | `OMSI_BACKEND_DIR` | Empty | Use the bundled OpenGL provider when empty. An absolute directory containing a `CMakeLists.txt` can supply a replacement `omsi_graphics` target in a desktop build |
 | `OMSI_TEST_GAME_DIR` | Empty | Register `installed-host` with an explicit content directory and the current build directory. Needs Python 3.10+. Enabling it can exercise a large content tree |

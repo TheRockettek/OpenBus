@@ -29,12 +29,13 @@ See the [build guide](docs/build.md) for dependency installation and troubleshoo
 
 ### Build
 
-From the repository root:
+From the repository root, build the optimized desktop application:
 
 ```sh
-cmake --preset desktop
-cmake --build --preset desktop --parallel 4
+./build.sh
 ```
+
+Both build scripts default to four parallel jobs. Override this with `CMAKE_BUILD_PARALLEL_LEVEL`, for example `CMAKE_BUILD_PARALLEL_LEVEL=8 ./build.sh`.
 
 On Linux, the desktop executable is created at `build/dev-desktop/omsi-native`. Set the content location if your installation is outside the default Steam library.
 
@@ -137,6 +138,15 @@ cmake --preset headless
 cmake --build --preset headless --parallel 4
 ctest --preset headless
 ```
+
+To capture native function timings for Perfetto, configure a separate tracing build:
+
+```sh
+./build-trace.sh
+OPENBUS_TRACE_FILE=build/session-trace.json ./build/trace-desktop/omsi-native --menu
+```
+
+Close the program normally, then open `build/session-trace.json` in [Perfetto](https://ui.perfetto.dev/). The tracing build records completed native functions lasting at least 1 µs. Every ordinary build has tracing disabled by default. The default capture is `openbus-trace-<pid>.json` in the working directory. Set `OPENBUS_TRACE_FILE=off` to suppress capture in a tracing build. Keep the generated `.symbols` file alongside each executable for named events. See the [function tracing guide](docs/profiling.md#capture-native-function-timings) for coverage and overhead details.
 
 A `sanitize` preset provides AddressSanitizer and UndefinedBehaviorSanitizer coverage. The quality suite also captures reference screenshots, measures CPU and graphics workload, and checks deterministic behavior against the preserved baseline. See the [quality testing guide](tests/quality/README.md) for commands and requirements.
 

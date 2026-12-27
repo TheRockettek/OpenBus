@@ -12,6 +12,7 @@ Resolve inputs from explicit paths. Keep generated outputs separate from origina
 
 ## Work Guidance
 
+- Include native CMake helper scripts and root build launchers in the rebuildable source inventory.
 - tools/package_windows.py packages Windows runtime imports and third-party notices. Supply dependency folders explicitly.
 
 ## Verification

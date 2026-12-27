@@ -10,6 +10,8 @@ Owns tests/ and its unlisted descendants.
 
 Keep default CTest offline with synthetic fixtures. Gate installation tests on explicit local content. Use temporary output directories. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
+- `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, output naming and runtime capture suppression.
+
 ## Work Guidance
 
 - Run native Linux and Windows presets. Include the Linux headless sanitizer preset in CI, with sanitizer errors treated as test failures. Skip only unavailable platform-specific fixtures and record the missing capability.
@@ -17,6 +19,7 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 ## Verification
 
 - `ctest --preset desktop --output-on-failure`
+- `ctest --test-dir build/trace-desktop -R function-trace --output-on-failure` when configured with `OPENBUS_ENABLE_TRACING=ON`
 
 ## Child DOX Index
 

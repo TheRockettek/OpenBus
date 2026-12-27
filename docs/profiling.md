@@ -118,6 +118,22 @@ For a single row, the sum of the first six host stages equals `frame_ms` within 
 
 The SVG uses up to 512 bins in arrival order. Bin `i` covers rows from zero-based `floor(i × N / bins)` through, and excluding, `floor((i + 1) × N / bins)`. The mint height is the bin's average host frame duration. A gold mark shows its peak. Every measured sample belongs to exactly one bin. Stage bars compare each mean with the mean host frame and saturate at full width. The numeric table gives the complete value. Percentiles and peaks use the original samples.
 
+## Capture native function timings
+
+Use a separate build with `OPENBUS_ENABLE_TRACING=ON` to record the CPU function timeline for the simulator and native tools. Both desktop and headless builds support this option with GCC or Clang and the default static project libraries. The normal build omits the instrumentation and tracing runtime entirely.
+
+```sh
+./build-trace.sh
+OPENBUS_TRACE_FILE=build/session-trace.json ./build/trace-desktop/omsi-native --menu
+ctest --test-dir build/trace-desktop -R function-trace --output-on-failure
+```
+
+Exit normally and open the JSON at [Perfetto](https://ui.perfetto.dev/). Each complete event contains a demangled function name, process and thread IDs, a monotonic start timestamp and duration in microseconds. Calls shorter than 1 µs are discarded before buffering. The default output is `openbus-trace-<pid>.json` in the working directory. `OPENBUS_TRACE_FILE` selects an explicit output path, and `OPENBUS_TRACE_FILE=off` suppresses capture while retaining the compiler hooks in an instrumented build. On Windows set the same environment variable in the launching shell. Choose a writable location outside installed content.
+
+Keep the generated `.symbols` file next to its matching executable to resolve local and external C++ function names after relocation. If the map is unavailable, events use hexadecimal addresses. The native libraries, hosts and tools inherit compiler instrumentation automatically. GCC instruments inline project calls as well and excludes system headers. Clang instruments after inlining and keeps frame pointers to recover from exception unwinding, which can omit exit events for throwing functions. Prebuilt dependencies and GPU execution are outside the CPU function timeline. The stack supports up to 2,048 simultaneous instrumented call entries per thread.
+
+The profiler uses fixed-size thread-local timing buffers and batches compact records to temporary storage. Name resolution and JSON conversion normally occur during orderly shutdown. A forced termination can leave an incomplete capture. Full instrumentation still adds clock reads and entry/exit calls, including for functions below the duration filter. Use an ordinary build and the matched frame benchmark for baseline performance measurements.
+
 ## Compare two builds before changing an engine
 
 1. Run the **same command** in both builds with different output paths. Use the same provider first to estimate variation. Then substitute the new provider. Preserve the build type, simulation settings and content. Record any mirror, shadow or audio features that the candidate omits.
