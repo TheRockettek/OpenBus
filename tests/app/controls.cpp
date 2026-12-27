@@ -319,7 +319,9 @@ struct Tester:Rig {
         key(SDL_SCANCODE_RIGHT);
         key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_DOWN);
         key(SDL_SCANCODE_RIGHT);
-        key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_DOWN); // View distance
+        // The graphics tab includes cadence, FPS cap, scaling, staggering,
+        // mipmaps, shadows and particles before the deferred view distance.
+        for(int row=0;row<8;++row) key(SDL_SCANCODE_DOWN); // View distance
         key(SDL_SCANCODE_RIGHT);
         click(460,72); // Sound
         key(SDL_SCANCODE_LEFT);

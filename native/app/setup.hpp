@@ -15,7 +15,7 @@ class Setup {
     struct Data;
     std::unique_ptr<Data> data;
 public:
-    Setup(const Content&,const Options&);
+    Setup(const Content&,const Options&,bool has_journey=true);
     ~Setup();
     void page(int offset);
     void move(int offset);
@@ -33,5 +33,6 @@ public:
     bool home() const;
     StartScreen::Action requested();
     void driver(const Options&);
+    void preferences(const Options&);
 };
 } // namespace openbus::app

@@ -8,6 +8,8 @@
 
 namespace openbus::app {
 
+bool driver_panel_event(DriverPanel&, const MenuContext&, SDL_Window*, const SDL_Event&);
+
 class Input {
     Session& sim;
     Presentation& scene;

@@ -90,6 +90,219 @@ struct SceneryAudio {
   }
 };
 
+bool setup_event(Setup &chooser, const SDL_Event &e, SDL_Window *window,
+                 std::optional<Options> &request, bool &quit) {
+  bool cancelled = false;
+  auto cancel = [&] { cancelled = !chooser.leave_page(); };
+  if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+    quit = true;
+  else if (e.type == SDL_EVENT_KEY_DOWN) {
+    const auto k = e.key.scancode;
+    if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_F10)
+      cancel();
+    else if (k == SDL_SCANCODE_LEFTBRACKET)
+      chooser.vehicle(-1);
+    else if (k == SDL_SCANCODE_RIGHTBRACKET)
+      chooser.vehicle(1);
+    else if (k == SDL_SCANCODE_PAGEUP)
+      chooser.page(-1);
+    else if (k == SDL_SCANCODE_PAGEDOWN)
+      chooser.page(1);
+    else if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W)
+      chooser.move(-1);
+    else if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S)
+      chooser.move(1);
+    else if (k == SDL_SCANCODE_TAB)
+      chooser.tab((e.key.mod & SDL_KMOD_SHIFT) ? -1 : 1);
+    else if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_9)
+      chooser.digit(k - SDL_SCANCODE_1 + 1);
+    else if (k >= SDL_SCANCODE_KP_1 && k <= SDL_SCANCODE_KP_9)
+      chooser.digit(k - SDL_SCANCODE_KP_1 + 1);
+    else if (k == SDL_SCANCODE_0 || k == SDL_SCANCODE_KP_0)
+      chooser.digit(0);
+    else if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A)
+      chooser.change(-1);
+    else if (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D)
+      chooser.change(1);
+    else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER)
+      request = chooser.accept();
+  } else if (e.type == SDL_EVENT_MOUSE_MOTION ||
+             (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+              e.button.button == SDL_BUTTON_LEFT)) {
+    int w = 0, h = 0;
+    if (SDL_GetWindowSizeInPixels(window, &w, &h)) {
+      const auto density = SDL_GetWindowPixelDensity(window);
+      if (e.type == SDL_EVENT_MOUSE_MOTION)
+        chooser.hover(e.motion.x * density, e.motion.y * density, w, h);
+      else if (chooser.click(e.button.x * density, e.button.y * density, w, h))
+        request = chooser.accept();
+    }
+  } else if (e.type == SDL_EVENT_MOUSE_WHEEL)
+    chooser.wheel(e.wheel.y > 0 ? -1 : 1);
+  else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+    switch (e.gbutton.button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+      request = chooser.accept();
+      break;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+      chooser.page(-1);
+      break;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+      chooser.page(1);
+      break;
+    case SDL_GAMEPAD_BUTTON_EAST:
+    case SDL_GAMEPAD_BUTTON_START:
+      cancel();
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+      chooser.change(-1);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+      chooser.change(1);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_UP:
+      chooser.move(-1);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+      chooser.move(1);
+      break;
+    default:
+      break;
+    }
+  }
+  return cancelled;
+}
+
+void settings_event(SettingsPanel &panel, const MenuContext &context,
+                    SDL_Window *window, const SDL_Event &e) {
+  using K = SettingsPanel::Key;
+  auto press = [&](K key) { panel.action(context, key); };
+  if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+      e.button.button == SDL_BUTTON_LEFT) {
+    int w = 0, h = 0;
+    if (SDL_GetWindowSizeInPixels(window, &w, &h)) {
+      const auto density = SDL_GetWindowPixelDensity(window);
+      panel.pointer(context, e.button.x * density, e.button.y * density, w, h,
+                    true);
+    }
+  } else if (e.type == SDL_EVENT_MOUSE_WHEEL)
+    press(e.wheel.y > 0 ? K::Up : K::Down);
+  else if (e.type == SDL_EVENT_KEY_DOWN) {
+    if (e.key.mod & SDL_KMOD_CTRL) {
+      if (e.key.scancode == SDL_SCANCODE_S)
+        press(K::Save);
+      else if (e.key.scancode == SDL_SCANCODE_L)
+        press(K::Load);
+      return;
+    }
+    switch (e.key.scancode) {
+    case SDL_SCANCODE_ESCAPE:
+      press(K::Cancel);
+      break;
+    case SDL_SCANCODE_LEFT:
+      press(K::Left);
+      break;
+    case SDL_SCANCODE_RIGHT:
+      press(K::Right);
+      break;
+    case SDL_SCANCODE_UP:
+      press(K::Up);
+      break;
+    case SDL_SCANCODE_DOWN:
+      press(K::Down);
+      break;
+    case SDL_SCANCODE_HOME:
+      press(K::Defaults);
+      break;
+    case SDL_SCANCODE_LEFTBRACKET:
+      press(K::PrevPreset);
+      break;
+    case SDL_SCANCODE_RIGHTBRACKET:
+      press(K::NextPreset);
+      break;
+    case SDL_SCANCODE_PAGEUP:
+      press(K::Previous);
+      break;
+    case SDL_SCANCODE_PAGEDOWN:
+    case SDL_SCANCODE_TAB:
+      press(K::Next);
+      break;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+      press(K::Accept);
+      break;
+    default:
+      break;
+    }
+  } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+    switch (e.gbutton.button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP:
+      press(K::Up);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+      press(K::Down);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+      press(K::Left);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+      press(K::Right);
+      break;
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+      press(K::Accept);
+      break;
+    case SDL_GAMEPAD_BUTTON_EAST:
+    case SDL_GAMEPAD_BUTTON_START:
+      press(K::Cancel);
+      break;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+      press(K::Previous);
+      break;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+      press(K::Next);
+      break;
+    default:
+      break;
+    }
+  }
+}
+
+// Ignore controller-axis chatter and other events that do not update menus.
+bool menu_redraw(const SDL_Event &e) {
+  switch (e.type) {
+  case SDL_EVENT_KEY_DOWN:
+  case SDL_EVENT_KEY_UP:
+  case SDL_EVENT_TEXT_INPUT:
+  case SDL_EVENT_MOUSE_MOTION:
+  case SDL_EVENT_MOUSE_BUTTON_DOWN:
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+  case SDL_EVENT_MOUSE_WHEEL:
+  case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+  case SDL_EVENT_GAMEPAD_BUTTON_UP:
+  case SDL_EVENT_GAMEPAD_ADDED:
+  case SDL_EVENT_GAMEPAD_REMOVED:
+  case SDL_EVENT_JOYSTICK_ADDED:
+  case SDL_EVENT_JOYSTICK_REMOVED:
+  case SDL_EVENT_JOYSTICK_BUTTON_UP:
+  case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+  case SDL_EVENT_DROP_FILE:
+  case SDL_EVENT_WINDOW_EXPOSED:
+  case SDL_EVENT_WINDOW_RESIZED:
+  case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+  case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+  case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+  case SDL_EVENT_WINDOW_RESTORED:
+  case SDL_EVENT_WINDOW_SHOWN:
+  case SDL_EVENT_WINDOW_FOCUS_GAINED:
+  case SDL_EVENT_WINDOW_FOCUS_LOST:
+  case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+  case SDL_EVENT_WINDOW_MOUSE_ENTER:
+    return true;
+  default:
+    return false;
+  }
+}
+
 // One independently owned journey. An invalid replacement can be discarded
 // while the current drive, audio device and camera remain available.
 struct Ride {
@@ -107,6 +320,12 @@ struct Ride {
   std::optional<Options> request;
   SDL_Window *window;
   std::optional<assets::Season> loaded_season;
+  std::optional<render::Frame> frozen_frame;
+
+  bool static_menu() const {
+    return ui.frozen() && !ui.configuring && !ui.inspector.open() &&
+           (!ui.timings.visible || chooser || ui.menu);
+  }
 
   Ride(const Options &options, const Progress &loading, SDL_Window *w)
       : journey(options, loading), sim(journey.sim), scene(sim), ui(sim),
@@ -250,92 +469,18 @@ struct Ride {
       }
       return;
     }
-    auto cancel = [&] {
-      if (chooser->leave_page())
-        return;
-      chooser.reset();
-      ui.setup = false;
-    };
-    if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
-      ui.quit = true;
-    else if (e.type == SDL_EVENT_KEY_DOWN) {
-      const auto k = e.key.scancode;
-      if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_F10)
-        cancel();
-      else if (k == SDL_SCANCODE_LEFTBRACKET)
-        chooser->vehicle(-1);
-      else if (k == SDL_SCANCODE_RIGHTBRACKET)
-        chooser->vehicle(1);
-      else if (k == SDL_SCANCODE_PAGEUP)
-        chooser->page(-1);
-      else if (k == SDL_SCANCODE_PAGEDOWN)
-        chooser->page(1);
-      else if (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W)
-        chooser->move(-1);
-      else if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S)
-        chooser->move(1);
-      else if (k == SDL_SCANCODE_TAB)
-        chooser->tab((e.key.mod & SDL_KMOD_SHIFT) ? -1 : 1);
-      else if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_9)
-        chooser->digit(k - SDL_SCANCODE_1 + 1);
-      else if (k >= SDL_SCANCODE_KP_1 && k <= SDL_SCANCODE_KP_9)
-        chooser->digit(k - SDL_SCANCODE_KP_1 + 1);
-      else if (k == SDL_SCANCODE_0 || k == SDL_SCANCODE_KP_0)
-        chooser->digit(0);
-      else if (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A)
-        chooser->change(-1);
-      else if (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D)
-        chooser->change(1);
-      else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER)
-        request = chooser->accept();
-    } else if (e.type == SDL_EVENT_MOUSE_MOTION ||
-               (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
-                e.button.button == SDL_BUTTON_LEFT)) {
-      int w = 0, h = 0;
-      if (SDL_GetWindowSizeInPixels(window, &w, &h)) {
-        const auto density = SDL_GetWindowPixelDensity(window);
-        if (e.type == SDL_EVENT_MOUSE_MOTION)
-          chooser->hover(e.motion.x * density, e.motion.y * density, w, h);
-        else if (chooser->click(e.button.x * density, e.button.y * density, w,
-                                h))
-          request = chooser->accept();
+    try {
+      if (setup_event(*chooser, e, window, request, ui.quit)) {
+        chooser.reset();
+        ui.setup = false;
       }
-    } else if (e.type == SDL_EVENT_MOUSE_WHEEL)
-      chooser->wheel(e.wheel.y > 0 ? -1 : 1);
-    else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-      switch (e.gbutton.button) {
-      case SDL_GAMEPAD_BUTTON_SOUTH:
-        request = chooser->accept();
-        break;
-      case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
-        chooser->page(-1);
-        break;
-      case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
-        chooser->page(1);
-        break;
-      case SDL_GAMEPAD_BUTTON_EAST:
-      case SDL_GAMEPAD_BUTTON_START:
-        cancel();
-        break;
-      case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
-        chooser->change(-1);
-        break;
-      case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
-        chooser->change(1);
-        break;
-      case SDL_GAMEPAD_BUTTON_DPAD_UP:
-        chooser->move(-1);
-        break;
-      case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
-        chooser->move(1);
-        break;
-      default:
-        break;
-      }
-    } else if (e.type == SDL_EVENT_GAMEPAD_ADDED ||
-               e.type == SDL_EVENT_GAMEPAD_REMOVED ||
-               e.type == SDL_EVENT_JOYSTICK_ADDED ||
-               e.type == SDL_EVENT_JOYSTICK_REMOVED)
+    } catch (const std::exception &ex) {
+      chooser->error(ex.what());
+    }
+    if (e.type == SDL_EVENT_GAMEPAD_ADDED ||
+        e.type == SDL_EVENT_GAMEPAD_REMOVED ||
+        e.type == SDL_EVENT_JOYSTICK_ADDED ||
+        e.type == SDL_EVENT_JOYSTICK_REMOVED)
       input.event(e);
     if (!chooser)
       return;
@@ -370,13 +515,35 @@ struct Ride {
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w < 1 || h < 1)
       throw std::runtime_error("drawable size unavailable");
     ui.timings.observe(SDL_GetTicksNS());
-    if (loaded_season && *loaded_season != sim.season)
+    if (loaded_season && *loaded_season != sim.season) {
       device.reset_cache();
+      frozen_frame.reset();
+    }
     loaded_season = sim.season;
-    auto frame = scene.build(w, h);
+    const bool cache = static_menu() && !final && !bench && !sim.options.frames;
+    const bool reuse = cache && frozen_frame && frozen_frame->width == w &&
+                       frozen_frame->height == h;
+    render::Frame fresh;
+    if (!reuse) {
+      frozen_frame.reset();
+      if (chooser && chooser->home() && !final && !bench && !sim.options.frames) {
+        fresh.width = w;
+        fresh.height = h;
+        fresh.environment.shadows = fresh.environment.sky_enabled = false;
+        fresh.mipmaps = sim.options.mipmaps;
+      } else
+        fresh = scene.build(w, h);
+      if (cache)
+        frozen_frame.emplace(std::move(fresh));
+    }
+    auto &frame = cache ? *frozen_frame : fresh;
+    if (reuse)
+      frame.ui.items.clear();
     if (bench)
       bench->built();
-    if (sound) {
+    if (sound && ui.frozen()) {
+      sound->update(sim.bus->machine(), {}, false, sim.options.volume, true);
+    } else if (sound) {
       const auto head = sim.state().transform();
       const auto *trailer = sim.bus->trailer();
       const auto pos = local_listener(head, frame.camera.position);
@@ -430,13 +597,17 @@ struct Ride {
       scenery.attach(audio_scene, *sound, sim, frame.camera.position,
                      frame.environment);
       sound->update(sim.bus->machine(), pos, scene.cameras.inside(),
-                    sim.options.volume, ui.frozen(), audio_scene);
+                    sim.options.volume, false, audio_scene);
     }
     if (sound && ui.inspector.open())
       ui.inspector.sound(sound->stats());
     if (bench)
       bench->mixed(bool(sound));
-    if (chooser && !ui.drivers.open() && !ui.settings.open())
+    if (chooser && chooser->home()) {
+      chooser->draw(frame);
+      if (ui.drivers.open() || ui.settings.open())
+        ui.draw(frame, sim, scene);
+    } else if (chooser && !ui.drivers.open() && !ui.settings.open())
       chooser->draw(frame);
     else if (ui.configuring)
       input.draw_setup(frame);
@@ -449,7 +620,7 @@ struct Ride {
       write_scene_report(sim, scene, frame, sound ? &sound->stats() : nullptr);
     if (bench)
       bench->prepared(frame);
-    ui.last = device.render(frame);
+    ui.last = cache ? device.render_frozen(frame, reuse) : device.render(frame);
     if (bench)
       bench->rendered(ui.last);
     if (final && !sim.options.capture.empty()) {
@@ -513,6 +684,109 @@ struct Ride {
     journey.finish();
   }
 };
+std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
+                                   SDL_Window *window, render::Device &device,
+                                   const Progress &progress) {
+  Setup chooser(content, options, false);
+  DrivingReport report;
+  report.preview(content, options);
+  DriverPanel drivers;
+  SettingsPanel settings;
+  std::optional<Options> request;
+  bool quit = false, dirty = true;
+  // Open controllers so SDL delivers button events before Input exists.
+  std::map<SDL_JoystickID,
+           std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>>
+      pads;
+  auto event = [&](const SDL_Event &e) {
+    if (e.type == SDL_EVENT_QUIT ||
+        e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+      quit = true;
+      return;
+    }
+    if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
+      if (!pads.contains(e.gdevice.which))
+        if (auto *pad = SDL_OpenGamepad(e.gdevice.which))
+          pads.try_emplace(e.gdevice.which, pad, SDL_CloseGamepad);
+    } else if (e.type == SDL_EVENT_GAMEPAD_REMOVED)
+      pads.erase(e.gdevice.which);
+    dirty = dirty || menu_redraw(e);
+    MenuContext context(content, options, report);
+    if (drivers.open()) {
+      driver_panel_event(drivers, context, window, e);
+      if (!drivers.open())
+        chooser.driver(options);
+    } else if (settings.open()) {
+      settings_event(settings, context, window, e);
+      if (!settings.open())
+        chooser.preferences(options);
+    } else {
+      try {
+        if (setup_event(chooser, e, window, request, quit))
+          quit = true;
+      } catch (const std::exception &ex) {
+        chooser.error(ex.what());
+        return;
+      }
+      using A = StartScreen::Action;
+      const auto action = chooser.requested();
+      if (action == A::Quit)
+        quit = true;
+      else if (action == A::Settings)
+        settings.show(context);
+      else if (action == A::Drivers || action == A::NewDriver) {
+        drivers.show(context);
+        if (action == A::NewDriver)
+          drivers.action(context, DriverPanel::Key::New);
+        if (drivers.typing())
+          SDL_StartTextInput(window);
+      }
+    }
+  };
+  while (!quit) {
+    if (dirty && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+      render::Frame frame;
+      if (SDL_GetWindowSizeInPixels(window, &frame.width, &frame.height) &&
+          frame.width > 0 && frame.height > 0) {
+        frame.environment.shadows = frame.environment.sky_enabled = false;
+        frame.mipmaps = options.mipmaps;
+        chooser.draw(frame);
+        MenuContext context(content, options, report);
+        if (drivers.open())
+          drivers.draw(frame, context);
+        if (settings.open())
+          settings.draw(frame, context);
+        device.render(frame);
+        device.present();
+      }
+      dirty = false;
+    }
+    SDL_Event e;
+    if (!SDL_WaitEvent(&e))
+      throw std::runtime_error(SDL_GetError());
+    event(e);
+    while (!quit && !request && SDL_PollEvent(&e))
+      event(e);
+    if (quit)
+      break;
+    if (request) {
+      auto next = std::exchange(request, std::nullopt);
+      try {
+        progress("Opening map", 0);
+        auto ride = std::make_unique<Ride>(*next, progress, window);
+        ride->scene.build(800, 600);
+        options = ride->sim.options;
+        device.reset_cache();
+        return ride;
+      } catch (const std::exception &ex) {
+        chooser.error(ex.what());
+        dirty = true;
+      }
+    }
+  }
+  return {};
+}
+
 } // namespace
 
 int desktop(Options options) {
@@ -531,9 +805,20 @@ int desktop(Options options) {
     throw std::runtime_error(SDL_GetError());
   SDL_SetWindowMinimumSize(window.get(), 480, 270);
   std::unique_ptr<Ride> ride;
+  const bool start_menu = options.menu && !options.frames &&
+                          !options.benchmark.samples &&
+                          options.resume.empty() && !options.checkpoint;
+  std::optional<Content> menu_content;
+  std::unique_ptr<assets::Library> menu_assets;
+  if (start_menu) {
+    menu_content.emplace(options.root.empty() ? discover_game() : options.root);
+    menu_assets = std::make_unique<assets::Library>(*menu_content);
+  }
   auto device = backend.open(
       window.get(),
       [&](const auto &file) {
+        if (!ride && menu_assets)
+          return menu_assets->image(file);
         if (!ride)
           throw std::logic_error(
               "image requested before content initialization");
@@ -563,8 +848,17 @@ int desktop(Options options) {
       device->present();
     }
   };
-  progress("Opening map", 0);
-  ride = std::make_unique<Ride>(options, progress, window.get());
+  if (start_menu) {
+    ride =
+        startup_menu(options, *menu_content, window.get(), *device, progress);
+    if (!ride)
+      return 0;
+    menu_assets.reset();
+    menu_content.reset();
+  } else {
+    progress("Opening map", 0);
+    ride = std::make_unique<Ride>(options, progress, window.get());
+  }
   ride->audio_start();
   if (options.benchmark.samples) {
     Benchmark run(options.benchmark, backend.name, device.get());
@@ -611,11 +905,46 @@ int desktop(Options options) {
     double accumulator = 0;
     while (!ride->ui.quit) {
       SDL_Event event;
-      while (SDL_PollEvent(&event)) {
+      bool redraw = !ride->static_menu();
+      auto dispatch = [&](const SDL_Event &event) {
         if (wheel)
           wheel->event(event);
+        const bool was_frozen = ride->ui.frozen();
+        const bool chooser_only = ride->chooser && !ride->ui.drivers.open() &&
+                                  !ride->ui.settings.open();
+        const bool home = chooser_only && ride->chooser->home();
         ride->event(event);
+        const bool changed =
+            menu_redraw(event) || was_frozen != ride->ui.frozen();
+        redraw = redraw || changed;
+        // Chooser inputs only change pending options. Hover and expose
+        // also leave the world intact. Other events can alter live state.
+        const bool chooser_input =
+            chooser_only && ride->chooser && home == ride->chooser->home() &&
+            (event.type == SDL_EVENT_KEY_DOWN ||
+             event.type == SDL_EVENT_KEY_UP ||
+             event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+             event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+             event.type == SDL_EVENT_MOUSE_WHEEL ||
+             event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+        const bool hover =
+            event.type == SDL_EVENT_MOUSE_MOTION && !event.motion.state;
+        if (changed && !chooser_input && !hover &&
+            event.type != SDL_EVENT_WINDOW_EXPOSED)
+          ride->frozen_frame.reset();
+      };
+      if (ride->static_menu()) {
+        if (wheel)
+          wheel->release();
+        if (!SDL_WaitEvent(&event))
+          throw std::runtime_error(SDL_GetError());
+        dispatch(event);
+        ride->ui.timings.previous = 0;
+        last = SDL_GetTicksNS();
+        accumulator = 0;
       }
+      while (!ride->ui.quit && !ride->request && SDL_PollEvent(&event))
+        dispatch(event);
       if (ride->ui.quit)
         break;
       if (ride->request) {
@@ -633,7 +962,9 @@ int desktop(Options options) {
           ride = std::move(pending);
           device->reset_cache();
           ride->audio_start();
+          redraw = true;
         } catch (const std::exception &ex) {
+          redraw = true;
           if (ride->chooser)
             ride->chooser->error(ex.what());
           else if (ride->ui.duties.open())
@@ -682,7 +1013,8 @@ int desktop(Options options) {
                                               options.wheel_vibration),
                       active, SDL_GetTicks());
       }
-      ride->render_frame(*device, false);
+      if (redraw || !ride->static_menu())
+        ride->render_frame(*device, false);
       // Bound interactive presentation only. The accumulator measures
       // elapsed time including presentation, vsync and any explicit wait.
       const int limit = ride->sim.options.max_fps;

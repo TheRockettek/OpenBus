@@ -2,6 +2,7 @@
 #include "canvas.hpp"
 #include "daytime.hpp"
 #include "editor/project.hpp"
+#include "preferences.hpp"
 #include "situation/situation.hpp"
 #include "timetable/project.hpp"
 #include "tutorial/course.hpp"
@@ -62,7 +63,8 @@ struct Setup::Data {
   Options settings;
   std::vector<std::string> maps, groups, buses, paints;
   std::unique_ptr<StartScreen> start;
-  bool home = false;
+  bool home = false, service_loaded = false, changed_map = false;
+  bool has_journey;
   std::optional<Daytime> daytime;
   StartScreen::Action intent = StartScreen::Action::None;
   std::map<std::string, std::vector<std::string>> inventory;
@@ -98,33 +100,17 @@ struct Setup::Data {
   std::vector<std::string> languages;
   Index course = 0, language = 0;
 
-  Data(const Content &root, const Options &options)
-      : content(root), assets(content), settings(options) {
+  Data(const Content &root, const Options &options, bool journey)
+      : content(root), assets(content), settings(options),
+        has_journey(journey) {
     maps = map_names(content);
     if (maps.empty())
       throw std::runtime_error("no maps with global.cfg found");
-    for (auto &name : bus_names(content, true))
-      inventory[fs::path(name).parent_path().string()].push_back(name);
-    const auto current = bus_file(content, settings.bus)
-                             .lexically_relative(content.require("Vehicles"));
-    auto &family = inventory[current.parent_path().string()];
-    if (std::find(family.begin(), family.end(), current.string()) ==
-        family.end())
-      family.push_back(current.string());
-    for (auto &[category, list] : inventory)
-      groups.push_back(category);
-    group = find_name(groups, current.parent_path().string());
-    buses = inventory.at(groups[group]);
-    bus = find_name(buses, current.string());
-    select_bus();
-    for (Index i = 0; i < paints.size(); ++i)
-      if (key(paints[i]) == key(settings.livery))
-        paint = i + 1;
-    if (!settings.timetable_project.empty())
-      timetable = timetable::descriptor(content, settings.timetable_project);
     map =
         find_name(maps, map_folder(content, settings.map).filename().string());
-    select_map(true);
+    if (!options.start_screen && (options.setup_page == SetupPage::Service ||
+                                  options.setup_page == SetupPage::Conditions))
+      prepare_service();
     const auto first_page = settings.setup_page;
     if (options.start_screen) {
       start = std::make_unique<StartScreen>(content, maps, map, options);
@@ -179,6 +165,37 @@ struct Setup::Data {
       edit_date();
     else if (first_page != SetupPage::Daytime)
       switch_to(first_page);
+  }
+
+  void prepare_service() {
+    if (service_loaded)
+      return;
+    inventory.clear();
+    groups.clear();
+    for (auto &name : bus_names(content, true))
+      inventory[fs::path(name).parent_path().string()].push_back(name);
+    const auto current = bus_file(content, settings.bus)
+                             .lexically_relative(content.require("Vehicles"));
+    auto &family = inventory[current.parent_path().string()];
+    if (std::find(family.begin(), family.end(), current.string()) ==
+        family.end())
+      family.push_back(current.string());
+    for (auto &[category, list] : inventory)
+      groups.push_back(category);
+    group = find_name(groups, current.parent_path().string());
+    buses = inventory.at(groups[group]);
+    bus = find_name(buses, current.string());
+    select_bus();
+    for (Index i = 0; i < paints.size(); ++i)
+      if (key(paints[i]) == key(settings.livery))
+        paint = i + 1;
+    if (!settings.timetable_project.empty())
+      timetable = timetable::descriptor(content, settings.timetable_project);
+    const auto time = settings.time;
+    select_map(!changed_map);
+    if (changed_map && start && start->manual_time())
+      settings.time = time;
+    service_loaded = true;
   }
 
   const navigation::Line *service() const {
@@ -422,6 +439,8 @@ struct Setup::Data {
         chronological ? std::optional{settings.date} : std::nullopt;
     if (settings.selection.service_date != date) {
       settings.selection.service_date = date;
+      if (!service_loaded)
+        return;
       const auto prior = service() ? service()->name : "";
       const auto old_tour = tour, old_trip = trip;
       const auto old_spawn = spawn;
@@ -461,7 +480,16 @@ struct Setup::Data {
     }
     daytime.reset();
   }
+  void enter_page(SetupPage target) {
+    if (target == SetupPage::Service || target == SetupPage::Conditions)
+      prepare_service();
+    home = false;
+    switch_to(target);
+  }
   void switch_to(SetupPage target) {
+    if (!home &&
+        (target == SetupPage::Service || target == SetupPage::Conditions))
+      prepare_service();
     if (page == target)
       return;
     feedback.clear();
@@ -799,7 +827,10 @@ struct Setup::Data {
     if (start->map() != map) {
       const float time = settings.time;
       map = start->map();
-      select_map();
+      changed_map = true;
+      settings.map = maps.at(map);
+      if (service_loaded)
+        select_map();
       if (start->manual_time())
         settings.time = time;
     }
@@ -826,10 +857,9 @@ struct Setup::Data {
         return {};
       }
     }
-    home = false;
-    switch_to(action == A::Scenarios ? SetupPage::Situations
-              : action == A::Lessons ? SetupPage::Tutorials
-                                     : SetupPage::Service);
+    enter_page(action == A::Scenarios ? SetupPage::Situations
+               : action == A::Lessons ? SetupPage::Tutorials
+                                      : SetupPage::Service);
     return {};
   }
 
@@ -876,8 +906,8 @@ struct Setup::Data {
   }
 };
 
-Setup::Setup(const Content &root, const Options &o)
-    : data(std::make_unique<Data>(root, o)) {}
+Setup::Setup(const Content &root, const Options &o, bool has_journey)
+    : data(std::make_unique<Data>(root, o, has_journey)) {}
 Setup::~Setup() = default;
 void Setup::move(int offset) {
   if (data->daytime)
@@ -919,8 +949,8 @@ bool Setup::leave_page() {
     return data->start->back();
   if (!data->start)
     return false;
-  data->switch_to(SetupPage::Service);
   data->home = true;
+  data->switch_to(SetupPage::Service);
   return true;
 }
 StartScreen::Action Setup::requested() {
@@ -933,12 +963,16 @@ void Setup::driver(const Options &options) {
   if (data->start)
     data->start->set_driver(options);
 }
+void Setup::preferences(const Options &options) {
+  const auto values = Preferences::current(options);
+  for (auto page : {Page::Display, Page::Sound, Page::Simulation})
+    values.copy_page(data->settings, page);
+}
 void Setup::page(int offset) {
   if (data->daytime)
     return;
   if (home()) {
-    data->home = false;
-    data->switch_to(offset > 0 ? SetupPage::Service : SetupPage::Tutorials);
+    data->enter_page(offset > 0 ? SetupPage::Service : SetupPage::Tutorials);
     return;
   }
   data->switch_to(static_cast<SetupPage>(
@@ -1049,7 +1083,11 @@ void Setup::draw(render::Frame &f) const {
   c.box(0, 0, c.w, c.h, rgb(0x071923, .55f));
   c.box(x, y, width, height, back, 18);
   c.text(x + 30, y + 19, 13, "OMSI    /    NATIVE LINUX", green);
-  c.text(x + 553, y + 20, 13, "Esc   Return to current journey", subtle, 216);
+  c.text(x + 553, y + 20, 13,
+         d.start         ? "Esc   Return to start screen"
+         : d.has_journey ? "Esc   Return to current journey"
+                         : "Esc   Close menu",
+         subtle, 216);
   const auto page = static_cast<Index>(d.page);
   const auto &left = columns;
   for (Index i = 0; i < pages.size(); ++i) {

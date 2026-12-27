@@ -18,11 +18,17 @@ bool Input::driver_event(const SDL_Event &e) {
       panel.show(sim);
     return true;
   }
+  return driver_panel_event(panel, sim, window, e);
+}
+
+bool driver_panel_event(DriverPanel &panel, const MenuContext &context,
+                        SDL_Window *window, const SDL_Event &e) {
+  const auto type = e.type;
   if (!panel.open())
     return false;
   const bool typing = panel.typing();
   using K = DriverPanel::Key;
-  auto press = [&](K k) { panel.action(sim, k); };
+  auto press = [&](K k) { panel.action(context, k); };
   if (type == SDL_EVENT_TEXT_INPUT && e.text.text)
     panel.text(e.text.text);
   else if (type == SDL_EVENT_DROP_FILE && e.drop.data)
@@ -34,7 +40,7 @@ bool Input::driver_event(const SDL_Event &e) {
     int w = 0, h = 0;
     if (SDL_GetWindowSizeInPixels(window, &w, &h)) {
       const auto ratio = SDL_GetWindowPixelDensity(window);
-      panel.point(sim, e.button.x * ratio, e.button.y * ratio, w, h);
+      panel.point(context, e.button.x * ratio, e.button.y * ratio, w, h);
     }
   } else if (type == SDL_EVENT_KEY_DOWN) {
     if (e.key.repeat && e.key.scancode != SDL_SCANCODE_BACKSPACE &&

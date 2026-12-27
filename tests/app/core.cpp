@@ -6,6 +6,8 @@
 #include "app/body.hpp"
 #include "assets/instruments.hpp"
 #include "app/setup.hpp"
+#include "app/settings_panel.hpp"
+#include "app/driver_panel.hpp"
 #include "app/preferences.hpp"
 #include "app/pause.hpp"
 #include "app/daytime.hpp"
@@ -102,6 +104,43 @@ void text_filtering() {
           taller->width==8 && taller->rgba.size()==96 && taller->rgba[(8+4)*4+3]==255 &&
           cropped->width==11 && cropped->rgba.size()==132 && cropped->rgba[(11+10)*4+3]==128,
           "procedural signs size to widest row within declared limits");
+}
+
+void startup_menu() {
+    const Workspace w;
+    fs::create_directories(w.root/"maps/Grundorf");
+    std::ofstream(w.root/"maps/Grundorf/global.cfg")<<"[name]\nGrundorf\n";
+    Content content(w.root);
+    Options options;
+    options.menu=options.start_screen=true;
+    Setup chooser(content,options,false);
+    render::Frame frame;
+    frame.width=1000;frame.height=768;
+    chooser.draw(frame);
+    check(chooser.home() && !frame.ui.items.empty() && frame.draws.empty(),
+          "startup menu works without vehicles or simulation tiles");
+    fails([&]{chooser.page(1);},"service selection defers missing vehicle error");
+    check(chooser.home(),"failed service selection retains start screen");
+    DrivingReport report;
+    report.preview(content,options);
+    SettingsPanel settings;
+    MenuContext context(content,options,report);
+    settings.show(context);
+    const auto before=options.max_fps;
+    settings.action(context,SettingsPanel::Key::Right);
+    for(int row=0;row<10;++row) settings.action(context,SettingsPanel::Key::Down);
+    settings.action(context,SettingsPanel::Key::Right);
+    settings.action(context,SettingsPanel::Key::Accept);
+    check(!settings.open() && options.max_fps!=before && options.range==550,
+          "startup live and deferred preferences apply without a journey");
+    options.driver="Fixture driver";
+    report.preview(content,options);
+    DriverPanel drivers;
+    drivers.show(context);
+    drivers.action(context,DriverPanel::Key::Apply);
+    drivers.action(context,DriverPanel::Key::Apply);
+    check(!drivers.open() && options.driver.empty() && report.display_name=="Local driver",
+          "startup driver selection applies without a journey");
 }
 
 void setting_profiles() {
@@ -945,6 +984,7 @@ int main() try {
     filesystem();
     text_filtering();
     setting_profiles();
+    startup_menu();
     weather_profiles();
     test_image_list();
     test_daytime();

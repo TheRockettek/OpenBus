@@ -14,6 +14,8 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - Renderer and host regressions cover per-view primitive culling, mirror cadence and cap, stagger scheduling, dynamic sizing and cache reuse, GPU vertex/index storage and live mipmap settings.
 
+- The host startup-menu regression uses a map fixture without vehicles or tiles, and exercises standalone preferences and driver selection. The OpenGL display regression compares frozen background reuse with a fresh render, including changing overlay content after presentation.
+
 ## Work Guidance
 
 - Run native Linux and Windows presets. Include the Linux headless sanitizer preset in CI, with sanitizer errors treated as test failures. Skip only unavailable platform-specific fixtures and record the missing capability.

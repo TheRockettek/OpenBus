@@ -239,6 +239,9 @@ class Device {
 public:
     virtual ~Device() = default;
     virtual Stats render(const Frame&) = 0;
+    // The caller retains the complete scene and invalidates reuse on changes.
+    // Providers without a background cache can render it normally.
+    virtual Stats render_frozen(const Frame& frame, bool) {return render(frame);}
     virtual Image capture() const = 0;
     virtual void present() = 0;
     virtual std::string adapter() const = 0;

@@ -73,6 +73,11 @@ class OpenGL final : public Device {
   Planner planner;
   int width{}, height{};
   Mat4 light_vp;
+  GLuint frozen_fbo{}, frozen_color{};
+  int frozen_width{}, frozen_height{};
+  bool frozen_valid = false;
+  Stats frozen_stats;
+
 
 public:
   OpenGL(SDL_Window *window, ImageLoader load, bool vsync)
@@ -174,8 +179,11 @@ public:
     glDeleteBuffers(1, &particle_buffer);
     glDeleteVertexArrays(1, &particle_vao);
     glDeleteVertexArrays(1, &empty_vao);
+    glDeleteFramebuffers(1, &frozen_fbo);
+    glDeleteRenderbuffers(1, &frozen_color);
   }
   Stats render(const Frame &f) override;
+  Stats render_frozen(const Frame &f, bool reuse) override;
   void present() override {
     if (!SDL_GL_SwapWindow(context.window))
       throw std::runtime_error(SDL_GetError());
@@ -198,6 +206,7 @@ public:
     return std::make_unique<ElapsedQuery>();
   }
   void reset_cache() override {
+    frozen_valid = false;
     planner.reset();
     star_owner.reset();
     geometry.clear();
@@ -245,6 +254,9 @@ private:
   void interface(const Frame &);
   void render_mirrors(const Frame &, const Plan &);
   void render_primary(const Frame &, const ViewPlan &);
+  Stats render_scene(const Frame &, bool cache);
+  void save_background();
+  void restore_background();
   OPENBUS_TRACE_LEAF void bind(const Frame &f, unsigned unit, const std::filesystem::path &p,
             bool linear = false) {
     glActiveTexture(GL_TEXTURE0 + unit);
@@ -716,10 +728,57 @@ void OpenGL::render_primary(const Frame &f, const ViewPlan &view) {
   background(f, f.camera, width, height);
   draw_world(f, f.camera, view);
   effects(f, f.camera, view);
-  interface(f);
+}
+
+void OpenGL::save_background() {
+  if (!frozen_fbo) {
+    glGenFramebuffers(1, &frozen_fbo);
+    glGenRenderbuffers(1, &frozen_color);
+  }
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frozen_fbo);
+  if (width != frozen_width || height != frozen_height) {
+    glBindRenderbuffer(GL_RENDERBUFFER, frozen_color);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+    glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                              GL_RENDERBUFFER, frozen_color);
+    frozen_width = width;
+    frozen_height = height;
+  }
+  if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    throw std::runtime_error("frozen background buffer unavailable");
+  glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                    GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+  frozen_valid = true;
+}
+
+void OpenGL::restore_background() {
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, frozen_fbo);
+  glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                    GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  glViewport(0, 0, width, height);
 }
 
 Stats OpenGL::render(const Frame &f) {
+  return render_scene(f, false);
+}
+
+Stats OpenGL::render_frozen(const Frame &f, bool reuse) {
+  if (!reuse || !frozen_valid || frozen_width != f.width || frozen_height != f.height) {
+    frozen_stats = render_scene(f, true);
+    return frozen_stats;
+  }
+  restore_background();
+  fonts.sweep();
+  interface(f);
+  if (const auto error = glGetError(); error != GL_NO_ERROR)
+    throw std::runtime_error("OpenGL error " + std::to_string(error));
+  return frozen_stats;
+}
+
+Stats OpenGL::render_scene(const Frame &f, bool cache) {
+  frozen_valid = false;
   width = f.width;
   height = f.height;
   if (images.mipmaps != f.mipmaps) {
@@ -735,18 +794,28 @@ Stats OpenGL::render(const Frame &f) {
                             f.mipmaps ? std::min(8.f, limit) : 1.f);
     }
   }
-  const auto &plan = planner.prepare(f, mirrors.select(f));
   std::erase_if(geometry,
                 [](const auto &item) { return item.second.owner.expired(); });
   images.sweep();
   fonts.sweep();
-  light_vp = sun_matrix(f);
+  const auto &plan = planner.prepare(f, mirrors.select(f));
   Stats stats = plan.stats();
-  if (f.environment.shadows)
-    shadow_map(f, plan);
-  if (!f.mirrors.empty())
-    render_mirrors(f, plan);
-  render_primary(f, plan.main);
+  const bool overlay_only = !f.environment.sky_enabled && !f.environment.shadows &&
+      f.environment.rain <= .001f && f.draws.empty() && f.mirrors.empty() &&
+      f.flares.empty() && f.particles.empty();
+  if (overlay_only) {
+    background(f, f.camera, width, height);
+  } else {
+    light_vp = sun_matrix(f);
+    if (f.environment.shadows)
+      shadow_map(f, plan);
+    if (!f.mirrors.empty())
+      render_mirrors(f, plan);
+    render_primary(f, plan.main);
+  }
+  if (cache)
+    save_background();
+  interface(f);
   stats.resident_meshes = geometry.size();
   stats.textures = images.cache.size();
   stats.missing_textures = images.errors;

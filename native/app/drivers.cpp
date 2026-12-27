@@ -1,6 +1,7 @@
 #include "drivers.hpp"
 #include "driver_cards.hpp"
 #include "journey.hpp"
+#include "menu_context.hpp"
 #include "user_files.hpp"
 
 #include <algorithm>
@@ -8,6 +9,44 @@
 #include <iostream>
 
 namespace openbus::app {
+MenuContext::MenuContext(const Session &s)
+    : content(s.content), options(s.options), report(s.report),
+      date(s.state().date) {}
+MenuContext::MenuContext(Session &s)
+    : MenuContext(static_cast<const Session &>(s)) {
+  session = &s;
+  editable = &s.options;
+  editable_report = &s.report;
+}
+MenuContext::MenuContext(const Content &c, Options &o, DrivingReport &r)
+    : content(c), options(o), report(r), date(o.date), editable(&o),
+      editable_report(&r) {}
+Options &MenuContext::edit_options() const {
+  if (!editable)
+    throw std::logic_error("menu context is read-only");
+  return *editable;
+}
+void MenuContext::message(std::string value) const {
+  if (session)
+    session->message(std::move(value));
+}
+void MenuContext::identify(const Options &choice) const {
+  if (session) {
+    editable_report->identify(*session, choice);
+    return;
+  }
+  auto &options = edit_options();
+  editable_report->preview(content, choice);
+  options.driver = choice.driver;
+  options.card = choice.card;
+  options.logbook = choice.logbook;
+}
+void MenuContext::rename_card(std::shared_ptr<const DriverCard> card) const {
+  auto &options = edit_options();
+  editable_report->display_name = card->name;
+  options.card = std::move(card);
+}
+
 namespace {
 struct DriverData {
   std::optional<driver::Original> original;
@@ -124,6 +163,17 @@ bool inspect_driver(const Content &content, const Options &o) {
               << " ticks=" << d.ticks << " metres=" << d.metres
               << " calls=" << d.stops << " completed=" << d.complete << '\n';
   return true;
+}
+
+void DrivingReport::preview(const Content &content, const Options &options) {
+  auto data = load_driver(content, options);
+  original = std::move(data.original);
+  profile = data.book.profile;
+  display_name = options.card ? options.card->name
+                 : original   ? original->name
+                              : profile;
+  previous = data.book.total();
+  previous_count = data.book.entries.size();
 }
 
 void DrivingReport::start(const Session &s) {

@@ -2,6 +2,7 @@
 
 #include "driver_cards.hpp"
 #include "render/frame.hpp"
+#include "menu_context.hpp"
 
 namespace openbus::app {
 class Session;
@@ -9,7 +10,7 @@ class Session;
 class DriverPanel {
 public:
     enum class Key { Up,Down,Left,Right,Prev,Next,Tab,New,Edit,Archive,Backspace,Clear,Refresh,Apply,Cancel };
-    void show(const Session&);
+    void show(const MenuContext&);
     void close();
     bool open() const {return active;}
     bool typing() const {return edit && field<2;}
@@ -19,9 +20,9 @@ public:
     void text(std::string_view);
     void picture(const fs::path&);
     void error(std::string message);
-    void action(Session&,Key);
-    void point(Session&,float x,float y,int w,int h);
-    void draw(render::Frame&,const Session&) const;
+    void action(const MenuContext&,Key);
+    void point(const MenuContext&,float x,float y,int w,int h);
+    void draw(render::Frame&,const MenuContext&) const;
 private:
     enum class Kind { Local,Card,Original };
     struct Entry {
@@ -44,9 +45,9 @@ private:
     driver::Book book;
     driver::Totals totals;
     std::size_t first() const;
-    void select(const Session&,std::size_t index);
-    void choose(Session&);
-    void begin(const Session&,bool create);
+    void select(const MenuContext&,std::size_t index);
+    void choose(const MenuContext&);
+    void begin(const MenuContext&,bool create);
     void adjust_marker(bool forward);
 };
 } // namespace openbus::app

@@ -15,6 +15,8 @@ Keep frame plans free of backend handles. Compare affected layers with fixed cam
 
 - Keep primary view, mirror view, frame validation, cold texture loads and uploads separately visible in focused traces. Aggregate hot uniform setters, texture cache hits, scalar validation and per-bound frustum tests into their parent operations.
 
+- Overlay-only frames with sky and shadows disabled skip world/effect submission. The OpenGL device can store the world color buffer before drawing UI and blit it back for frozen redraws. The host owns invalidation on scene, viewport and settings changes. Alternate providers can render the retained frame through the default Device method.
+
 ## Work Guidance
 
 - Keep Windows and Linux context creation in the current backend. Use explicit platform-specific visual baselines.

@@ -611,6 +611,18 @@ int main(int argc,char** argv) try {
     check(pixel(first,330,150,0)>130 && pixel(first,330,150,1)<90,"far visible at right");
     check(pixel(first,400,40,1)>190 && pixel(first,400,40,0)<50,"overlay image origin");
     check(pixel(first,20,75,0)>190 && pixel(first,20,75,2)<140,"overlay line");
+    dev->render_frozen(f,false);
+    check(dev->capture().rgba==first.rgba,"frozen background matches ordinary frame");
+    dev->present();
+    const auto original_ui=f.ui;
+    f.ui.items.clear();
+    f.ui.box(8,8,90,40,rgb(0xf78a24));
+    dev->render_frozen(f,true);
+    const auto cached=dev->capture();
+    dev->render(f);
+    check(dev->capture().rgba==cached.rgba,"cached background redraw matches fresh rendering");
+    check(cached.rgba!=first.rgba,"cached background redraw updates UI");
+    f.ui=original_ui;
     if(argc>1) write_png(argv[1],first);
     dev->present();
     f.images["generated"]=solid(36,45,250);

@@ -36,6 +36,7 @@ public:
     std::optional<driver::Original> original;
     driver::Totals previous;
     std::size_t previous_count{};
+    void preview(const Content&,const Options&);
     void start(const Session&);
     void refresh(const Session&);
     void identify(Session&,const Options& choice);

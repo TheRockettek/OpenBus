@@ -1,6 +1,5 @@
 #include "driver_panel.hpp"
 #include "canvas.hpp"
-#include "session.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -36,7 +35,7 @@ void DriverPanel::close() {
   totals = {};
 }
 
-void DriverPanel::show(const Session &s) {
+void DriverPanel::show(const MenuContext &s) {
   close();
   active = true;
   entries.push_back({Kind::Local, "", "Local driver"});
@@ -65,7 +64,7 @@ void DriverPanel::show(const Session &s) {
     error(warning);
 }
 
-void DriverPanel::select(const Session &s, std::size_t index) {
+void DriverPanel::select(const MenuContext &s, std::size_t index) {
   cursor = std::min(index, entries.size() - 1);
   page = 0;
   confirm = available = false;
@@ -114,12 +113,12 @@ void DriverPanel::select(const Session &s, std::size_t index) {
   }
 }
 
-void DriverPanel::begin(const Session &s, bool create) {
+void DriverPanel::begin(const MenuContext &s, bool create) {
   if (!create && (!available || entries[cursor].kind == Kind::Local)) {
     error("Select a native card to edit, or press N for a new driver.");
     return;
   }
-  draft = create ? DriverCard::create("", s.state().date) : current;
+  draft = create ? DriverCard::create("", s.date) : current;
   if (!create && source) {
     draft = DriverCard::create(current.name, source->hired);
     draft.portrait = current.portrait;
@@ -182,7 +181,7 @@ void DriverPanel::apply_next(Options &options) const {
   options.logbook = next->book;
 }
 
-void DriverPanel::choose(Session &s) {
+void DriverPanel::choose(const MenuContext &s) {
   if (!available)
     return;
   auto choice = s.options;
@@ -211,7 +210,8 @@ void DriverPanel::choose(Session &s) {
        (!s.options.logbook.empty() && choice.logbook != s.options.logbook));
   if (!confirm) {
     confirm = true;
-    status = future        ? "Use this driver for the next F10 service?"
+    status = !s.session    ? "Use this driver for the next journey?"
+             : future      ? "Use this driver for the next F10 service?"
              : choice.card ? "Record this journey in the selected logbook?"
                            : "Use this driver for the current journey?";
     return;
@@ -220,14 +220,14 @@ void DriverPanel::choose(Session &s) {
     next = Selection{choice.card, choice.driver, choice.logbook};
     s.message("Next service    •    " + current.name);
   } else {
-    s.report.identify(s, choice);
+    s.identify(choice);
     next.reset();
     s.message("Driver    •    " + s.report.display_name);
   }
   close();
 }
 
-void DriverPanel::action(Session &s, Key key) {
+void DriverPanel::action(const MenuContext &s, Key key) {
   if (!active)
     return;
   if (key == Key::Cancel) {
@@ -276,8 +276,7 @@ void DriverPanel::action(Session &s, Key key) {
         draft.save(s.content);
         const auto id = draft.id;
         if (s.options.card && s.options.card->id == id) {
-          s.options.card = std::make_shared<DriverCard>(draft);
-          s.report.display_name = draft.name;
+          s.rename_card(std::make_shared<DriverCard>(draft));
         }
         if (next && next->card && next->card->id == id)
           next->card = std::make_shared<DriverCard>(draft);
@@ -381,7 +380,8 @@ void DriverPanel::action(Session &s, Key key) {
   }
 }
 
-void DriverPanel::point(Session &s, float px, float py, int w, int h) {
+void DriverPanel::point(const MenuContext &s, float px, float py, int w,
+                        int h) {
   const auto scale = Canvas::factor(w, h);
   const float x = (px - static_cast<float>(w) / 2) / scale + width / 2;
   const float y = (py - static_cast<float>(h) / 2) / scale + height / 2;
@@ -430,7 +430,7 @@ void DriverPanel::point(Session &s, float px, float py, int w, int h) {
   }
 }
 
-void DriverPanel::draw(render::Frame &frame, const Session &s) const {
+void DriverPanel::draw(render::Frame &frame, const MenuContext &s) const {
   Canvas c(frame);
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
   c.box(0, 0, c.w, c.h, render::rgb(0x071623, .62f));

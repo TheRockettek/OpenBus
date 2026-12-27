@@ -374,7 +374,7 @@ render::Frame loading_screen(int w, int h, std::string_view label,
   render::Frame f;
   f.width = w;
   f.height = h;
-  f.environment.shadows = false;
+  f.environment.shadows = f.environment.sky_enabled = false;
   f.environment.cloud = 0;
   Canvas c(f);
   const float x = c.w / 2 - 216, y = c.h / 2 - 75;

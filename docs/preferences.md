@@ -2,7 +2,7 @@
 
 [Driving guide](native.md) · [Input hardware](controls.md) · [Vehicle wear](vehicle.md#wear-setting) · [Weather](conditions.md) · [Original form](../recovered/forms.html#Tform_options)
 
-**Shift + F2** opens Preferences during a drive. The same panel is available under Esc → Options or at startup with `--sheet settings`. It pauses simulation. Start by changing the frame cap, mirror resolution or volume. Press Enter to apply the preview or Esc to discard it.
+**Shift + F2** opens Preferences during a drive. The same panel is available under Esc → Options or at startup with `--sheet settings`. It pauses an active simulation. The startup menu can also open Options before a journey exists, and accepted preferences apply to the next journey. Start by changing the frame cap, mirror resolution or volume. Press Enter to apply the preview or Esc to discard it.
 
 There are three independent settings sources. A normal launch uses the native defaults. With `--preset` the host imports selected controls from an installed configuration. With `--settings` it reads a native profile you chose. Specify only one input source. Individual command-line switches override that source in either argument order.
 

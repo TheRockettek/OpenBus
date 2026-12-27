@@ -72,7 +72,7 @@ void SettingsPanel::apply_next(Options &o) const {
   if (next)
     next->copy_page(o, Page::Simulation);
 }
-void SettingsPanel::show(const Session &s) {
+void SettingsPanel::show(const MenuContext &s) {
   status.clear();
   visible = true;
   files.clear();
@@ -86,7 +86,7 @@ void SettingsPanel::show(const Session &s) {
     status = ex.what();
   }
 }
-void SettingsPanel::load(const Session &s, int index) {
+void SettingsPanel::load(const MenuContext &s, int index) {
   const int count = static_cast<int>(files.size()) + 1;
   const int slot = (index + count) % count;
   if (slot == 0) {
@@ -103,7 +103,7 @@ void SettingsPanel::load(const Session &s, int index) {
   profile = slot;
 }
 
-void SettingsPanel::action(Session &s, Key k) {
+void SettingsPanel::action(const MenuContext &s, Key k) {
   if (!visible)
     return;
   const int count = static_cast<int>(rows.size());
@@ -150,14 +150,17 @@ void SettingsPanel::action(Session &s, Key k) {
       status = "Wrote preferences.omsp. Start with --settings saved to use it.";
       break;
     case Key::Accept: {
-      draft.copy_page(s.options, Page::Display);
-      draft.copy_page(s.options, Page::Sound);
+      draft.copy_page(s.edit_options(), Page::Display);
+      draft.copy_page(s.edit_options(), Page::Sound);
       const bool changed = std::any_of(
           preferences().begin(), preferences().end(), [&](const auto &f) {
             return f.page == Page::Simulation &&
                    f.get(s.options) != f.get(draft.values);
           });
-      if (changed)
+      if (!s.session) {
+        draft.copy_page(s.edit_options(), Page::Simulation);
+        next.reset();
+      } else if (changed)
         next = draft;
       else
         next.reset();
@@ -175,7 +178,7 @@ void SettingsPanel::action(Session &s, Key k) {
   }
 }
 
-void SettingsPanel::pointer(Session &s, float x, float y, int w, int h,
+void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w, int h,
                             bool down) {
   if (!visible || !down)
     return;
@@ -245,7 +248,7 @@ void SettingsPanel::pointer(Session &s, float x, float y, int w, int h,
   }
 }
 
-void SettingsPanel::draw(render::Frame &f, const Session &s) const {
+void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   if (!visible)
     return;
   dialog::Form form(f, width, height);
