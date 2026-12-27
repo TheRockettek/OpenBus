@@ -11,7 +11,9 @@ Owns native/platform/ and platform-specific filesystem, environment, process arg
 Keep Windows and Linux semantics aligned for root containment, temporary files, exclusive publication, file locks and Unicode paths. Preserve the original file when validation or publication fails.
 
 - `trace.cpp` owns the uninstrumented function tracing runtime. Buffer complete calls per thread, filter durations below 1 µs before buffering, and defer JSON and symbol processing until shutdown where possible. Use `OPENBUS_TRACE_FILE` for the output override or `off` for capture suppression. The default output is `openbus-trace-<pid>.json` in the working directory.
-- `trace_symbols.cmake` generates address-to-name maps beside traced executables. Preserve relocation-aware name resolution and independent thread timelines, including recovery from missing Clang exception-exit hooks.
+- `trace_symbols.cmake` generates address-to-name maps beside traced executables. Preserve relocation-aware name resolution and independent thread timelines, including recovery from missing Clang exception-exit hooks. Use concise timeline labels that preserve lambda/local scopes and distinguish nested seasonal image overloads. Retain the entire demangled signature in event arguments.
+
+- `trace_detail.hpp` marks high-frequency implementation boundaries that omit compiler instrumentation in focused builds. `OPENBUS_TRACE_DETAILED=ON` restores those hooks. Keep cold operations and meaningful parent timings visible.
 
 ## Work Guidance
 

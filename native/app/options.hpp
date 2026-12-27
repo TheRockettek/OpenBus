@@ -55,7 +55,8 @@ struct Options {
     fs::path controls,check_controls;
     fs::path preset,settings_file,export_settings;
     bool list_presets=false,inspect_settings=false;
-    int max_fps=0,mirror_size=256,particle_limit=2048;
+    int max_fps=0,mirror_size=256,mirror_interval=1,mirror_fps=0,particle_limit=2048;
+    bool dynamic_mirrors=true,stagger_mirrors=false,mipmaps=true;
     bool scenery_audio=true,traffic_audio=true;
     fs::path project_file;
     std::shared_ptr<const editor::Project> project;

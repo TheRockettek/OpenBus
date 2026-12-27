@@ -2,6 +2,7 @@
 
 #include "assets.hpp"
 #include "rail.hpp"
+#include "platform/trace_detail.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -19,36 +20,36 @@ using Bytes = std::span<const std::uint8_t>;
 struct Reader {
     Bytes data;
     std::size_t pos = 0;
-    std::size_t left() const { return data.size() - pos; }
-    void require(std::size_t n) const {
+    OPENBUS_TRACE_LEAF std::size_t left() const { return data.size() - pos; }
+    OPENBUS_TRACE_LEAF void require(std::size_t n) const {
         if (n > left()) throw std::runtime_error("unexpected end of data at " + std::to_string(pos));
     }
-    Bytes take(std::size_t n) {
+    OPENBUS_TRACE_LEAF Bytes take(std::size_t n) {
         require(n);
         const auto out = data.subspan(pos, n);
         pos += n;
         return out;
     }
-    std::string_view text(std::size_t n) {
+    OPENBUS_TRACE_LEAF std::string_view text(std::size_t n) {
         const auto b = take(n);
         return {reinterpret_cast<const char*>(b.data()), n};
     }
-    std::uint8_t u8() { require(1); return data[pos++]; }
-    std::uint16_t u16() {
+    OPENBUS_TRACE_LEAF std::uint8_t u8() { require(1); return data[pos++]; }
+    OPENBUS_TRACE_LEAF std::uint16_t u16() {
         const auto a = u8();
         return static_cast<std::uint16_t>(a + (u8() << 8));
     }
-    std::uint32_t u32() {
+    OPENBUS_TRACE_LEAF std::uint32_t u32() {
         const std::uint32_t a = u16();
         return a | (std::uint32_t(u16()) << 16);
     }
-    std::uint32_t integer(bool wide) { return wide ? u32() : u16(); }
-    float real() {
+    OPENBUS_TRACE_LEAF std::uint32_t integer(bool wide) { return wide ? u32() : u16(); }
+    OPENBUS_TRACE_LEAF float real() {
         const auto v = std::bit_cast<float>(u32());
         if (!std::isfinite(v)) throw std::runtime_error("non-finite float at " + std::to_string(pos - 4));
         return v;
     }
-    Point3 point() { return {real(), real(), real()}; }
+    OPENBUS_TRACE_LEAF Point3 point() { return {real(), real(), real()}; }
 };
 
 constexpr std::uint32_t max_vertices = 4'000'000;

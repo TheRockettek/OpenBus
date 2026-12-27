@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "platform/trace_detail.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -472,7 +473,7 @@ struct Junction {
     if (surface)
       tile.surfaces.add(x.position, y.position, z.position);
   }
-  void emit(const Polygon &poly, bool raised) {
+  OPENBUS_TRACE_LEAF void emit(const Polygon &poly, bool raised) {
     if (poly.count < 3)
       return;
     Id a = vertex(poly[0], raised), b = vertex(poly[1], raised);
@@ -497,7 +498,7 @@ struct Junction {
       }
     }
   }
-  void cut(const Sample &a, const Sample &b, const Sample &c) {
+  OPENBUS_TRACE_LEAF void cut(const Sample &a, const Sample &b, const Sample &c) {
     const bool trim = std::min({a.mouth, b.mouth, c.mouth}) < 0;
     const bool road = trim || std::max({a.road, b.road, c.road}) >= 0;
     const bool walk = trim || (std::max({a.walk, b.walk, c.walk}) >= 0 &&

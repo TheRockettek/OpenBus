@@ -1,4 +1,5 @@
 #include "omsi.hpp"
+#include "platform/trace_detail.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,12 +10,12 @@
 namespace openbus {
 namespace {
 // Delphi shifts 7 values and preserves the eighth when popping a full stack.
-template <class T> void pop(std::array<T, 8> &values) {
+template <class T> OPENBUS_TRACE_LEAF void pop(std::array<T, 8> &values) {
   for (std::size_t i = 1; i < values.size(); ++i)
     values[i - 1] = values[i];
 }
 
-template <class T> void insert(std::array<T, 8> &values, T value) {
+template <class T> OPENBUS_TRACE_LEAF void insert(std::array<T, 8> &values, T value) {
   for (std::size_t i = values.size() - 1; i != 0; --i)
     values[i] = std::move(values[i - 1]);
   values[0] = std::move(value);
@@ -74,20 +75,20 @@ float read_number(const Text &s) {
 }
 } // namespace
 
-void Machine::push(float value) { insert(stack, value); }
-void Machine::push(Text value) {
+OPENBUS_TRACE_LEAF void Machine::push(float value) { insert(stack, value); }
+OPENBUS_TRACE_LEAF void Machine::push(Text value) {
   if (value.size() > max_text)
     throw std::runtime_error("string stack item too large");
   insert(strings, std::move(value));
 }
 
-float Machine::take_number() {
+OPENBUS_TRACE_LEAF float Machine::take_number() {
   const float top = stack[0];
   pop(stack);
   return top;
 }
 
-Text Machine::take_string() {
+OPENBUS_TRACE_LEAF Text Machine::take_string() {
   Text top = strings[0];
   pop(strings);
   return top;
@@ -99,7 +100,7 @@ void Machine::notify(std::string_view type, std::string_view value) {
     event(type, value);
 }
 
-void Machine::operate(Op op) {
+OPENBUS_TRACE_LEAF void Machine::operate(Op op) {
   const float t = stack[0];
   const float b = stack[1];
   const auto ordinal = static_cast<unsigned>(op);

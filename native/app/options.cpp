@@ -137,6 +137,14 @@ Options Options::parse(std::span<const std::string_view> args) {
                                                          "--save-weather",
                                                          "--max-fps",
                                                          "--mirror-size",
+                                                         "--mirror-interval",
+                                                         "--mirror-fps",
+                                                         "--dynamic-mirrors",
+                                                         "--no-dynamic-mirrors",
+                                                         "--stagger-mirrors",
+                                                         "--no-stagger-mirrors",
+                                                         "--mipmaps",
+                                                         "--no-mipmaps",
                                                          "--particle-limit",
                                                          "--traffic-audio",
                                                          "--no-traffic-audio",
@@ -454,6 +462,16 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.max_fps = static_cast<int>(count(500));
     else if (k == "--mirror-size")
       o.mirror_size = parse_number(k, next(), 64, 1024);
+    else if (k == "--mirror-interval")
+      o.mirror_interval = parse_number(k, next(), 1, 4);
+    else if (k == "--mirror-fps")
+      o.mirror_fps = static_cast<int>(count(500));
+    else if (k == "--dynamic-mirrors" || k == "--no-dynamic-mirrors")
+      o.dynamic_mirrors = k == "--dynamic-mirrors";
+    else if (k == "--stagger-mirrors" || k == "--no-stagger-mirrors")
+      o.stagger_mirrors = k == "--stagger-mirrors";
+    else if (k == "--mipmaps" || k == "--no-mipmaps")
+      o.mipmaps = k == "--mipmaps";
     else if (k == "--particle-limit")
       o.particle_limit = static_cast<int>(count(2048));
     else if (k == "--traffic-audio" || k == "--no-traffic-audio")
@@ -1182,7 +1200,12 @@ Presentation
   --save-settings FILE       Export resolved preferences to a native .omsp file
   --inspect-settings         Print effective settings and any import limitations
   --max-fps N                Limit interactive frame rate (0 or 5 to 500)
-  --mirror-size N            Mirror resolution in pixels (64, 128, 256, 512 or 1024)
+  --mirror-size N            Maximum mirror resolution in pixels (64, 128, 256, 512 or 1024)
+  --mirror-interval N        Update each mirror every N frames (1-4, default 1)
+  --mirror-fps N             Absolute per-mirror FPS cap (0-500, default 0/unlimited)
+  --dynamic-mirrors / --no-dynamic-mirrors  Scale to projected glass size (default on)
+  --stagger-mirrors / --no-stagger-mirrors  Spread updates at high FPS (default off)
+  --mipmaps / --no-mipmaps   Generate and sample texture mipmaps (default on)
   --particle-limit N         Maximum rendered smoke and spray particles (0 to 2048)
   --no-traffic-audio         Mute nearby vehicle engines, brakes and train sounds
   --no-scenery-audio         Disable object sound sources in streamed regions

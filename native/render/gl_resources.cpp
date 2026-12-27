@@ -105,7 +105,7 @@ Geometry::~Geometry() {
   glDeleteVertexArrays(1, &vao);
 }
 
-void Texture::upload(const Image &pixels, bool text, bool linear) {
+void Texture::upload(const Image &pixels, bool text, bool linear, bool mipmaps) {
   validate(pixels);
   GLint max_dimension = 0;
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_dimension);
@@ -123,19 +123,26 @@ void Texture::upload(const Image &pixels, bool text, bool linear) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T,
                   text ? GL_CLAMP_TO_EDGE : GL_REPEAT);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                  text ? GL_LINEAR : GL_LINEAR_MIPMAP_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, text ? 0 : 1000);
-  if (!text) {
-    glGenerateMipmap(GL_TEXTURE_2D);
-    if (epoxy_has_gl_extension("GL_EXT_texture_filter_anisotropic")) {
-      float max_anisotropy = 1;
-      glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &max_anisotropy);
-      glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                      std::min(8.0f, max_anisotropy));
-    }
-  }
+  has_mipmaps = false;
+  set_mipmaps(!text && mipmaps);
   missing = false;
+}
+void Texture::set_mipmaps(bool enabled) {
+  if (!id || render_target) return;
+  glBindTexture(GL_TEXTURE_2D, id);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                  enabled ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, enabled ? 1000 : 0);
+  if (enabled && !has_mipmaps) {
+    glGenerateMipmap(GL_TEXTURE_2D);
+    has_mipmaps = true;
+  }
+  if (epoxy_has_gl_extension("GL_EXT_texture_filter_anisotropic")) {
+    float maximum = 1;
+    glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maximum);
+    glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
+                    enabled ? std::min(8.f, maximum) : 1.f);
+  }
 }
 Images::Images(ImageLoader loader) : load(std::move(loader)) {
   white.upload({1, 1, {255, 255, 255, 255}});
@@ -151,22 +158,32 @@ Texture &Images::get(const Frame &f, const std::filesystem::path &path,
   const auto local = f.images.find(path);
   if (local != f.images.end()) {
     if (local->second && t.owner.lock() != local->second) {
-      t.upload(*local->second, false, linear);
+      t.upload(*local->second, false, linear, mipmaps);
       t.owner = local->second;
     }
   } else if (!t.id && !t.missing) {
-    try {
-      const auto img = load ? load(path) : nullptr;
-      if (!img)
-        throw std::runtime_error("image unavailable");
-      t.upload(*img, false, linear);
-    } catch (const std::exception &ex) {
-      if (++errors <= 12)
-        std::cerr << "Texture " << path << ": " << ex.what() << '\n';
-      t.missing = true;
-    }
+    load_file(t, path, linear);
   }
   return t.id && !t.missing ? t : white;
+}
+void Images::load_file(Texture &t, const std::filesystem::path &path, bool linear) {
+  try {
+    const auto img = load ? load(path) : nullptr;
+    if (!img)
+      throw std::runtime_error("image unavailable");
+    t.upload(*img, false, linear, mipmaps);
+  } catch (const std::exception &ex) {
+    if (++errors <= 12)
+      std::cerr << "Texture " << path << ": " << ex.what() << '\n';
+    t.missing = true;
+  }
+}
+void Images::set_mipmaps(bool enabled) {
+  if (mipmaps == enabled) return;
+  mipmaps = enabled;
+  white.set_mipmaps(enabled);
+  for (auto &[path, texture] : cache)
+    texture.set_mipmaps(enabled);
 }
 void Images::clear() {
   cache.clear();
@@ -271,11 +288,11 @@ void Fonts::sweep() {
 
 ViewBuffer::ViewBuffer() {
   glGenFramebuffers(1, &fbo);
-  glGenRenderbuffers(1, &depth);
 }
 ViewBuffer::~ViewBuffer() {
   glDeleteFramebuffers(1, &fbo);
-  glDeleteRenderbuffers(1, &depth);
+  for (auto &[size, depth] : depths)
+    glDeleteRenderbuffers(1, &depth);
 }
 void ViewBuffer::attach(Images &images, const Mirror &target) {
   if (target.texture.empty() || target.width <= 0 || target.height <= 0 ||
@@ -285,12 +302,25 @@ void ViewBuffer::attach(Images &images, const Mirror &target) {
   if (width != target.width || height != target.height) {
     width = target.width;
     height = target.height;
-    glBindRenderbuffer(GL_RENDERBUFFER, depth);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+    // Reuse a single framebuffer and a depth buffer per attachment size.
+    // Alternating mirror resolutions must not allocate depth storage each pass.
+    auto [it, fresh] = depths.try_emplace({width, height}, 0);
+    if (fresh) {
+      glGenRenderbuffers(1, &it->second);
+      glBindRenderbuffer(GL_RENDERBUFFER, it->second);
+      glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+      if (depths.size() > 8) {
+        auto old = depths.begin();
+        if (old == it) ++old;
+        glDeleteRenderbuffers(1, &old->second);
+        depths.erase(old);
+      }
+    }
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
-                              GL_RENDERBUFFER, depth);
+                              GL_RENDERBUFFER, it->second);
   }
   auto &color = images.cache[target.texture];
+  color.render_target = true;
   if (!color.id || color.width != width || color.height != height) {
     if (!color.id)
       glGenTextures(1, &color.id);

@@ -13,12 +13,12 @@ inline Image make_image(std::uint32_t width, std::uint32_t height) {
             std::vector<std::uint8_t>(4u * width * height)};
 }
 
-inline void put(Image& image, unsigned x, unsigned y, const Pixel& color) {
+OPENBUS_TRACE_LEAF inline void put(Image& image, unsigned x, unsigned y, const Pixel& color) {
     auto* dst = image.rgba.data() + 4u * (y * static_cast<unsigned>(image.width) + x);
     std::copy(color.begin(), color.end(), dst);
 }
 
-inline std::uint32_t packed(Reader& r, unsigned byte_count) {
+OPENBUS_TRACE_LEAF inline std::uint32_t packed(Reader& r, unsigned byte_count) {
     std::uint32_t out = 0;
     for (unsigned i = 0; i < byte_count; ++i) out |= std::uint32_t(r.u8()) << (i * 8);
     return out;
@@ -26,7 +26,7 @@ inline std::uint32_t packed(Reader& r, unsigned byte_count) {
 
 struct Masks {
     std::array<std::uint32_t, 4> bits{};
-    Pixel operator()(std::uint32_t word) const {
+    OPENBUS_TRACE_LEAF Pixel operator()(std::uint32_t word) const {
         Pixel color{255, 255, 255, 255};
         for (std::size_t i = 0; i < 4; ++i) {
             const auto mask = bits[i];

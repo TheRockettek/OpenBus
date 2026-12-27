@@ -23,10 +23,19 @@ constexpr Preference fields[] = {
     {"mirrors", "Live mirrors",
      "Render the vehicle's mirror cameras when looking through the cab.",
      display, &O::mirrors, 0, 1, 1},
-    {"mirror-size", "Mirror resolution",
-     "Each mirror is a separate square render target. Larger textures cost "
-     "more.",
+    {"mirror-size", "Maximum mirror resolution",
+     "Maximum square mirror target. Larger textures cost more.",
      display, &O::mirror_size, 64, 1024, 1},
+    {"mirror-interval", "Mirror update interval",
+     "Update each mirror every one to four drawn frames.", display, &O::mirror_interval, 1, 4, 1},
+    {"mirror-fps", "Mirror FPS limit",
+     "Absolute refresh cap per mirror. Zero is unlimited.", display, &O::mirror_fps, 0, 500, 1},
+    {"dynamic-mirrors", "Dynamic mirror resolution",
+     "Choose a smaller target when the projected glass needs fewer pixels.", display, &O::dynamic_mirrors, 0, 1, 1},
+    {"stagger-mirrors", "Stagger mirror updates",
+     "Spread eligible updates across frames when frame rate permits.", display, &O::stagger_mirrors, 0, 1, 1},
+    {"mipmaps", "Texture mipmaps",
+     "Generate and sample reduced-resolution texture levels.", display, &O::mipmaps, 0, 1, 1},
     {"shadows", "Shadows",
      "Directional shadows and nearby contact patches under vehicles and "
      "people.",
@@ -177,10 +186,14 @@ std::string Preference::display(const Options &o) const {
   }
   if (name == "parking" || name == "volume")
     return std::to_string(std::lround(get(o) * 100)) + " %";
-  if (name == "max-fps" && get(o) == 0)
+  if (name == "mirror-interval") {
+    constexpr std::array labels{"Every frame", "Every 2 frames", "Every 3 frames", "Every 4 frames"};
+    return labels.at(static_cast<std::size_t>(o.mirror_interval - 1));
+  }
+  if ((name == "max-fps" || name == "mirror-fps") && get(o) == 0)
     return "Unlimited";
   const auto suffix = name == "range"         ? " m"
-                      : name == "max-fps"     ? " fps"
+                      : (name == "max-fps" || name == "mirror-fps") ? " fps"
                       : name == "mirror-size" ? " px"
                                               : "";
   return std::to_string(std::lround(get(o))) + suffix;
@@ -314,8 +327,8 @@ Preferences Preferences::preset(const Content &content, const fs::path &name) {
       const auto mode = key(value());
       if (mode != "off" && mode != "economy" && mode != "full")
         throw std::invalid_argument("invalid mirror mode");
-      assign("mirrors", mode != "off",
-             mode == "economy" ? " (full update cadence)" : "");
+      assign("mirrors", mode != "off");
+      assign("mirror-interval", mode == "economy" ? 2 : 1);
     } else if (k == "performance_refltexsize") {
       const auto n = number(value());
       if (n < 0 || n > 30 || std::floor(n) != n)

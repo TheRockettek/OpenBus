@@ -84,7 +84,7 @@ When the user requests a durable behavior change, record it here or in the relev
 ## Maintenance requirements
 
 - Preserve a reproducible baseline for visual and behavioral comparisons. Use data-driven regressions, targeted mutation checks and repeatable graphics and AI benchmarks for subsequent development.
-- Keep native function tracing opt-in through `OPENBUS_ENABLE_TRACING` (default OFF). Tracing builds record completed calls of at least 1 µs in Perfetto-compatible JSON, with generated symbol maps alongside executables. Keep normal builds free of instrumentation.
+- Keep native function tracing opt-in through `OPENBUS_ENABLE_TRACING` (default OFF). Tracing builds record completed calls of at least 1 µs in Perfetto-compatible JSON, with generated symbol maps alongside executables. Aggregate high-frequency leaf implementation work in its caller by default. Preserve a detailed build option for investigating those leaves. Keep normal builds free of instrumentation.
 - `build.sh` and `build-trace.sh` configure separate Release desktop builds under `build/dev-desktop` and `build/trace-desktop`, explicitly selecting the tracing state. Both accept CMake build arguments and respect `CMAKE_BUILD_PARALLEL_LEVEL` (default 4).
 - Root owns build options, launchers, cross-domain integration and release decisions. Keep CMake 3.20+, C++20 and the display-free build working on Linux and Windows. Preserve public CLI and content formats or document migrations.
 - Treat installed game files as read-only. Keep builds, captures and local analysis in ignored output. Never package game data, private recovery exports or user profiles.

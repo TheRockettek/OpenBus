@@ -85,6 +85,7 @@ void benchmark_scene(Journey &journey) {
   if (o.menu)
     menu.emplace(sim.content, o);
   render::Planner planner;
+  render::MirrorScheduler mirrors;
   Benchmark run(o.benchmark, "CPU planner");
   run.run([&](Benchmark *bench) {
     if (!ui.frozen())
@@ -102,7 +103,7 @@ void benchmark_scene(Journey &journey) {
       ui.draw(frame, sim, scene);
     if (bench)
       bench->prepared(frame);
-    ui.last = planner.prepare(frame).stats();
+    ui.last = planner.prepare(frame, mirrors.select(frame)).stats();
     if (bench)
       bench->rendered(ui.last);
   });

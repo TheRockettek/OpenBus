@@ -1,4 +1,5 @@
 #include "masonry.hpp"
+#include "platform/trace_detail.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,33 +17,34 @@ const std::array<fs::path, count> names{
     ":standin/snow-roof", ":standin/windows",    ":standin/entrance"};
 
 // Repeatable variation for an individual tile, brick or group of texels.
-float noise(int x, int y) {
+OPENBUS_TRACE_LEAF float noise(int x, int y) {
   auto n = static_cast<unsigned>(x) * 1140071479u +
            static_cast<unsigned>(y) * 374761393u + 194u;
   n = (n ^ (n >> 13)) * 1274126177u;
   return static_cast<float>((n ^ (n >> 16)) >> 16) * (2.f / 65535.f) - 1.f;
 }
-float cloud(int x, int y, int period) {
+OPENBUS_TRACE_LEAF float ease(int p, int period) {
+  const auto t = float(p % period) / float(period);
+  return t * t * (3 - 2 * t);
+}
+OPENBUS_TRACE_LEAF float cloud(int x, int y, int period) {
   const auto n = 512 / period;
   const auto a = x / period, b = y / period;
-  const auto ease = [&](int p) {
-    const auto t = float(p % period) / float(period);
-    return t * t * (3 - 2 * t);
-  };
-  const auto row = [&](int j) {
-    return std::lerp(noise(a, j), noise((a + 1) % n, j), ease(x));
-  };
-  return std::lerp(row(b), row((b + 1) % n), ease(y));
+  const float u = ease(x, period), v = ease(y, period);
+  const auto top = std::lerp(noise(a, b), noise((a + 1) % n, b), u);
+  const auto bottom = std::lerp(noise(a, (b + 1) % n),
+                                noise((a + 1) % n, (b + 1) % n), u);
+  return std::lerp(top, bottom, v);
 }
-Point3 rgb(unsigned v) {
+OPENBUS_TRACE_LEAF Point3 rgb(unsigned v) {
   return {float((v >> 16) & 255), float((v >> 8) & 255), float(v & 255)};
 }
-Point3 gray(float v) { return {v, v, v}; }
-Point3 mix(Point3 a, Point3 b, float t) {
+OPENBUS_TRACE_LEAF Point3 gray(float v) { return {v, v, v}; }
+OPENBUS_TRACE_LEAF Point3 mix(Point3 a, Point3 b, float t) {
   return a + (b - a) * std::clamp(t, 0.f, 1.f);
 }
 
-Point3 masonry(Art art, int x, int y) {
+OPENBUS_TRACE_LEAF Point3 masonry(Art art, int x, int y) {
   const auto rough = cloud(x, y, 8) * 6 + noise(x, y) * 11;
   const auto stain = cloud(x, y, 128) * 8 + cloud(x, y, 32) * 4;
   if (art == Art::Plaster) {
@@ -66,7 +68,7 @@ Point3 masonry(Art art, int x, int y) {
   return gray(220 + stain + rough + noise(u / 32, row) * 19 + edge);
 }
 
-Point3 roofing(Art art, int x, int y) {
+OPENBUS_TRACE_LEAF Point3 roofing(Art art, int x, int y) {
   const auto colour = art == Art::Roof    ? 0xa64f34u
                       : art == Art::Umber ? 0x835342u
                                           : 0x54606bu;
@@ -91,7 +93,7 @@ Point3 roofing(Art art, int x, int y) {
   return tile;
 }
 
-Point3 window(int x, int y) {
+OPENBUS_TRACE_LEAF Point3 window(int x, int y) {
   // Four by four variants. Four padding texels on all sides keep
   // neighbouring panes out of the first levels of the mip chain.
   const auto style = x / 128 + 4 * (y / 128);
@@ -134,7 +136,7 @@ Point3 window(int x, int y) {
   return tint * (.58f + .42f * std::clamp(fall, 0.f, 1.f));
 }
 
-Point3 door(int x, int y) {
+OPENBUS_TRACE_LEAF Point3 door(int x, int y) {
   const int edge = std::min({x, y, 127 - x, 255 - y});
   if (edge < 5)
     return rgb(0x373432);

@@ -2,6 +2,7 @@
 #include "render/sampling.hpp"
 
 #include <numbers>
+#include <limits>
 #include <unordered_map>
 
 namespace openbus::app {
@@ -74,6 +75,66 @@ vehicle::Camera fit_side_mirror(const vehicle::Camera &settings,
   fitted.yaw = std::atan2(normal.x, normal.z);
   fitted.pitch = std::atan2(normal.y, std::hypot(normal.x, normal.z));
   return fitted;
+}
+
+int mirror_resolution(const render::Frame &frame, const render::Draw &draw,
+                      const Primitive &section, int maximum) {
+  const auto view = frame.camera.view() * draw.world;
+  const float vertical = std::tan(frame.camera.vertical_fov * std::numbers::pi_v<float> / 360.f);
+  const float horizontal = vertical * frame.camera.aspect;
+  float left = std::numeric_limits<float>::infinity(), right = -left;
+  float bottom = left, top = -left, u0 = left, u1 = -left, v0 = left, v1 = -left;
+  bool behind = false, in_front = false;
+  const auto end = std::size_t(section.first_index) + section.index_count;
+  for (auto i = std::size_t(section.first_index); i < end; ++i) {
+    const auto &vertex = draw.mesh->vertices.at(draw.mesh->indices.at(i));
+    const auto p = view.point(vertex.position);
+    if (p.z <= frame.camera.near_plane) {
+      behind = true;
+      continue;
+    }
+    in_front = true;
+    const float x = p.x / (horizontal * p.z);
+    const float y = p.y / (vertical * p.z);
+    left = std::min(left, x); right = std::max(right, x);
+    bottom = std::min(bottom, y); top = std::max(top, y);
+    u0 = std::min(u0, vertex.u); u1 = std::max(u1, vertex.u);
+    v0 = std::min(v0, vertex.v); v1 = std::max(v1, vertex.v);
+  }
+  // Near-plane intersections can have a large footprint. Keep the maximum
+  // rather than guessing the projected extent of clipped triangles.
+  if (!in_front || (!behind && (right < -1 || left > 1 || top < -1 || bottom > 1)))
+    return std::min(64, maximum);
+  if (behind || u1 - u0 < .01f || v1 - v0 < .01f)
+    return maximum;
+  // Mirror panels often show only a crop of the target. Account for that UV
+  // coverage so reducing the attachment does not undersample visible glass.
+  const float pixels = std::max((right - left) * static_cast<float>(frame.width) * .5f,
+                                (top - bottom) * static_cast<float>(frame.height) * .5f);
+  const float coverage = std::min({1.f, u1 - u0, v1 - v0});
+  const float needed = pixels / coverage;
+  int size = std::min(64, maximum);
+  while (size < maximum && static_cast<float>(size) < needed)
+    size = std::min(maximum, size * 2);
+  return size;
+}
+
+int MirrorScale::update(int desired, int maximum) {
+  desired = std::min(desired, maximum);
+  if (size == 0 || desired >= size || size > maximum) {
+    size = desired;
+    pending = frames = 0;
+  } else {
+    if (pending != desired) {
+      pending = desired;
+      frames = 0;
+    }
+    if (++frames >= 8) {
+      size = desired;
+      pending = frames = 0;
+    }
+  }
+  return size;
 }
 
 bool mirror_reversed(const Mesh &mesh, const Primitive &section,

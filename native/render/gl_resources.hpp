@@ -2,6 +2,7 @@
 
 #include "opengl.hpp"
 #include "plan.hpp"
+#include "platform/trace_detail.hpp"
 
 #include <epoxy/gl.h>
 #include <SDL3/SDL.h>
@@ -22,7 +23,7 @@ struct Context {
 class Program {
     GLuint id;
     std::unordered_map<std::string_view,GLint> locations;
-    GLint location(const char* name) {
+    OPENBUS_TRACE_LEAF GLint location(const char* name) {
         // Names are string literals with static storage duration.
         auto [it, fresh]=locations.try_emplace(name);
         if(fresh) it->second=glGetUniformLocation(id,name);
@@ -32,16 +33,16 @@ public:
     Program(const char* vertex, const char* pixel);
     Program(const Program&)=delete;
     ~Program() { glDeleteProgram(id); }
-    void use() const { glUseProgram(id); }
-    void set(const char* name, int i) { glUniform1i(location(name),i); }
-    void set(const char* name, float v) { glUniform1f(location(name),v); }
-    void set(const char* name, float x, float y) { glUniform2f(location(name),x,y); }
-    void set(const char* name, Point3 p) { glUniform3f(location(name),p.x,p.y,p.z); }
-    void set(const char* name, const Color& c) { glUniform4fv(location(name),1,c.data()); }
-    void colors(const char* name, std::span<const Color> values) {
+    OPENBUS_TRACE_LEAF void use() const { glUseProgram(id); }
+    OPENBUS_TRACE_LEAF void set(const char* name, int i) { glUniform1i(location(name),i); }
+    OPENBUS_TRACE_LEAF void set(const char* name, float v) { glUniform1f(location(name),v); }
+    OPENBUS_TRACE_LEAF void set(const char* name, float x, float y) { glUniform2f(location(name),x,y); }
+    OPENBUS_TRACE_LEAF void set(const char* name, Point3 p) { glUniform3f(location(name),p.x,p.y,p.z); }
+    OPENBUS_TRACE_LEAF void set(const char* name, const Color& c) { glUniform4fv(location(name),1,c.data()); }
+    OPENBUS_TRACE_LEAF void colors(const char* name, std::span<const Color> values) {
         if(!values.empty()) glUniform4fv(location(name),static_cast<GLsizei>(values.size()),values.front().data());
     }
-    void set(const char* name, const Mat4& m) { glUniformMatrix4fv(location(name),1,GL_FALSE,m.m.data()); }
+    OPENBUS_TRACE_LEAF void set(const char* name, const Mat4& m) { glUniformMatrix4fv(location(name),1,GL_FALSE,m.m.data()); }
 };
 
 struct Geometry {
@@ -57,11 +58,12 @@ struct Texture {
     int width{},height{};
     std::weak_ptr<const Image> owner;
     std::uint64_t last{};
-    bool missing=false;
+    bool missing=false,render_target=false,has_mipmaps=false;
     Texture()=default;
     Texture(const Texture&)=delete;
     ~Texture() { if(id) glDeleteTextures(1,&id); }
-    void upload(const Image& pixels, bool text=false, bool linear=false);
+    void upload(const Image& pixels, bool text=false, bool linear=false, bool mipmaps=true);
+    void set_mipmaps(bool enabled);
 };
 
 struct Images {
@@ -70,10 +72,13 @@ struct Images {
     ImageLoader load;
     std::uint64_t frame=0;
     std::size_t errors=0;
+    bool mipmaps=true;
     explicit Images(ImageLoader loader);
-    Texture& get(const Frame&, const std::filesystem::path&, bool linear=false);
+    OPENBUS_TRACE_LEAF Texture& get(const Frame&, const std::filesystem::path&, bool linear=false);
+    void load_file(Texture&, const std::filesystem::path&, bool linear);
     void clear();
     void sweep();
+    void set_mipmaps(bool enabled);
 };
 
 struct Fonts {
@@ -90,7 +95,8 @@ struct Fonts {
 };
 
 struct ViewBuffer {
-    GLuint fbo{},depth{};
+    GLuint fbo{};
+    std::map<std::pair<int,int>,GLuint> depths;
     int width{},height{};
     ViewBuffer();
     ViewBuffer(const ViewBuffer&)=delete;

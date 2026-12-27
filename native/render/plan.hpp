@@ -3,6 +3,7 @@
 #include "frame.hpp"
 #include "sampling.hpp"
 
+#include <chrono>
 #include <unordered_map>
 
 namespace openbus::render {
@@ -39,6 +40,7 @@ struct ViewPlan {
     }
     std::vector<const Particle*> particles; // sorted per view, back to front
     std::size_t visible{}, culled{}, triangles{};
+    bool updated=false;
 };
 
 struct Plan {
@@ -57,20 +59,40 @@ class Planner {
         float order;
         bool blend;
     };
+    struct PartBounds {Point3 center,half;};
     struct Entry {
         std::weak_ptr<const Mesh> owner;
         Bounds local{};
+        std::vector<PartBounds> parts;
     };
     std::unordered_map<const Mesh*,Entry> cache;
     Plan result;
     std::vector<Bounds> world;
     std::vector<Submission> submissions;
 public:
-    const Plan& prepare(const Frame&);
+    const Plan& prepare(const Frame&,std::span<const std::uint8_t> mirror_updates={});
     const Plan& prepare(Frame&&)=delete;
     void reset();
 private:
     void view(const Frame&,const Camera&,ViewPlan&,bool secondary);
+};
+
+// Mirror timing belongs to a consuming renderer, separate from simulation ticks.
+class MirrorScheduler {
+    struct Entry {
+        std::uint64_t frame{},ns{};
+    };
+    std::map<std::filesystem::path,Entry> last;
+    std::vector<std::uint8_t> updates;
+    std::uint64_t frame=0,previous=0;
+    double frame_ns=0;
+public:
+    std::span<const std::uint8_t> select(const Frame&,std::uint64_t now_ns);
+    std::span<const std::uint8_t> select(const Frame& f) {
+        return select(f,static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count()));
+    }
+    void reset();
 };
 
 // Orthographic, texel-stabilized shadow transform for the reference pass.

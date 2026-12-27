@@ -1,4 +1,5 @@
 #include "frame.hpp"
+#include "platform/trace_detail.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -45,13 +46,33 @@ Point3 Camera::ray(float x, float y) const {
                     cross(z, right) * (scale * y));
 }
 
-bool Camera::visible(Point3 center, float radius) const {
-  const auto p = view().point(center);
-  if (p.z + radius < near_plane || p.z - radius > far_plane)
-    return false;
-  const float ty = std::tan(vertical_fov * pi / 360), tx = ty * aspect;
-  return std::abs(p.x) <= tx * p.z + radius * std::sqrt(1 + tx * tx) &&
-         std::abs(p.y) <= ty * p.z + radius * std::sqrt(1 + ty * ty);
+Frustum::Frustum(const Camera &camera)
+    : view_(camera.view()), near_(camera.near_plane), far_(camera.far_plane),
+      ty_(std::tan(camera.vertical_fov * pi / 360)), tx_(ty_ * camera.aspect),
+      nx_(std::sqrt(1 + tx_ * tx_)), ny_(std::sqrt(1 + ty_ * ty_)) {}
+
+OPENBUS_TRACE_LEAF bool Frustum::visible(Point3 center, float radius) const {
+  const auto p = view_.point(center);
+  return p.z + radius >= near_ && p.z - radius <= far_ &&
+         std::abs(p.x) <= tx_ * p.z + radius * nx_ &&
+         std::abs(p.y) <= ty_ * p.z + radius * ny_;
+}
+
+OPENBUS_TRACE_LEAF bool Frustum::visible_box(Point3 center, Point3 half, const Mat4 &m) const {
+  const auto p = m.point(center);
+  // The camera-space AABB contains the entire transformed local box,
+  // including nonuniform scale and shear.
+  const Point3 h{
+      std::abs(m.m[0]) * half.x + std::abs(m.m[4]) * half.y + std::abs(m.m[8]) * half.z,
+      std::abs(m.m[1]) * half.x + std::abs(m.m[5]) * half.y + std::abs(m.m[9]) * half.z,
+      std::abs(m.m[2]) * half.x + std::abs(m.m[6]) * half.y + std::abs(m.m[10]) * half.z};
+  return p.z + h.z >= near_ && p.z - h.z <= far_ &&
+         std::abs(p.x) <= tx_ * (p.z + h.z) + h.x &&
+         std::abs(p.y) <= ty_ * (p.z + h.z) + h.y;
+}
+
+OPENBUS_TRACE_LEAF bool Camera::visible(Point3 center, float radius) const {
+  return Frustum(*this).visible(center, radius);
 }
 
 bool Environment::in_use(int mode, std::uint32_t placement) const {
@@ -100,7 +121,7 @@ Bounds bounds(const Mesh &mesh) {
   }
   return {(a + b) * 0.5f, length(b - a) * 0.5f};
 }
-Bounds transform(Bounds b, const Mat4 &m) {
+OPENBUS_TRACE_LEAF Bounds transform(Bounds b, const Mat4 &m) {
   // The largest column length is insufficient after nonuniform scaling
   // followed by a rotation of local axes. Bound the largest eigenvalue of
   // L^T L by its largest absolute row sum. Exact for orthogonal columns.

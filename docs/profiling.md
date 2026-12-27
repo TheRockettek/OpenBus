@@ -109,7 +109,7 @@ The first line is the schema. All fields are numeric or blank below that line. U
 | `draws` | Input scene instances before view-dependent culling |
 | `visible`, `culled` | Main-view visibility results |
 | `calls`, `triangles` | Opaque plus transparent primitive packets and their triangle count in the main view. Excludes overlays, the shadow pass and mirrors |
-| `mirrors`, `mirror_triangles` | Additional views and total triangles in them. A primitive visible in multiple mirrors contributes more than once |
+| `mirrors`, `mirror_triangles` | Secondary views actually updated and total triangles submitted to them. A primitive visible in multiple mirrors contributes more than once |
 | `meshes`, `textures` | Resident backend objects reported at the end of the render. CPU planning reports zero |
 | `missing_textures` | Provider texture error counter. Check the terminal for content diagnostics |
 | `lights`, `particles`, `overlays` | Sizes of those arrays on the submitted frame. Individual passes can select a subset |
@@ -128,11 +128,47 @@ OPENBUS_TRACE_FILE=build/session-trace.json ./build/trace-desktop/omsi-native --
 ctest --test-dir build/trace-desktop -R function-trace --output-on-failure
 ```
 
-Exit normally and open the JSON at [Perfetto](https://ui.perfetto.dev/). Each complete event contains a demangled function name, process and thread IDs, a monotonic start timestamp and duration in microseconds. Calls shorter than 1 µs are discarded before buffering. The default output is `openbus-trace-<pid>.json` in the working directory. `OPENBUS_TRACE_FILE` selects an explicit output path, and `OPENBUS_TRACE_FILE=off` suppresses capture while retaining the compiler hooks in an instrumented build. On Windows set the same environment variable in the launching shell. Choose a writable location outside installed content.
+Exit normally and open the JSON at [Perfetto](https://ui.perfetto.dev/). Each complete event contains a compact qualified function label, the complete demangled C++ signature under `args.signature`, process and thread IDs, a monotonic start timestamp and duration in microseconds. Calls shorter than 1 µs are discarded before buffering. The default output is `openbus-trace-<pid>.json` in the working directory. `OPENBUS_TRACE_FILE` selects an explicit output path, and `OPENBUS_TRACE_FILE=off` suppresses capture while retaining the compiler hooks in an instrumented build. On Windows set the same environment variable in the launching shell. Choose a writable location outside installed content.
 
-Keep the generated `.symbols` file next to its matching executable to resolve local and external C++ function names after relocation. If the map is unavailable, events use hexadecimal addresses. The native libraries, hosts and tools inherit compiler instrumentation automatically. GCC instruments inline project calls as well and excludes system headers. Clang instruments after inlining and keeps frame pointers to recover from exception unwinding, which can omit exit events for throwing functions. Prebuilt dependencies and GPU execution are outside the CPU function timeline. The stack supports up to 2,048 simultaneous instrumented call entries per thread.
+Keep the generated `.symbols` file next to its matching executable to resolve local and external C++ function names after relocation. If the map is unavailable, events use hexadecimal addresses. The native libraries, hosts and tools inherit compiler instrumentation automatically. The default focused trace excludes selected high-frequency implementation details at compile time. GCC also excludes system headers, inline scene math and selected hot value-type and packet helpers. Clang instruments after inlining and keeps frame pointers to recover from exception unwinding, which can omit exit events for throwing functions. Prebuilt dependencies and GPU execution are outside the CPU function timeline. The stack supports up to 2,048 simultaneous instrumented call entries per thread.
+
+Use the default focused trace for loading and frame investigations. It retains the image-format decoders, O3D section reads, procedural texture generation, asset cache misses, texture uploads, primary and mirror render passes, frame validation, draw planning and simulation stages. Binary reader primitives, individual texels and DDS blocks, per-cell junction cuts/emissions, individual VM operations and stack moves, per-bound frustum tests, uniform setters and ordinary texture cache lookups contribute to their enclosing operation without their own hooks. The label formatter preserves local class and lambda scopes and strips return-type and ABI noise. The seasonal image wrapper has its own label so it can be distinguished from the underlying image load.
+
+For a targeted investigation that needs the excluded implementation details, configure another build:
+
+```sh
+cmake --preset desktop -B build/trace-detail -DCMAKE_BUILD_TYPE=Release \
+  -DOPENBUS_ENABLE_TRACING=ON -DOPENBUS_TRACE_DETAILED=ON
+cmake --build build/trace-detail --parallel 4
+```
 
 The profiler uses fixed-size thread-local timing buffers and batches compact records to temporary storage. Name resolution and JSON conversion normally occur during orderly shutdown. A forced termination can leave an incomplete capture. Full instrumentation still adds clock reads and entry/exit calls, including for functions below the duration filter. Use an ordinary build and the matched frame benchmark for baseline performance measurements.
+
+### Interpret aggregated traces
+
+Perfetto slice durations are expressed in nanoseconds in SQL. Divide by 1,000,000 for milliseconds. Inclusive duration includes recorded children, so nested wrappers and repeated calls can sum to more than the elapsed session. Use self duration and the complete `args.signature` to distinguish work from its call chain. The 1 µs filter removes only short recorded events. In a detailed build, their entry and exit hooks still execute and can distort the apparent self duration of a hot loop.
+
+Inspect cold texture loads separately from steady rendering. Compare the regular build and a focused trace on the same scene before treating a decoder or planner as a performance bottleneck. The renderer exposes `Images::load_file`, `Texture::upload`, `OpenGL::render_primary`, `OpenGL::render_mirrors` and `OpenGL::shadow_map` separately. `validate_frame` separates repeated frame validation from cached mesh bounds and per-view packet selection. CPU submission times are distinct from the optional GPU elapsed-query times in the frame benchmark.
+
+A hidden D92 cab load in Grundorf on the Radeon 760M at 1280 × 720 with traffic and sound disabled produced 994,847 events in a full capture (228.33 MiB). The focused build produced a median 37,823 events (10.51 MiB) across three captures, reducing median capture wall time to 1.06 s from 21.84 s for the original full capture. The regular executable took 0.61 s. A separate 180-frame warmed run with matching draw counts measured median frame times of 4.47 ms in the regular build and 7.26 ms with focused capture enabled. Use focused traces for attribution and regular benchmarks for absolute performance.
+
+
+## Mirror resolution comparison
+
+Use the same optimized executable, resolution, camera, map, scene settings and mirror update interval in both runs. For example:
+
+```sh
+./build/dev-desktop/omsi-native --hidden --camera cab --size 1280x720 \
+  --no-audio --no-traffic --no-ui --mirror-size 1024 --no-dynamic-mirrors \
+  --warmup 30 --benchmark 120 --benchmark-step 0 --benchmark-csv build/mirrors-fixed.csv
+./build/dev-desktop/omsi-native --hidden --camera cab --size 1280x720 \
+  --no-audio --no-traffic --no-ui --mirror-size 1024 --dynamic-mirrors \
+  --warmup 30 --benchmark 120 --benchmark-step 0 --benchmark-csv build/mirrors-dynamic.csv
+```
+
+The Radeon 760M hardware comparison used three alternating 120-frame runs per configuration in the D92 cab on Grundorf. Main draw counts and mirror triangle counts matched. At a 1,024-pixel cap, median frame time changed from 7.27 ms to 4.82 ms and p95 from 9.90 ms to 6.15 ms. Median GPU time changed from 6.37 ms to 3.44 ms. The visible cab capture was pixel-identical between fixed and dynamic resolution. The two offscreen mirror targets were 64 × 64 while the visible target remained 1,024 × 1,024.
+
+At the default 256-pixel cap median frame time changed from 5.37 ms to 5.08 ms and p95 from 6.86 ms to 6.36 ms. The llvmpipe software renderer was slower with mixed target sizes in the same workload, so use `--no-dynamic-mirrors` when measuring that provider. These figures are machine- and scene-specific. Capture fresh results with the same renderer and settings before comparing another build.
 
 ## Compare two builds before changing an engine
 

@@ -112,7 +112,7 @@ void setting_profiles() {
     std::ofstream(game/"option_presets/City.oop")
         <<"[maxFPS]\r\n75\r\n[sound_vol_master]\r\n0.25\r\n[sound_scenery]\r\n"
           "[AIMaxCountRandom]\r\n120\r\n64\r\n0\r\n[AImaxCountScheduled]\r\n1000\r\n"
-          "[performance_maxObjDist]\n99999\n[performance_reflTexSize]\n9\n"
+          "[performance_maxObjDist]\n99999\n[performance_reflTexSize]\n9\n[performance_realreflexions]\neconomy\n"
           "[smokesystems]\n1\n345\n1\n0\n[AIPassFactor]\n115\n[ticketselling]\n2\n"
           "[no_collision]\n[wear_lifespan]\n1\n[shadow_stencil]\noff\n"
           "[last_driver]\nprivate label\n[radio]\nprivate location\n";
@@ -124,7 +124,7 @@ void setting_profiles() {
     check(profile.omitted==2 && v.cars==120 && v.walkers==64 && v.buses==64 && v.max_fps==75 &&
           v.ticket_mode==2 && v.passenger_factor==115 && v.wear_lifespan==1 && !v.collisions,"preset counts");
     check(!v.shadows && v.range==1200 && close(v.volume,.25f) && v.mirror_size==512 &&
-          v.particle_limit==345 && v.scenery_audio && !v.traffic_audio,"preset display and audio");
+          v.particle_limit==345 && v.scenery_audio && !v.traffic_audio && v.mirror_interval==2,"preset display and audio");
     profile.save(content,saved);
     check(profile.encode().find("private")==std::string::npos,"stored personal data");
     for(const auto& s:profile.notes) check(s.find("private")==std::string::npos,"printed personal data");
@@ -137,7 +137,7 @@ void setting_profiles() {
     fails([&]{Preferences::preset(content,"../settings.oop");},"escaped preset");
     fails([&]{profile.save(content,game/"bad.omsp");},"settings in installation");
     for(const char* text:{"volume nan","volume 0\nvolume 1","volume 0.3 tail","unknown 1","max-fps 4",
-                          "mirror-size 257","shadows 0.25","passenger-factor 501","particle-limit -1"}) {
+                          "mirror-size 257","mirror-interval 5","mirror-fps 501","mipmaps 2","shadows 0.25","passenger-factor 501","particle-limit -1"}) {
         std::ofstream(saved)<<"OMSI_NATIVE_SETTINGS 1\n"<<text<<'\n';
         fails([&]{Preferences::read(saved);},text);
     }
@@ -486,6 +486,13 @@ void parsing() {
     }
     fails([&]{parse({"--preset","current","--settings","one.omsp"});},"competing settings");
     fails([&]{parse({"--mirror-size","191"});},"mirror resolution");
+    const auto mirrors=parse({"--mirror-size","512","--mirror-interval","4","--mirror-fps","35",
+                              "--stagger-mirrors","--no-dynamic-mirrors","--no-mipmaps"});
+    check(mirrors.mirror_size==512 && mirrors.mirror_interval==4 && mirrors.mirror_fps==35 &&
+          mirrors.stagger_mirrors && !mirrors.dynamic_mirrors && !mirrors.mipmaps,"mirror rendering options");
+    fails([&]{parse({"--mirror-interval","0"});},"zero mirror interval");
+    fails([&]{parse({"--mirror-interval","5"});},"mirror interval limit");
+    fails([&]{parse({"--mirror-fps","501"});},"mirror FPS limit");
     fails([&]{parse({"--max-fps","2"});},"very low FPS");
     fails([&]{parse({"--ticket-mode","3"});},"ticket mode");
     fails([&]{parse({"--passenger-factor","501"});},"passenger demand");
@@ -630,6 +637,34 @@ void frame_math() {
     check(close(fit_side_mirror(corrected,seat,.46f).yaw,corrected.yaw) &&
           !close(mirror_camera(corrected,{},{-.4f,2,2}).forward,neutral.forward),
           "fitted side mirror preserves plausible calibration and parallax");
+    render::Frame frame;
+    frame.width=800; frame.height=600; frame.camera.aspect=4.f/3;
+    frame.camera.vertical_fov=90;
+    render::Draw panel;
+    auto mirror_mesh=std::make_shared<Mesh>(triangle());
+    for(auto& v:mirror_mesh->vertices) {
+        v.position*=.5f;
+        v.u=v.position.x+.5f;
+        v.v=v.position.y+.5f;
+    }
+    panel.mesh=mirror_mesh;
+    panel.world=Mat4::translation({0,0,10});
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==64,"small projected mirror target");
+    panel.world=Mat4::translation({0,0,2});
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==256,"near mirror scales to screen");
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],128)==128,"mirror resolution respects user maximum");
+    auto cropped_mesh=std::make_shared<Mesh>(*panel.mesh);
+    for(auto& v:cropped_mesh->vertices) {v.u*=.25f; v.v*=.25f;}
+    panel.mesh=cropped_mesh;
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==1024,"cropped mirror UVs preserve texel density");
+    panel.world=Mat4::translation({100,0,2});
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==64,"offscreen mirror uses minimum resolution");
+    MirrorScale scale;
+    check(scale.update(512,1024)==512 && scale.update(1024,1024)==1024,"mirror resolution grows immediately");
+    for(int i=0;i<7;++i)
+        check(scale.update(256,1024)==1024,"avoid repeated mirror downscale allocation");
+    check(scale.update(256,1024)==256,"stable dynamic downscale");
+    check(scale.update(1024,512)==512 && scale.update(256,128)==128,"maximum change takes effect immediately");
     auto surface=triangle();
     surface.vertices[0].u=.72f;
     surface.vertices[1].u=.5f;

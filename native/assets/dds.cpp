@@ -123,7 +123,7 @@ Surface surface(Reader &r) {
 using Block = std::array<Pixel, 16>;
 using Channel = std::array<std::uint8_t, 16>;
 
-Channel alpha(Reader &r) {
+OPENBUS_TRACE_LEAF Channel alpha(Reader &r) {
   std::array<unsigned, 8> table{r.u8(), r.u8()};
   const unsigned n = table[0] > table[1] ? 7 : 5;
   for (unsigned i = 1; i < n; ++i)
@@ -143,14 +143,14 @@ Channel alpha(Reader &r) {
   return result;
 }
 
-Pixel rgb565(std::uint16_t code) {
+OPENBUS_TRACE_LEAF Pixel rgb565(std::uint16_t code) {
   const unsigned red = code >> 11, green = (code >> 5) & 63, blue = code & 31;
   return {static_cast<std::uint8_t>((red << 3) | (red >> 2)),
           static_cast<std::uint8_t>((green << 2) | (green >> 4)),
           static_cast<std::uint8_t>((blue << 3) | (blue >> 2)), 255};
 }
 
-Block colors(Reader &r, bool alpha_mode) {
+OPENBUS_TRACE_LEAF Block colors(Reader &r, bool alpha_mode) {
   const auto a = r.u16(), b = r.u16();
   std::array<Pixel, 4> table{rgb565(a), rgb565(b), Pixel{}, Pixel{}};
   if (alpha_mode && a <= b) {
@@ -173,7 +173,7 @@ Block colors(Reader &r, bool alpha_mode) {
   return out;
 }
 
-Block decode_block(Reader &r, Format format) {
+OPENBUS_TRACE_LEAF Block decode_block(Reader &r, Format format) {
   if (format == Format::BC1)
     return colors(r, true);
   if (format == Format::BC4 || format == Format::BC5) {

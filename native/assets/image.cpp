@@ -10,7 +10,7 @@
 namespace openbus::assets::detail {
 namespace {
 
-Pixel bgr(Reader &r, unsigned depth, bool alpha) {
+OPENBUS_TRACE_LEAF Pixel bgr(Reader &r, unsigned depth, bool alpha) {
   if (depth == 15 || depth == 16) {
     return Masks{{0x7c00, 0x03e0, 0x001f, alpha ? 0x8000u : 0u}}(r.u16());
   }
@@ -109,6 +109,23 @@ Image read_bmp(Bytes data) {
   return image;
 }
 
+OPENBUS_TRACE_LEAF Pixel tga_pixel(Reader &r, unsigned kind, unsigned depth,
+                                   unsigned desc, unsigned first,
+                                   const std::vector<Pixel> &palette) {
+  if (kind == 2)
+    return bgr(r, depth, depth == 32 || (desc & 15) != 0);
+  if (depth != 8 && depth != 16)
+    throw std::runtime_error("unsupported TGA pixel size");
+  if (kind == 3) {
+    const auto c = r.u8();
+    return {c, c, c, depth == 16 ? r.u8() : std::uint8_t(255)};
+  }
+  const unsigned index = depth == 16 ? r.u16() : r.u8();
+  if (index < first || index - first >= palette.size())
+    throw std::runtime_error("TGA palette index out of range");
+  return palette[index - first];
+}
+
 Image read_tga(Bytes data) {
   Reader r{data};
   const auto id = r.u8(), map = r.u8(), type = r.u8();
@@ -129,31 +146,16 @@ Image read_tga(Bytes data) {
     for (unsigned i = 0; i < entries; ++i)
       palette.push_back(bgr(r, entry_bits, entry_bits != 15));
   }
-  const auto pixel = [&]() -> Pixel {
-    if (kind == 2)
-      return bgr(r, depth, depth == 32 || (desc & 15) != 0);
-    if (depth != 8 && depth != 16)
-      throw std::runtime_error("unsupported TGA pixel size");
-    if (kind == 3) {
-      const auto c = r.u8();
-      return {c, c, c, depth == 16 ? r.u8() : std::uint8_t(255)};
-    }
-    const unsigned index = depth == 16 ? r.u16() : r.u8();
-    if (index < first || index - first >= palette.size())
-      throw std::runtime_error("TGA palette index out of range");
-    return palette[index - first];
-  };
-
   auto image = make_image(width, height);
   for (unsigned i = 0; i < width * height;) {
     const unsigned packet = rle ? r.u8() : 0;
     const unsigned n = 1 + (packet & 127);
     if (n > width * height - i)
       throw std::runtime_error("TGA packet exceeds image");
-    auto color = pixel();
+    auto color = tga_pixel(r, kind, depth, desc, first, palette);
     for (unsigned j = 0; j < n; ++j, ++i) {
       if (j && !(packet & 128))
-        color = pixel();
+        color = tga_pixel(r, kind, depth, desc, first, palette);
       const auto col = i % width, row = i / width;
       put(image, desc & 16 ? width - col - 1 : col,
           desc & 32 ? row : height - row - 1, color);

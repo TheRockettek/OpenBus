@@ -1,6 +1,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include "platform/trace_detail.hpp"
 
 using namespace std::chrono_literals;
 
@@ -38,7 +39,32 @@ using namespace std::chrono_literals;
   }
 }
 
+[[gnu::noinline]] OPENBUS_TRACE_LEAF void trace_excluded_leaf() {
+  const auto end = std::chrono::steady_clock::now() + 10us;
+  while (std::chrono::steady_clock::now() < end)
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+
+[[gnu::noinline]] void trace_label_scope() {
+  struct Local {
+    [[gnu::noinline]] void operator()() const {
+      const auto end = std::chrono::steady_clock::now() + 10us;
+      while (std::chrono::steady_clock::now() < end)
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+    }
+  };
+  Local{}();
+  const auto lambda = [](auto duration) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(duration);
+    while (std::chrono::steady_clock::now() < end)
+      std::atomic_signal_fence(std::memory_order_seq_cst);
+  };
+  lambda(10);
+}
+
 int main() {
+  trace_excluded_leaf();
+  trace_label_scope();
   std::thread first(trace_worker);
   std::thread second(trace_worker);
   trace_worker();

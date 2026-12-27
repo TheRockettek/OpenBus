@@ -28,6 +28,76 @@ std::shared_ptr<Mesh> triangle() {
     return m;
 }
 
+void mirror_schedule() {
+    Frame f;
+    f.width=400; f.height=300;
+    for(int i=0;i<3;++i) {
+        auto camera=f.camera;
+        camera.forward={0,0,-1};
+        camera.far_plane=40;
+        f.mirrors.push_back({":mirror/"+std::to_string(i),camera,128,128});
+    }
+    MirrorScheduler scheduler;
+    constexpr std::uint64_t ms=1000000;
+    auto count=[&](std::uint64_t time) {
+        auto selected=scheduler.select(f,time*ms);
+        return std::count(selected.begin(),selected.end(),std::uint8_t{1});
+    };
+    for(int interval:{1,2,3,4}) {
+        scheduler.reset();
+        f.mirror_settings={interval,0,false};
+        check(count(100)==3,"initial mirrors must render");
+        for(int n=1;n<=interval*2;++n)
+            check(count(100+10*static_cast<unsigned>(n))==(n%interval==0?3:0),"mirror frame cadence");
+    }
+    scheduler.reset();
+    f.mirror_settings={1,30,false};
+    check(count(100)==3,"initial capped mirror update");
+    check(count(130)==0 && count(133)==0 && count(134)==3,"absolute cap never refreshes early");
+    check(count(167)==0 && count(168)==3,"absolute cap per mirror");
+    scheduler.reset();
+    f.mirror_settings={2,0,true};
+    check(count(100)==3 && count(110)==0,"stagger initial refresh");
+    check(count(120)==1 && count(130)==2 && count(140)==1,"stagger mirrors into separate frame groups");
+    scheduler.reset();
+    f.mirror_settings={1,20,true};
+    check(count(100)==3 && count(110)==0 && count(150)==1 &&
+          count(160)==1 && count(170)==1,"stagger capped mirrors when frame rate permits");
+    f.mirrors.clear();
+    check(count(180)==0,"empty scene clears cached mirror schedule");
+
+    f.mirrors.push_back({":mirror/0",f.camera,128,128});
+    f.mirrors[0].camera.forward={0,0,-1};
+    f.mirrors[0].camera.far_plane=40;
+    const auto mesh=triangle();
+    for(float z:{5.f,-5.f,-80.f}) {
+        auto& draw=f.draws.emplace_back();
+        draw.mesh=mesh;
+        draw.world=Mat4::translation({0,0,z});
+    }
+    Planner planner;
+    const auto& first=planner.prepare(f);
+    check(first.main.triangles==1 && first.mirrors[0].triangles==1 &&
+          first.mirrors[0].culled==2,"independent rear mirror frustum and far plane");
+    const std::array<std::uint8_t,1> skip{0};
+    const auto& skipped=planner.prepare(f,skip);
+    check(skipped.stats().mirrors==0 && skipped.stats().mirror_triangles==0 &&
+          skipped.mirrors[0].passes.empty() && skipped.main.triangles==1,"skip mirror planning and clear borrowed packets");
+    check(planner.prepare(f).stats().mirrors==1,"mirror plan restores after skipped pass");
+    auto split=triangle();
+    for(auto v:mesh->vertices) {
+        v.position.x+=100;
+        split->vertices.push_back(v);
+    }
+    split->indices.insert(split->indices.end(),{3,4,5});
+    split->parts.push_back({3,3,0});
+    f.draws.clear();
+    f.draws.emplace_back().mesh=split;
+    f.draws.back().world=Mat4::translation({0,0,-5});
+    check(planner.prepare(f).mirrors[0].triangles==1,"per-primitive mirror bounds reject offscreen sections");
+
+}
+
 void map_passes() {
     using enum RenderStage;
     const auto mesh=triangle();
@@ -251,6 +321,7 @@ void errors() {
 }
 
 int main() try {
+    mirror_schedule();
     map_passes();
     layout();
     errors();

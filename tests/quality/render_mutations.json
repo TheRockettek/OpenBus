@@ -32,8 +32,14 @@
   [
     "centre-only-side-cull",
     "native/render/frame.cpp",
-    "std::abs(p.x) <= tx * p.z + radius * std::sqrt(1 + tx * tx)",
-    "std::abs(p.x) <= tx * p.z"
+    "std::abs(p.x) <= tx_ * p.z + radius * nx_",
+    "std::abs(p.x) <= tx_ * p.z"
+  ],
+  [
+    "disable-mirror-primitive-cull",
+    "native/render/plan.cpp",
+    "if (!frustum.visible_box(box.center, box.half, local_view))",
+    "if (false && !frustum.visible_box(box.center, box.half, local_view))"
   ],
   [
     "force-depth-write",

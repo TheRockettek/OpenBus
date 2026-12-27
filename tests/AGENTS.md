@@ -10,7 +10,9 @@ Owns tests/ and its unlisted descendants.
 
 Keep default CTest offline with synthetic fixtures. Gate installation tests on explicit local content. Use temporary output directories. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
-- `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, output naming and runtime capture suppression.
+- `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf instrumentation, qualified local/lambda labels, output naming and runtime capture suppression.
+
+- Renderer and host regressions cover per-view primitive culling, mirror cadence and cap, stagger scheduling, dynamic sizing and cache reuse, GPU vertex/index storage and live mipmap settings.
 
 ## Work Guidance
 

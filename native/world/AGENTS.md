@@ -8,7 +8,7 @@ Owns native/world/ and its unlisted descendants.
 
 ## Local Contracts
 
-Preserve tile-local coordinates, path indices and seeded traffic. Test seams and missing definitions.
+Preserve tile-local coordinates, path indices and seeded traffic. Test seams and missing definitions. Focused tracing aggregates individual junction polygon cuts and emissions under junction generation while retaining field sweeps and junction-level timings.
 
 ## Work Guidance
 

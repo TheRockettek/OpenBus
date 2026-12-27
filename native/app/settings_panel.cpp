@@ -30,8 +30,13 @@ constexpr Widget widgets[]{
     {0, "wear", Type::Spin, {375, 256, 132, 22}},
     {0, "collisions", Type::Check, {28, 473, 369, 19}},
     {1, "max-fps", Type::Slider, {116, 56, 161, 25}},
-    {1, "mirrors", Type::Check, {20, 306, 207, 21}},
-    {1, "mirror-size", Type::Spin, {390, 304, 119, 22}},
+    {1, "mirrors", Type::Check, {20, 240, 207, 21}},
+    {1, "mirror-size", Type::Spin, {390, 238, 151, 22}},
+    {1, "mirror-interval", Type::Spin, {188, 270, 156, 22}},
+    {1, "mirror-fps", Type::Spin, {431, 270, 110, 22}},
+    {1, "dynamic-mirrors", Type::Check, {20, 306, 260, 21}},
+    {1, "stagger-mirrors", Type::Check, {292, 306, 260, 21}},
+    {1, "mipmaps", Type::Check, {20, 470, 254, 21}},
     {1, "shadows", Type::Check, {316, 400, 178, 20}},
     {1, "particle-limit", Type::Spin, {188, 376, 74, 22}},
     {1, "range", Type::Slider, {116, 168, 161, 25}},
@@ -276,7 +281,9 @@ void SettingsPanel::draw(render::Frame &f, const Session &s) const {
     form.label(20, 152, "View distance:");
     form.label(364, 155, "View distance changes on your next drive.", 205,
                dialog::muted);
-    form.label(274, 308, "Mirror resolution:");
+    form.label(257, 242, "Maximum resolution:");
+    form.label(20, 274, "Mirror update interval:");
+    form.label(355, 274, "FPS cap:");
     form.group({20, 352, 254, 105}, "Smoke systems", 96);
     form.label(28, 380, "Maximum particle count:");
     form.group({292, 368, 257, 97}, "Lighting", 57);

@@ -69,6 +69,7 @@ class OpenGL final : public Device {
   Fonts fonts;
   DepthBuffer depth;
   ViewBuffer mirror_target;
+  MirrorScheduler mirrors;
   Planner planner;
   int width{}, height{};
   Mat4 light_vp;
@@ -201,11 +202,12 @@ public:
     star_owner.reset();
     geometry.clear();
     images.clear();
+    mirrors.reset();
     fonts.glyphs.clear();
   }
 
 private:
-  void address(SamplerKey next) {
+  OPENBUS_TRACE_LEAF void address(SamplerKey next) {
     if (next == active_sampler)
       return;
     using Mode = SamplerKey::Mode;
@@ -241,7 +243,9 @@ private:
   void draw_world(const Frame &, const Camera &, const ViewPlan &);
   void effects(const Frame &, const Camera &, const ViewPlan &);
   void interface(const Frame &);
-  void bind(const Frame &f, unsigned unit, const std::filesystem::path &p,
+  void render_mirrors(const Frame &, const Plan &);
+  void render_primary(const Frame &, const ViewPlan &);
+  OPENBUS_TRACE_LEAF void bind(const Frame &f, unsigned unit, const std::filesystem::path &p,
             bool linear = false) {
     glActiveTexture(GL_TEXTURE0 + unit);
     glBindTexture(GL_TEXTURE_2D, images.get(f, p, linear).id);
@@ -689,20 +693,14 @@ void OpenGL::interface(const Frame &f) {
   }
 }
 
-Stats OpenGL::render(const Frame &f) {
-  width = f.width;
-  height = f.height;
-  const auto &plan = planner.prepare(f);
-  std::erase_if(geometry,
-                [](const auto &item) { return item.second.owner.expired(); });
-  images.sweep();
-  fonts.sweep();
-  light_vp = sun_matrix(f);
-  Stats stats = plan.stats();
-  if (f.environment.shadows)
-    shadow_map(f, plan);
+void OpenGL::render_mirrors(const Frame &f, const Plan &plan) {
   for (std::size_t i = 0; i < f.mirrors.size(); ++i) {
     const auto &mirror = f.mirrors[i];
+    if (!plan.mirrors[i].updated) {
+      // Keep cached targets resident even when their update interval is long.
+      images.cache.at(mirror.texture).last = images.frame;
+      continue;
+    }
     // Flip both axes. This combines horizontal reflection with GL's
     // bottom-left framebuffer to top-left texture conversion.
     Camera c = mirror.camera;
@@ -712,12 +710,43 @@ Stats OpenGL::render(const Frame &f) {
     draw_world(f, c, plan.mirrors[i]);
     effects(f, c, plan.mirrors[i]);
   }
-  if (!f.mirrors.empty())
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+void OpenGL::render_primary(const Frame &f, const ViewPlan &view) {
   background(f, f.camera, width, height);
-  draw_world(f, f.camera, plan.main);
-  effects(f, f.camera, plan.main);
+  draw_world(f, f.camera, view);
+  effects(f, f.camera, view);
   interface(f);
+}
+
+Stats OpenGL::render(const Frame &f) {
+  width = f.width;
+  height = f.height;
+  if (images.mipmaps != f.mipmaps) {
+    images.set_mipmaps(f.mipmaps);
+    const auto filter = f.mipmaps ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR;
+    for (auto sampler : {coverage_sampler, edge_sampler, border_sampler})
+      glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, filter);
+    if (epoxy_has_gl_extension("GL_EXT_texture_filter_anisotropic")) {
+      float limit = 1;
+      glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &limit);
+      for (auto sampler : {edge_sampler, border_sampler})
+        glSamplerParameterf(sampler, GL_TEXTURE_MAX_ANISOTROPY_EXT,
+                            f.mipmaps ? std::min(8.f, limit) : 1.f);
+    }
+  }
+  const auto &plan = planner.prepare(f, mirrors.select(f));
+  std::erase_if(geometry,
+                [](const auto &item) { return item.second.owner.expired(); });
+  images.sweep();
+  fonts.sweep();
+  light_vp = sun_matrix(f);
+  Stats stats = plan.stats();
+  if (f.environment.shadows)
+    shadow_map(f, plan);
+  if (!f.mirrors.empty())
+    render_mirrors(f, plan);
+  render_primary(f, plan.main);
   stats.resident_meshes = geometry.size();
   stats.textures = images.cache.size();
   stats.missing_textures = images.errors;

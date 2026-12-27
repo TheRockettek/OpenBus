@@ -13,6 +13,7 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 ## Work Guidance
 
 - Use the `openbus` C++ namespace for project APIs.
+- Keep script execution and run boundaries visible in focused traces. Aggregate individual VM operations and stack manipulation into those scopes.
 
 ## Verification
 

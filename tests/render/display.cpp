@@ -1,5 +1,6 @@
 #include "render/opengl.hpp"
 #include "render/capture.hpp"
+#include "render/gl_resources.hpp"
 
 #include <SDL3/SDL.h>
 #include <iostream>
@@ -400,11 +401,59 @@ void reflections(Device& device) {
               pixel(image,224,126,1)>180 && pixel(image,224,126,0)<80,message);
     };
     check_orientation("mirror keeps right marker on the right");
+    device.reset_cache();
+    frame.mirror_settings.interval=2;
+    check(device.render(frame).mirrors==1,"initial scheduled mirror");
+    auto cached=device.capture();
+    frame.images["right-panel"]=solid(0,0,255);
+    check(device.render(frame).mirrors==0,"alternate frame mirror skip");
+    check(device.capture().rgba==cached.rgba,"skipped mirror retains previous texture");
+    check(device.render(frame).mirrors==1 && pixel(device.capture(),256,126,2)>180,
+          "mirror refreshes updated image");
+    frame.images["right-panel"]=solid(255,0,0);
+    frame.mirror_settings.interval=1;
     auto reversed=rectangle(":mirror/0");
     for (auto& vertex:reversed->vertices) vertex.u=1-vertex.u;
     frame.draws[0].mesh=reversed;
     frame.draws[0].bindings.emplace_back().reverse_u=true;
     check_orientation("authored reflection stays upright and correctly handed");
+}
+
+// Verify actual GPU storage and the mipmap upload/toggle contract.
+void texture_buffers(Device& device) {
+    gl::Geometry geometry(rectangle("test"));
+    check(glIsBuffer(geometry.buffers[0]) && glIsBuffer(geometry.buffers[1]),"GPU vertex and index buffers");
+    glBindVertexArray(geometry.vao);
+    glBindBuffer(GL_ARRAY_BUFFER,geometry.buffers[0]);
+    GLint bytes=0;
+    glGetBufferParameteriv(GL_ARRAY_BUFFER,GL_BUFFER_SIZE,&bytes);
+    check(bytes==4*static_cast<GLint>(sizeof(Vertex)),"GPU vertex bytes");
+    glGetBufferParameteriv(GL_ELEMENT_ARRAY_BUFFER,GL_BUFFER_SIZE,&bytes);
+    check(bytes==6*static_cast<GLint>(sizeof(std::uint32_t)),"GPU index bytes");
+    glBindVertexArray(0);
+    gl::Texture tex;
+    Image pixels{8,8,std::vector<std::uint8_t>(8*8*4,255)};
+    tex.upload(pixels,false,false,false);
+    GLint level=0,filter=0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,1,GL_TEXTURE_WIDTH,&level);
+    check(level==0,"mipmaps disabled during upload");
+    tex.set_mipmaps(true);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,1,GL_TEXTURE_WIDTH,&level);
+    check(level==4,"enabling mipmaps generates levels on resident texture");
+    tex.set_mipmaps(false);
+    glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,&level);
+    glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,&filter);
+    check(level==0 && filter==GL_LINEAR,"disabling mipmaps selects base level");
+    Frame f;
+    f.width=480; f.height=300;
+    for(bool enabled:{false,true}) {
+        f.mipmaps=enabled;
+        device.render(f);
+        GLint sampler=0;
+        glGetIntegeri_v(GL_SAMPLER_BINDING,8,&sampler);
+        glGetSamplerParameteriv(static_cast<GLuint>(sampler),GL_TEXTURE_MIN_FILTER,&filter);
+        check(filter==(enabled?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR),"coverage sampler follows live mipmap setting");
+    }
 }
 
 // All draws use the same mesh and pixel data. Only per-draw addressing
@@ -695,6 +744,7 @@ int main(int argc,char** argv) try {
     map_priorities(*dev);
     order_at_distance(*dev);
     reflections(*dev);
+    texture_buffers(*dev);
     addressing(*dev);
     std::cout<<"OpenGL rendering test passed\n";
     return 0;

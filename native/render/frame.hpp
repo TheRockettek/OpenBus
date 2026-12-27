@@ -31,6 +31,18 @@ struct Camera {
     bool visible(Point3 center, float radius) const;
 };
 
+// Precompute camera-space transforms and normalized side-plane distances once
+// per view, rather than rebuilding them for every scene bound.
+class Frustum {
+    Mat4 view_;
+    float near_,far_,ty_,tx_,nx_,ny_;
+public:
+    explicit Frustum(const Camera&);
+    bool visible(Point3 center,float radius) const;
+    Mat4 local_view(const Mat4& world) const {return view_*world;}
+    bool visible_box(Point3 center,Point3 half,const Mat4& local_to_view) const;
+};
+
 struct Star {
     Point3 direction; // unit equatorial vector, transformed by equator_to_world
     Point3 color;     // display RGB including the catalogue intensity
@@ -158,6 +170,11 @@ struct Mirror {
     int width=256, height=256;
 };
 
+struct MirrorSettings {
+    int interval=1, max_fps=0;
+    bool stagger=false;
+};
+
 struct ContactShadow {
     Point3 position{},forward{0,0,1}; // chassis centre projected to road, unit axis
     float half_width=1,half_length=1,strength=.77f;
@@ -189,6 +206,8 @@ struct Frame {
     Environment environment;
     std::vector<Draw> draws;
     std::vector<Mirror> mirrors;
+    MirrorSettings mirror_settings;
+    bool mipmaps=true;
     std::vector<LocalLight> lights;
     std::vector<ContactShadow> contacts;
     std::vector<Flare> flares;

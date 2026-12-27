@@ -28,7 +28,7 @@ To work entirely inside the desktop program, use `./omsi-linux --sheet settings`
 
 ### Panel controls
 
-The Options window has four tabs. **General** covers profiles, ticket sales, wear and collisions. **Graphics** contains frame rate, visibility, mirrors, particle limit and shadows. **Sound** controls volume and the two ambient sources. **AI Traffic** contains vehicle, pedestrian, parking and boarding density settings. The Linux panel exposes 19 supported controls. The original includes additional pages and fields. A tab can mix immediate display changes with simulation values that take effect on the next drive.
+The Options window has four tabs. **General** covers profiles, ticket sales, wear and collisions. **Graphics** contains frame rate, visibility, mirrors, particle limit and shadows. **Sound** controls volume and the two ambient sources. **AI Traffic** contains vehicle, pedestrian, parking and boarding density settings. The native panel exposes the supported settings listed below. The original includes additional pages and fields. A tab can mix immediate display changes with simulation values that take effect on the next drive.
 
 | Input | Effect |
 |---|---|
@@ -53,7 +53,12 @@ Display and sound settings take effect when you apply. A drive launched with `--
 |---|---|---|
 | `--max-fps N` | 0 or 5–500. Default 0 | Interactive frame cap. Zero permits the display and backend to set the pace. Vsync can impose a lower rate. Hidden captures and fixed-length CLI runs have no added wait |
 | `--mirrors`, `--no-mirrors` | Enabled by default | Live, non-recursive cab cameras where supported. Disabling removes their scheduled secondary views |
-| `--mirror-size N` | 64, 128, 256, 512, 1024. Default 256 | Width and height in pixels of each mirror texture. Doubling the edge quadruples the number of pixels on each surface |
+| `--mirror-size N` | 64, 128, 256, 512, 1024. Default 256 | Maximum square mirror target size. Doubling the edge quadruples its pixel count |
+| `--dynamic-mirrors`, `--no-dynamic-mirrors` | Enabled by default | Select a power-of-two resolution from the projected glass size and UV coverage, up to the maximum. A stable smaller request reduces the target after eight frames. Disable for fixed resolution |
+| `--mirror-interval N` | 1–4. Default 1 | Render each mirror every N drawn frames |
+| `--mirror-fps N` | 0–500. Default 0 | Absolute per-mirror update cap. Zero is unlimited. Both the frame interval and cap must allow an update |
+| `--stagger-mirrors`, `--no-stagger-mirrors` | Disabled by default | Spread eligible updates across frames when the display rate is sufficiently high. First use always renders the target |
+| `--mipmaps`, `--no-mipmaps` | Enabled by default | Generate and sample mipmaps for ordinary textures. Live changes update resident texture and sampler state |
 | `--shadows`, `--no-shadows` | Enabled by default | Controls the shadow pass and nearby contact patches. Map view has separate lighting rules |
 | `--particle-limit N` | 0–2,048. Default 2,048 | Submission cap for billboard particles such as exhaust. Zero hides these draws. Emission simulation, rain and snowfall have separate controls |
 | `--volume FRACTION` | 0–1. Default 0.7 | Master gain. Zero keeps the mixer running. `--no-audio` disables audio initialization |
@@ -97,7 +102,7 @@ The [original load routine](../recovered/index.html#0082f7d0) and [save routine]
 | Original record | Native field | Interpretation |
 |---|---|---|
 | `[maxFPS]` | `max-fps` | Zero disables the added cap. Positive inputs use at least 5 and at most 500 |
-| `[performance_realreflexions]` | `mirrors` | `off` disables. Both `full` and `economy` request the live cameras. The native renderer updates them each drawn frame |
+| `[performance_realreflexions]` | `mirrors`, `mirror-interval` | `off` disables, `full` updates every frame and `economy` updates every two frames |
 | `[performance_reflTexSize]` | `mirror-size` | Raise 2 to the integer exponent. Limit the resulting square side to 64–1,024 pixels |
 | `[shadow_stencil]` | `shadows` | `on` or `off` requests the native shadow implementation |
 | `[smokesystems]` | `particle-limit` | A disabled first value gives zero. Otherwise take the second value as the count limit. Other system flags have no equivalent in the profile |

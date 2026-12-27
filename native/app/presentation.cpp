@@ -391,6 +391,12 @@ fs::path Presentation::road_source(std::uint32_t id, bool bus) const {
   return car ? car->info().source : fs::path{};
 }
 
+bool Presentation::visible_in_views(Point3 position, float radius) const {
+  return std::any_of(view_frusta.begin(), view_frusta.end(), [&](const auto &view) {
+    return view.visible(position, radius);
+  });
+}
+
 void Presentation::agents(render::Frame &f, float dt) {
   rail(f, dt);
   displayed_services = substitute_services = 0;
@@ -444,7 +450,7 @@ void Presentation::agents(render::Frame &f, float dt) {
     metres = std::fmod(metres + dt * a.speed, 32768.f);
     const auto pos = a.transform.point({});
     const auto d = length(f.camera.position - pos);
-    if (d > sim.options.range || (d > 75 && !f.camera.visible(pos, 6)))
+    if (d > sim.options.range || (d > 75 && !visible_in_views(pos, 6)))
       continue;
     Numbers vars{{"velocity", a.speed * 3.6f},
                  {"ai_brakelights", a.stopped ? 1.f : 0.f},
@@ -508,7 +514,7 @@ void Presentation::scenery(render::Frame &f) {
           f, a.ground ? render::Layer::Roads : render::Layer::Scenery, a.id);
       const float d = length(a.transform.point({}) - f.camera.position);
       if (d > sim.options.range ||
-          (d > 95 && !f.camera.visible(a.transform.point({}), 20)))
+          (d > 95 && !visible_in_views(a.transform.point({}), 20)))
         continue;
       const auto phase =
           a.signal < 0 ? -1 : sim.landscape.traffic.aspect(a.parent, a.signal);
@@ -718,6 +724,19 @@ void Presentation::player(render::Frame &f, float dt) {
       const auto &cameras_spec = spec.mirrors;
       for (auto &section : draw.mesh->parts) {
         const auto &material = draw.material(section.material);
+        // Another section may share a material that was already redirected
+        // to a mirror earlier in this mesh. Include all sampled glass in
+        // the resolution estimate without changing its established UV basis.
+        if (material.texture.generic_string().starts_with(":mirror/")) {
+          if (sim.options.dynamic_mirrors) {
+            const auto existing = std::find_if(f.mirrors.begin(), f.mirrors.end(),
+                            [&](const auto &mirror) { return mirror.texture == material.texture; });
+            if (existing != f.mirrors.end())
+              existing->width = existing->height = std::max(existing->width,
+                  mirror_resolution(f, draw, section, sim.options.mirror_size));
+          }
+          continue;
+        }
         auto name = key(material.texture.filename().string());
         if (name.empty())
           name = key(material.name);
@@ -747,15 +766,20 @@ void Presentation::player(render::Frame &f, float dt) {
               draw.bindings.resize(draw.mesh->materials.size());
             draw.bindings[section.material].reverse_u = true;
           }
-          if (std::any_of(f.mirrors.begin(), f.mirrors.end(),
-                          [&](const auto &mirror) {
-                            return mirror.texture == texture;
-                          }))
+          const auto size = sim.options.dynamic_mirrors
+                                ? mirror_resolution(f, draw, section, sim.options.mirror_size)
+                                : sim.options.mirror_size;
+          const auto existing = std::find_if(f.mirrors.begin(), f.mirrors.end(),
+                          [&](const auto &mirror) { return mirror.texture == texture; });
+          if (existing != f.mirrors.end()) {
+            existing->width = existing->height = std::max(existing->width, size);
             break;
+          }
           auto &mirror = f.mirrors.emplace_back();
           mirror.texture = texture;
-          mirror.width = mirror.height = sim.options.mirror_size;
+          mirror.width = mirror.height = size;
           mirror.camera = mirror_camera(mc, transform, f.camera.position);
+          mirror.camera.far_plane = f.camera.far_plane;
           break;
         }
       }
@@ -886,6 +910,28 @@ render::Frame Presentation::build(int w, int h) {
   e.shadows = e.shadows && sim.options.shadows && cameras.view != View::Map;
   e.headlights = state.headlights ? 1.f : 0.f;
   const auto transform = state.transform();
+  f.mirror_settings = {sim.options.mirror_interval, sim.options.mirror_fps, sim.options.stagger_mirrors};
+  f.mipmaps = sim.options.mipmaps;
+  // Scene assembly precedes mirror mesh discovery. Treat potential mirror
+  // frusta as part of the visibility union so objects behind the driver
+  // survive until the planner performs exact per-view mesh culling.
+  view_frusta.clear();
+  view_frusta.emplace_back(f.camera);
+  if (sim.options.mirrors && cameras.inside()) {
+    const auto &spec = sim.bus->spec();
+    for (std::size_t i = 0; i < spec.mirrors.size() && i < 6; ++i) {
+      const auto add = [&](const vehicle::Camera &settings) {
+        auto c = mirror_camera(settings, transform, f.camera.position);
+        c.far_plane = f.camera.far_plane;
+        view_frusta.emplace_back(c);
+      };
+      add(spec.mirrors[i]);
+      if (body && i < 2 && spec.default_camera < spec.driver_cameras.size()) {
+        const auto [width, height] = body->side_mirror_half_size();
+        add(fit_side_mirror(spec.mirrors[i], spec.driver_cameras[spec.default_camera], width / height));
+      }
+    }
+  }
   e.snow = sim.snow();
   if (e.rain > .001f)
     e.precipitation_texture = sim.content.find(e.snow ? "Texture/snowflake.tga"
@@ -932,6 +978,16 @@ render::Frame Presentation::build(int w, int h) {
   scenery(f);
   agents(f, dt);
   player(f, dt);
+  if (sim.options.dynamic_mirrors) {
+    std::erase_if(mirror_scales, [&](const auto &entry) {
+      return std::none_of(f.mirrors.begin(), f.mirrors.end(), [&](const auto &mirror) {
+        return mirror.texture == entry.first;
+      });
+    });
+    for (auto &mirror : f.mirrors)
+      mirror.width = mirror.height = mirror_scales[mirror.texture].update(mirror.width, sim.options.mirror_size);
+  } else
+    mirror_scales.clear();
   if (!sim.options.shadows || cameras.view == View::Map)
     f.contacts.clear();
   if (f.contacts.size() > render::max_contact_shadows) {

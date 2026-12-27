@@ -93,11 +93,125 @@ std::string json_string(const std::string &value) {
   return result;
 }
 
+// The timeline uses a compact qualified name. Preserve the exact demangled
+// signature separately so overloads and template instantiations remain inspectable.
+std::string short_name(std::string_view signature) {
+  if (signature.starts_with("_GLOBAL__sub_I__"))
+    return "translation unit initialization";
+  if (signature.starts_with("__static_initialization_and_destruction_"))
+    return "static initialization";
+
+  const auto balanced_end = [&](std::size_t begin, char open, char close) {
+    unsigned depth = 1;
+    auto end = begin + 1;
+    while (end < signature.size() && depth) {
+      if (signature[end] == open) ++depth;
+      if (signature[end] == close) --depth;
+      ++end;
+    }
+    return depth ? std::string_view::npos : end;
+  };
+
+  std::string result;
+  for (std::size_t i = 0; i < signature.size(); ++i) {
+    const auto remaining = signature.substr(i);
+    if (remaining.starts_with("(anonymous namespace)::")) {
+      result += "local::";
+      i += std::string_view("(anonymous namespace)::").size() - 1;
+      continue;
+    }
+    if (remaining.starts_with("openbus::")) {
+      i += std::string_view("openbus::").size() - 1;
+      continue;
+    }
+    if (remaining.starts_with("[abi:")) {
+      const auto end = signature.find(']', i);
+      if (end != std::string_view::npos) {
+        i = end;
+        continue;
+      }
+    }
+    // GCC names lambdas within their enclosing function signature. Keep
+    // their identity instead of attributing every invocation to the parent.
+    if (remaining.starts_with("{lambda")) {
+      const auto end = balanced_end(i, '{', '}');
+      if (end != std::string_view::npos) {
+        const auto lambda = signature.substr(i, end - i);
+        result += "lambda";
+        if (const auto id = lambda.rfind('#'); id != std::string_view::npos)
+          result += lambda.substr(id, lambda.size() - id - 1);
+        i = end - 1;
+        continue;
+      }
+    }
+    // Clang uses numbered local closure types.
+    if (remaining.starts_with("$_")) {
+      auto end = i + 2;
+      while (end < signature.size() && signature[end] >= '0' && signature[end] <= '9')
+        ++end;
+      if (end > i + 2) {
+        result += "lambda#";
+        result += signature.substr(i + 2, end - i - 2);
+        i = end - 1;
+        continue;
+      }
+    }
+    const char c = signature[i];
+    if (c == '<') {
+      const auto scope = result.rfind("::");
+      const auto token = std::string_view(result).substr(
+          scope == std::string::npos ? 0 : scope + 2);
+      if (!token.starts_with("operator") || token.starts_with("operator()") ||
+          token.starts_with("operator[]")) {
+        const auto end = balanced_end(i, '<', '>');
+        if (end != std::string_view::npos) {
+          result += "<...>";
+          i = end - 1;
+          continue;
+        }
+      }
+    }
+    if (c == '(') {
+      if (result.ends_with("operator") && remaining.starts_with("()")) {
+        result += "()";
+        ++i;
+        continue;
+      }
+      const auto end = balanced_end(i, '(', ')');
+      if (end != std::string_view::npos && signature.substr(end).starts_with("::")) {
+        i = end - 1;
+        continue; // Enclosing function scope, not the final argument list.
+      }
+      break;
+    }
+    result += c;
+  }
+  // Demangled template and lambda symbols may include a return type.
+  // Preserve spaces in operator new/delete and conversion operators.
+  const auto op = result.rfind("operator");
+  const auto space = result.rfind(' ', op);
+  if (space != std::string::npos)
+    result.erase(0, space + 1);
+
+  // These nested overloads otherwise combine into one misleading asset
+  // loading total in Perfetto's name-based aggregation.
+  if (result == "assets::Library::image" &&
+      signature.find("openbus::assets::Season") != std::string_view::npos)
+    return "assets::Library::seasonal_image";
+  return result.empty() ? std::string(signature) : result;
+}
+
+struct Symbol {
+  std::string name, signature;
+  explicit Symbol(const std::string &value)
+      : name(json_string(short_name(value))), signature(json_string(value)) {}
+};
+
 // The symbol file contains link-time addresses. Translate with the address of
 // our entry hook to account for executable relocation (PIE and Windows ASLR).
 class Symbols {
   Address anchor_ = 0;
-  std::unordered_map<Address, std::string> names_;
+  std::unordered_map<Address, Symbol> names_;
 
 public:
   Symbols() {
@@ -119,11 +233,11 @@ public:
       const std::string name(end + 3);
       if (name == "__cyg_profile_func_enter")
         anchor_ = address;
-      names_.try_emplace(address, json_string(name));
+      names_.try_emplace(address, name);
     }
   }
 
-  const std::string &name(Address function) {
+  const Symbol &name(Address function) {
     const auto address =
         anchor_
             ? function - reinterpret_cast<Address>(&__cyg_profile_func_enter) +
@@ -135,7 +249,7 @@ public:
     char label[2 + sizeof(Address) * 2 + 1];
     std::snprintf(label, sizeof(label), "0x%llx",
                   static_cast<unsigned long long>(address));
-    return names_.emplace(address, json_string(label)).first->second;
+    return names_.try_emplace(address, label).first->second;
   }
 };
 
@@ -191,16 +305,16 @@ public:
       symbols_ = new Symbols;
     for (std::size_t i = 0; i < count; ++i) {
       const auto &event = events[i];
-      const auto &name = symbols_->name(event.function);
+      const auto &symbol = symbols_->name(event.function);
       std::fprintf(file_,
                    "%s{\"name\":%s,\"cat\":\"function\",\"ph\":\"X\",\"pid\":%"
                    "lu,\"tid\":%u,"
-                   "\"ts\":%lld.%03lld,\"dur\":%lld.%03lld}",
-                   first_ ? "" : ",\n", name.c_str(), pid_, thread,
+                   "\"ts\":%lld.%03lld,\"dur\":%lld.%03lld,\"args\":{\"signature\":%s}}",
+                   first_ ? "" : ",\n", symbol.name.c_str(), pid_, thread,
                    static_cast<long long>(event.start / 1000),
                    static_cast<long long>(event.start % 1000),
                    static_cast<long long>(event.duration / 1000),
-                   static_cast<long long>(event.duration % 1000));
+                   static_cast<long long>(event.duration % 1000), symbol.signature.c_str());
       first_ = false;
     }
   }
