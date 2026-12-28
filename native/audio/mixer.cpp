@@ -472,6 +472,8 @@ struct Environment {
       const bool failed = channel.state.failed;
       const bool scripted = channel.state.run(
           object, profile.script.get(), host, now,
+          scene.scenery_scripts.interval(distance[i]),
+          stats.ambient_script_calls,
           [&](std::string_view kind, std::string_view name) {
             if (kind == "sound" && channel.player.trigger(key(name)))
               ++stats.ambient_events;
@@ -557,7 +559,13 @@ struct Environment {
       }
       auto &c = *slots[i];
       using Edge = detail::MobileState::Edge;
+      const auto prior_priority =
+          c.state.variables.find("trafficprioritywarningneeded");
+      const bool priority_changed =
+          c.state.matches(a) && prior_priority != c.state.variables.end() &&
+          (prior_priority->second > .5f) != a.priority_warning;
       const auto edge = c.state.update(a, now, street, listener);
+      const auto d = length(a.transform.point({}) - listener);
       if (c.state.warn(a, model ? model->standard_brake : 1.6f) &&
           c.player.trigger("ev_ai_horn"))
         ++stats.traffic_horns;
@@ -566,6 +574,10 @@ struct Environment {
       if (model && model->controller && !c.state.failed) {
         scripted =
             c.state.run(*model->controller, system,
+                        edge != Edge::None || priority_changed
+                            ? 1u
+                            : scene.traffic_scripts.interval(d),
+                        stats.traffic_script_calls,
                         [&](std::string_view kind, std::string_view name) {
                           if (kind == "sound")
                             c.player.trigger(key(name));
@@ -590,8 +602,7 @@ struct Environment {
         for (int j = 0; j < 3; ++j)
           c.player.trigger(cue + std::to_string(j));
       }
-      const auto d = length(a.transform.point({}) - listener);
-      const float fade = gain((detail::audible_distance - d) / 15);
+      const float fade = gain((mobile_audible_distance - d) / 15);
       const float level = (a.rail  ? .38f
                            : a.bus ? .48f
                                    : .35f) *

@@ -6,7 +6,8 @@ from xml.etree import ElementTree
 
 def test_benchmarks(run, metrics, require, out, desktop):
     options = ["--benchmark", 4, "--warmup", 2, "--benchmark-step", 2, "--camera", "cab",
-               "--size", "640x360", "--no-traffic", "--autodrive", "--no-audio"]
+               "--size", "640x360", "--no-traffic", "--autodrive", "--no-audio",
+               "--mirror-interval", 1, "--mirror-fps", 0]
 
     def measure(mode):
         data, plot = (out / f"{mode}.{ext}" for ext in ("csv", "svg"))
@@ -64,7 +65,8 @@ def test_benchmarks(run, metrics, require, out, desktop):
         candidate, rendered = measure("hidden")
         metrics(run("--compare-frames", baseline, candidate), frame_counts="matched", differences=0)
         require(reference.read_bytes() == rendered.read_bytes(), "different journeys in planner and desktop renderer")
-        wide = ["--size", "1600x400", "--camera", "cab", "--no-traffic", "--no-audio", "--frames", 1]
+        wide = ["--size", "1600x400", "--camera", "cab", "--no-traffic", "--no-audio", "--frames", 1,
+                "--mirror-interval", 1, "--mirror-fps", 0]
         planned = metrics(run("--inspect-frame", *wide), mirrors=2)
         drawn = metrics(run("--hidden", *wide), mirrors=2)
         require(int(planned["mirror_triangles"]) > 0 and

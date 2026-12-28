@@ -132,7 +132,7 @@ void AmbientState::assign(const Emitter &object) {
 
 bool AmbientState::run(
     const Emitter &object, const Program *program, const Machine &host,
-    double now,
+    double now, unsigned interval, std::uint64_t &calls,
     std::function<void(std::string_view, std::string_view)> receiver) {
   const bool first = !active;
   if (first)
@@ -141,6 +141,11 @@ bool AmbientState::run(
   last_time = now;
   last_clock = value(host.system, "time");
   auto &vars = vm.locals;
+  // A crossing can switch while distant. Sample its transition at the
+  // original rate before returning to the distance-based cadence.
+  if (!first && last_signal != object.signal)
+    interval = 1;
+  last_signal = object.signal;
   // The desktop's traffic lights already use the source phase
   // ordinal. An unbound placement has no active crossing aspect.
   vars["trafficlightphase"] = static_cast<float>(object.signal);
@@ -158,19 +163,26 @@ bool AmbientState::run(
   if (!program || failed)
     return false;
   try {
+    const double period = .02 * interval;
+    double step = first ? .02 : period;
+    if (!first && script_time + step - .00001 > now)
+      return true;
     vm.system = host.system;
     vm.system["timegap"] = .02f;
     vm.event = std::move(receiver);
     if (first && program->blocks.contains("init"))
       vm.run(*program, "init", 50000);
     if (program->blocks.contains("frame")) {
-      for (int i = 0; i < 13 && script_time + .01999 <= now; ++i) {
-        script_time += .02;
+      for (int i = 0; i < 13 && script_time + step - .00001 <= now; ++i) {
+        script_time += step;
+        vm.system["timegap"] = static_cast<float>(step);
         vm.system["gettime"] = static_cast<float>(script_time);
         const auto local_seconds = last_clock - (now - script_time);
         vm.system["time"] = static_cast<float>(
             local_seconds < 0 ? local_seconds + 86400 : local_seconds);
+        ++calls;
         vm.run(*program, "frame", 20000);
+        step = period;
       }
     }
     vm.event = {};

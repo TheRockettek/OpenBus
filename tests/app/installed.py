@@ -458,7 +458,8 @@ def test(game, build, out, desktop, berlin):
     journals = [
         ("through", through, 24000, 46000),
         ("auto", ["--autodrive"], 3100, 6000),
-        ("demo", ["--demo"], 316, 700),
+        ("demo", ["--demo", "--player-script-hz", 50], 316, 700),
+        ("script60", ["--demo", "--player-script-hz", 60], 317, 701),
         ("terminal", terminal, 125, 200),
         ("climate", climate, 75, 405),
         ("maintenance", maintenance, 375, 500),
@@ -509,6 +510,9 @@ def test(game, build, out, desktop, berlin):
         run("--headless", *args, "--frames", end, "--save", direct)
         require(restored.read_bytes() == direct.read_bytes(), f"{label} diverged after resume")
         require(str(game).encode() not in first.read_bytes(), "absolute content path in save")
+        if label == "script60":
+            lines = first.read_text().splitlines()
+            require(lines[0] == "OMSI_NATIVE_JOURNEY 11" and lines[7].endswith(" 60"), "60 Hz journal rate")
         if label == "demo":
             # The unchanged base selection can be represented in all older
             # journals. Retain only the observation columns each reader knows.

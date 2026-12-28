@@ -20,6 +20,8 @@
 (L.L.brake) (L.L.bremse_feststell) max 20000 * (S.L.brakeforce)
 (L.L.n_wheel) abs 4 * 600 + (S.L.engine_n)
 (L.L.frames) 1 + (S.L.frames)
+(L.L.test_script_elapsed) (L.S.Timegap) + (S.L.test_script_elapsed)
+(L.S.GetTime) (S.L.test_script_clock)
 (L.L.engine_stoptimer) 0 >
 {if}
     (L.L.engine_stoptimer) (L.S.Timegap) - 0 max (S.L.engine_stoptimer) !

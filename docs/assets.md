@@ -161,11 +161,11 @@ A malformed top-level configuration throws with its source and line number. A mi
 
 ### O3D
 
-[mesh.cpp](../native/assets/mesh.cpp) validates the little-endian header before loading a mesh payload. Header versions 1 through 7 use the supported layouts below. The local sample exercised versions 1, 3, 4, 5 and 7. Version 2 follows the short-count layout, version 6 follows the extended layout, and both are unverified on this installation. A non-plain marker in an extended file raises `protected O3D skipped`. The importer also rejects unknown flags and duplicate or unknown sections.
+[mesh.cpp](../native/assets/mesh.cpp) validates the little-endian header before loading a mesh payload. Header versions 1 through 7 use the supported layouts below. The local sample exercised versions 1, 3, 4, 5 and 7. Version 2 follows the short-count layout, version 6 follows the extended layout, and both are unverified on this installation. Extended files with a key decode their vertex data using the header key and options. The importer also rejects unknown flags and duplicate or unknown sections.
 
 | Structure | Supported representation |
 | --- | --- |
-| Prefix | LE signature 0x1984, one version byte, flags from version 3 and a plain-file marker from version 4 |
+| Prefix | LE signature 0x1984, one version byte, flags from version 3 and a key or plain-file marker from version 4 |
 | 0x17 vertices | Count followed by eight 32-bit floats per vertex in position XYZ, normal XYZ, UV order |
 | 0x49 triangles | Count followed by three vertex indices and one unsigned 16-bit material number per triangle |
 | 0x26 materials | Unsigned 16-bit count followed by diffuse RGBA, specular RGB, emissive RGB, power and a one-byte-length texture string |
@@ -174,7 +174,7 @@ A malformed top-level configuration throws with its source and line number. A mi
 
 Vertex and face counts are 16-bit in the short layout and 32-bit from version 3. Flag bit zero selects 32-bit vertex indices, including those inside a weight record. The influence count remains 16-bit even on version 4 human rigs and version 7 vehicle components. Treating it like the geometry count misaligns the rest of the record. The synthetic files exercise both ordinary and wide vertex IDs. Material indices remain 16-bit. Indices are validated before use. Missing material sections receive a neutral default if all triangles refer to material zero. Vertex normals are normalized. Triangle order is stable within each material batch. Grouping surfaces by material can change the order between overlapping translucent parts. A backend may sort these draws further.
 
-After material batching, the plain O3D reader checks each object-local position component against an absolute limit of 10,000,000 m. A larger finite value can overflow squared distances in culling. The loader removes only outlying vertices and triangles referencing them, compacts the remaining indices and draw ranges, and remaps bone weights through the same old-to-new vertex table. It drops empty draw ranges and weights that belonged to removed vertices. If no face survives, the mesh is rejected. A successful partial import reports the numbers of omitted vertices and faces through `Library::warnings()`. This check runs only after ordinary file eligibility and index validation.
+After material batching, the O3D reader checks each object-local position component against an absolute limit of 10,000,000 m. A larger finite value can overflow squared distances in culling. The loader removes only outlying vertices and triangles referencing them, compacts the remaining indices and draw ranges, and remaps bone weights through the same old-to-new vertex table. It drops empty draw ranges and weights that belonged to removed vertices. If no face survives, the mesh is rejected. A successful partial import reports the numbers of omitted vertices and faces through `Library::warnings()`. This check runs only after ordinary file eligibility and index validation.
 
 On the supplied Munich demo, `Str-Schillerstr_1.o3d` at placement 154567 contained eight finite but implausible vertices affecting four triangles. Their magnitudes exceeded 10²² m. The original native bounding radius became infinite. Removing those four triangles restored a finite radius and both Munich entry-point frame checks passed. This repair cannot restore the lost triangles.
 

@@ -68,7 +68,7 @@ class Planner {
         std::vector<Group> groups;
     };
     struct Worker;
-    struct PartBounds {Point3 center,half;};
+    struct PartBounds {Point3 center,half; float radius;};
     struct Entry {
         std::weak_ptr<const Mesh> owner;
         Bounds local{};

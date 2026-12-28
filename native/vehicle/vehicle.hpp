@@ -205,6 +205,8 @@ struct Config {
     ImageQuery texture_source;
     std::chrono::year_month_day date{std::chrono::year{1992},std::chrono::June,std::chrono::day{1}};
     ScriptPolicy script_policy = ScriptPolicy::Installed;
+    unsigned script_interval = 1; // native ticks per authored frame, 2 is experimental
+    unsigned script_hz = 0; // 0 uses the legacy interval; otherwise 25, 50 or 60 Hz
     SweepQuery collision_query;
     bool manual_transmission = false;  // request an installed manual gearbox
     std::shared_ptr<const Schedule> prepared_schedule{}; // optional merged service

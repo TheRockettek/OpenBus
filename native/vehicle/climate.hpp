@@ -55,7 +55,7 @@ public:
     void dew(float temperature);
     void wind(float x,float z);
     void before_frame();
-    void after_frame();
+    void after_frame(int ticks=1);
     Climate snapshot() const;
     bool command(std::string_view logical);
 };

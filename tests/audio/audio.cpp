@@ -1,5 +1,7 @@
 #include "audio/audio.hpp"
 #include "audio/graph.hpp"
+#include "audio/ambient.hpp"
+#include "audio/traffic_audio.hpp"
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -34,6 +36,61 @@ void comparison_conditions() {
             check(condition.accepts(1.f+static_cast<float>(i))==expected[static_cast<std::size_t>(op)][i],
                   "sound condition below, at and above its threshold");
     }
+}
+
+void script_cadence(const Content& content) {
+    check(ScriptCadence{5,0}.interval(0)==5 && ScriptCadence{5,0}.interval(65)==5,
+          "zero near range selects 10 Hz at every distance");
+    Mixer mixer(content,content.require("pa.bus"));
+    mixer.configure({{}, {}, true});
+    const auto vehicle=mixer.profile("Vehicles/Rail/train.ovh");
+    const auto scenery=mixer.ambience("Sceneryobjects/Ambience/grove.sco");
+    check(vehicle && scenery,"script cadence profiles");
+    std::array traffic{Mobile{1,false,Mat4::translation({25,0,0}),0,0,false,vehicle,true}};
+    std::array objects{Emitter{2,Mat4::translation({25,0,0}),scenery}};
+    Scene scene;
+    scene.traffic=traffic;
+    scene.emitters=objects;
+    scene.traffic_scripts={2,20};
+    scene.scenery_scripts={5,15};
+    Machine host;
+    const auto sample=[&](float now) {
+        host.system["gettime"]=now;
+        host.system["time"]=now;
+        mixer.update(host,{},false,1,false,scene);
+    };
+    for(int tick=0;tick<=50;++tick) {
+        sample(static_cast<float>(tick)*.02f);
+        sample(static_cast<float>(tick)*.02f); // redraw without advancing time
+    }
+    const auto& stats=mixer.stats();
+    check(stats.traffic_script_calls==26 && stats.ambient_script_calls==11,
+          "independent far script intervals and same-tick suppression");
+    traffic[0].transform=objects[0].transform=Mat4::translation({5,0,0});
+    sample(1.02f);
+    check(stats.traffic_script_calls==27 && stats.ambient_script_calls==12,
+          "near sources immediately regain native cadence");
+
+    Program program;
+    program.add_script("{frame}\n(L.L.total) (L.S.Timegap) + (S.L.total)\n{end}\n","cadence.osc");
+    detail::MobileProgram controller(program);
+    detail::MobileState mobile;
+    detail::AmbientState ambient;
+    ambient.assign(objects[0]);
+    std::uint64_t mobile_calls=0,ambient_calls=0;
+    for(int tick=0;tick<=50;++tick) {
+        const double now=tick*.02;
+        mobile.update(traffic[0],now,0,{});
+        check(mobile.run(controller,host.system,2,mobile_calls,{}),"mobile script execution");
+        check(ambient.run(objects[0],&program,host,now,5,ambient_calls,{}),"ambient script execution");
+    }
+    check(mobile_calls==26 && ambient_calls==11 &&
+          std::abs(mobile.vm->locals.at("total")-1.02f)<.0001f &&
+          std::abs(ambient.vm.locals.at("total")-1.02f)<.0001f,
+          "lower cadence integrates the full elapsed script time");
+    objects[0].signal=6;
+    check(ambient.run(objects[0],&program,host,1.02,5,ambient_calls,{}) && ambient_calls==12,
+          "crossing signal promotes immediate update");
 }
 
 // A 100 ms DC step allows exact per-channel mixing checks. Generated
@@ -810,6 +867,7 @@ int main(int argc, char** argv) try {
     scenery(content);
     scenery_alias(directory);
     profiles(content);
+    script_cadence(content);
     traffic_alerts(content);
     doppler(content);
     // The fixture includes a DC step. Require the dummy driver explicitly.

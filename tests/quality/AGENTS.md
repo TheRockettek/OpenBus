@@ -16,6 +16,7 @@ Follow README.md here. Baselines are immutable. Keep actual images, mutants and 
 
 - Use the opt-in `maps` suite for fixed viewpoints in additional installations. Keep renderer changes explicit when comparing preserved provider captures. Verify primary and mirror workloads in every suite, reject graphics errors and heap pressure, and report synchronized benchmark throughput alongside frame timings.
 - Maintain scenario IDs and expected values in the JSON manifests and the deterministic view matrix in view_cases.py.
+- Pin historical 500 m, every-frame mirror and 50 Hz player script defaults for existing fixed scenarios, honoring explicit overrides and the capabilities of preserved binaries. The Kowloon sweep uses a 500 m baseline scenery range and otherwise follows current launch defaults.
 - Pair distance and rotation captures with layer-off controls. Require nonempty subject contribution, verify scene counts and compare subject masks as well as full images. Keep analytic pixel oracles independent of installed-content screenshots.
 - Use explicit test failures that remain active under optimized Python.
 - Capture with an explicit executable and content root. Review image differences before creating a new baseline.

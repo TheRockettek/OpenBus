@@ -3,32 +3,90 @@
 namespace openbus::assets::detail {
 namespace {
 
-void check_header(Reader &r) {
+struct Header {
+  std::uint8_t version{}, flags{};
+  std::uint32_t key{0xffffffffu};
+};
+
+Header check_header(Reader &r) {
   if (r.u16() != 0x1984)
     throw std::runtime_error("missing O3D signature");
   const auto version = r.u8();
   if (version < 1 || version > 7)
     throw std::runtime_error("unsupported O3D version");
+  Header header{version};
   if (version >= 3) {
     const auto flags = r.u8();
-    if (version >= 4 && r.u32() != 0xffffffffu)
-      throw std::runtime_error("protected O3D skipped");
+    header.flags = flags;
+    if (version >= 4)
+      header.key = r.u32();
     if ((flags & ~3u) != 0)
       throw std::runtime_error("unsupported O3D flags");
   }
+  return header;
 }
 
-void read_vertices(Reader &r, Mesh &mesh, bool wide) {
+void read_vertices(Reader &r, Mesh &mesh, const Header &header) {
+  const bool wide = header.version >= 3;
   const auto count = r.integer(wide);
   if (count > max_vertices)
     throw std::runtime_error("O3D vertex limit exceeded");
   r.require(32u * count);
   mesh.vertices.resize(count);
+  const bool decoded =
+      header.version >= 4 && header.key != 0xffffffffu && header.key != 0xffffu;
+  const bool alternate = (header.flags & 2u) != 0;
+  const auto vertex_count = static_cast<std::uint16_t>(count % 65000u);
+  auto product_salt =
+      static_cast<std::uint16_t>(header.key + header.version - 4u);
+  product_salt = static_cast<std::uint16_t>(
+      (static_cast<std::uint32_t>(product_salt) + (alternate ? 381u : 0u)) %
+      65000u);
+  std::uint8_t salt = 0;
   for (auto &v : mesh.vertices) {
     v.position = r.point();
-    v.normal = normalized(r.point());
+    v.normal = r.point();
     v.u = r.real();
     v.v = r.real();
+    if (decoded) {
+      if (header.key == 0)
+        product_salt = alternate ? 304u : 0u;
+      product_salt = static_cast<std::uint16_t>(
+          (static_cast<std::uint32_t>(salt) * vertex_count +
+           static_cast<std::uint32_t>(vertex_count) * product_salt) %
+          8000u);
+      float integral;
+      const auto x = std::modf(v.position.x, &integral);
+      const auto y = std::modf(v.position.y, &integral);
+      const auto z = std::modf(v.position.z, &integral);
+      salt = static_cast<std::uint8_t>(
+          static_cast<unsigned>(std::fabs(x * y * z) * 600.0f));
+      if (product_salt < 1000u)
+        std::swap(v.position.x, v.position.y);
+      else if (product_salt < 3000u)
+        std::swap(v.position.x, v.position.z);
+      else if (product_salt > 7000u)
+        std::swap(v.position.y, v.position.z);
+      if (product_salt % 4u == 0)
+        v.normal.x = -v.normal.x;
+      if (product_salt % 6u == 0)
+        v.normal.y = -v.normal.y;
+      if (product_salt % 7u == 0)
+        v.normal.z = -v.normal.z;
+      if (product_salt < 600u)
+        std::swap(v.normal.y, v.normal.z);
+      else if (product_salt > 4500u)
+        std::swap(v.normal.x, v.normal.y);
+      if (product_salt % 5u == 0) {
+        const float offset = static_cast<float>(product_salt % 100u);
+        v.u -= offset * offset / 10000.0f;
+      }
+      if (product_salt % 3u == 0) {
+        const float offset = static_cast<float>(product_salt % 50u);
+        v.v -= offset * offset / 2500.0f;
+      }
+    }
+    v.normal = normalized(v.normal);
   }
 }
 
@@ -190,7 +248,7 @@ void batch(Mesh &mesh, std::span<const std::uint32_t> materials) {
 }
 
 Imported read_o3d(const fs::path &path) {
-  // Inspect only the fixed header until this is known to be a plain file.
+  // Validate the fixed header before loading the complete file.
   std::array<std::uint8_t, 8> header{};
   std::ifstream file(path, std::ios::binary);
   if (!file)
@@ -201,7 +259,7 @@ Imported read_o3d(const fs::path &path) {
 
   const auto buffer = bytes(path);
   Reader r{buffer};
-  check_header(r);
+  const auto header_info = check_header(r);
   const bool wide = buffer[2] >= 3;
   const bool long_indices = wide && (buffer[3] & 1u);
   auto mesh = std::make_shared<Mesh>();
@@ -209,7 +267,7 @@ Imported read_o3d(const fs::path &path) {
   std::vector<std::uint32_t> materials;
   if (r.u8() != 0x17)
     throw std::runtime_error("missing O3D vertices");
-  read_vertices(r, *mesh, wide);
+  read_vertices(r, *mesh, header_info);
   if (r.u8() != 0x49)
     throw std::runtime_error("missing O3D triangles");
   read_faces(r, *mesh, materials, wide, long_indices);

@@ -31,11 +31,11 @@ void minimap(Canvas c, const Session &sim, const Presentation &scene) {
     c.box(x, y + 47, 176, 20, ground);
   }
   const auto forward = state.transform().vector({0, 0, 1});
-  const auto direction = [&](Point3 v) {
+  const auto direction = [&](Point3 v) OPENBUS_TRACE_LEAF {
     return Point3{v.x * forward.z - v.z * forward.x, 0,
                   -(v.z * forward.z + v.x * forward.x)};
   };
-  const auto project = [&](Point3 p) {
+  const auto project = [&](Point3 p) OPENBUS_TRACE_LEAF {
     const auto local = direction(p - state.position);
     if (!perspective)
       return local * .74f;
@@ -45,64 +45,89 @@ void minimap(Canvas c, const Session &sim, const Presentation &scene) {
                   -41.f +
                       (59.f * 58.f - (p.y - state.position.y) * 85.f) / depth};
   };
-  const auto inside = [](Point3 p) {
+  const auto inside = [](Point3 p) OPENBUS_TRACE_LEAF {
     return std::abs(p.x) < 67 && std::abs(p.z) < 67;
   };
-  // Clip segments at the map border, including roads crossing the entire view.
-  auto draw_path = [&](const auto &line, Point3 offset, render::Color color,
-                       float thickness) {
-    if (line.size() < 2)
-      return;
-    auto previous = offset + line.front();
-    for (std::size_t i = 1; i < line.size(); ++i) {
-      auto start = previous, end = offset + line[i];
-      previous = end;
-      if (perspective) {
-        const float near = 53.f;
-        const float da = direction(start - state.position).z;
-        const float db = direction(end - state.position).z;
-        if (da >= near && db >= near)
-          continue;
-        if (da >= near)
-          start += (end - start) * ((da - near) / (da - db));
-        else if (db >= near)
-          end = start + (end - start) * ((near - da) / (db - da));
-      }
-      const auto a = project(start), b = project(end);
-      const auto d = b - a;
-      float lo = 0, hi = 1;
-      const auto clip = [&](float p, float q) {
-        if (std::abs(p) < 1e-6f)
-          return q >= 0;
-        if (p < 0)
-          lo = std::max(lo, q / p);
-        else
-          hi = std::min(hi, q / p);
-        return lo <= hi;
-      };
-      if (clip(-d.x, a.x + 78) && clip(d.x, 78 - a.x) && clip(-d.z, a.z + 78) &&
-          clip(d.z, 78 - a.z)) {
-        const auto from = a + d * lo, to = a + d * hi;
-        const float scale =
-            perspective
-                ? std::clamp(
-                      58.f /
-                          std::max(5.f, 58.f - direction((start + end) * .5f -
-                                                         state.position)
-                                                   .z),
-                      .15f, 1.3f)
-                : 1.f;
-        c.line(m + from.x, n + from.z, m + to.x, n + to.z, color,
-               thickness * scale);
-      }
+  struct MapSegment {
+    Point3 from, to;
+    float scale;
+  };
+  // The top-down square has a half-diagonal of about 149 m at a
+  // horizontal unit heading. Reject paths whose actual bounds miss a
+  // slightly larger square, including paths extending outside their tile.
+  const float extent =
+      160.f / std::max(.000001f, std::hypot(forward.x, forward.z));
+  const auto outside = [&](std::span<const Point3> line,
+                           Point3 offset) OPENBUS_TRACE_LEAF {
+    if (perspective)
+      return false;
+    float min_x = extent, max_x = -extent, min_z = extent, max_z = -extent;
+    for (const auto &point : line) {
+      const auto relative = offset + point - state.position;
+      min_x = std::min(min_x, relative.x);
+      max_x = std::max(max_x, relative.x);
+      min_z = std::min(min_z, relative.z);
+      max_z = std::max(max_z, relative.z);
     }
+    return min_x >= extent || max_x <= -extent || min_z >= extent ||
+           max_z <= -extent;
   };
-  struct Road {
-    const world::Path *path;
-    Point3 offset;
-    int tier;
+  // Clip segments at the map border, including roads crossing the entire view.
+  const auto clip_path =
+      [&](std::span<const Point3> line, Point3 offset,
+          std::vector<MapSegment> &segments) OPENBUS_TRACE_LEAF {
+        if (line.size() < 2 || outside(line, offset))
+          return;
+        auto previous = offset + line.front();
+        for (std::size_t i = 1; i < line.size(); ++i) {
+          auto start = previous, end = offset + line[i];
+          previous = end;
+          if (perspective) {
+            const float near = 53.f;
+            const float da = direction(start - state.position).z;
+            const float db = direction(end - state.position).z;
+            if (da >= near && db >= near)
+              continue;
+            if (da >= near)
+              start += (end - start) * ((da - near) / (da - db));
+            else if (db >= near)
+              end = start + (end - start) * ((near - da) / (db - da));
+          }
+          const auto a = project(start), b = project(end);
+          const auto d = b - a;
+          float lo = 0, hi = 1;
+          const auto clip = [&](float p, float q) OPENBUS_TRACE_LEAF {
+            if (std::abs(p) < 1e-6f)
+              return q >= 0;
+            if (p < 0)
+              lo = std::max(lo, q / p);
+            else
+              hi = std::min(hi, q / p);
+            return lo <= hi;
+          };
+          if (clip(-d.x, a.x + 78) && clip(d.x, 78 - a.x) &&
+              clip(-d.z, a.z + 78) && clip(d.z, 78 - a.z)) {
+            const auto from = a + d * lo, to = a + d * hi;
+            const float scale =
+                perspective
+                    ? std::clamp(
+                          58.f / std::max(5.f,
+                                          58.f - direction((start + end) * .5f -
+                                                           state.position)
+                                                     .z),
+                          .15f, 1.3f)
+                    : 1.f;
+            segments.push_back({from, to, scale});
+          }
+        }
+      };
+  const auto draw_segments = [&](std::span<const MapSegment> segments,
+                                 render::Color color, float thickness) {
+    for (const auto &segment : segments)
+      c.line(m + segment.from.x, n + segment.from.z, m + segment.to.x,
+             n + segment.to.z, color, thickness * segment.scale);
   };
-  std::vector<Road> roads;
+  std::array<std::vector<MapSegment>, 4> roads;
   for (const auto &[id, r] : sim.landscape.loaded)
     for (const auto &p : r.tile.paths) {
       if (p.kind != 0 || p.points.size() < 2)
@@ -119,19 +144,15 @@ void minimap(Canvas c, const Session &sim, const Presentation &scene) {
                        : p.width >= 5 ? 2
                        : p.spline     ? 1
                                       : 0;
-      roads.push_back({&p, r.origin, tier});
+      clip_path(p.points, r.origin, roads[static_cast<std::size_t>(tier)]);
     }
   constexpr std::array colors{rgb(0xffffff), rgb(0xfaf1d5), rgb(0xf8d78d),
                               rgb(0xffb969)};
-  for (int tier = 0; tier < 4; ++tier) {
+  for (std::size_t tier = 0; tier < roads.size(); ++tier) {
     const float width = 4.f + float(tier) * 1.2f;
-    for (const auto &road : roads)
-      if (road.tier == tier)
-        draw_path(road.path->points, road.offset, rgb(0xb3bec8), width + 1.2f);
-    for (const auto &road : roads)
-      if (road.tier == tier)
-        draw_path(road.path->points, road.offset, colors[std::size_t(tier)],
-                  width);
+    // Both strokes use exactly the same projected and clipped segments.
+    draw_segments(roads[tier], rgb(0xb3bec8), width + 1.2f);
+    draw_segments(roads[tier], colors[tier], width);
   }
   if (perspective && sim.options.minimap_buildings) {
     struct Face {
@@ -207,8 +228,10 @@ void minimap(Canvas c, const Session &sim, const Presentation &scene) {
         c.out.triangle(polygon[0], polygon[i - 1], polygon[i], face.color);
     }
   }
+  std::vector<MapSegment> route;
   for (const auto &path : sim.route.lines)
-    draw_path(path, {}, rgb(0x497cfe), 3.2f);
+    clip_path(path, {}, route);
+  draw_segments(route, rgb(0x497cfe), 3.2f);
   for (const auto &stop : sim.route.stands) {
     if (!stop.located)
       continue;

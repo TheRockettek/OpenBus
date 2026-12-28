@@ -55,11 +55,14 @@ struct Options {
     fs::path controls,check_controls;
     fs::path preset,settings_file,export_settings;
     bool list_presets=false,inspect_settings=false;
-    int max_fps=0,mirror_size=256,mirror_interval=1,mirror_fps=0,particle_limit=2048;
+    int max_fps=0,mirror_size=256,mirror_interval=2,mirror_fps=60,particle_limit=2048;
     float min_object_size=0, min_mirror_object_size=0;
     int max_complexity=5, mirror_min_pixels=2;
-    bool dynamic_mirrors=true,stagger_mirrors=false,mipmaps=true;
+    bool dynamic_mirrors=true,stagger_mirrors=true,mipmaps=true;
     bool scenery_audio=true,traffic_audio=true;
+    unsigned ai_script_interval=5,scenery_script_interval=5;
+    float ai_script_near=0,scenery_script_near=0;
+    unsigned player_script_hz=60; // fixed for the lifetime of a journey
     bool auto_start_bus=false, minimap_3d=false, minimap_buildings=false;
     fs::path project_file;
     std::shared_ptr<const editor::Project> project;
@@ -116,7 +119,7 @@ struct Options {
     std::optional<ReferenceView> reference_view;
     Sheet sheet=Sheet::None;
     SetupPage setup_page=SetupPage::Service;
-    float time=43200,temperature=18,cloud=.39f,rain=0,range=500,volume=.7f,parking=.65f;
+    float time=43200,temperature=18,cloud=.39f,rain=0,range=1000,volume=.7f,parking=.65f;
     unsigned seed=1,cars=16,walkers=24,buses=8,trains=4,traffic_interval=1;
     int frames=0;
     std::size_t coupling=0;

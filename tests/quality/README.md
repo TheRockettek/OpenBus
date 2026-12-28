@@ -24,6 +24,8 @@ python3 tests/quality/run.py benchmark --binary build/dev-desktop/omsi-native --
 
 Choose scenarios with repeatable regular expression options such as --case weather --case berlin. Linux defaults to SDL offscreen rendering and selects a Vulkan software adapter with `OPENBUS_VULKAN_SOFTWARE=1`. Install Mesa lavapipe for that mode. Use `--renderer hardware` for GPU captures and verify the selected device in each log. Choose a consistent --size, for example 1280x720, for release comparisons. Keep identical assets, Mesa or GPU driver, fonts, resolution and configuration for each comparison.
 
+Fixed quality scenarios retain the historical 500 m streaming range, every-frame mirrors, unlimited mirror cadence and 50 Hz player scripts unless the case specifies an override. The runner explicitly supplies supported controls to keep earlier references reproducible. New interactive drives default to a 1,000 m range; the visible Kowloon sweep uses 500 m. Both use 50 Hz traffic, 60 Hz player scripts and alternating two-frame mirrors capped at 60 Hz each by default.
+
 The headless and sanitize presets provide display-free and sanitizer builds in independent directories. Run CTest for each preset before releases.
 
 On Windows use the `windows-desktop` preset, pass the `.exe` paths and capture a separate baseline. The runner uses the system SDL video driver and defaults to hardware rendering on Windows. For software tests, install a Vulkan software adapter and pass `--renderer software`.
@@ -36,11 +38,11 @@ Run the visible desktop benchmark with installed HK West Kowloon and the Dennis_
 build/dev-desktop/omsi-native --benchmark-kowloon
 ```
 
-The scenario starts at 13:30 from entry point 9 (Laguna Verde Bus Terminus),
-line 8P Tsim Sha Tsui (Circular), zero-based tour 1 and trip 30, using ATE_MKI_voith with Replay
+The scenario starts at 13:20 from entry point 6 (Whampoa Garden Bus Terminus),
+line 8A Tsim Sha Tsui (Circular), zero-based tour 1 and trip 14, using ATE_MKI_voith with Replay
 paint and the installed West Kowloon depot from Dennis_Enviro500MMC. It uses
 the cab camera, automatic driving, and targets of 100 road vehicles, 100
-pedestrians and 50 scheduled buses. Display and simulation settings otherwise
+pedestrians and 50 scheduled buses. The baseline scenery range is 500 m; use `--range METRES` to override it. Passenger demand is 20% to shorten station stops; use `--passenger-factor PCT` to override it. Display and simulation settings otherwise
 start from native defaults.
 
 The `kowloon-cab` case in the maps suite uses the same departure, vehicle,

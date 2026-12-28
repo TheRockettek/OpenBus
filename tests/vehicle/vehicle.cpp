@@ -29,6 +29,45 @@ void near(double actual, double expected, double tolerance = 1e-4) {
                                  ", received " + std::to_string(actual));
     }
 }
+
+void player_script_cadence(Config config) {
+    config.script_interval=2;
+    Bus bus(config);
+    const auto initial_frames=bus.machine().locals["frames"];
+    const auto initial_clock=bus.machine().system.at("gettime");
+    check(bus.request_entry(0),"player script request fixture");
+    bus.step(.02f,{});
+    near(bus.machine().locals["frames"],initial_frames);
+    near(bus.machine().locals["pax_entry0_req"],1);
+    near(bus.state().elapsed,.02);
+    bus.step(.02f,{});
+    near(bus.machine().locals["frames"],initial_frames+1);
+    near(bus.machine().locals["test_entry_read"],1);
+    near(bus.machine().locals["pax_entry0_req"],0);
+    near(bus.machine().system.at("gettime"),initial_clock+.04);
+    near(bus.machine().system.at("timegap"),.02);
+    bus.step(.96f,{});
+    near(bus.state().elapsed,1);
+    near(bus.machine().locals["frames"],initial_frames+25);
+    near(bus.machine().system.at("gettime"),initial_clock+1);
+    config.script_hz=60;
+    Bus fast(config);
+    const auto fast_frames=fast.machine().locals["frames"];
+    const auto fast_clock=fast.machine().system.at("gettime");
+    const auto script_elapsed=fast.machine().locals["test_script_elapsed"];
+    check(fast.request_entry(0),"60 Hz player script request fixture");
+    for(int tick=1;tick<=50;++tick) {
+        fast.step(.02f,{});
+        near(fast.machine().locals["frames"],fast_frames+(tick*60)/50);
+        near(fast.state().elapsed,tick*.02);
+        near(fast.machine().locals["test_script_clock"],
+             fast_clock+((tick*60)/50-1)/60.0);
+        if(tick==1) near(fast.machine().locals["test_entry_read"],1);
+    }
+    near(fast.machine().locals["test_script_elapsed"],script_elapsed+1,.0005);
+    near(fast.machine().system.at("gettime"),fast_clock+1);
+    near(fast.machine().system.at("timegap"),.02);
+}
 template<class T> void rejects(T f) {
     try { f(); }
     catch (const std::exception&) { return; }
@@ -1379,6 +1418,7 @@ int main(int argc, char** argv) try {
     if (argc != 2) throw std::runtime_error("expected a test vehicle file");
     Config c;
     c.bus = argv[1];
+    player_script_cadence(c);
     specification(c);
     odometer(c);
     instruments(c);

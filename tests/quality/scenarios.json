@@ -1302,9 +1302,9 @@
         "--map",
         "HK West Kowloon",
         "--spawn",
-        "9",
+        "6",
         "--time",
-        "13:30",
+        "13:20",
         "--camera",
         "cab",
         "--no-ui",
@@ -1315,11 +1315,11 @@
         "--livery",
         "Replay",
         "--schedule",
-        "8P.ttl",
+        "8A.ttl",
         "--tour",
         "1",
         "--trip",
-        "30"
+        "14"
       ],
       "frames": 2
     },

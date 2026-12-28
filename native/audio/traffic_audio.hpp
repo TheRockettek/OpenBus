@@ -8,7 +8,6 @@
 namespace openbus::audio::detail {
 
 inline constexpr std::size_t mobile_limit = 12;
-inline constexpr float audible_distance = 65;
 using Nearest = std::array<const Mobile*,mobile_limit>;
 
 Nearest nearest(std::span<const Mobile>,Point3 listener,bool cars,bool buses,std::size_t profiles=0);
@@ -48,7 +47,7 @@ struct MobileState {
     float doppler = 1;
     Point3 source_position{}, listener_position{};
     double sample_time = 0;
-    double script_time=0;
+    double script_time=0, last_script_sample=0;
     double last_horn=0;
     std::unique_ptr<Machine> vm;
     bool failed=false;
@@ -57,7 +56,7 @@ struct MobileState {
     bool matches(const Mobile&) const;
     bool warn(const Mobile&,float standard_brake);
     Edge update(const Mobile&, double time, float street, Point3 listener);
-    bool run(const MobileProgram&,const Numbers& system,
+    bool run(const MobileProgram&,const Numbers& system,unsigned interval,std::uint64_t& calls,
              std::function<void(std::string_view,std::string_view)> receiver);
 };
 

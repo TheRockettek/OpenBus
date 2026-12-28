@@ -277,7 +277,7 @@ const Plan &Planner::prepare(const Frame &f,
       parts.reserve(mesh.parts.size());
       for (const auto &part : mesh.parts) {
         if (part.index_count == 0) {
-          parts.push_back({{}, {}});
+          parts.push_back({{}, {}, 0});
           continue;
         }
         Point3 lo = mesh.vertices[mesh.indices[part.first_index]].position;
@@ -288,7 +288,8 @@ const Plan &Planner::prepare(const Frame &f,
           lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
           hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
         }
-        parts.push_back({(lo + hi) * .5f, (hi - lo) * .5f});
+        const auto half = (hi - lo) * .5f;
+        parts.push_back({(lo + hi) * .5f, half, length(half)});
       }
     }
     world.push_back({b, &it->second});
@@ -388,9 +389,11 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
     const bool size_culling = minimum > 0 && !draw.ground &&
                               draw.stage != RenderStage::Cab &&
                               draw.stage > RenderStage::Surface;
-    const float depth = dot(b.center - camera.position, forward);
-    const bool small = size_culling &&
-                       2 * b.radius < minimum * std::max(0.f, depth - b.radius);
+    const bool small =
+        size_culling &&
+        2 * b.radius <
+            minimum * std::max(0.f, dot(b.center - camera.position, forward) -
+                                        b.radius);
     const bool visible = !small && frustum.visible(b.center, b.radius);
     const bool may_cast =
         !secondary && f.environment.shadows && draw.casts_shadow;
@@ -425,13 +428,14 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
     // Reuse the conservative transform scale already computed for the draw.
     // Tiny submeshes on a large object can disappear in a low-resolution
     // mirror.
-    const float scale = prepared.mesh->local.radius > 0
-                            ? b.radius / prepared.mesh->local.radius
-                            : 1.f;
+    const float scale =
+        size_culling && part_bounds && prepared.mesh->local.radius > 0
+            ? b.radius / prepared.mesh->local.radius
+            : 1.f;
     const auto small_part = [&](const PartBounds &box) {
       if (!size_culling)
         return false;
-      const float radius = length(box.half) * scale;
+      const float radius = box.radius * scale;
       const float depth = local_view.point(box.center).z;
       return 2 * radius < minimum * std::max(0.f, depth - radius);
     };
@@ -537,9 +541,9 @@ std::span<const std::uint8_t> MirrorScheduler::select(const Frame &f,
                 static_cast<unsigned>(cap)
           : 0;
   const double fps = frame_ns > 0 ? 1e9 / frame_ns : 0;
-  const bool stagger_frames =
-      f.mirror_settings.stagger && interval > 1 &&
-      fps >= std::max(60., 15. * static_cast<double>(interval));
+  // With a multi-frame interval staggering distributes the same updates
+  // across frames regardless of the current rendering speed.
+  const bool stagger_frames = f.mirror_settings.stagger && interval > 1;
   const bool stagger_cap =
       f.mirror_settings.stagger && interval == 1 && cap > 0 &&
       fps >= std::max(60., static_cast<double>(cap) *

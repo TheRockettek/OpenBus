@@ -50,6 +50,10 @@ constexpr Widget widgets[]{
     {2, "volume", Type::Slider, {180, 40, 161, 25}},
     {2, "traffic-audio", Type::Check, {20, 240, 249, 20}},
     {2, "scenery-audio", Type::Check, {20, 264, 249, 20}},
+    {2, "ai-script-interval", Type::Spin, {292, 310, 215, 22}},
+    {2, "ai-script-near", Type::Spin, {292, 344, 215, 22}},
+    {2, "scenery-script-interval", Type::Spin, {292, 378, 215, 22}},
+    {2, "scenery-script-near", Type::Spin, {292, 412, 215, 22}},
     {3, "cars", Type::Slider, {148, 56, 161, 25}},
     {3, "walkers", Type::Slider, {148, 304, 161, 25}},
     {3, "buses", Type::Slider, {372, 56, 161, 25}},
@@ -305,8 +309,16 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     break;
   case 2:
     form.label(20, 40, "Master volume:");
+    form.label(20, 314, "Distant vehicle scripts:");
+    form.label(20, 348, "Vehicle script near range:");
+    form.label(20, 382, "Distant scenery scripts:");
+    form.label(20, 416, "Scenery script near range:");
+    form.label(20, 455,
+               "Near sources run at 50 Hz. Distant sound scripts use the "
+               "selected rate.",
+               530, dialog::muted);
     if (!s.options.audio)
-      form.label(20, 304, "Audio is disabled for this session.", 415,
+      form.label(20, 510, "Audio is disabled for this session.", 415,
                  dialog::warning);
     break;
   case 3:

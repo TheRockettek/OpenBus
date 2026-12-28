@@ -43,6 +43,6 @@ public:
     Equipment snapshot() const;
     bool uses_auxiliary() const {return auxiliary;}
     bool command(std::string_view name);
-    void after_frame();
+    void after_frame(int ticks=1);
 };
 } // namespace openbus::vehicle::detail

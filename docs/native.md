@@ -377,7 +377,7 @@ Press **Esc** to pause. The five buttons return to the drive, start a new game, 
 | `--parking` | Occupied parking marker fraction from 0 to 1, default 0.65. Independent of moving traffic. |
 | `--no-traffic` | Sets the four moving traffic targets to zero. Passenger exchange and parked cars have their own settings. Later explicit traffic counts take precedence. |
 | `--seed` | Unsigned 32-bit value, default 1. Used for script variation and local activity. |
-| `--range` | Scenery radius, 80 to 1,200 m, default 500. Changes streaming, path availability and traffic. |
+| `--range` | Scenery radius, 80 to 1,200 m, default 1,000. Changes streaming, path availability and traffic. |
 | `--size` | `WIDTHxHEIGHT`, minimum 480×270, maximum 7680×4320, default 1366×768. The drawable can have more pixels on a high-DPI display. |
 | `--volume` | Master volume from 0 to 1, default 0.7. Use `--no-audio` to skip the device. |
 | `--no-ui`, `--diagnostics`, `--frame-chart` | Hide normal information, show mirror previews or record a live interval history. |

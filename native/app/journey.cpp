@@ -20,8 +20,11 @@ constexpr std::string_view v6 = "OMSI_NATIVE_JOURNEY 6";
 constexpr std::string_view v7 = "OMSI_NATIVE_JOURNEY 7";
 constexpr std::string_view v8 = "OMSI_NATIVE_JOURNEY 8";
 constexpr std::string_view version = "OMSI_NATIVE_JOURNEY 9";
+constexpr std::string_view script_version = "OMSI_NATIVE_JOURNEY 10";
+constexpr std::string_view rate_version = "OMSI_NATIVE_JOURNEY 11";
 bool supported(std::string_view header) {
-  return header == version || header == v8 || header == v7 || header == v6 ||
+  return header == rate_version || header == script_version ||
+         header == version || header == v8 || header == v7 || header == v6 ||
          header == v5 || header == v4 || header == v3 || header == v2 ||
          header == legacy;
 }
@@ -99,7 +102,9 @@ SavePreview preview_journey(const fs::path &path) {
   };
   const auto header = line();
   require(supported(header), "unsupported journal version");
-  info.version = header.back() - '0';
+  info.version = header == rate_version     ? 11
+                 : header == script_version ? 10
+                                            : header.back() - '0';
   parse(line(), info.ticks, info.automatic);
   require(info.ticks >= 0 && info.ticks <= max_ticks);
   std::string input_date, season, parent, dep, tickets, livery, schedule;
@@ -176,15 +181,17 @@ void prepare_resume(Options &o) {
   std::ifstream file(o.resume);
   const auto header = record(file);
   require(supported(header), "unrecognized native save version");
-  state->format = header == version ? 9
-                  : header == v8    ? 8
-                  : header == v7    ? 7
-                  : header == v6    ? 6
-                  : header == v5    ? 5
-                  : header == v4    ? 4
-                  : header == v3    ? 3
-                  : header == v2    ? 2
-                                    : 1;
+  state->format = header == rate_version     ? 11
+                  : header == script_version ? 10
+                  : header == version        ? 9
+                  : header == v8             ? 8
+                  : header == v7             ? 7
+                  : header == v6             ? 6
+                  : header == v5             ? 5
+                  : header == v4             ? 4
+                  : header == v3             ? 3
+                  : header == v2             ? 2
+                                             : 1;
   parse(record(file), state->ticks, state->automatic);
   require(state->ticks >= 0 && state->ticks <= max_ticks);
   std::string date, season;
@@ -222,7 +229,17 @@ void prepare_resume(Options &o) {
           within(o.range, 80, 1200) && within(o.parking, 0, 1));
   o.trains = 0;
   o.traffic_interval = 1;
-  if (state->format >= 9)
+  o.player_script_hz = 50;
+  if (state->format >= 11)
+    parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
+          o.manual_sales, o.trains, o.traffic_interval, o.player_script_hz);
+  else if (state->format >= 10) {
+    unsigned interval = 0;
+    parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
+          o.manual_sales, o.trains, o.traffic_interval, interval);
+    require(interval == 1 || interval == 2);
+    o.player_script_hz = 50 / interval;
+  } else if (state->format >= 9)
     parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
           o.manual_sales, o.trains, o.traffic_interval);
   else if (state->format >= 5)
@@ -232,7 +249,10 @@ void prepare_resume(Options &o) {
     parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
           o.manual_sales);
   require(o.cars <= 500 && o.walkers <= 500 && o.buses <= 100 &&
-          o.trains <= 16 && o.traffic_interval >= 1 && o.traffic_interval <= 2);
+          o.trains <= 16 && o.traffic_interval >= 1 &&
+          o.traffic_interval <= 2 &&
+          (o.player_script_hz == 25 || o.player_script_hz == 50 ||
+           o.player_script_hz == 60));
   o.situation.clear();
   o.weather_file.clear();
   o.user_weather.clear();
@@ -672,7 +692,10 @@ void Journey::save(const fs::path &path) const {
                             ? optional(v.schedule)
                             : v.schedule.filename().string();
   std::ostringstream out;
-  out << version << '\n'
+  out << (o.player_script_hz == 60   ? rate_version
+          : o.player_script_hz == 25 ? script_version
+                                     : version)
+      << '\n'
       << fields(sim.frame, automatic) << '\n'
       << fields(date_string(o.date), o.season) << '\n'
       << fields(quote(relative(sim.selection.map)), quote(relative(v.bus)),
@@ -687,8 +710,12 @@ void Journey::save(const fs::path &path) const {
       << fields(o.time, o.temperature, o.cloud, o.rain, o.range, o.parking)
       << '\n'
       << fields(o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
-                o.manual_sales, o.trains, o.traffic_interval)
-      << '\n';
+                o.manual_sales, o.trains, o.traffic_interval);
+  if (o.player_script_hz == 60)
+    out << ' ' << o.player_script_hz;
+  else if (o.player_script_hz == 25)
+    out << " 2";
+  out << '\n';
   out << fields(o.strict_scripts, o.collisions, o.pose.has_value(),
                 o.stop ? static_cast<int>(*o.stop) : -1, quote(o.plate))
       << '\n';

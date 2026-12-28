@@ -61,13 +61,17 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--max-complexity N` | 0–4 or 5 (all), default 5 | Hide higher-complexity scenery visually while retaining its collision and surface data |
 | `--mirror-size N` | 64, 128, 256, 512, 1024. Default 256 | Maximum square mirror target size. Doubling the edge quadruples its pixel count |
 | `--dynamic-mirrors`, `--no-dynamic-mirrors` | Enabled by default | Select a power-of-two resolution from the projected glass size and UV coverage, up to the maximum. A stable smaller request reduces the target after eight frames. Disable for fixed resolution |
-| `--mirror-interval N` | 1–4. Default 1 | Render each mirror every N drawn frames |
-| `--mirror-fps N` | 0–500. Default 0 | Absolute per-mirror update cap. Zero is unlimited. Both the frame interval and cap must allow an update |
-| `--stagger-mirrors`, `--no-stagger-mirrors` | Disabled by default | Spread eligible updates across frames when the display rate is sufficiently high. First use always renders the target |
+| `--mirror-interval N` | 1–4. Default 2 | Render each mirror every N drawn frames |
+| `--mirror-fps N` | 0–500. Default 60 | Absolute per-mirror update cap. Zero is unlimited. Both the frame interval and cap must allow an update |
+| `--stagger-mirrors`, `--no-stagger-mirrors` | Enabled by default | Alternate eligible updates across frames at any frame rate with a multi-frame interval. First use always renders the target |
 | `--mipmaps`, `--no-mipmaps` | Enabled by default | Generate and sample mipmaps for ordinary textures. Live changes update resident texture and sampler state |
 | `--shadows`, `--no-shadows` | Enabled by default | Controls the shadow pass and nearby contact patches. Map view has separate lighting rules |
 | `--particle-limit N` | 0–2,048. Default 2,048 | Submission cap for billboard particles such as exhaust. Zero hides these draws. Emission simulation, rain and snowfall have separate controls |
 | `--volume FRACTION` | 0–1. Default 0.7 | Master gain. Zero keeps the mixer running. `--no-audio` disables audio initialization |
+| `--ai-script-interval N` | 1–5 ticks, default 5 | Vehicle sound-only VM rate; 1 selects Vanilla 50 Hz |
+| `--ai-script-near METRES` | 0–65, default 0 | Optional range from listener within which vehicle sounds run at 50 Hz; zero disables the near zone |
+| `--scenery-script-interval N` | 1–5 ticks, default 5 | Distant sound-only scenery VM rate; 1 selects Vanilla 50 Hz |
+| `--scenery-script-near METRES` | 0–360, default 0 | Optional range from listener within which scenery sound scripts run at 50 Hz; zero disables the near zone |
 | `--traffic-audio`, `--no-traffic-audio` | Enabled by default | Moving road vehicles, scheduled buses and trains. Pedestrians and the player bus have separate sources |
 | `--scenery-audio`, `--no-scenery-audio` | Enabled by default | Sound emitters on map objects, including editor-only audio markers. Cabin and weather tracks are independent |
 
@@ -77,10 +81,11 @@ The interactive loop accounts for time spent processing inputs, rendering and pr
 
 | Switch | Accepted values | What changes |
 |---|---|---|
-| `--range` | 80–1,200 m | Tile streaming radius and visibility budget. It affects the set of loaded surfaces as well as rendering |
+| `--range` | 80–1,200 m, default 1,000 | Tile streaming radius and visibility budget. It affects the set of loaded surfaces as well as rendering |
 | `--cars` and `--walkers` | 0–500 each | Unscheduled traffic and street walkers. Available path length and collision avoidance constrain actual counts |
 | `--buses` | 0–100 | Nearby road services chosen from timetable data |
 | `--traffic-interval` | 1–2 | 1 = 50 Hz (default), 2 = 25 Hz civilian traffic with interpolated motion |
+| `--player-script-hz` | 25, 50 or 60, default 60 | Launch-only authored player frame rate while the native physics clock remains at 50 Hz. The legacy interval switch still selects 50 or 25 Hz |
 | `--trains` | 0–16 | Nearby scheduled formations. A train with several coaches uses one formation slot |
 | `--parking` | 0–1 | Occupancy fraction for usable parking markers |
 | `--collisions`, `--no-collisions` | On or off | Extra solid-object, parked and traffic tests. Ground and road sampling always run |

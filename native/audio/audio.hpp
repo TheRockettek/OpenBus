@@ -3,6 +3,7 @@
 #include "content.hpp"
 #include "scene.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -58,6 +59,18 @@ struct Emitter {
     float night=-1;           // current night factor, negative for solar fallback
 };
 
+inline constexpr float mobile_audible_distance = 65.f;
+
+// Sound-only scripts use native 20 ms time quanta. Near sources keep their
+// original rate; distant ones can integrate several quanta in one call.
+struct ScriptCadence {
+    unsigned far_interval=1;
+    float near_distance=20;
+    unsigned interval(float distance) const {
+        return near_distance > 0 && distance <= near_distance ? 1u : std::clamp(far_interval,1u,5u);
+    }
+};
+
 struct Scene {
     Mat4 vehicle{}, trailer{};     // world transforms of both sections
     Point3 right{1,0,0};           // camera right axis in world space
@@ -66,6 +79,7 @@ struct Scene {
     std::span<const Walker> walkers{};
     std::span<const Emitter> emitters{};
     float listener_height=-1; // metres above surface, negative for unknown
+    ScriptCadence traffic_scripts{}, scenery_scripts{};
 };
 
 struct Stats {
@@ -89,6 +103,7 @@ struct Stats {
     std::size_t ambient_events=0, ambient_active=0;
     std::size_t ambient_replacements=0;  // installed-only, structurally matched graphs
     std::size_t traffic_horns=0; // authorized ev_AI_Horn bindings
+    std::uint64_t traffic_script_calls=0, ambient_script_calls=0;
 };
 
 // Single-threaded mixer, suitable for offline tests and alternate device APIs.

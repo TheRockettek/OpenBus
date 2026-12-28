@@ -553,6 +553,12 @@ struct Ride {
       const auto head = sim.state().transform();
       const auto *trailer = sim.bus->trailer();
       const auto pos = local_listener(head, frame.camera.position);
+      const auto listener = head.point(pos);
+      const auto audible = [&](const Mat4 &pose) {
+        const auto delta = pose.point({}) - listener;
+        return dot(delta, delta) <
+               audio::mobile_audible_distance * audio::mobile_audible_distance;
+      };
       nearby.clear();
       walkers.clear();
       if (sim.cabin)
@@ -568,7 +574,7 @@ struct Ride {
                                               : ScriptPolicy::Installed);
       };
       for (const auto &a : sim.landscape.traffic.agents())
-        if (a.kind == 0 && sim.options.traffic_audio)
+        if (a.kind == 0 && sim.options.traffic_audio && audible(a.transform))
           nearby.push_back({a.id, false, a.transform, a.speed, 0, a.stopped,
                             profile(scene.road_source(a.id, false)), false,
                             false, a.horn_distance, a.priority_warning,
@@ -577,17 +583,22 @@ struct Ride {
           walkers.push_back({a.id, a.transform.point({})});
       if (sim.options.traffic_audio)
         for (const auto &bus : sim.scheduled.buses())
-          nearby.push_back({bus.id, true, bus.transform, bus.speed, bus.doors,
-                            bus.braking,
-                            profile(scene.road_source(bus.id, true))});
+          if (audible(bus.transform))
+            nearby.push_back({bus.id, true, bus.transform, bus.speed, bus.doors,
+                              bus.braking,
+                              profile(scene.road_source(bus.id, true))});
       // RailTimetable reserves 128 consecutive identifiers per consist.
       if (sim.options.traffic_audio)
         for (const auto &train : sim.scheduled.trains()) {
           auto id = train.id;
-          for (const auto &car : train.cars)
-            nearby.push_back({id++, false, car.transform, train.speed,
-                              train.doors, train.braking, profile(car.vehicle),
-                              true, (train.platform < 0) != car.reversed});
+          for (const auto &car : train.cars) {
+            if (audible(car.transform))
+              nearby.push_back({id, false, car.transform, train.speed,
+                                train.doors, train.braking,
+                                profile(car.vehicle), true,
+                                (train.platform < 0) != car.reversed});
+            ++id;
+          }
         }
       extra_sections.clear();
       auto sections = sim.bus->trailers();
@@ -600,6 +611,10 @@ struct Ride {
           nearby,
           extra_sections,
           walkers};
+      audio_scene.traffic_scripts = {sim.options.ai_script_interval,
+                                     sim.options.ai_script_near};
+      audio_scene.scenery_scripts = {sim.options.scenery_script_interval,
+                                     sim.options.scenery_script_near};
       scenery.attach(audio_scene, *sound, sim, frame.camera.position,
                      frame.environment);
       sound->update(sim.bus->machine(), pos, scene.cameras.inside(),
@@ -678,6 +693,7 @@ struct Ride {
                 << " profile_errors=" << a.profile_errors
                 << " rail_nearby=" << a.rail_nearby
                 << " scripted_nearby=" << a.scripted_nearby
+                << " traffic_script_calls=" << a.traffic_script_calls
                 << " traffic_active=" << a.traffic_active
                 << " traffic_script_errors=" << a.traffic_script_errors
                 << " walkers_nearby=" << a.walkers_nearby
@@ -689,6 +705,7 @@ struct Ride {
                 << " ambient_skipped=" << a.ambient_skipped
                 << " ambient_nearby=" << a.ambient_nearby
                 << " ambient_scripted=" << a.ambient_scripted
+                << " ambient_script_calls=" << a.ambient_script_calls
                 << " ambient_script_errors=" << a.ambient_script_errors
                 << " ambient_events=" << a.ambient_events
                 << " ambient_active=" << a.ambient_active

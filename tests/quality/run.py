@@ -252,12 +252,30 @@ def content_signature(root):
     return {"scheme": "asset-path-size-mtime-v1", "files": count, "sha256": sha.hexdigest()}
 
 
+def reference_render_flags(help_text):
+    # These defaults define existing capture and benchmark workloads. Older
+    # preserved executables may predate individual mirror controls.
+    flags = ["--range", "500"]
+    for switch, value in (("--mirror-interval", "1"), ("--mirror-fps", "0")):
+        if switch in help_text:
+            flags.extend([switch, value])
+    if "--no-stagger-mirrors" in help_text:
+        flags.append("--no-stagger-mirrors")
+    if "--player-script-hz" in help_text:
+        flags.extend(["--player-script-hz", "50"])
+    elif "--player-script-interval" in help_text:
+        flags.extend(["--player-script-interval", "1"])
+    return flags
+
+
 def run_cases(args, cases, output, benchmark=False):
     output.mkdir(parents=True, exist_ok=False)
     env = environment(output, args.renderer)
+    reference_flags = reference_render_flags(required([args.binary, "--help"], env=env).stdout)
     metadata = {"binary": str(args.binary), "sha256": digest(args.binary),
                 "game_dir": str(args.game_dir), "renderer": args.renderer,
-                "cases": cases, "size": args.size, "samples": args.samples,
+                "cases": cases, "reference_flags": reference_flags,
+                "size": args.size, "samples": args.samples,
                 "warmup": args.warmup, "platform": platform.platform(), "machine": platform.machine()}
     if any("control" in case for case in cases):
         metadata["content_signature"] = content_signature(args.game_dir)
@@ -267,7 +285,7 @@ def run_cases(args, cases, output, benchmark=False):
         name = case["id"]
         command = [args.binary, "--game-dir", args.game_dir, "--seed", "17",
                    "--size", args.size, "--no-audio", "--no-vsync",
-                   "--controls", "none", *case["args"]]
+                   "--controls", "none", *reference_flags, *case["args"]]
         if benchmark:
             command += ["--headless" if case.get("cpu") else "--hidden",
                         "--benchmark", args.samples, "--warmup", args.warmup,

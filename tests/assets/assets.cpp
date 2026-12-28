@@ -294,8 +294,17 @@ void meshes(const Fixture& f) {
     f.put("Art/Model/bad.o3d", o3d(4, false, true));
     f.put("Art/Model/protected.o3d", std::string("\x84\x19\x07\0\0\0\0\0", 8));
     auto keyed=o3d(7);
-    keyed[4]=0x42;
+    keyed[4]=keyed[5]=keyed[6]=keyed[7]=0;
     f.put("Art/Model/keyed.o3d",keyed);
+    auto nonzero=keyed;
+    nonzero[4]=1;
+    f.put("Art/Model/keyed-nonzero.o3d",nonzero);
+    auto alternate=keyed;
+    alternate[3]=2;
+    f.put("Art/Model/keyed-alternate.o3d",alternate);
+    auto sentinel=o3d(7);
+    sentinel[6]=sentinel[7]=0;
+    f.put("Art/Model/sentinel.o3d",sentinel);
     f.put("Art/Model/binary.x", x_binary());
     f.put("Art/Model/text.x", R"(xof 0302txt 0032
         template Demo { STRING value; }
@@ -338,8 +347,21 @@ void meshes(const Fixture& f) {
           "reported omission of an unusable patch");
     rejected([&] { library.mesh("art/model/no-faces.o3d"); }, "no O3D faces");
     rejected([&] { library.mesh("art/model/bad.o3d"); }, "vertex index");
-    rejected([&] { library.mesh("art/model/protected.o3d"); }, "protected O3D skipped");
-    rejected([&] { library.mesh("art/model/keyed.o3d"); }, "protected O3D skipped");
+    rejected([&] { library.mesh("art/model/protected.o3d"); }, "unexpected end");
+    const auto keyed_mesh = library.mesh("art/model/keyed.o3d");
+    check(keyed_mesh->vertices.size() == 4 && near(keyed_mesh->vertices[1].position.x, 1.f) &&
+          near(keyed_mesh->vertices[1].position.y, 0.f), "keyed O3D decodes vertex axes");
+    const auto nonzero_mesh = library.mesh("art/model/keyed-nonzero.o3d");
+    check(near(nonzero_mesh->vertices[3].position.x, 0.f) &&
+          near(nonzero_mesh->vertices[3].position.z, 1.f), "keyed O3D advances vertex state");
+    const auto alternate_mesh = library.mesh("art/model/keyed-alternate.o3d");
+    check(near(alternate_mesh->vertices[2].position.x, 0.f) &&
+          near(alternate_mesh->vertices[2].position.z, 1.f), "keyed O3D alternate seed");
+    const auto sentinel_mesh = library.mesh("art/model/sentinel.o3d");
+    const auto plain_mesh = library.mesh("art/model/seven.o3d");
+    check(near(sentinel_mesh->vertices[1].position.x, plain_mesh->vertices[1].position.x) &&
+          near(sentinel_mesh->vertices[1].position.y, plain_mesh->vertices[1].position.y),
+          "O3D short unencrypted key sentinel");
     rejected([&] { library.mesh("art/model/bad.x"); }, "bad X count");
     rejected([&] { library.mesh("art/model/compressed.x"); }, "compressed X");
     const auto m = library.mesh("art/model/text.x");

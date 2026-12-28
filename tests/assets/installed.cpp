@@ -510,7 +510,7 @@ void fonts(const Content& content) {
 }
 
 void audit(const Content& content, const std::string& extension) {
-    std::size_t meshes = 0, read = 0, skipped = 0, failed = 0, missing = 0;
+    std::size_t meshes = 0, read = 0, failed = 0, missing = 0;
     for (const auto& entry : fs::recursive_directory_iterator(content.require("Sceneryobjects"))) {
         if (key(entry.path().extension().string()) != extension || !entry.is_regular_file()) continue;
         assets::Library library(content); // Bound resident geometry to one file.
@@ -520,14 +520,11 @@ void audit(const Content& content, const std::string& extension) {
             for (const auto& mat : mesh->materials) if (!mat.texture.empty()) ++read;
             missing += library.warnings().size();
         } catch (const std::exception& e) {
-            if (std::string_view(e.what()).ends_with("protected O3D skipped")) ++skipped;
-            else {
-                ++failed;
-                std::cerr << "failed " << e.what() << '\n';
-            }
+            ++failed;
+            std::cerr << "failed " << e.what() << '\n';
         }
     }
-    std::cout << extension << " meshes=" << meshes << " textured_materials=" << read << " protected_skipped=" << skipped
+    std::cout << extension << " meshes=" << meshes << " textured_materials=" << read
               << " missing_textures=" << missing << " errors=" << failed << '\n';
 }
 

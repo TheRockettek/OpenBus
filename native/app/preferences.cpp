@@ -36,8 +36,9 @@ constexpr Preference fields[] = {
      "Choose a smaller target when the projected glass needs fewer pixels.",
      display, &O::dynamic_mirrors, 0, 1, 1},
     {"stagger-mirrors", "Stagger mirror updates",
-     "Spread eligible updates across frames when frame rate permits.", display,
-     &O::stagger_mirrors, 0, 1, 1},
+     "Alternate eligible updates across frames when using a multi-frame "
+     "interval.",
+     display, &O::stagger_mirrors, 0, 1, 1},
     {"mipmaps", "Texture mipmaps",
      "Generate and sample reduced-resolution texture levels.", display,
      &O::mipmaps, 0, 1, 1},
@@ -58,6 +59,22 @@ constexpr Preference fields[] = {
      "Include scripted map emitters such as birds, crossings and public "
      "places.",
      sound, &O::scenery_audio, 0, 1, 1},
+    {"ai-script-interval", "Vehicle script rate",
+     "Sound-only script interval outside the near range. Motion and controls "
+     "keep their simulation cadence.",
+     sound, &O::ai_script_interval, 1, 5, 1},
+    {"ai-script-near", "Vehicle script near range",
+     "Run audible vehicle scripts at 50 Hz within this distance from the "
+     "listener. Zero disables the near zone.",
+     sound, &O::ai_script_near, 0, 65, 5},
+    {"scenery-script-interval", "Scenery script rate",
+     "Interval for distant sound-only scenery controllers. Visual animation is "
+     "independent.",
+     sound, &O::scenery_script_interval, 1, 5, 1},
+    {"scenery-script-near", "Scenery script near range",
+     "Run audible scenery scripts at 50 Hz within this distance from the "
+     "listener. Zero disables the near zone.",
+     sound, &O::scenery_script_near, 0, 360, 5},
     {"range", "View distance",
      "How far to stream map tiles. A long range requires more memory.",
      simulation, &O::range, 80, 1200, 50},
@@ -209,6 +226,15 @@ std::string Preference::display(const Options &o) const {
   }
   if (name == "traffic-interval")
     return o.traffic_interval == 1 ? "Vanilla (50 Hz)" : "Interpolated (25 Hz)";
+  if (name == "ai-script-interval" || name == "scenery-script-interval") {
+    if (get(o) == 1)
+      return "Vanilla (50 Hz)";
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1) << 50 / get(o) << " Hz";
+    return out.str();
+  }
+  if (name == "ai-script-near" || name == "scenery-script-near")
+    return get(o) == 0 ? "Off" : std::to_string(std::lround(get(o))) + " m";
   if (name == "passenger-factor")
     return std::to_string(o.passenger_factor) + " %";
   if (name == "wear") {

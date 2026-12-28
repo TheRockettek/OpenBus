@@ -82,7 +82,7 @@ Nearest nearest(std::span<const Mobile> actors, Point3 listener, bool cars,
                 bool buses, std::size_t profiles) {
   Nearest result{};
   std::array<float, mobile_limit> distance{};
-  distance.fill(audible_distance * audible_distance);
+  distance.fill(mobile_audible_distance * mobile_audible_distance);
   for (const auto &actor : actors) {
     const bool available = actor.profile && actor.profile <= profiles;
     if ((!available && (actor.rail || !(actor.bus ? buses : cars))) ||
@@ -273,12 +273,14 @@ MobileProgram::MobileProgram(Program input) : program(std::move(input)) {
 }
 
 bool MobileState::run(
-    const MobileProgram &controller, const Numbers &system,
+    const MobileProgram &controller, const Numbers &system, unsigned interval,
+    std::uint64_t &calls,
     std::function<void(std::string_view, std::string_view)> receiver) {
   if (failed)
     return false;
-  const bool first = !vm || sample_time < script_time - .001 ||
-                     sample_time - script_time > .25;
+  const bool first = !vm || sample_time < last_script_sample - .001 ||
+                     sample_time - last_script_sample > .25;
+  last_script_sample = sample_time;
   try {
     if (first) {
       vm = std::make_unique<Machine>();
@@ -306,19 +308,26 @@ bool MobileState::run(
       vars["contactshoe_0_volt_veh"] = 800;
       vars["contactshoe_1_volt_veh"] = 800;
     }
-    vm->system = system;
-    vm->system["timegap"] = .02f;
-    if (first && controller.program.blocks.contains("init"))
-      vm->run(controller.program, "init", 50000);
-    vm->event = std::move(receiver);
-    // Feed fixed steps even if a desktop draw spans multiple ticks.
-    // On a seek the actor is initialized anew instead of catching up.
-    for (int i = 0; i < 13 && script_time + .01999 <= sample_time; ++i) {
-      script_time += .02;
-      vm->system["gettime"] = static_cast<float>(script_time);
-      vm->run(controller.program, controller.frame, 20000);
+    const double period = .02 * interval;
+    double step = first ? .02 : period;
+    if (first || script_time + step - .00001 <= sample_time) {
+      vm->system = system;
+      vm->system["timegap"] = .02f;
+      if (first && controller.program.blocks.contains("init"))
+        vm->run(controller.program, "init", 50000);
+      vm->event = std::move(receiver);
+      // Catch up simulated time at the selected cadence, never at draw rate.
+      for (int i = 0; i < 13 && script_time + step - .00001 <= sample_time;
+           ++i) {
+        script_time += step;
+        vm->system["timegap"] = static_cast<float>(step);
+        vm->system["gettime"] = static_cast<float>(script_time);
+        ++calls;
+        vm->run(controller.program, controller.frame, 20000);
+        step = period;
+      }
+      vm->event = {};
     }
-    vm->event = {};
     if (vm->unhandled.empty())
       return true;
   } catch (const std::runtime_error &) {

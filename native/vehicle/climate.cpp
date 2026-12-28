@@ -116,17 +116,22 @@ void ClimateController::exposure() {
 
 void ClimateController::before_frame() { exposure(); }
 
-void ClimateController::after_frame() {
+void ClimateController::after_frame(int elapsed) {
   if (owns_ratio) {
     const auto temp = read("cabinair_temp");
     vm.locals["cabinair_relhum"] = read("cabinair_abshum") / saturation(temp);
   }
-  for (auto &[key, ticks] : held)
-    if (--ticks == 0)
+  for (auto &[key, ticks] : held) {
+    ticks = std::max(0, ticks - elapsed);
+    if (ticks == 0)
       send(key);
+  }
   std::erase_if(held, [](const auto &key) { return key.second == 0; });
-  if (washer_ticks > 0 && --washer_ticks == 0)
-    send("cp_wischer_wascher_button_off");
+  if (washer_ticks > 0) {
+    washer_ticks = std::max(0, washer_ticks - elapsed);
+    if (washer_ticks == 0)
+      send("cp_wischer_wascher_button_off");
+  }
 }
 
 Climate ClimateController::snapshot() const {

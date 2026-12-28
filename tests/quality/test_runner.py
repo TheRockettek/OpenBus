@@ -12,6 +12,13 @@ from view_cases import view_cases
 
 
 class RunnerTests(unittest.TestCase):
+    def test_reference_flags_preserve_older_binary_workloads(self):
+        self.assertEqual(run.reference_render_flags("--range METRES"), ["--range", "500"])
+        self.assertEqual(run.reference_render_flags("--range --mirror-interval --mirror-fps --no-stagger-mirrors"),
+                         ["--range", "500", "--mirror-interval", "1", "--mirror-fps", "0", "--no-stagger-mirrors"])
+        self.assertEqual(run.reference_render_flags("--range --player-script-hz"),
+                         ["--range", "500", "--player-script-hz", "50"])
+
     def test_provider_diagnostics_and_heap_exhaustion(self):
         summary = "visible=3 culled=5 draw_calls=7 triangles=9 mirrors=1 mirror_triangles=4\n"
         reference = run.graphics_details("OpenGL Mesa\n" + summary)

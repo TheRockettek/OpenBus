@@ -78,6 +78,7 @@ struct Bus::Impl {
   double remainder = 0, clock = 0;
   std::uint64_t service_ticks = 0, simulation_ticks = 0, script_ticks = 0,
                 service_days = 0;
+  unsigned script_hz = 50, pending_script_ticks = 0, script_phase = 0;
   std::optional<std::chrono::sys_days> service_day;
   std::unique_ptr<Config> launch;
   std::size_t service_origin = 0;
@@ -121,6 +122,12 @@ struct Bus::Impl {
         equipment(program, vm, state, c.script_policy),
         workshop(program, vm, state, spec, c), dynamics(spec, state, vm, c),
         textures(c), sun_altitude(c.sun_altitude), clock(time_of_day(c.time)) {
+    if (c.script_interval < 1 || c.script_interval > 2)
+      throw std::invalid_argument("expected player script interval 1 or 2");
+    script_hz = c.script_hz ? c.script_hz : 50 / c.script_interval;
+    if (script_hz != 25 && script_hz != 50 && script_hz != 60)
+      throw std::invalid_argument(
+          "expected player script rate 25, 50 or 60 Hz");
     if (!program.blocks.contains("frame"))
       throw std::runtime_error(c.bus.string() + ": no player {frame} script");
     if (c.service_day) {
@@ -1379,19 +1386,56 @@ struct Bus::Impl {
     if (dispatcher_ticks > 0)
       dispatcher_frame();
     doors();
-    workshop.before_frame();
-    climate.before_frame();
-    vm.run(program, "frame", frame_budget);
-    workshop.after_frame();
-    // TRoadVehicleInst.Calculate clears the eight request lanes in
-    // each direction after the script consumes the current frame.
-    for (std::size_t i = 0; passenger_requests; ++i, passenger_requests >>= 1)
-      if (passenger_requests & 1u)
-        vm.locals[request_key(i)] = 0;
-    climate.after_frame();
-    panel.after_frame();
-    equipment.after_frame();
-    refresh(true);
+    const auto authored_frame = [&](float gap, int elapsed) {
+      if (gap != dt)
+        vm.system["timegap"] = gap;
+      workshop.before_frame();
+      climate.before_frame();
+      vm.run(program, "frame", frame_budget);
+      workshop.after_frame();
+      if (gap != dt)
+        vm.system["timegap"] = dt;
+      // Clear the request lanes only after the authored script consumes
+      // them. A skipped tick must retain pending passenger requests.
+      for (std::size_t i = 0; passenger_requests; ++i, passenger_requests >>= 1)
+        if (passenger_requests & 1u)
+          vm.locals[request_key(i)] = 0;
+      if (elapsed)
+        climate.after_frame(elapsed);
+      panel.after_frame();
+      if (elapsed)
+        equipment.after_frame(elapsed);
+    };
+    // Native input and physics advance at 50 Hz. At 60 Hz, an integer
+    // phase accumulator executes exactly six authored frames per five
+    // completed physics ticks, with distinct 1/60 s script timestamps.
+    bool script_due = false;
+    if (!startup && script_hz == 60) {
+      const auto previous = script_phase;
+      script_phase += 60;
+      const auto frames = script_phase / 50;
+      script_phase %= 50;
+      const double start = static_cast<double>(script_ticks) / 50 -
+                           static_cast<double>(previous) / (50 * 60);
+      for (unsigned i = 0; i < frames; ++i) {
+        vm.system["gettime"] =
+            static_cast<float>(start + static_cast<double>(i) / 60);
+        authored_frame(1.f / 60, i == 0 ? 1 : 0);
+      }
+      script_due = frames != 0;
+    } else {
+      // Keep the startup sequence and legacy 25/50 Hz replay semantics.
+      const unsigned interval = startup ? 1 : 50 / script_hz;
+      script_due = startup || ++pending_script_ticks >= interval;
+      if (script_due) {
+        const auto elapsed = startup ? 1u : pending_script_ticks;
+        if (!startup)
+          pending_script_ticks = 0;
+        authored_frame(dt * static_cast<float>(elapsed),
+                       static_cast<int>(elapsed));
+      }
+    }
+    refresh(script_due);
     if (!startup) {
       const auto prior = state.contact;
       dynamics.update(dt, axis(input.steer, -1));

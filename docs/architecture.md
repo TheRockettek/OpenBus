@@ -172,6 +172,10 @@ The reader accepts a trailing CR on a record. It rejects a missing record, an em
 
 Read one row per line unless the row explicitly repeats. The optional pose line shifts later line numbers, so use the flags and counts to advance a cursor.
 
+Version 10 uses the same records with one additional integer `player_script_interval` after `traffic_interval` in the population and simulation flags record. It is emitted for the experimental 25 Hz player scripting mode. Version 9 and earlier restore player scripting at 50 Hz.
+
+Version 11 replaces that interval field with `player_script_hz` and is emitted for the new 60 Hz default. Old journals preserve their original 50 or 25 Hz cadence independently of the new launch defaults.
+
 | Record | Fields in file order | Notes |
 |---|---|---|
 | Magic | `OMSI_NATIVE_JOURNEY 9` | Literal header |

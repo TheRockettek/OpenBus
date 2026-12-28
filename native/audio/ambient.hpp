@@ -24,12 +24,14 @@ struct AmbientState {
     std::uint16_t profile=0;
     double last_time=0,script_time=0;
     float last_clock=0;
+    int last_signal=-1;
     bool active=false,failed=false;
 
     bool matches(const Emitter& object) const;
     bool continuous(const Machine& host,double now) const;
     void assign(const Emitter& object);
     bool run(const Emitter& object,const Program* program,const Machine& host,double now,
+             unsigned interval,std::uint64_t& calls,
              std::function<void(std::string_view,std::string_view)> receiver);
 };
 

@@ -82,10 +82,10 @@
     ],
     "mutations": [
       [
-        "o3d-allow-protected",
+        "o3d-skip-keyed-decoding",
         "native/assets/mesh.cpp",
-        "if (version >= 4 && r.u32() != 0xffffffffu)",
-        "if (version >= 4 && r.u32() == 0u)"
+        "if (decoded) {",
+        "if (false) {"
       ],
       [
         "o3d-index-off-by-one",

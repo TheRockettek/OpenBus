@@ -358,6 +358,7 @@ struct Traffic::Data {
   };
   std::vector<std::vector<Approach>> approaches;
   std::vector<std::vector<Index>> memberships;
+  std::vector<Index> refreshed_lanes;
   std::vector<Body> bodies, service_bodies, rail_bodies;
   static constexpr float traffic_cell = 16.f;
   std::unordered_map<std::uint64_t, std::vector<Index>> occupancy;
@@ -371,9 +372,8 @@ struct Traffic::Data {
   OPENBUS_TRACE_LEAF static std::uint64_t traffic_key(Point3 point) {
     return bucket(traffic_bucket(point.x), traffic_bucket(point.z));
   }
-  void index_approaches(Index actor) {
+  void index_approaches(Index actor, std::vector<Index> &lanes) {
     const auto &move = population[actor];
-    auto &lanes = memberships[actor];
     const auto add = [&](Index lane, float offset) {
       if (std::find(lanes.begin(), lanes.end(), lane) != lanes.end())
         return;
@@ -382,7 +382,10 @@ struct Traffic::Data {
       const auto at = std::lower_bound(
           list.begin(), list.end(), actor,
           [](const Approach &a, Index index) { return a.actor < index; });
-      list.insert(at, {actor, offset});
+      if (at != list.end() && at->actor == actor)
+        at->offset = offset;
+      else
+        list.insert(at, {actor, offset});
     };
     add(move.lane, -move.progress);
     float distance = graph[move.lane].total() - move.progress;
@@ -394,7 +397,14 @@ struct Traffic::Data {
     }
   }
   void refresh_approaches(Index actor) {
-    for (auto lane : memberships[actor]) {
+    // Most actors retain their planned lane prefix between ticks. Update
+    // their offsets in place and retire only lanes that left the prefix.
+    auto &lanes = memberships[actor];
+    refreshed_lanes.clear();
+    index_approaches(actor, refreshed_lanes);
+    for (auto lane : lanes) {
+      if (std::ranges::contains(refreshed_lanes, lane))
+        continue;
       auto &list = approaches[lane];
       const auto at = std::lower_bound(
           list.begin(), list.end(), actor,
@@ -402,8 +412,7 @@ struct Traffic::Data {
       if (at != list.end() && at->actor == actor)
         list.erase(at);
     }
-    memberships[actor].clear();
-    index_approaches(actor);
+    lanes.swap(refreshed_lanes);
   }
   void prepare_approaches() {
     approaches.resize(graph.size());
@@ -412,11 +421,14 @@ struct Traffic::Data {
     memberships.resize(population.size());
     for (Index i = 0; i < population.size(); ++i) {
       memberships[i].clear();
-      index_approaches(i);
+      index_approaches(i, memberships[i]);
     }
   }
   void prepare_bodies() {
-    occupancy.clear();
+    // Nearby actors usually remain in the same grid cells between ticks.
+    // Reuse their lists and retire cells that the current population left.
+    for (auto &[key, actors] : occupancy)
+      actors.clear();
     actor_cells.resize(population.size());
     bodies.clear();
     bodies.reserve(population.size());
@@ -425,6 +437,8 @@ struct Traffic::Data {
       actor_cells[i] = traffic_key(bodies.back().centre);
       occupancy[actor_cells[i]].push_back(i);
     }
+    std::erase_if(occupancy,
+                  [](const auto &cell) { return cell.second.empty(); });
     service_bodies.clear();
     for (const auto &other : scheduled)
       service_bodies.emplace_back(other);
@@ -508,8 +522,8 @@ struct Traffic::Data {
     actor_cells[actor] = key;
     occupancy[key].push_back(actor);
   }
-  void candidates(Point3 centre, float radius,
-                  std::vector<Index> &result) const {
+  void candidates(Point3 centre, float radius, std::vector<Index> &result,
+                  bool ordered = true) const {
     result.clear();
     // For exceptionally fast actors, scanning the compact body array is
     // cheaper than traversing a very large grid rectangle.
@@ -524,8 +538,10 @@ struct Traffic::Data {
            x <= traffic_bucket(centre.x + radius); ++x)
         if (const auto it = occupancy.find(bucket(x, z)); it != occupancy.end())
           result.insert(result.end(), it->second.begin(), it->second.end());
-    // The existing sequential solver's tie-breaking depends on actor order.
-    std::sort(result.begin(), result.end());
+    // Obstacle decisions require population order. A yes/no footprint
+    // overlap check can instead stop at the first intersecting body.
+    if (ordered)
+      std::sort(result.begin(), result.end());
   }
 
   explicit Data(Id seed) : random(seed) {}
@@ -1282,15 +1298,17 @@ struct Traffic::Data {
       }
     const auto old_position = agent.transform.point({});
     if (!blocked) {
-      candidates(next.centre, 6.f, nearby_collision);
+      candidates(next.centre, 6.f, nearby_collision, false);
       for (auto i : nearby_collision) {
-        if (i == actor || blocked)
+        if (i == actor)
           continue;
         const auto delta = next.centre - bodies[i].centre;
         if (dot(delta, delta) > 36)
           continue;
-        if (next.overlaps(bodies[i], 0.03f))
+        if (next.overlaps(bodies[i], 0.03f)) {
           blocked = true;
+          break;
+        }
       }
     }
     if (!blocked) {

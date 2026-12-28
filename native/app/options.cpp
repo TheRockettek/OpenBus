@@ -125,21 +125,25 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--livery",
         "Replay",
         "--schedule",
-        "8P.ttl",
+        "8A.ttl",
         "--tour",
         "1",
         "--trip",
-        "30",
+        "14",
         "--spawn",
-        "9",
+        "6",
         "--time",
-        "13:30",
+        "13:20",
         "--cars",
         "100",
         "--walkers",
         "100",
         "--buses",
         "50",
+        "--passenger-factor",
+        "20",
+        "--range",
+        "500",
         "--camera",
         "cab",
         "--autodrive"};
@@ -189,6 +193,10 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--no-traffic-audio",
         "--scenery-audio",
         "--no-scenery-audio",
+        "--ai-script-interval",
+        "--scenery-script-interval",
+        "--ai-script-near",
+        "--scenery-script-near",
         "--shadows",
         "--mirrors",
         "--driver",
@@ -440,7 +448,14 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.buses = count(100);
     else if (k == "--traffic-interval")
       o.traffic_interval = static_cast<unsigned>(parse_number(k, next(), 1, 2));
-    else if (k == "--trains")
+    else if (k == "--player-script-interval")
+      o.player_script_hz = 50 / parse_number(k, next(), 1u, 2u);
+    else if (k == "--player-script-hz") {
+      o.player_script_hz = parse_number(k, next(), 25u, 60u);
+      if (o.player_script_hz != 25 && o.player_script_hz != 50 &&
+          o.player_script_hz != 60)
+        throw std::invalid_argument("--player-script-hz accepts 25, 50 or 60");
+    } else if (k == "--trains")
       o.trains = count(16);
     else if (k == "--date")
       o.date = parse_date(next());
@@ -533,6 +548,14 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.traffic_audio = k == "--traffic-audio";
     else if (k == "--scenery-audio" || k == "--no-scenery-audio")
       o.scenery_audio = k == "--scenery-audio";
+    else if (k == "--ai-script-interval")
+      o.ai_script_interval = parse_number(k, next(), 1u, 5u);
+    else if (k == "--scenery-script-interval")
+      o.scenery_script_interval = parse_number(k, next(), 1u, 5u);
+    else if (k == "--ai-script-near")
+      o.ai_script_near = scalar(0, 65);
+    else if (k == "--scenery-script-near")
+      o.scenery_script_near = scalar(0, 360);
     else if (k == "--mirrors")
       o.mirrors = true;
     else if (k == "--shadows")
@@ -1001,6 +1024,7 @@ Selection select(const Content &content, const Options &o) {
   v.instruments = o.instruments;
   v.script_policy =
       o.strict_scripts ? ScriptPolicy::Strict : ScriptPolicy::Installed;
+  v.script_hz = o.player_script_hz;
   v.time = o.time;
   v.date = o.date;
   v.temperature = o.temperature;
@@ -1257,6 +1281,8 @@ Presentation
   --parking N                Fraction of parked vehicle markers used (0.65)
   --buses N                  Scheduled bus target (8, up to 100)
   --traffic-interval N       Road traffic solver interval (1=50 Hz, 2=25 Hz)
+  --player-script-hz N       Player frame scripts (25, 50 or 60 Hz, default 60)
+  --player-script-interval N Legacy player rate (1=50 Hz, 2=25 Hz)
   --trains N                 Scheduled rail target (4, up to 16)
   --size WIDTHxHEIGHT        Window in pixels (1366x768)
   --list-presets             List installed option presets and current settings
@@ -1270,15 +1296,19 @@ Presentation
   --min-object-size R        Minimum object diameter/distance ratio (0 to 0.2)
   --min-mirror-object-size R Minimum reflected object ratio (0 to 0.2)
   --mirror-size N            Maximum mirror resolution in pixels (64, 128, 256, 512 or 1024)
-  --mirror-interval N        Update each mirror every N frames (1-4, default 1)
-  --mirror-fps N             Absolute per-mirror FPS cap (0-500, default 0/unlimited)
+  --mirror-interval N        Update each mirror every N frames (1-4, default 2)
+  --mirror-fps N             Absolute per-mirror FPS cap (0-500, default 60; 0 unlimited)
   --dynamic-mirrors / --no-dynamic-mirrors  Scale to projected glass size (default on)
-  --stagger-mirrors / --no-stagger-mirrors  Spread updates at high FPS (default off)
+  --stagger-mirrors / --no-stagger-mirrors  Alternate eligible mirror updates (default on)
   --mipmaps / --no-mipmaps   Generate and sample texture mipmaps (default on)
   --particle-limit N         Maximum rendered smoke and spray particles (0 to 2048)
   --no-traffic-audio         Mute nearby vehicle engines, brakes and train sounds
   --no-scenery-audio         Disable object sound sources in streamed regions
-  --range METRES             Scenery range (80 to 1200, default 500)
+  --ai-script-interval N     Distant vehicle sound script interval, 1..5 ticks (default 5)
+  --scenery-script-interval N Distant scenery sound script interval, 1..5 ticks (default 5)
+  --ai-script-near METRES    Vehicle sound scripts run at 50 Hz within this range (default 0/off)
+  --scenery-script-near METRES Scenery sound scripts run at 50 Hz within this range (default 0/off)
+  --range METRES             Scenery range (80 to 1200, default 1000)
   --volume N                 Master volume in [0,1]
   --auto-start-bus            Start new menu-selected buses with driver light
   --minimap-3d --minimap-buildings  Perspective driving map and building blocks

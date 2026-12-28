@@ -5,6 +5,7 @@
 
 #include <iostream>
 #include <sstream>
+#include <tuple>
 
 namespace openbus::app {
 namespace {
@@ -649,6 +650,11 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
 void Presentation::scenery(render::Frame &f) {
   f.scenery_revision = sim.landscape.revision;
   sim.landscape.render_static(f);
+  // Signal channels are constant within a frame. Keep maps with different
+  // optional clock/season channels separate: missing variables can affect
+  // authored material selection even when their default numeric value is zero.
+  std::map<std::tuple<int, bool, bool, bool>, Numbers> scenery_variables;
+  const float streetlights = f.environment.night_factor(0, 0);
   for (const auto &[tile, region] : sim.landscape.loaded) {
     for (const auto &parked : region.parked_bodies) {
       if (sim.options.max_complexity < 5 &&
@@ -683,21 +689,28 @@ void Presentation::scenery(render::Frame &f) {
       const float d = length(a.transform.point({}) - f.camera.position);
       const auto phase =
           a.signal < 0 ? -1 : sim.landscape.traffic.aspect(a.parent, a.signal);
-      auto variables = lamp_variables(phase);
-      if (phase >= 0)
-        variables.merge(assets::road_signal_variables(phase, sim.state().time));
+      const auto &info = a.model->info();
+      auto [entry, fresh] = scenery_variables.try_emplace(
+          std::tuple{phase, info.scenery_updates, info.clock_hands,
+                     info.escalator_rate != 0});
+      auto &variables = entry->second;
+      if (fresh) {
+        variables = lamp_variables(phase);
+        if (phase >= 0)
+          variables.merge(
+              assets::road_signal_variables(phase, sim.state().time));
+        variables["streetlights"] = streetlights;
+      }
       // The roadwork lamp varies its pulse period by up to 190 ms.
       const float period = 1.f + float((a.id * 2654435761u) % 20u) * .01f;
       variables["rw_flash"] =
           std::fmod(sim.state().time, period) < .2f ? 1.f : 0.f;
-      const auto &info = a.model->info();
       const auto mode = info.night_mode;
       const auto glow = f.environment.night_factor(mode, a.id);
       variables["inuse"] = f.environment.in_use(mode, a.id) ? 1.f : 0.f;
       for (auto name :
            {"nightlighta", "nightlightb", "nightlightc", "nightlight"})
         variables[name] = glow;
-      variables["streetlights"] = f.environment.night_factor(0, 0);
       if (!assets::scenery_time(
               variables, info, f.environment.seconds,
               static_cast<unsigned>(sim.state().date.month())))
@@ -1072,8 +1085,6 @@ render::Frame Presentation::build(int w, int h, float fraction) {
   last_frame = sim.frame;
   const auto &state = sim.state();
   render::Frame f;
-  // Nearby tile and vehicle counts are stable between most frames.
-  f.draws.reserve(previous_draw_count);
   f.width = w;
   f.height = h;
   const float aspect = static_cast<float>(w) / static_cast<float>(h);
@@ -1142,15 +1153,21 @@ render::Frame Presentation::build(int w, int h, float fraction) {
   }
   const auto player_count =
       std::min(f.contacts.size(), render::max_contact_shadows);
-  // Discover actual visible mirror panels before preparing reflected scenery.
+  // Discover mirrors first, retaining the player geometry in a small scratch
+  // vector so static and traffic draws can be produced in submission order.
+  player_draws.clear();
+  f.draws.swap(player_draws);
   player(f, dt, fraction);
+  f.draws.swap(player_draws);
+  f.draws.reserve(previous_draw_count);
   for (const auto &mirror : f.mirrors)
     view_frusta.emplace_back(mirror.camera);
-  const auto player_draws = f.draws.size();
   scenery(f);
   agents(f, dt, fraction);
   // Preserve existing submission order for equal-depth authored geometry.
-  std::rotate(f.draws.begin(), f.draws.begin() + player_draws, f.draws.end());
+  f.draws.insert(f.draws.end(), std::make_move_iterator(player_draws.begin()),
+                 std::make_move_iterator(player_draws.end()));
+  player_draws.clear();
   if (sim.options.dynamic_mirrors) {
     std::erase_if(mirror_scales, [&](const auto &entry) {
       return std::none_of(

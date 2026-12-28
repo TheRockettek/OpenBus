@@ -60,6 +60,10 @@ void mirror_schedule() {
     check(count(100)==3 && count(110)==0,"stagger initial refresh");
     check(count(120)==1 && count(130)==2 && count(140)==1,"stagger mirrors into separate frame groups");
     scheduler.reset();
+    f.mirror_settings={2,60,true};
+    check(count(200)==3 && count(240)==0 && count(280)==1 && count(320)==2 && count(360)==1,
+          "alternate mirror groups even at low frame rate with absolute cap");
+    scheduler.reset();
     f.mirror_settings={1,20,true};
     check(count(100)==3 && count(110)==0 && count(150)==1 &&
           count(160)==1 && count(170)==1,"stagger capped mirrors when frame rate permits");
@@ -108,6 +112,14 @@ void mirror_schedule() {
     f.draws.emplace_back().mesh=split;
     f.draws.back().world=Mat4::translation({0,0,-5});
     check(planner.prepare(f).mirrors[0].triangles==1,"per-primitive mirror bounds reject offscreen sections");
+    f.min_mirror_object_size=.04f;
+    f.draws.back().world=Mat4::translation({0,0,-50});
+    check(planner.prepare(f).mirrors[0].triangles==0,
+          "small visible primitive is culled inside a large mesh bound");
+    f.draws.back().world=Mat4::translation({0,0,-50})*Mat4::scale({2,2,2});
+    check(planner.prepare(f).mirrors[0].triangles==1,
+          "cached primitive radius follows changed world scale");
+    f.min_mirror_object_size=0;
     f.draws.back().world=Mat4::translation({0,0,5});
     const auto& primary=planner.prepare(f,skip);
     check(primary.main.triangles==1 && primary.casters.size()==1,

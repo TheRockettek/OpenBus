@@ -216,6 +216,7 @@ void audio_stats(SceneTable &out, const audio::Stats *a) {
   out.add({"profile_errors", a->profile_errors});
   out.add({"rail_nearby", a->rail_nearby});
   out.add({"scripted_nearby", a->scripted_nearby});
+  out.add({"traffic_script_calls", a->traffic_script_calls});
   out.add({"traffic_script_errors", a->traffic_script_errors});
   out.add({"traffic_active", a->traffic_active});
   out.add({"walkers_nearby", a->walkers_nearby});
@@ -225,6 +226,7 @@ void audio_stats(SceneTable &out, const audio::Stats *a) {
   out.add({"ambient_skipped", a->ambient_skipped});
   out.add({"ambient_nearby", a->ambient_nearby});
   out.add({"ambient_scripted", a->ambient_scripted});
+  out.add({"ambient_script_calls", a->ambient_script_calls});
   out.add({"ambient_script_errors", a->ambient_script_errors});
   out.add({"ambient_events", a->ambient_events});
   out.add({"ambient_active", a->ambient_active});

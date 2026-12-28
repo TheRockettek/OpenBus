@@ -69,6 +69,23 @@ struct Tester:Rig {
         check(std::any_of(aids.ui.items.begin(),aids.ui.items.end(),[](const auto& item) {
             return item.text=="Next stop arrival";
         }),"HUD shows scheduled arrival difference");
+        auto& region=sim.landscape.loaded.begin()->second;
+        auto& paths=region.tile.paths;
+        const auto origin=sim.state().position-region.origin;
+        world::Path distant;
+        distant.points={origin+Point3{300,0,300},origin+Point3{400,0,300}};
+        paths.push_back(distant);
+        const auto far=draw();
+        const auto lines=[](const auto& frame) {
+            return std::ranges::count_if(frame.ui.items,[](const auto& item) {
+                return item.kind==render::Overlay::Kind::Line;
+            });
+        };
+        check(lines(far)==lines(aids),"off-map minimap path contributes no strokes");
+        paths.back().points={origin+Point3{-300,0,0},origin+Point3{300,0,0}};
+        const auto crossing=draw();
+        check(lines(crossing)==lines(aids)+2,"road crossing the minimap retains both clipped strokes");
+        paths.pop_back();
         sim.options.minimap_3d=true;
         sim.options.minimap_buildings=true;
         auto& buildings=sim.landscape.loaded.begin()->second.buildings;
@@ -369,12 +386,14 @@ struct Tester:Rig {
         auto next=sim.options;
         ui.settings.apply_next(next);
         check(!ui.frozen() && sim.frame==frame && sim.options.max_fps==5 && sim.options.mirror_size==512 &&
-              sim.options.volume<initial && sim.options.range==500 && next.range==550,
+              sim.options.volume<initial && sim.options.range==1000 && next.range==1050,
               "live and next-service preferences");
         open();key(SDL_SCANCODE_HOME);key(SDL_SCANCODE_RETURN);
         next=sim.options;
         ui.settings.apply_next(next);
-        check(next.range==500 && next.volume==initial && !next.max_fps,"restore native defaults");
+        check(next.range==1000 && next.volume==initial && !next.max_fps &&
+              next.traffic_interval==1 && next.mirror_interval==2 && next.mirror_fps==60 &&
+              next.stagger_mirrors,"restore native defaults");
     }
     void weather() {
         auto open=[&] {
@@ -1170,11 +1189,30 @@ void verify_desktop(Options options,SDL_Window* window,const fs::path& path) {
 void verify_presentation_interpolation(Options options,SDL_Window* window) {
     Rig test(options,window);
     auto& sim=test.sim;
+    auto retained=test.scene.build(1152,675);
+    const auto player=std::ranges::find_if(retained.draws,[](const auto& draw) {
+        return draw.source.layer==render::Layer::Player;
+    });
+    check(player!=retained.draws.end() && player!=retained.draws.begin(),
+          "scenery precedes player submission");
+    check(std::none_of(player,retained.draws.end(),[](const auto& draw) {
+        return draw.source.layer==render::Layer::Terrain ||
+               draw.source.layer==render::Layer::Roads ||
+               draw.source.layer==render::Layer::Scenery;
+    }),"player submission retains authored scenery order");
+    const auto player_index=static_cast<std::size_t>(player-retained.draws.begin());
+    const auto retained_mesh=player->mesh;
+    const auto retained_pose=player->world.m;
     sim.bus->set_gear(vehicle::Gear::Drive);
     if (sim.state().parking_brake)
         sim.bus->command(vehicle::Action::ToggleParkingBrake);
     const vehicle::Controls drive{.throttle=.5f};
     test.advance(150,drive);
+    const auto next=test.scene.build(1152,675);
+    check(!next.draws.empty() && retained.draws.size()>player_index &&
+          retained.draws[player_index].mesh==retained_mesh &&
+          retained.draws[player_index].world.m==retained_pose,
+          "retained frame owns its player geometry");
     check(sim.state().speed>.1f,"moving interpolation fixture");
     const auto older=sim.state().transform();
     test.advance(1,drive);

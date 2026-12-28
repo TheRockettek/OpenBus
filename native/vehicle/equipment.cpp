@@ -163,7 +163,7 @@ bool EquipmentController::send(const std::string &name) {
   return true;
 }
 
-void EquipmentController::after_frame() {
+void EquipmentController::after_frame(int elapsed) {
   if (dragging) {
     if (std::abs(state.speed) <= .2f && state.engine_on && requested())
       send("trigger:cp_kneel_down_toggle_drag");
@@ -175,7 +175,7 @@ void EquipmentController::after_frame() {
       (read(request) == 0 || read("elec_busbar_main") == 0 ||
        std::abs(state.speed) > .2f || (own_stop && read("door_20h_sw") == 0)))
     end_auxiliary();
-  if (aux_return && (read("kneeling_locked") == 0 || --aux_return == 0)) {
+  if (aux_return && (read("kneeling_locked") == 0 || aux_return <= elapsed)) {
     aux_return = 0;
     aux_pressed = false;
     send(std::string("trigger:") + raise);
@@ -183,11 +183,15 @@ void EquipmentController::after_frame() {
     if (own_stop && read("door_20h_sw") != 0)
       send("trigger:bus_20h-switch");
     own_stop = false;
-  }
-  if (remaining > 0 && --remaining == 0) {
-    dragging = false;
-    send(release);
-    release.clear();
+  } else if (aux_return)
+    aux_return -= elapsed;
+  if (remaining > 0) {
+    remaining = std::max(0, remaining - elapsed);
+    if (remaining == 0) {
+      dragging = false;
+      send(release);
+      release.clear();
+    }
   }
 }
 

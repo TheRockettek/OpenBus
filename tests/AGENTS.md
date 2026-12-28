@@ -18,9 +18,9 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 - The host startup-menu regression uses a map fixture without vehicles or tiles, and exercises standalone preferences and driver selection. The Diligent display regression compares frozen background reuse with a fresh render, including changing overlay content after presentation.
 
 - The Diligent display regression checks depth ordering of surfaces separated by 0.2 mm as primary and mirror cameras translate and rotate far from the world origin.
-- Installed cab regressions check projected mirror counts in normal and wide views. Use a map view for complete rail formations. Exercise detached trailers with their local physical door numbers.
+- Installed cab regressions check projected mirror counts in normal and wide views with explicit every-frame uncapped mirror settings. Use a map view for complete rail formations. Exercise detached trailers with their local physical door numbers.
 
-- Asset regressions verify shared texture identity and animation history across hidden parts. The Diligent display tests check linear and color variants independently alongside material and view state transitions.
+- Asset regressions verify keyed O3D vertex decoding and plain-file sentinels, shared texture identity and animation history across hidden parts. The Diligent display tests check linear and color variants independently alongside material and view state transitions.
 
 - Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows, identical serial and busy parallel view packet order, and skipped mirror worker reuse. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
 
@@ -29,12 +29,15 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 - Host option regressions verify the Kowloon sweep scenario, duration override and incompatible execution modes. Installed desktop controls verify that settings sweeps start with the speed gauge and minimap visible.
 
 - Check projected mirror visibility, independent primary and reflected size culling, passenger doorway completion, and automatic focus-loss behavior in the respective host, planner, passenger and desktop fixtures.
+- Installed desktop controls verify scenery-before-player draw order and retained player geometry across subsequent frame construction. Planner checks cover cached primitive radii under changing world scale.
 
 - Verify cold-start and minimap preference defaults and serialization, rotated markers, perspective building faces, arrival timing labels, and removal requests in the host and desktop control fixtures.
+- Verify top-down minimap rejection of distant paths and retention of both strokes for paths crossing the entire map viewport.
 
 - Asset and host regressions cover scenery bounds across hidden meshes, offset origins, unknown animation envelopes, reflected visibility, retained shadows and UK LED signal phase channels, map light influence, ICU400 script opacity and blind selection. Navigation regressions cover the lateral berth target for a long vehicle on a late lane change.
 
 - Verify rear-only exit availability, accepted-transfer exit selection, Kowloon fare-point approach and middle-door alighting, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states. The optional installed Kowloon journey verifies all five 8P calls with a 250 m scenery range.
+- Verify independent 10 Hz audio script defaults, elapsed time integration, same-tick redraw suppression, optional near and signal transition promotion, player 25/60 Hz execution with 50 Hz native time and retained passenger requests, cadence preference serialization and journal previews through version 11.
 
 ## Work Guidance
 

@@ -133,7 +133,7 @@ void startup_menu() {
     for(int row=0;row<10;++row) settings.action(context,SettingsPanel::Key::Down);
     settings.action(context,SettingsPanel::Key::Right);
     settings.action(context,SettingsPanel::Key::Accept);
-    check(!settings.open() && options.max_fps!=before && options.range==550,
+    check(!settings.open() && options.max_fps!=before && options.range==1050,
           "startup live and deferred preferences apply without a journey");
     options.driver="Fixture driver";
     report.preview(content,options);
@@ -179,6 +179,14 @@ void setting_profiles() {
     const auto configured=Preferences::read(saved).values;
     check(configured.auto_start_bus && configured.minimap_3d &&
           configured.minimap_buildings,"driving aid preferences round trip");
+    auto cadence=Options::parse(std::array<std::string_view,8>{
+        "--ai-script-interval","3","--ai-script-near","35",
+        "--scenery-script-interval","4","--scenery-script-near","80"});
+    Preferences::current(cadence).save(content,saved);
+    const auto decoded=Preferences::read(saved).values;
+    check(decoded.ai_script_interval==3 && decoded.ai_script_near==35 &&
+          decoded.scenery_script_interval==4 && decoded.scenery_script_near==80,
+          "independent script cadence preferences round trip");
     const std::array<std::string_view,8> args{"--volume",".5","--no-traffic","--shadows",
         "--max-fps","100","--preset","City.oop"};
     auto o=Options::parse(args);
@@ -477,6 +485,16 @@ void parsing() {
         "--trip","3","--match-trip","--frames","600","--verify-trip"});
     check(parse({"--buses","0","--trains","16"}).trains==16 && parse({"--buses","0"}).trains==4,
           "rail scheduling can run separately from buses");
+    check(parse({"--player-script-interval","2"}).player_script_hz==25 &&
+          parse({"--player-script-hz","50"}).player_script_hz==50 &&
+          Options{}.player_script_hz==60,"player script cadence and legacy alias");
+    check(Options{}.ai_script_interval==5 && Options{}.scenery_script_interval==5 &&
+          Options{}.ai_script_near==0 && Options{}.scenery_script_near==0,
+          "other sound scripts default to 10 Hz at every distance");
+    fails([&]{parse({"--player-script-hz","55"});},"unsupported player script rate");
+    fails([&]{parse({"--player-script-interval","3"});},"player script cadence bound");
+    fails([&]{parse({"--ai-script-interval","0"});},"vehicle sound script cadence bound");
+    fails([&]{parse({"--scenery-script-near","361"});},"scenery script distance bound");
     fails([&]{parse({"--trains","17"});},"train traffic upper bound");
     check(settings.headless && settings.autodrive && settings.verify_trip,"trip verification");
     check(settings.frames==600 && settings.explicit_frames,"explicit tick count");
@@ -494,13 +512,16 @@ void parsing() {
     check(kowloon.benchmark.sweep_seconds==600 && kowloon.autodrive &&
           kowloon.map=="HK West Kowloon" && kowloon.bus=="Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus" &&
           kowloon.hof=="Vehicles/Dennis_Enviro500MMC/HK West Kowloon.hof" &&
-          kowloon.livery=="Replay" && kowloon.schedule=="8P.ttl" &&
-          kowloon.selection.tour==1 && kowloon.selection.trip==30 && kowloon.spawn==9 &&
-          kowloon.time==13*3600+30*60 && kowloon.cars==100 && kowloon.walkers==100 &&
-          kowloon.buses==50 && kowloon.view==View::Cab && kowloon.range==500,
+          kowloon.livery=="Replay" && kowloon.schedule=="8A.ttl" &&
+          kowloon.selection.tour==1 && kowloon.selection.trip==14 && kowloon.spawn==6 &&
+          kowloon.time==13*3600+20*60 && kowloon.cars==100 && kowloon.walkers==100 &&
+          kowloon.buses==50 && kowloon.passenger_factor==20 && kowloon.view==View::Cab && kowloon.range==500 &&
+          kowloon.traffic_interval==1 && kowloon.mirror_interval==2 && kowloon.mirror_fps==60 && kowloon.stagger_mirrors,
           "Kowloon benchmark scenario defaults");
     check(parse({"--benchmark-kowloon","--benchmark-sweep","5"}).benchmark.sweep_seconds==5,
           "short sweep smoke test");
+    check(parse({"--benchmark-kowloon","--range","800"}).range==800,
+          "Kowloon benchmark range override");
     fails([&]{parse({"--benchmark-kowloon","--headless"});},"sweep must be visible");
     fails([&]{parse({"--benchmark-kowloon","--benchmark","1"});},"conflicting benchmarks");
     fails([&]{parse({"--benchmark-sweep","5"});},"sweep requires automatic driving");

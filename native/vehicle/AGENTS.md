@@ -13,6 +13,7 @@ Keep section-local coordinates and callback stack effects explicit. Test cold an
 - Initialise the Road-hog123 Powerblind input to its idle value and dispatch its authored target-selection trigger. Use the ICU400 HOF display indices independently of the advertised line.
 
 - Let automatic rear doors complete the authored closure timer and travel after release. Repeated door commands during closure must not re-latch the hold-open control.
+- New app journeys run authored player frames at 60 Hz using integer phase scheduling over the authoritative 50 Hz motion clock. Supply a 1/60 s timegap and distinct monotonic script timestamps. Preserve the legacy 50 Hz and optional 25 Hz rates, hold startup at 50 Hz, and retain passenger input until script consumption. Release script-latched controls after an executed frame. Native motion and controls remain at 50 Hz.
 
 ## Work Guidance
 
