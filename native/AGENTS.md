@@ -8,7 +8,7 @@ Owns native/ and its unlisted descendants.
 
 ## Local Contracts
 
-Keep library code usable without a display. Preserve file layouts, units and diagnostic context.
+Keep library code usable without a display. Preserve file layouts, units and diagnostic context. Resolve existing content and sibling-file references through platform canonical paths before validating directory containment.
 
 ## Work Guidance
 

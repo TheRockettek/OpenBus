@@ -108,6 +108,12 @@ class Terrain(unittest.TestCase):
             print("Skipped unavailable symbolic link fixture:", error)
         else:
             self.invoke("map", self.cfg, error="leaves its directory")
+            self.grid.unlink()
+            local = self.folder / "local.terrain"
+            outside.rename(local)
+            self.grid.symlink_to(local)
+            result = self.invoke("map", self.cfg, "--check-terrain")
+            self.assertIn("2 tiles, 1 terrain files, 1 missing", result)
 
 
 if __name__ == "__main__":

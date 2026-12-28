@@ -1,4 +1,5 @@
 #include "platform/platform.hpp"
+#include "platform_fixture.hpp"
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -26,6 +27,18 @@ int main() try {
     require(read() == "first", "failed validation preserves prior file");
     platform::write_atomic(file, "second", true);
     require(read() == "second", "atomic replacement");
+    const auto nested = root / "nested";
+    fs::create_directory(nested);
+    const auto link = nested / "alias.txt";
+    if (fixtures::symlink(file, link)) {
+        require(platform::canonical(link) == platform::canonical(file),
+                "canonical path follows an existing file symlink");
+        require(!platform::within(platform::canonical(nested), platform::canonical(link)),
+                "resolved symlink leaves its original directory");
+    }
+    std::error_code missing;
+    require(platform::canonical(root / "missing", missing).empty() && bool(missing),
+            "canonical missing path reports error");
     {
         platform::DirectoryLock lock(root);
         reject([&] { platform::DirectoryLock competing(root, false); });

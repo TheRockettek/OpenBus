@@ -1,6 +1,7 @@
 #pragma once
 
 #include "omsi.hpp"
+#include "platform/platform.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -69,22 +70,28 @@ public:
 inline fs::path sibling(const fs::path& path, const std::string& name, bool optional = false) {
     if (name.empty() || name == "." || name == ".." || name.find_first_of("/\\:") != std::string::npos)
         throw std::runtime_error("expected a data filename");
-    const auto folder = fs::canonical(path).parent_path();
-    fs::path candidate = folder / name;
-    if (!fs::is_regular_file(candidate)) {
-        const auto wanted = key(name);
-        bool found = false;
-        for (const auto& item : fs::directory_iterator(folder)) {
-            if (key(item.path().filename().string()) != wanted || !item.is_regular_file()) continue;
-            if (found) throw std::runtime_error("ambiguous data filename " + name);
-            candidate = item.path();
-            found = true;
-        }
-        if (!found && optional) return {};
-        if (!found) throw std::runtime_error("missing " + candidate.string());
+    const auto folder = platform::canonical(path).parent_path();
+    const auto resolve = [&](const fs::path& candidate) -> fs::path {
+        std::error_code error;
+        auto resolved = platform::canonical(candidate, error);
+        if (error) return {};
+        const auto parent = resolved.parent_path();
+        if (!platform::within(folder, parent) || !platform::within(parent, folder))
+            throw std::runtime_error("data reference leaves its directory");
+        return fs::is_regular_file(resolved) ? resolved : fs::path{};
+    };
+    const auto candidate = folder / platform::path(name);
+    if (auto exact = resolve(candidate); !exact.empty()) return exact;
+    const auto wanted = key(name);
+    fs::path found;
+    for (const auto& item : fs::directory_iterator(folder)) {
+        if (key(platform::utf8(item.path().filename())) != wanted) continue;
+        auto resolved = resolve(item.path());
+        if (resolved.empty()) continue;
+        if (!found.empty()) throw std::runtime_error("ambiguous data filename " + name);
+        found = std::move(resolved);
     }
-    if (fs::canonical(candidate).parent_path() != folder)
-        throw std::runtime_error("data reference leaves its directory");
-    return candidate;
+    if (found.empty() && !optional) throw std::runtime_error("missing " + candidate.string());
+    return found;
 }
 } // namespace openbus::data

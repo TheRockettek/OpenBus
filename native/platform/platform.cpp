@@ -72,6 +72,57 @@ bool within(const fs::path &root, const fs::path &candidate) {
                        candidate.end(), equal_part)
              .first == root.end();
 }
+fs::path canonical(const fs::path &file, std::error_code &error) {
+#ifdef _WIN32
+  // MinGW's filesystem canonicalization can retain a symbolic link's
+  // original name. Resolve the opened object before checking containment.
+  const HANDLE handle = CreateFileW(
+      file.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    error = {static_cast<int>(GetLastError()), std::system_category()};
+    return {};
+  }
+  struct Close {
+    HANDLE handle;
+    ~Close() { CloseHandle(handle); }
+  } close{handle};
+  constexpr DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+  const DWORD size = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
+  if (!size) {
+    error = {static_cast<int>(GetLastError()), std::system_category()};
+    return {};
+  }
+  std::wstring result(size, L'\0');
+  const DWORD written =
+      GetFinalPathNameByHandleW(handle, result.data(), size, flags);
+  if (!written || written >= size) {
+    error = {static_cast<int>(written ? ERROR_INSUFFICIENT_BUFFER : GetLastError()),
+             std::system_category()};
+    return {};
+  }
+  result.resize(written);
+  // Keep the ordinary drive/UNC syntax used by the rest of the engine.
+  if (result.starts_with(L"\\\\?\\UNC\\"))
+    result = L"\\\\" + result.substr(8);
+  else if (result.starts_with(L"\\\\?\\"))
+    result.erase(0, 4);
+  error.clear();
+  return fs::path(result);
+#else
+  return fs::canonical(file, error);
+#endif
+}
+
+fs::path canonical(const fs::path &file) {
+  std::error_code error;
+  auto result = platform::canonical(file, error);
+  if (error)
+    throw fs::filesystem_error("resolving existing path", file, error);
+  return result;
+}
+
 fs::path environment_path(const char *name) {
 #ifdef _WIN32
   const auto key = path(name).wstring();

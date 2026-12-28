@@ -12,6 +12,17 @@ from view_cases import view_cases
 
 
 class RunnerTests(unittest.TestCase):
+    def test_manifest_encoding_independent_of_locale(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "data.json"
+            path.write_bytes('{"args": ["Aä🚌"]}'.encode("utf-8"))
+            # Simulate a Windows non-UTF-8 default even on UTF-8 hosts.
+            original = Path.read_text
+            def read_text(file, encoding=None, **kwargs):
+                return original(file, encoding=encoding or "cp1252", **kwargs)
+            with patch.object(Path, "read_text", read_text):
+                self.assertEqual(run.read_json(path), {"args": ["Aä🚌"]})
+
     def test_reference_flags_preserve_older_binary_workloads(self):
         self.assertEqual(run.reference_render_flags("--range METRES"), ["--range", "500"])
         self.assertEqual(run.reference_render_flags("--range --mirror-interval --mirror-fps --no-stagger-mirrors"),

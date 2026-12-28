@@ -14,6 +14,9 @@ namespace fs = std::filesystem;
 std::string utf8(const fs::path& path);
 fs::path path(std::string_view text);
 bool within(const fs::path& root, const fs::path& candidate);
+// Resolve an existing file or directory, following Windows reparse points.
+fs::path canonical(const fs::path& path, std::error_code& error);
+fs::path canonical(const fs::path& path);
 fs::path environment_path(const char* name);
 fs::path user_base(bool config);
 std::vector<fs::path> steam_roots();

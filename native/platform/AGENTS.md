@@ -8,7 +8,7 @@ Owns native/platform/ and platform-specific filesystem, environment, process arg
 
 ## Local Contracts
 
-Keep Windows and Linux semantics aligned for root containment, temporary files, exclusive publication, file locks and Unicode paths. Preserve the original file when validation or publication fails.
+Keep Windows and Linux semantics aligned for root containment, temporary files, exclusive publication, file locks and Unicode paths. Resolve existing Windows paths through the underlying file or directory handle before containment checks, including symbolic links and junctions. Preserve the original file when validation or publication fails.
 
 - `trace.cpp` owns the uninstrumented function tracing runtime. Buffer complete calls per thread, filter durations below 1 µs before buffering, and defer JSON and symbol processing until shutdown where possible. Use `OPENBUS_TRACE_FILE` for the output override or `off` for capture suppression. The default output is `openbus-trace-<pid>.json` in the working directory.
 - `OPENBUS_TRACE_SPANS_PER_FRAME` limits repeated spans shorter than 100 µs per function and thread within desktop frame windows (default 8 in focused builds, 0 means unlimited and is the detailed-build default). Retain longer spans and all spans outside frame windows. Report the suppressed count in JSON.

@@ -8,7 +8,7 @@ Owns tests/ and its unlisted descendants.
 
 ## Local Contracts
 
-Keep default CTest offline with synthetic fixtures. Gate installation tests on explicit local content. Use temporary output directories. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
+Keep default CTest offline with synthetic fixtures. Verify resolved symbolic links that leave and stay within a data directory when link creation is supported. Gate installation tests on explicit local content. Use temporary output directories. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
 - `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf instrumentation, qualified local/lambda labels, output naming, runtime capture suppression, frame sampling across threads, repeated-span limits, slow-span retention and unlimited capture.
 

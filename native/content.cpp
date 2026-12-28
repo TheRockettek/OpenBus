@@ -83,7 +83,7 @@ struct Content::Data {
 };
 
 Content::Content(const Path &game) : data(std::make_shared<Data>()) {
-  data->root = fs::canonical(game);
+  data->root = platform::canonical(game);
   if (!fs::is_directory(data->root))
     throw std::runtime_error("content directory required: " + game.string());
 }
@@ -107,7 +107,7 @@ fs::path Content::find(const Path &directory, const Path &name) const {
     return {};
   std::error_code ec;
 #ifndef _WIN32
-  if (auto exact = fs::canonical(path, ec); !ec)
+  if (auto exact = platform::canonical(path, ec); !ec)
     return within(root(), exact) ? exact : Path{};
 #endif
   Path here = root();
@@ -128,14 +128,14 @@ fs::path Content::find(const Path &directory, const Path &name) const {
     const auto match = data->match(here, item);
     if (match.empty())
       return {};
-    auto next = fs::canonical(here / match, ec);
+    auto next = platform::canonical(here / match, ec);
 #else
-    auto next = fs::canonical(here / item, ec);
+    auto next = platform::canonical(here / item, ec);
     if (ec) {
       const auto match = data->match(here, item);
       if (match.empty())
         return {};
-      next = fs::canonical(here / match, ec);
+      next = platform::canonical(here / match, ec);
     }
 #endif
     if (ec || !within(root(), next))

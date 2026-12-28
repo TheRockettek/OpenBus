@@ -8,7 +8,7 @@ Owns tests/quality/ and its unlisted descendants.
 
 ## Local Contracts
 
-Follow README.md here. Baselines are immutable. Keep actual images, mutants and measurements in private output.
+Follow README.md here. Read and write JSON manifests as explicit UTF-8 regardless of the process locale. Baselines are immutable. Keep actual images, mutants and measurements in private output.
 
 ## Work Guidance
 
