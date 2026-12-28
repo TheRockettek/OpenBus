@@ -1,0 +1,291 @@
+#include "context.hpp"
+
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+
+namespace openbus::render::diligent {
+using namespace Diligent;
+namespace {
+void DILIGENT_CALL_TYPE log_message(DEBUG_MESSAGE_SEVERITY severity,
+                                    const char *message, const char *,
+                                    const char *, int) {
+  if (severity == DEBUG_MESSAGE_SEVERITY_INFO &&
+      std::strstr(message, "usage stats:") &&
+      SDL_getenv("OPENBUS_VULKAN_STATS")) {
+    std::fprintf(stderr, "Diligent: %s\n", message);
+  } else if (severity >= DEBUG_MESSAGE_SEVERITY_WARNING)
+    std::fprintf(stderr, "Diligent %s: %s\n",
+                 severity == DEBUG_MESSAGE_SEVERITY_WARNING ? "warning"
+                                                            : "error",
+                 message);
+}
+
+// A requested software run must not silently select the first discrete GPU.
+Uint32 software_adapter(IEngineFactoryVk &factory) {
+  Uint32 count = 0;
+  factory.EnumerateAdapters({}, count, nullptr);
+  std::vector<GraphicsAdapterInfo> adapters(count);
+  factory.EnumerateAdapters({}, count, adapters.data());
+  for (Uint32 i = 0; i < count; ++i)
+    if (adapters[i].Type == ADAPTER_TYPE_SOFTWARE)
+      return i;
+  throw std::runtime_error("No Vulkan software adapter found (install Mesa "
+                           "lavapipe for software testing)");
+}
+
+class ElapsedQuery final : public RenderTimer {
+  Handle<IDeviceContext> commands;
+  Handle<IQuery> query;
+  bool active = false;
+  mutable QueryDataDuration result;
+  mutable bool available = false;
+
+public:
+  explicit ElapsedQuery(const Context &gpu) : commands(gpu.commands) {
+    QueryDesc desc{QUERY_TYPE_DURATION};
+    desc.Name = "OpenBus frame";
+    gpu.device->CreateQuery(desc, &query);
+    if (!query)
+      throw std::runtime_error("Cannot create Diligent frame duration query");
+  }
+  ~ElapsedQuery() override {
+    if (active)
+      commands->EndQuery(query);
+  }
+  void begin() override {
+    available = false;
+    commands->BeginQuery(query);
+    active = true;
+  }
+  void end() override {
+    commands->EndQuery(query);
+    active = false;
+  }
+  bool ready() const override {
+    // A successful data read releases the driver's query slot. Retain the
+    // value until begin() so polling and reading only touch the pool once.
+    if (!available)
+      available = query->GetData(&result, sizeof result);
+    return available;
+  }
+  std::uint64_t elapsed_ns() const override {
+    if (!ready())
+      commands->WaitForIdle();
+    if (!ready() || !result.Frequency)
+      throw std::runtime_error(
+          "Diligent did not return a valid frame duration");
+    return static_cast<std::uint64_t>(static_cast<double>(result.Duration) *
+                                      1.e9 /
+                                      static_cast<double>(result.Frequency));
+  }
+};
+} // namespace
+
+Context::Context(SDL_Window *window, bool sync) : vsync(sync) {
+  auto *factory = GetEngineFactoryVk();
+  factory->SetMessageCallback(log_message);
+  factory->SetBreakOnError(false);
+  EngineVkCreateInfo info;
+  info.Features.DurationQueries = DEVICE_FEATURE_STATE_OPTIONAL;
+  // All shader modules are embedded SPIR-V, built synchronously on demand.
+  info.NumAsyncShaderCompilationThreads = 0;
+  // Keep headroom for dynamic instances, overlays and per-view data across
+  // in-flight frames. Mesh parts use growable buffers outside this heap.
+  info.DynamicHeapSize = 32u << 20;
+  if (const char *software = SDL_getenv("OPENBUS_VULKAN_SOFTWARE");
+      software && std::string_view(software) == "1")
+    info.AdapterId = software_adapter(*factory);
+  factory->CreateDeviceAndContextsVk(info, &device, &commands);
+  if (!device || !commands)
+    throw std::runtime_error("Diligent Vulkan device unavailable. Check the "
+                             "Vulkan loader and driver.");
+
+  const auto required = BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE;
+  if ((device->GetTextureFormatInfoExt(depth_format).BindFlags & required) !=
+      required)
+    depth_format = TEX_FORMAT_D32_FLOAT;
+
+  // A hidden capture uses the same render passes but needs no presentation
+  // surface. In particular it must work with SDL's offscreen video driver.
+  if ((SDL_GetWindowFlags(window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_VULKAN)) ==
+      SDL_WINDOW_VULKAN) {
+    int width, height;
+    if (!SDL_GetWindowSizeInPixels(window, &width, &height))
+      throw std::runtime_error(SDL_GetError());
+    SwapChainDesc desc;
+    desc.Width = static_cast<Uint32>(width);
+    desc.Height = static_cast<Uint32>(height);
+    desc.ColorBufferFormat = color_format;
+    desc.DepthBufferFormat = depth_format;
+    desc.Usage = SWAP_CHAIN_USAGE_RENDER_TARGET | SWAP_CHAIN_USAGE_COPY_SOURCE;
+    factory->CreateSwapChainVk(device, commands, desc, native_window(window),
+                               &swap);
+    if (!swap) {
+      commands->WaitForIdle();
+      throw std::runtime_error("Cannot create Diligent Vulkan swap chain");
+    }
+    color_format = swap->GetDesc().ColorBufferFormat;
+  } else {
+    FenceDesc desc;
+    desc.Name = "Offscreen frame completion";
+    device->CreateFence(desc, &completed);
+    if (!completed)
+      throw std::runtime_error("Cannot create Diligent frame fence");
+  }
+}
+
+Context::~Context() { commands->WaitForIdle(); }
+
+std::string Context::adapter() const {
+  const auto api = device->GetDeviceInfo().APIVersion;
+  return "Vulkan " + std::to_string(api.Major) + "." +
+         std::to_string(api.Minor) + " | " +
+         device->GetAdapterInfo().Description;
+}
+
+std::unique_ptr<RenderTimer> Context::timer() const {
+  if (device->GetDeviceInfo().Features.DurationQueries !=
+      DEVICE_FEATURE_STATE_ENABLED)
+    return {};
+  return std::make_unique<ElapsedQuery>(*this);
+}
+
+TextureHandle Context::texture(const TextureDesc &desc,
+                               const TextureData *initial) const {
+  TextureHandle result;
+  device->CreateTexture(desc, initial, &result);
+  if (!result)
+    throw std::runtime_error(
+        std::string("Diligent texture creation failed for ") + desc.Name);
+  return result;
+}
+
+TextureHandle Context::attachment(const char *name, int width, int height,
+                                  TEXTURE_FORMAT format,
+                                  BIND_FLAGS flags) const {
+  TextureDesc desc;
+  desc.Name = name;
+  desc.Type = RESOURCE_DIM_TEX_2D;
+  desc.Width = static_cast<Uint32>(width);
+  desc.Height = static_cast<Uint32>(height);
+  desc.Format = format;
+  desc.BindFlags = flags;
+  return texture(desc);
+}
+
+void Context::copy(ITexture *from, ITexture *to) const {
+  commands->CopyTexture({from, transition, to, transition});
+}
+
+void Context::begin(int width, int height) {
+  const auto w = static_cast<Uint32>(width), h = static_cast<Uint32>(height);
+  if (swap) {
+    if (swap->GetDesc().Width != w || swap->GetDesc().Height != h)
+      swap->Resize(w, h);
+  } else if (!color || color->GetDesc().Width != w ||
+             color->GetDesc().Height != h) {
+    color = attachment("Offscreen color", width, height, color_format,
+                       BIND_RENDER_TARGET);
+    depth = attachment("Offscreen depth", width, height, depth_format,
+                       BIND_DEPTH_STENCIL);
+  }
+}
+
+ITextureView *Context::current_color() const {
+  return swap ? swap->GetCurrentBackBufferRTV()
+              : color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+}
+
+ITextureView *Context::current_depth() const {
+  return swap ? swap->GetDepthBufferDSV()
+              : depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+}
+
+void Context::bind_and_clear(ITextureView *view, ITextureView *z) const {
+  commands->SetRenderTargets(1, &view, z, transition);
+  constexpr float black[] = {0, 0, 0, 1};
+  commands->ClearRenderTarget(view, black, transition);
+  commands->ClearDepthStencil(z, CLEAR_DEPTH_FLAG, 1, 0, transition);
+}
+
+void Context::bind_primary(bool clear) const {
+  auto *view = current_color();
+  auto *z = current_depth();
+  if (clear)
+    bind_and_clear(view, z);
+  else
+    commands->SetRenderTargets(1, &view, z, transition);
+}
+
+void Context::bind_world(ISampler *sampler) {
+  const auto &desc = current_color()->GetTexture()->GetDesc();
+  if (!world || world->GetDesc().Width != desc.Width ||
+      world->GetDesc().Height != desc.Height) {
+    world = attachment("World background", static_cast<int>(desc.Width),
+                       static_cast<int>(desc.Height), color_format,
+                       BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+    world_view()->SetSampler(sampler);
+  }
+  bind_and_clear(world->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET),
+                 current_depth());
+}
+
+ITextureView *Context::world_view() const {
+  return world->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+}
+
+Image Context::capture() const {
+  auto *source = current_color()->GetTexture();
+  const auto &desc = source->GetDesc();
+  TextureDesc target;
+  target.Name = "Screenshot readback";
+  target.Type = RESOURCE_DIM_TEX_2D;
+  target.Width = desc.Width;
+  target.Height = desc.Height;
+  target.Format = color_format;
+  target.Usage = USAGE_STAGING;
+  target.CPUAccessFlags = CPU_ACCESS_READ;
+  auto staging = texture(target);
+  commands->SetRenderTargets(0, nullptr, nullptr,
+                             RESOURCE_STATE_TRANSITION_MODE_NONE);
+  copy(source, staging);
+  commands->WaitForIdle();
+
+  // Mapped rows can be padded. The viewport already has a top-left origin.
+  const auto pitch = std::size_t(desc.Width) * 4;
+  Image result{static_cast<int>(desc.Width), static_cast<int>(desc.Height), {}};
+  result.rgba.resize(pitch * desc.Height);
+  MappedTextureSubresource data;
+  commands->MapTextureSubresource(staging, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT,
+                                  nullptr, data);
+  if (!data.pData)
+    throw std::runtime_error("Cannot map Diligent screenshot staging texture");
+  for (std::size_t y = 0; y < desc.Height; ++y) {
+    auto *row = result.rgba.data() + pitch * y;
+    std::memcpy(row,
+                static_cast<const std::uint8_t *>(data.pData) + data.Stride * y,
+                pitch);
+    if (color_format == TEX_FORMAT_BGRA8_UNORM)
+      for (std::size_t i = 0; i < pitch; i += 4)
+        std::swap(row[i], row[i + 2]);
+  }
+  commands->UnmapTextureSubresource(staging, 0, 0);
+  return result;
+}
+
+void Context::present() {
+  if (swap) {
+    swap->Present(vsync ? 1 : 0);
+  } else {
+    // A real swap chain bounds work in flight at image acquisition. Keep at
+    // most two pending submissions here too, even during long hidden runs.
+    commands->EnqueueSignal(completed, ++submitted);
+    commands->Flush();
+    commands->FinishFrame();
+    if (submitted > 2)
+      completed->Wait(submitted - 2);
+    device->ReleaseStaleResources();
+  }
+}
+} // namespace openbus::render::diligent

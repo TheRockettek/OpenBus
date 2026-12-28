@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # The two generated data trees, installed content and build trees are never
 # walked. Restrict non-source formats to the explicit synthetic fixtures.
-TOP = {"README.md", "AGENTS.md", "LICENSE", "CMakeLists.txt", "CMakePresets.json", "build.sh", "build-trace.sh", "omsi-linux", "omsi-proton", ".gitignore"}
+TOP = {"README.md", "AGENTS.md", "LICENSE", "CMakeLists.txt", "CMakePresets.json", "build.sh", "build-trace.sh", "build-benchmark.sh", "omsi-linux", "omsi-proton", ".gitignore"}
 FIXTURES = {
     "tests/quality/data.json", "tests/quality/mutations.json", "tests/quality/render_mutations.json", "tests/quality/system_mutations.json", "tests/quality/scenarios.json",
     "tests/quality/README.md", "tests/quality/AGENTS.md",
@@ -20,7 +20,7 @@ FIXTURES = {
     "docs/early-test-writes.tsv", "tools/win32-abi.tsv", "tools/browser.html",
     "tools/manual.html", "tools/form_view.html",
 }
-FORMATS = {"native": {".cpp", ".hpp", ".hlsli", ".cmake"}, "tests": {".cpp", ".hpp", ".py", ".hlsl"},
+FORMATS = {"native": {".cpp", ".hpp", ".hlsli", ".vert", ".frag", ".glsl", ".cmake"}, "tests": {".cpp", ".hpp", ".py", ".hlsl"},
            "examples": {".cpp", ".hpp"}, "docs": {".md"}, "tools": {".py", ".java", ".sh"}}
 
 

@@ -51,11 +51,11 @@ def png(file, width, height):
 def test(game, build, out, desktop, berlin):
     exe = build / ("omsi-native.exe" if os.name == "nt" else "omsi-native")
     env = dict(os.environ, OMSI_DIR=str(game), SDL_VIDEO_DRIVER="offscreen",
-               MESA_SHADER_CACHE_DISABLE="true", LIBGL_ALWAYS_SOFTWARE="1", SDL_AUDIO_DRIVER="dummy")
+               MESA_SHADER_CACHE_DISABLE="true", OPENBUS_VULKAN_SOFTWARE="1", SDL_AUDIO_DRIVER="dummy")
     env["XDG_STATE_HOME"] = str(out / "state")
     if os.name == "nt":
         env.pop("SDL_VIDEO_DRIVER", None)
-        env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+        env.pop("OPENBUS_VULKAN_SOFTWARE", None)
         require(exe.read_bytes()[:2] == b"MZ", "a Windows PE executable is required")
     else:
         require(exe.read_bytes()[:4] == b"\x7fELF", "a Linux ELF executable is required")
@@ -316,12 +316,14 @@ def test(game, build, out, desktop, berlin):
                    scheduled_trains=1, scheduled_buses=0, unhandled=0)
     require(int(rail["rail_models"]) >= 4, "scheduled Grundorf train formation")
     if berlin:
+        # The exterior camera culls the tail of the eight-car formation.
         metro = metrics(run("--inspect-frame", "--map", "Berlin-Spandau", "--spawn", 41,
-                            "--time", "04:05:55", "--schedule", "none", "--buses", 0, "--trains", 4),
+                            "--time", "04:05:55", "--schedule", "none", "--buses", 0, "--trains", 4,
+                            "--camera", "map"),
                         scheduled_buses=0, unhandled=0)
         require(int(metro["rail_models"]) >= 8 and int(metro["scheduled_trains"]) > 0, "Berlin morning U1")
     cpu = metrics(run("--inspect-frame", "--size", "800x480", "--camera", "cab"),
-                  frame_check="passed", mirrors=3, ticks=1)
+                  frame_check="passed", mirrors=1, ticks=1)
     require(int(cpu["contact_shadows"]) >= 5 and int(cpu["retarder_levels"]) == 1, "D92 contacts and retarder")
     metrics(run("--inspect-frame", "--sheet", "equipment", "--no-shadows"), ticks=0, contact_shadows=0)
     require(int(cpu["draws"]) == int(cpu["visible"]) + int(cpu["culled"]), "CPU cull total")
@@ -496,6 +498,14 @@ def test(game, build, out, desktop, berlin):
             # journals. Retain only the observation columns each reader knows.
             lines = first.read_text().splitlines()
             require(lines[0] == "OMSI_NATIVE_JOURNEY 9" and lines[11] == "0", "journal header")
+            # The traffic update interval was appended in v9. The older
+            # journal readers expect this field to be absent.
+            lines[7], interval = lines[7].rsplit(" ", 1)
+            require(interval == "1", "unexpected demo traffic interval")
+            lines[0] = "OMSI_NATIVE_JOURNEY 8"
+            legacy = out / "legacy-8.omsi"
+            legacy.write_text("\n".join(lines) + "\n")
+            metrics(run("--headless", "--resume", legacy), ticks=cut, map_demand=1)
             require(lines.pop(-2) == "@instruments -1 -1 -1 -1 0 0 -1 -1", "unexpected initial instruments")
             lines[0] = "OMSI_NATIVE_JOURNEY 7"
             legacy = out / "legacy-7.omsi"
@@ -555,12 +565,12 @@ def test(game, build, out, desktop, berlin):
     _, gpu = capture("same-cab", "--camera", "cab", "--no-audio")
     for field in ("visible", "culled", "mirrors", "triangles", "draw_calls", "mirror_triangles",
                   "service_models", "vehicle_substitute", "vehicle_body", "interactions"):
-        require(cpu[field] == gpu[field], f"planner and GL disagree on {field}")
+        require(cpu[field] == gpu[field], f"planner and GPU disagree on {field}")
     summer, _ = capture("june", "--no-audio", "--no-ui", season=0)
     winter, _ = capture("winter", "--date", "1992-01-10", "--temperature", -4, "--rain", .4,
                         "--no-audio", "--no-ui", season=6)
     require(summer != winter, "identical summer and snow captures")
-    _, cab = capture("cab", "--camera", "cab", "--diagnostics", mirrors=3)
+    _, cab = capture("cab", "--camera", "cab", "--diagnostics", mirrors=1)
     require(int(cab["interactions"]) > 40 and int(cab["sound_nodes"]) > 10 and
             int(cab["clips"]) > 10, "D92 clickables and sound")
     capture("sale", "--manual-sales", "--autodrive", "--frames", 2750, "--camera", "cab", fare_pending=1)
@@ -638,16 +648,21 @@ def test(game, build, out, desktop, berlin):
                            "--coupling", 2, vehicle_sections=3, vehicle_substitute=0, pin_load_valid=1)
         require(int(multi["trailer_nodes"])>0, "trailer sound graphs")
     if berlin and "Nur für Fortgeschrittene.osn" in situations:
-        _, modern = capture("date-overlay", "--situation", "Nur für Fortgeschrittene.osn",
-                            "--camera", "cab", "--frames", 150, vehicle_sections=2)
+        saved_cab = ("--situation", "Nur für Fortgeschrittene.osn", "--camera", "cab", "--frames", 150)
+        _, modern = capture("date-overlay", *saved_cab, vehicle_sections=2)
         require(int(modern["trailer_nodes"])>0 and int(modern["traffic_nodes"])>0, "spatial voices")
         if modern["vehicle_substitute"]=="1":
-            require(int(modern["interactions"])>=9 and int(modern["mirrors"])>=2, "substitute cab")
+            # The second panel first enters the projected view in the wide cab.
+            wide = metrics(run("--hidden", "--size", "1600x400", "--no-audio", *saved_cab), mirrors=2)
+            require(int(modern["interactions"]) >= 9 and modern["mirrors"] == "1" and
+                    0 < int(modern["mirror_triangles"]) < int(wide["mirror_triangles"]), "substitute cab")
             run("--hidden", "--situation", "Nur für Fortgeschrittene.osn", "--no-standins",
                 "--camera", "cab", status=1)
     if berlin:
-        _, city = capture("berlin", "--map", "Berlin-Spandau", "--schedule", "none", "--time", "12:10",
-                          "--spawn", 36, "--camera", "map", "--no-audio")
+        # At Ruhleben the map camera includes a scheduled bus as well as
+        # parked cars. A running service can otherwise be outside the view.
+        _, city = capture("berlin", "--map", "Berlin-Spandau", "--schedule", "none", "--time", "12:00",
+                          "--spawn", 41, "--camera", "map", "--no-audio")
         require(int(city["parked_cars"]) > 50 and int(city["service_models"]) > 0, "Berlin traffic")
     if "VanHool_A120_AG280/VHAG280-1979_Main.bus" in buses:
         capture("articulation", "--bus", "VanHool_A120_AG280/VHAG280-1979_Main.bus", "--demo",
@@ -680,7 +695,7 @@ def test(game, build, out, desktop, berlin):
     controls = build / ("controls-verify.exe" if os.name == "nt" else "controls-verify")
     require(controls.exists(), "build the controls-verify target first")
     print(run(game, out/"manual.omsi", program=controls).strip().splitlines()[-1])
-    print("Offscreen GL captures, mirrors, sound graph, season, menus and sales passed")
+    print("Offscreen Vulkan captures, mirrors, sound graph, season, menus and sales passed")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ The first implementation cycle addresses the testing findings and preserves the 
 | --- | --- |
 | S01 | Replaced removable data and wheel-feedback assertions with explicit failures. Added runner tests under optimized Python. The calibration GLB check already explicitly refuses optimized execution. |
 | S06 | Added a mandatory headless sanitizer CI configuration with non-recovering sanitizer errors. Dedicated parser fuzz targets and the input-budget improvements remain future work. |
-| M02 | Linux CI now runs desktop, headless and sanitizer configurations. Windows CI includes Pillow for runner image checks. The cross-compiled Windows display test passed under Wine with virtual software OpenGL. Physical Windows graphics and peripherals still require native validation. |
+| M02 | Linux CI now runs desktop, headless and sanitizer configurations. Windows CI includes Pillow for runner image checks. The cross-compiled Windows display test passed under Wine with software Vulkan. Physical Windows graphics and peripherals still require native validation. |
 | M03 | Preserved a new 256-capture baseline in the ignored local-baselines directory, with its reference executable, scene reports, 128 contribution masks, asset inventory metadata fingerprint, image hashes and device identity. Byte-level hashing of every resolved asset and system font fingerprinting remain follow-up work. |
 | M04 | Expanded the initial 19 mutations to 107 across 25 domains. All 107 compiled and were detected by the final isolated campaign. Regression assertions were added in response to surviving mutations, and the restored baseline passed. |
 
@@ -180,7 +180,9 @@ The existing renderer interface, frame representation, shared planner and OpenGL
 
 Keep render resource ownership and device lifecycle backend-specific. Keep camera, culling, materials, mirror policy and simulation in shared code. Add capability and resource lifetime tests, including resize, texture replacement and device recreation. Compare semantic draw counts, shadows, alpha modes, fog, texture orientation, lighting and mirror views against the reference. Preserve a headless build that does not require graphics SDKs. Remove the reference provider only after parity has been demonstrated and accepted.
 
-Evidence: [renderer contract and migration plan](rendering.md), [backend interface](../native/render/backend.hpp), [frame](../native/render/frame.hpp), [planner](../native/render/plan.cpp).
+Implementation follow-up. The [Diligent Vulkan provider](rendering.md#diligent-vulkan-provider) now consumes the shared plan. The original findings below describe the reviewed revision.
+
+Evidence: [renderer contract](rendering.md), [backend interface](../native/render/backend.hpp), [frame](../native/render/frame.hpp), [planner](../native/render/plan.cpp).
 
 ## Performance opportunities
 
@@ -207,7 +209,7 @@ The OpenGL backend renders each mirror world and effects pass on every frame, in
 
 Add configurable per-mirror resolution and update cadence, prioritize driver's visible mirrors, update immediately after a camera change or teleport, and bound the age of cached reflections. Keep an always-update reference mode for deterministic visual captures. Move scheduling into backend-neutral logic where practical. Existing shared sun shadow work should continue to be reused. Measure main and mirror passes separately on physical GPUs before changing defaults.
 
-Evidence: [mirror render loop](../native/render/opengl.cpp#L704), [benchmark scenarios](../tests/quality/scenarios.json).
+Evidence: [mirror render loop](../native/render/diligent/device.cpp), [benchmark scenarios](../tests/quality/scenarios.json).
 
 ### P02 — Traffic neighbour search
 
@@ -227,7 +229,7 @@ Asset models and mesh geometry are retained by strong references in the library 
 
 Instrument hit rates, CPU resident bytes, GPU resident bytes, pending uploads and eviction counts. Measure a long drive through distinct tiles followed by a return to an earlier area. Add a configurable byte-budgeted eviction policy for unused geometry and model entries if measurements show unbounded growth. Retain assets referenced by active vehicles and scenes. Make reloading deterministic and account for shared ownership when estimating memory.
 
-Evidence: [asset cache](../native/assets/detail.hpp#L81), [renderer resource sweep](../native/render/opengl.cpp#L695).
+Evidence: [asset cache](../native/assets/detail.hpp#L81), [renderer resource sweep](../native/render/diligent/resources.cpp).
 
 ### P04 — Reduce redundant graphics state changes
 
@@ -237,7 +239,7 @@ The current OpenGL draw path binds vertex arrays and textures during submission.
 
 Cache the currently bound resources and pipeline state within a pass, invalidating at framebuffer or interface transitions. Group compatible opaque packets where this preserves render semantics and useful depth ordering. Preserve sorted transparent submissions and material layer behaviour. For Diligent, prefer immutable pipeline states and reusable resource bindings with correct lifetime tracking. Use explicit counters and visual regression tests to justify changes.
 
-Evidence: [OpenGL submission](../native/render/opengl.cpp#L233), [texture binding](../native/render/opengl.cpp#L247), [uniform cache](../native/render/gl_resources.hpp#L25).
+Evidence: [current submission](../native/render/diligent/device.cpp), [resource binding](../native/render/diligent/pipelines.cpp), [pipeline cache](../native/render/diligent/pipelines.hpp).
 
 ### P05 — Content lookup and streaming costs
 

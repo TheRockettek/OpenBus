@@ -117,7 +117,7 @@ def main():
     )
     with tempfile.TemporaryDirectory(prefix="road-views-", dir=output) as work:
         env = dict(os.environ, SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
-                   LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true", XDG_STATE_HOME=work)
+                   OPENBUS_VULKAN_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true", XDG_STATE_HOME=work)
         for name, size, measure, camera in views:
             frame = Path(work) / name
             command = [host, "--game-dir", game, "--hidden", "--size", f"{size[0]}x{size[1]}",

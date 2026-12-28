@@ -23,7 +23,7 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 ## Child DOX Index
 
 - [app/AGENTS.md](app/AGENTS.md) covers Session orchestration, command line, menus, saves and telemetry.
-- [render/AGENTS.md](render/AGENTS.md) covers Renderer contract, OpenGL backend and capture.
+- [render/AGENTS.md](render/AGENTS.md) covers Renderer contract, Diligent desktop provider and capture.
 - [world/AGENTS.md](world/AGENTS.md) covers Tiles, splines, surfaces, Chrono and local traffic.
 - [vehicle/AGENTS.md](vehicle/AGENTS.md) covers Vehicle physics, cab, script feedback and articulation.
 - [assets/AGENTS.md](assets/AGENTS.md) covers Meshes, textures, fonts, animation and visual substitutes.
@@ -37,4 +37,4 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 - [input/AGENTS.md](input/AGENTS.md) covers Input mapping and device calibration.
 - [driver/AGENTS.md](driver/AGENTS.md) covers Driver identity, logbook and saved records.
 - [tutorial/AGENTS.md](tutorial/AGENTS.md) covers Tutorial course reader and progress.
-- [platform/AGENTS.md](platform/AGENTS.md) covers Operating-system services and portable file operations.
+- [platform/AGENTS.md](platform/AGENTS.md) covers Operating-system services, native window handles and portable file operations.

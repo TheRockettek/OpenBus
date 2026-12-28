@@ -13,12 +13,14 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 - `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf instrumentation, qualified local/lambda labels, output naming and runtime capture suppression.
 
 - Renderer and host regressions cover per-view primitive culling, mirror cadence and cap, stagger scheduling, dynamic sizing and cache reuse, GPU vertex/index storage and live mipmap settings.
+- `display-test` covers Diligent offscreen rendering, dense packet buffer growth and reuse, pitched readback, resizing, timer reuse and immutable sampler views. Use `display-test --window` on a Vulkan-capable display to exercise the swap chain. Linux CTest selects a software Vulkan adapter.
 
-- The host startup-menu regression uses a map fixture without vehicles or tiles, and exercises standalone preferences and driver selection. The OpenGL display regression compares frozen background reuse with a fresh render, including changing overlay content after presentation.
+- The host startup-menu regression uses a map fixture without vehicles or tiles, and exercises standalone preferences and driver selection. The Diligent display regression compares frozen background reuse with a fresh render, including changing overlay content after presentation.
 
-- The OpenGL display regression checks depth ordering of surfaces separated by 0.2 mm as primary and mirror cameras translate and rotate far from the world origin.
+- The Diligent display regression checks depth ordering of surfaces separated by 0.2 mm as primary and mirror cameras translate and rotate far from the world origin.
+- Installed cab regressions check projected mirror counts in normal and wide views. Use a map view for complete rail formations. Exercise detached trailers with their local physical door numbers.
 
-- Asset regressions verify shared texture identity and animation history across hidden parts. The GL display tests check linear and color variants independently alongside material and view state transitions.
+- Asset regressions verify shared texture identity and animation history across hidden parts. The Diligent display tests check linear and color variants independently alongside material and view state transitions.
 
 - Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
 

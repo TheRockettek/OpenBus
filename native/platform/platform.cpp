@@ -10,9 +10,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+// MinGW's shell headers require the Win32 declarations first.
+#include <windows.h>
+
 #include <shellapi.h>
 #include <shlobj.h>
-#include <windows.h>
 #else
 #include <fcntl.h>
 #include <sys/file.h>

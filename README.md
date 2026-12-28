@@ -2,7 +2,7 @@
 
 OpenBus is an open-source bus simulation engine written in modern C++ (C++23 or newer) for Linux and Windows. Its goal is to provide a native platform for driving buses, operating scheduled transport services and creating simulation content, with support for existing OMSI 2 maps, vehicles, scripts and timetables.
 
-The engine runs natively on Linux and 64-bit Windows with SDL3 and OpenGL. A display-free simulation mode supports automated testing, vehicle script development and route validation.
+The engine runs natively on Linux and 64-bit Windows with SDL3 and Diligent Engine’s Vulkan renderer. A display-free simulation mode supports automated testing, vehicle script development and route validation.
 
 ## Features
 
@@ -22,20 +22,25 @@ OpenBus is under active development. Many installed OMSI 2 assets and workflows 
 
 - Linux or 64-bit Windows 10/11 and a compiler with C++23 standard-library support. The build selects C++26 mode automatically where supported.
 - CMake 3.20 or newer and Ninja.
-- Development packages for SDL3, SDL3_ttf, libepoxy, Fontconfig and libpng. Linux also uses iconv.
+- A Vulkan graphics driver for desktop use. Linux supports X11, Wayland and offscreen rendering.
+- A C compiler, Git, Python 3 and `glslangValidator` or `glslang` for the desktop build. CMake fetches a pinned DiligentCore revision on first configuration. See the [offline build instructions](docs/build.md#diligentcore-and-shader-builds) to reuse local sources.
+- Development packages for SDL3, SDL3_ttf, Fontconfig and libpng. Linux also uses iconv, X11, XCB and Wayland headers.
 - A locally installed OMSI 2 content directory for driving and installed-content tests.
 
 See the [build guide](docs/build.md) for dependency installation and troubleshooting.
 
 ### Build
 
-From the repository root, build the optimized desktop application:
+From the repository root, build the optimized desktop application with CMake.
 
 ```sh
-./build.sh
+cmake --preset desktop -DCMAKE_BUILD_TYPE=Release
+cmake --build --preset desktop --parallel 4
 ```
 
-Both build scripts default to four parallel jobs. Override this with `CMAKE_BUILD_PARALLEL_LEVEL`, for example `CMAKE_BUILD_PARALLEL_LEVEL=8 ./build.sh`.
+On Linux, `./build.sh` builds and launches the application. Use `./build-trace.sh` for tracing or `./build-benchmark.sh` for the traced Kowloon drive. The scripts default to four parallel jobs. Override this with `CMAKE_BUILD_PARALLEL_LEVEL=8 ./build.sh`.
+
+The launchers request the MangoHud Vulkan layer on X11 if installed. It is opt-in on Wayland because MangoHud 0.8.4 can crash during shutdown. Set `MANGOHUD=1` or `MANGOHUD=0` to choose explicitly.
 
 On Linux, the desktop executable is created at `build/dev-desktop/omsi-native`. Set the content location if your installation is outside the default Steam library.
 

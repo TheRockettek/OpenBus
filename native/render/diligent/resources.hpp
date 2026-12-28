@@ -1,0 +1,102 @@
+#pragma once
+
+#include "context.hpp"
+#include "render/plan.hpp"
+
+#include <SDL3_ttf/SDL_ttf.h>
+
+namespace openbus::render::diligent {
+// Immutable geometry and dynamic per-draw/instance streams use the same
+// allocation checks, with different upload and lifetime rules.
+BufferHandle buffer(const Context &, const char *name, dg::BIND_FLAGS,
+                    std::size_t bytes, const void *immutable = nullptr);
+OPENBUS_TRACE_LEAF void write_buffer(const Context &, dg::IBuffer *,
+                                     const void *, std::size_t);
+
+struct Geometry {
+  std::weak_ptr<const Mesh> owner;
+  BufferHandle vertices, indices;
+  Geometry(const Context &, const std::shared_ptr<const Mesh> &);
+};
+
+enum class Sampling : unsigned { Repeat, Edge, Mask, Count };
+
+class Samplers {
+  static constexpr auto count = static_cast<unsigned>(Sampling::Count);
+  std::array<Handle<dg::ISampler>, count> base, filtered;
+
+public:
+  Handle<dg::ISampler> comparison;
+  explicit Samplers(const Context &);
+  dg::ISampler *get(Sampling mode, bool mipmaps) const {
+    return (mipmaps ? filtered : base)[static_cast<unsigned>(mode)];
+  }
+};
+
+struct Texture {
+  TextureHandle image;
+  Handle<dg::ITextureView> target;
+  std::weak_ptr<const Image> owner;
+  std::uint64_t last{};
+  bool missing = false;
+  void upload(const Context &, const Image &pixels, bool linear, bool mipmaps);
+  void mirror(const Context &, int width, int height);
+  void set_mipmaps(const Context &, bool enabled);
+  OPENBUS_TRACE_LEAF dg::ITextureView *view(const Samplers &,
+                                            Sampling = Sampling::Repeat);
+
+private:
+  std::array<Handle<dg::ITextureView>, static_cast<unsigned>(Sampling::Count)>
+      views;
+  bool filtered = false;
+};
+
+struct Images {
+  const Context &gpu;
+  Samplers samplers;
+  // One path can be used simultaneously for sRGB color and linear data.
+  std::unordered_map<std::filesystem::path, Texture> cache, linear_cache;
+  Texture white;
+  ImageLoader load;
+  std::uint64_t frame = 0;
+  std::size_t errors = 0;
+  bool mipmaps = true;
+  bool parallel_loading = false, prefetch_next = true;
+  std::size_t cold_loads = 0;
+  std::uint64_t scenery_revision = 0;
+  Images(const Context &, ImageLoader);
+  OPENBUS_TRACE_LEAF Texture &get(const Frame &, const std::filesystem::path &,
+                                  bool linear = false);
+  OPENBUS_TRACE_LEAF dg::ITextureView *view(const Frame &f,
+                                            const std::filesystem::path &path,
+                                            Sampling mode = Sampling::Repeat,
+                                            bool linear = false) {
+    return get(f, path, linear).view(samplers, mode);
+  }
+  void load_file(Texture &, const std::filesystem::path &, bool linear);
+  void prefetch(const Frame &, const Plan &);
+  void clear();
+  void sweep();
+  void set_mipmaps(bool enabled);
+  std::size_t size() const { return cache.size() + linear_cache.size(); }
+};
+
+struct Fonts {
+  const Context &gpu;
+  std::string file;
+  using Font = std::unique_ptr<TTF_Font, decltype(&TTF_CloseFont)>;
+  std::map<int, Font> faces;
+  std::map<std::pair<int, std::string>, Texture> glyphs;
+  std::uint64_t frame = 0;
+  explicit Fonts(const Context &);
+  Fonts(const Fonts &) = delete;
+  ~Fonts();
+  Texture &get(std::string_view text, float size);
+  void sweep();
+};
+
+struct MirrorTargets {
+  std::map<std::pair<int, int>, TextureHandle> depths;
+  void attach(Images &, const Mirror &);
+};
+} // namespace openbus::render::diligent

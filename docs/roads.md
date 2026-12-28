@@ -16,7 +16,7 @@ ctest --test-dir build-roads -R '^world$' --output-on-failure
 build-roads/native/world/world-verify "$OMSI_DIR" Grundorf Berlin-Spandau
 ```
 
-The optional picture checks need the desktop build, Python 3 with Pillow, the offscreen SDL driver and software OpenGL. They also need both maps and the supplied `Linie 5.osn` situation. Use an output folder outside the game. Separate build directories keep a headless binary from being mistaken for a desktop host.
+The optional picture checks need the desktop build, Python 3 with Pillow, the offscreen SDL driver and a software Vulkan driver. They also need both maps and the supplied `Linie 5.osn` situation. Use an output folder outside the game. Separate build directories keep a headless binary from being mistaken for a desktop host.
 
 ```sh
 cmake -S . -B build-views -DCMAKE_BUILD_TYPE=Release -DOMSI_BUILD_DESKTOP=ON
@@ -53,7 +53,7 @@ To inspect the close-up independently, use the same pose as the test. The spawn 
 
 ```sh
 export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
-export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
+export OPENBUS_VULKAN_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 build-views/omsi-native --game-dir "$OMSI_DIR" --map Grundorf --spawn 3 \
     --range 350 --frames 1 --no-ui --no-traffic --no-audio --hidden --size 1260x448 \
     --look-at tile 0 -1 248.3 2.4 97.2 249.59 0.1 91.8 34 \

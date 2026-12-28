@@ -493,9 +493,10 @@ void parsing() {
     const auto kowloon=parse({"--benchmark-kowloon"});
     check(kowloon.benchmark.sweep_seconds==600 && kowloon.autodrive &&
           kowloon.map=="HK West Kowloon" && kowloon.bus=="Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus" &&
-          kowloon.livery=="Replay" && kowloon.schedule=="5A.ttl" &&
-          kowloon.selection.tour==4 && kowloon.selection.trip==0 && kowloon.spawn==3 &&
-          kowloon.time==55800 && kowloon.cars==100 && kowloon.walkers==100 &&
+          kowloon.hof=="Vehicles/Dennis_Enviro500MMC/HK West Kowloon.hof" &&
+          kowloon.livery=="Replay" && kowloon.schedule=="8P.ttl" &&
+          kowloon.selection.tour==1 && kowloon.selection.trip==30 && kowloon.spawn==9 &&
+          kowloon.time==13*3600+30*60 && kowloon.cars==100 && kowloon.walkers==100 &&
           kowloon.buses==50 && kowloon.view==View::Cab && kowloon.range==500,
           "Kowloon benchmark scenario defaults");
     check(parse({"--benchmark-kowloon","--benchmark-sweep","5"}).benchmark.sweep_seconds==5,

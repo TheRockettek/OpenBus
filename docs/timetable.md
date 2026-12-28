@@ -103,7 +103,7 @@ Undo and redo keep up to 24 in-memory editing steps. Returning to the revision l
 The workbench defaults to 1,280 × 800 pixels. Use `--width N --height N` within 936 × 585 through 4,096 × 4,096. The bounded mode is useful for automated checks. It closes at the frame count without an interactive prompt. Capture requires a new PNG file outside the installation.
 
 ```sh
-SDL_VIDEO_DRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
+SDL_VIDEO_DRIVER=offscreen OPENBUS_VULKAN_SOFTWARE=1 \
   build/omsi-timetable --editor --project "$plan/practice.omt" \
   --page diagram --width 1280 --height 800 --hidden --frames 2 \
   --capture "$plan/diagram-preview.png"

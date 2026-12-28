@@ -911,12 +911,12 @@ On the local EN92, line 76 toward Krankenhaus lit 1,480 pixels on the 128 × 32 
 
 ### Saved cab verification
 
-The [installed-data test](../tests/vehicle/cab_parity.py) uses the SD84 in `Situations/Linie 5.osn`, Berlin-Spandau on 29 September 1986 at 15:10. Point `OMSI_DIR` at the read-only game directory. The first invocation needs only Python and the native host. The second also needs Pillow, an OpenGL context and the matching local Windows capture. Both isolate preferences and saved journeys in a temporary directory. Choose a new output filename to keep earlier captures.
+The [installed-data test](../tests/vehicle/cab_parity.py) uses the SD84 in `Situations/Linie 5.osn`, Berlin-Spandau on 29 September 1986 at 15:10. Point `OMSI_DIR` at the read-only game directory. The first invocation needs only Python and the native host. The second also needs Pillow, a Vulkan driver and the matching local Windows capture. Both isolate preferences and saved journeys in a temporary directory. Choose a new output filename to keep earlier captures.
 
 ```sh
 host=build/vehicle-dev/cmake/omsi-native
 python3 tests/vehicle/cab_parity.py "$host" "$OMSI_DIR"
-SDL_VIDEO_DRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
+SDL_VIDEO_DRIVER=offscreen OPENBUS_VULKAN_SOFTWARE=1 \
   python3 tests/vehicle/cab_parity.py "$host" "$OMSI_DIR" \
   --reference build/lab/gl-cab/cab.png \
   --capture build/vehicle-dev/cab-views/cab-parity.png

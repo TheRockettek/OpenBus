@@ -73,11 +73,14 @@ def main():
             shutil.copy2(file, stage / ("OpenBus.exe" if name == "omsi-native.exe" else file.name))
         for name in ("README.md", "LICENSE"):
             shutil.copy2(ROOT / name, stage / name)
+        engine = args.build / "diligent-licenses"
+        if engine.is_dir():
+            shutil.copytree(engine, stage / "third-party-licenses" / "DiligentCore")
         (stage / "WINDOWS.txt").write_text(
             "OpenBus Windows x64\n\nExtract the whole archive. Run OpenBus.exe --menu or specify "
             "--game-dir with the path to your installed OMSI 2 content. Run the other executables "
-            "with --help for their command-line options. A working OpenGL 3.3+ driver is required "
-            "for desktop use. The source checkout contains the complete manuals and wiki.\n",
+            "with --help for their command-line options. The built-in desktop renderer requires "
+            "a Vulkan graphics driver. The source checkout contains the complete manuals and wiki.\n",
             encoding="utf-8")
         for i, folder in enumerate(args.licenses):
             shutil.copytree(folder, stage / "third-party-licenses" / str(i), dirs_exist_ok=True)

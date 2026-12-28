@@ -14,27 +14,53 @@ The compiler consumes the files under `native/` and the CMake target definitions
 | SDL3 | `sdl3` in pkg-config | Window, events, controllers and sound device |
 | SDL3_ttf | `sdl3-ttf` | UTF-8 HUD text |
 | Fontconfig | `fontconfig` and a usable system sans-serif font | Resolves the HUD font only |
-| libepoxy | `epoxy` | Desktop OpenGL symbol dispatch |
-| OpenGL | A working desktop 3.3 core context or newer | Renders meshes, shadows, mirrors and overlays |
+| DiligentCore | C compiler, Git, Python 3 and pinned sources fetched by CMake | Statically linked Vulkan engine |
+| glslang | Host `glslangValidator` or `glslang` with SPIR-V header and depfile support | Build only |
+| Vulkan | Linux desktop builds need X11, XCB and Wayland headers. Vulkan headers come with DiligentCore | System Vulkan loader and a working graphics driver, including for hidden rendering |
 | libpng | `libpng` for the desktop, CMake `PNG` for the optional texture decoder | Frame captures and optional PNG source textures |
 | libjpeg-turbo | Optional `libturbojpeg` via pkg-config | Some add-on JPEG textures |
-| Python | Optional Python 3.10+ | Integration tests and recovery tools |
+| Python | Python 3.10+ for the test suite | Integration tests and recovery tools |
 | Local content | A readable installation of the files selected at runtime | Maps, models, audio, timetables, scripts and fonts |
 
 CMake selects C++26 mode when the compiler advertises support and otherwise selects C++23. CMake 3.20 or newer supports the C++23 configuration. The C++26 mode requires CMake support for that standard (3.25 or newer) and a compatible compiler. For a reproducible build, configure with `-DOPENBUS_CXX_STANDARD=23` or `-DOPENBUS_CXX_STANDARD=26`. Explicit requests fail configuration if the requested mode is unavailable. The shared source stays compatible with C++23 and uses no compiler-specific language extensions.
 
-The simulation-only build removes the SDL, OpenGL, libepoxy, Fontconfig and screenshot requirements. The core model and terrain readers still build. The image library can use PNG or turbojpeg if already installed. To diagnose missing modules, run these commands in the same environment used to configure CMake.
+The simulation-only build omits SDL, DiligentCore, Vulkan, glslang, Fontconfig and screenshot dependencies. The core model and terrain readers still build. The image library can use PNG or turbojpeg if already installed. To diagnose missing modules, run these commands in the same environment used to configure CMake.
 
 ```sh
 c++ --version
 cmake --version
 ninja --version
-pkg-config --modversion sdl3 sdl3-ttf epoxy libpng fontconfig
+pkg-config --modversion sdl3 sdl3-ttf libpng fontconfig
+glslangValidator --version
 pkg-config --modversion libturbojpeg
 fc-match sans-serif
 ```
 
-The desktop packages used in the local build reported SDL 3.4.22, SDL3_ttf 3.2.2, epoxy 1.5.10, libpng 1.6.59 and Fontconfig 2.18.4. These are tested versions. A distributor may package the headers and pkg-config files separately. SDL2 headers and `SDL2_ttf` cannot satisfy the SDL3 APIs. For private installations set `PKG_CONFIG_PATH` and `CMAKE_PREFIX_PATH` in the configuring shell.
+The desktop packages used in the local build reported SDL 3.4.22, SDL3_ttf 3.2.2, libpng 1.6.59 and Fontconfig 2.18.4. These are tested versions. A distributor may package the headers and pkg-config files separately. SDL2 headers and `SDL2_ttf` cannot satisfy the SDL3 APIs. For private installations set `PKG_CONFIG_PATH` and `CMAKE_PREFIX_PATH` in the configuring shell.
+
+## DiligentCore and shader builds
+
+The built-in desktop provider uses [DiligentCore API256021](https://github.com/DiligentGraphics/DiligentCore/tree/3a8e287ec364f6899b1b4210319cb81040d32def). The [dependency configuration](../native/render/diligent/engine.cmake) pins the commit and selects the Vulkan engine and SPIR-V reflection components. On the first configure, CMake downloads those sources, five submodules and the upstream Abseil dependency into the build tree. Neither the headless preset nor an alternate provider fetches them.
+
+On Arch Linux the following packages cover the desktop build and software graphics tests. Install the hardware Vulkan driver for your GPU separately.
+
+```sh
+pacman -S --needed git gcc cmake ninja pkgconf python python-pillow sdl3 sdl3_ttf \
+  glslang vulkan-icd-loader vulkan-swrast libx11 libxcb wayland fontconfig \
+  noto-fonts libpng libjpeg-turbo
+```
+
+For an offline configure, reuse the two source directories from a completed desktop configure. Keep the five submodules at their pinned revisions. The following example assumes the previous build is in `build/dev-desktop`.
+
+```sh
+deps="$PWD/build/dev-desktop/_deps"
+cmake -S . -B build/offline -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_DILIGENTCORE="$deps/diligentcore-src" \
+  -DFETCHCONTENT_SOURCE_DIR_ABSEIL-CPP="$deps/abseil-cpp-src"
+cmake --build build/offline --parallel 4
+```
+
+Cross builds must run the shader compiler on the build machine. Supply its full path with `-DOMSI_GLSLANG_VALIDATOR=/path/to/glslangValidator` if it is outside the search path. CMake rebuilds the affected stages when a shared GLSL include changes. The executable contains the resulting SPIR-V. Runtime installations need neither the shader sources nor a compiler. Keep the staged `diligent-licenses/` notices with distributed binaries.
 
 ## Windows
 
@@ -42,10 +68,10 @@ Target 64-bit Windows 10 or 11 with the MSYS2 UCRT64 GCC toolchain. Install MSYS
 
 ```sh
 pacman -Syu
-pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
+pacman -S --needed git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
   mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
   mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-sdl3-ttf \
-  mingw-w64-ucrt-x86_64-libepoxy mingw-w64-ucrt-x86_64-fontconfig \
+  mingw-w64-ucrt-x86_64-glslang mingw-w64-ucrt-x86_64-fontconfig \
   mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libjpeg-turbo \
   mingw-w64-ucrt-x86_64-python
 cmake --preset windows-desktop
@@ -53,7 +79,7 @@ cmake --build --preset windows-desktop --parallel 4
 ctest --preset windows-desktop
 ```
 
-The Windows script decoder uses native Unicode conversion APIs. SDL3 creates the Windows window, input and audio devices, and the same OpenGL renderer supplies graphics. Windows fonts are selected from the system font directory, with Fontconfig fallback. The portable platform layer uses wide Windows file APIs for content paths, user directories, locking, staged writes and file publication.
+The Windows script decoder uses native Unicode conversion APIs. SDL3 creates the Windows window, input and audio devices, and Diligent creates the Vulkan swap chain for the Win32 window. Windows fonts are selected from the system font directory, with Fontconfig fallback. The portable platform layer uses wide Windows file APIs for content paths, user directories, locking, staged writes and file publication.
 
 Launch from the UCRT64 shell with `./build/windows-desktop/omsi-native.exe --menu`. From PowerShell in a packaged installation, use:
 
@@ -63,7 +89,7 @@ Launch from the UCRT64 shell with `./build/windows-desktop/omsi-native.exe --men
 
 The engine also discovers Steam through Windows installation locations and the Steam registry, and reads additional library locations from its library manifest. `OMSI_DIR` and `--game-dir` take precedence. Config and state use the current user's Local AppData under `OpenBus`, with supported XDG overrides for isolated tests.
 
-A `windows-headless` preset omits the graphics and audio backends. Windows graphics tests require an OpenGL 3.3 core context or better. CI runners without a compatible graphics driver can configure with `-DOPENBUS_TEST_GRAPHICS=OFF` and run the remaining tests. Tests exercise symbolic links when the filesystem and account support their creation. The Linux-specific Proton profile test runs only on Linux.
+A `windows-headless` preset omits the graphics and audio backends. Windows graphics tests need a Vulkan driver. CI runners without a compatible graphics driver can configure with `-DOPENBUS_TEST_GRAPHICS=OFF` and run the remaining tests. Tests exercise symbolic links when the filesystem and account support their creation. The Linux-specific Proton profile test runs only on Linux.
 
 Create a ZIP containing the five Windows tools and the DLLs they import. Run the packaging utility from the UCRT64 shell with the build directory and the dependency directories:
 
@@ -77,21 +103,21 @@ Extract the ZIP to a new folder and run OpenBus.exe. Keep the supplied dependenc
 
 ## Recommended release build
 
-Run `./build.sh` for the regular Release desktop build in `build/dev-desktop`, or `./build-trace.sh` for its instrumented counterpart in `build/trace-desktop`. Both default to four parallel jobs and accept extra CMake build arguments. Set `CMAKE_BUILD_PARALLEL_LEVEL` to override the job count.
+Run `./build.sh` for the regular Release desktop build in `build/dev-desktop`, `./build-trace.sh` for its instrumented counterpart in `build/trace-desktop`, or `./build-benchmark.sh` for the traced Kowloon drive. The launchers default to four parallel jobs and accept extra CMake build arguments. Set `CMAKE_BUILD_PARALLEL_LEVEL` to override the job count.
 
-Use the repository root as the current working directory throughout this guide. `build/` is the path used by `./omsi-linux`. Alternate build directories have their own executables. A fresh build directory avoids accidentally reusing flags from an earlier compiler or a different graphics configuration.
+To build without launching, start in the repository root and use the desktop preset.
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 4
-ctest --test-dir build --output-on-failure
-./build/omsi-native --help
-./build/omsi-core eval '6 7 *'
+cmake --preset desktop -DCMAKE_BUILD_TYPE=Release
+cmake --build --preset desktop --parallel 4
+ctest --preset desktop --output-on-failure
+./omsi-linux --help
+./build/dev-desktop/omsi-core eval '6 7 *'
 ```
 
-The last command should print `number=42`. The native entry point is a short shell script that resolves its own location and executes `build/omsi-native`, forwarding its arguments unchanged. It leaves the working directory alone so relative output paths are interpreted where the program was invoked. The binary runs directly as well.
+The last command should print `number=42`. The native entry point `./omsi-linux` forwards arguments to `build/dev-desktop/omsi-native`. If the preset executable is missing, it uses `build/omsi-native` from a manual build. It leaves the working directory alone so relative output paths are interpreted where the program was invoked. The binary runs directly as well.
 
-For an optimized build with symbols, configure `-DCMAKE_BUILD_TYPE=RelWithDebInfo`. A lower parallelism is useful when many debug C++ compilation units consume memory. Run `cmake --build build --target help` to see the configured targets. Run `ctest --test-dir build -N` to list registered tests.
+For an optimized build with symbols, configure `-DCMAKE_BUILD_TYPE=RelWithDebInfo`. Lower the parallelism if debug compilation consumes too much memory. Run `cmake --build --preset desktop --target help` to see the configured targets. Run `ctest --preset desktop -N` to list registered tests.
 
 ## Simulation-only build
 
@@ -103,7 +129,7 @@ ctest --test-dir build/cpu --output-on-failure
 ./build/cpu/omsi-native --headless --autodrive
 ```
 
-`--headless` bypasses the desktop loop at runtime. `OMSI_BUILD_DESKTOP=OFF` excludes it at link time. Both execute the same vehicle and route code. A simulation-only executable rejects requests to create a window. `--hidden` needs the desktop build since it creates an actual OpenGL context.
+`--headless` bypasses the desktop loop at runtime. `OMSI_BUILD_DESKTOP=OFF` excludes it at link time. Both execute the same vehicle and route code. A simulation-only executable rejects requests to create a window. `--hidden` needs the desktop build since it renders to offscreen Vulkan color and depth textures.
 
 A minimal build of just the script inspection program can be requested with `cmake --build build/cpu --target omsi-core`. To configure without any test targets use `-DBUILD_TESTING=OFF`. Recovery products in `recovered/` do not enter any link line.
 
@@ -113,8 +139,8 @@ A minimal build of just the script inspection program can be requested with `cma
 export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 test -d "$OMSI_DIR/maps"
 test -d "$OMSI_DIR/Vehicles"
-./build/omsi-native --game-dir "$OMSI_DIR" --map Grundorf --list
-./build/omsi-native --headless --frames 700 --demo
+./build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --map Grundorf --list
+./build/dev-desktop/omsi-native --headless --frames 700 --demo
 ```
 
 The explicit argument takes precedence over `OMSI_DIR`. Without either, the resolver checks the home directory's `.local/share/Steam`, `.steam/steam` and Flatpak Steam folder, then the library paths found in their `steamapps/libraryfolders.vdf` text files. It looks for `steamapps/common/OMSI 2` with `maps` and `Vehicles` present. The client can be closed. A manually maintained content directory is equally usable if it has the same relative tree.
@@ -130,25 +156,27 @@ A desktop session normally needs no SDL overrides. For reproducible testing on a
 ```sh
 mkdir -p build/validation
 env SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy \
-  LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true \
-  ./build/omsi-native --hidden --camera cab --size 1152x675 \
+  OPENBUS_VULKAN_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true \
+  ./build/dev-desktop/omsi-native --hidden --camera cab --size 1152x675 \
   --capture build/validation/cab-native.png
 ```
 
-The command creates a real hidden GL drawable and saves a top-down RGBA PNG. A reported `llvmpipe` adapter means software rendering. It exercises GLSL compilation, texture uploads and readback, while the dummy audio device consumes the mixer without playing through the speakers. Some Mesa configurations log a device-enumeration warning before successfully choosing the software device. Check the adapter line, exit code, final counters and actual PNG. A successful run on llvmpipe does not measure frame rate or driver behaviour on a physical GPU.
+The command selects a Vulkan software adapter, runs the usual drawing passes and saves a top-down RGBA PNG. Mesa’s lavapipe typically reports `llvmpipe`. If there is no Vulkan software adapter the command fails. Unset `OPENBUS_VULKAN_SOFTWARE` to let Diligent choose the default GPU. Check the adapter line, counters and PNG. Record the GPU and driver version before comparing benchmark timings.
+
+Run `ctest --preset desktop -R '^display$'` for the synthetic offscreen regression. On a live X11, Wayland or Windows desktop, `build/dev-desktop/display-test --window` also exercises presentation, resize and back-buffer capture. Use the corresponding Windows executable in `build/windows-desktop`.
 
 For a visible window omit `--hidden`, `--frames`, `--capture` and the test-only environment overrides. `--no-audio` avoids opening an audio device altogether. `--no-mirrors`, `--no-shadows` and a shorter `--range` help isolate graphics costs. The private font override `OMSI_UI_FONT` accepts an absolute TTF file path. It changes the HUD, while the destination sign and instrument fonts still come from the installed content.
 
 ## Confirming the native boundary
 
 ```sh
-file build/omsi-native build/omsi-core
-readelf -h build/omsi-native
-readelf -d build/omsi-native | grep NEEDED
+file build/dev-desktop/omsi-native build/dev-desktop/omsi-core
+readelf -h build/dev-desktop/omsi-native
+readelf -d build/dev-desktop/omsi-native | grep NEEDED
 readelf -d build/cpu/omsi-native | grep NEEDED
 ```
 
-On this machine the executables are x86-64 Linux ELF files. Check the dynamic dependency list for native libraries. The CPU build has no windowing or GL linkage. The ordinary executable takes no runtime dependency on Ghidra, the Python recovery utilities or the compatibility launcher. To audit files accessed at runtime, the validation guide describes the separate content inventory check. The runtime outputs only explicit captures, traces and native state files. Font, display and shader libraries can manage their own normal per-user caches.
+On this machine the executables are x86-64 Linux ELF files. Check the dynamic dependency list for native libraries. The CPU build has no windowing or graphics linkage. The ordinary executable takes no runtime dependency on Ghidra, the Python recovery utilities or the compatibility launcher. To audit files accessed at runtime, the validation guide describes the separate content inventory check. The runtime outputs only explicit captures, traces and native state files. Font, display and shader libraries can manage their own normal per-user caches.
 
 ## Troubleshooting by symptom
 
@@ -158,7 +186,8 @@ On this machine the executables are x86-64 Linux ELF files. Check the dynamic de
 | A missing pkg-config module | Compare package names with the exact identifiers in the table. Use the desktop-free build on machines without a display stack. |
 | A target links against a library built with old headers | Configure a new directory and build all targets there. Avoid mixing a CMake cache and manually compiled objects. |
 | No video device available | Test from the graphical login, check `DISPLAY` or `WAYLAND_DISPLAY`, and remove inherited test driver overrides. For automated captures use a working offscreen provider. |
-| GL context creation or shader compile fails | Confirm desktop OpenGL 3.3 core support, the correct GL loader and working Mesa/proprietary driver. Compare with the software test. |
+| Shader build fails | Check the host glslang version and the failed stage or shared include in `native/render/diligent/shaders/` |
+| Vulkan device or swap chain unavailable | Check the loader and the driver for the selected GPU. Try the software test above. A successful hidden run isolates presentation problems from device creation |
 | Missing text or unsupported characters | Run `fc-match sans-serif`. Select a local font covering the needed symbols. Destination font availability is reported separately by the asset reader. |
 | No audio | Check the selected SDL device and master volume. Review reported graph nodes, active voices, clip counts and missing files. Remove `SDL_AUDIO_DRIVER=dummy` before listening. |
 | No content installation | Set the root that directly contains `maps` and `Vehicles`. Quote spaces in both commands and environment assignments. |
@@ -169,7 +198,7 @@ On this machine the executables are x86-64 Linux ELF files. Check the dynamic de
 
 ## CMake switches, installation and offline distribution
 
-Use a separate directory per build type or provider. The generated build system records the compiler and package paths. A desktop build, a simulation-only build and a Diligent experiment can coexist next to one another. Avoid using the same binary directory with multiple independent build processes.
+Use a separate directory per build type or provider. The generated build system records the compiler and package paths. A desktop build, a simulation-only build and an alternate-provider experiment can coexist next to one another. Avoid using the same binary directory with multiple independent build processes.
 
 | Cache variable | Default | Effect |
 |---|---|---|
@@ -179,7 +208,8 @@ Use a separate directory per build type or provider. The generated build system 
 | `OPENBUS_TRACE_DETAILED` | `OFF` | In a tracing build, include high-frequency leaf functions that focused traces aggregate into their callers |
 | `OPENBUS_CXX_STANDARD` | `AUTO` | Select the highest supported mode (26 or 23), or explicitly require 23 or 26 |
 | `OMSI_BUILD_DESKTOP` | `ON` | Build the SDL3 device host, real-time input and audio, PNG capture and desktop graphics. Turning it off retains CPU presentation, inspection and journal support |
-| `OMSI_BACKEND_DIR` | Empty | Use the bundled OpenGL provider when empty. An absolute directory containing a `CMakeLists.txt` can supply a replacement `omsi_graphics` target in a desktop build |
+| `OMSI_BACKEND_DIR` | Empty | Use the built-in Diligent Vulkan provider when empty. An absolute directory containing a `CMakeLists.txt` can supply a replacement `omsi_graphics` target in a desktop build |
+| `OPENBUS_TEST_GRAPHICS` | `ON` | Build and register the built-in desktop provider’s GPU test when testing is enabled |
 | `OMSI_TEST_GAME_DIR` | Empty | Register `installed-host` with an explicit content directory and the current build directory. Needs Python 3.10+. Enabling it can exercise a large content tree |
 | `OMSI_TEST_BERLIN` | `OFF` | Add the Berlin service to that installed-content test. Select it when the relevant map and roster are available |
 | `CMAKE_INSTALL_PREFIX` | System dependent | Destination used for installation. An explicit `--prefix` on the install command is convenient for staging in the project |
@@ -224,7 +254,7 @@ SDL_VIDEO_DRIVER=dummy build/normals/omsi-native --hidden --frames 1 \
   --camera cab --no-audio --capture build/normals/cab.png
 ```
 
-See [the renderer contract](rendering.md) for the frame lifetime, clip space, depth and resource rules and the Diligent integration sequence. An alternate provider still needs a desktop build. Its dependency list can omit libepoxy and OpenGL if its CMake target does not need them.
+See [the renderer contract](rendering.md) for the frame lifetime, clip space, depth and resource rules and the Diligent pass sequence. An alternate provider still needs a desktop build. The normals example uses SDL3 and PNG capture without Diligent or Vulkan.
 
 ## Offline reference and rebuildable source package
 

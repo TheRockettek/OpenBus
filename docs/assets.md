@@ -139,7 +139,7 @@ The library stores shared geometry and configurations for its lifetime. Models r
 
 ### Renderer handoff
 
-The native data types contain no window, device, shader or buffer handles. A later Diligent backend can share one vertex buffer and one index buffer per immutable `Mesh`, then upload each distinct retained `Image` once. A draw record needs the mesh, the world transform, the material selected for the primitive and the relevant extra binding channels.
+The native data types contain no window, device, shader or buffer handles. The Diligent provider shares one vertex buffer and one index buffer per immutable `Mesh` and caches image uploads by path, color space and generated image identity. A draw record needs the mesh, the world transform, the material selected for the primitive and the relevant extra binding channels.
 
 - Positions are metres in a left-handed basis with right along +X, up along +Y and forward along +Z. Local model coordinates and world transforms use this same convention. The configuration tuple `(x, y, z)` becomes scene `(x, z, y)`.
 - `Mat4` is column-major with column vectors. `A * B` applies B first. Local-to-world composition is `owner * instance.transform`. Adapt the camera's handedness, depth range and front-face convention once in the graphics backend.
@@ -269,11 +269,11 @@ On the installation used here the optional `--audit-opacity` cases gave the foll
 To reproduce the two camera checks from a desktop build, run the following with `GAME` set as above. The capture directory is local to the build.
 
 ```sh
-SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 \
+SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy OPENBUS_VULKAN_SOFTWARE=1 \
   build/omsi-native --game-dir "$GAME" --map "Berlin 300" --schedule none \
   --camera exterior --no-traffic --range 380 --size 992x558 --frames 1 \
   --hidden --no-audio --no-ui --capture build/ostbahnhof.png
-SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 \
+SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy OPENBUS_VULKAN_SOFTWARE=1 \
   build/omsi-native --game-dir "$GAME" --bus MAN_DN95/MAN_DN95.bus \
   --camera cab --no-traffic --range 300 --size 1024x600 --frames 2 \
   --hidden --no-audio --no-ui --capture build/dn95.png
@@ -420,7 +420,7 @@ For a particle with retention `b`, use `k = -20 ln(clamp(b, 0.1, 1))`. Let `W` b
 
 The native safety limits are 1,024 emitter records per model, 4,096 cursor entries, 2,048 live particles, 500 births per second per emitter, 100 births per emitter per update, 30 seconds of lifetime and 12 m radius. Horizontal wind is limited to ±100 m/s per component. Nonfinite input to `begin` and negative time steps throw. Invalid source positions or velocities produce no births. Random sequences are deterministic for identical calls. Changing step sizes for variable-rate emitters can change the samples.
 
-[Presentation](../native/app/presentation.cpp) multiplies nonemissive RGB by ambient plus 32% of direct light. The output [frame](../native/render/frame.hpp) uses linear color, world metres, vertical radius, width-to-height aspect, radians and clamped opacity. [Planner::view](../native/render/plan.cpp) clips and sorts each camera's particles back to front. [The OpenGL backend](../native/render/opengl.cpp) draws depth-tested, alpha-blended, camera-facing quads with depth writes disabled, including in mirrors. A future backend can consume the same frame without reading the emitter records.
+[Presentation](../native/app/presentation.cpp) multiplies nonemissive RGB by ambient plus 32% of direct light. The output [frame](../native/render/frame.hpp) uses linear color, world metres, vertical radius, width-to-height aspect, radians and clamped opacity. [Planner::view](../native/render/plan.cpp) clips and sorts each camera's particles back to front. [The Diligent provider](../native/render/diligent/device.cpp) draws depth-tested, alpha-blended, camera-facing quads with depth writes disabled, including in mirrors. A future backend can consume the same frame without reading the emitter records.
 
 To reproduce a CPU frame check after building `omsi-native`, run the following from the repository root.
 
@@ -938,10 +938,10 @@ The optional `--audit-streets` mode scans base MAP files directly. It counts eac
 | Hamburg109 | 12,866 | 11,247 | 1,317 | 22 | 2,127 | 0 | 215 |
 | Hamburg109_2 | 13,492 | 11,984 | 1,479 | 53 | 2,120 | 581 | 208 |
 
-For an application-level comparison the following command uses the first entry, the ordinary D92, a fixed range, no traffic and no selected route. A desktop-enabled build with the OpenGL backend is needed. The blank destination in this check follows `--schedule none`.
+For an application-level comparison the following command uses the first entry, the ordinary D92, a fixed range, no traffic and no selected route. Use the built-in Diligent Vulkan desktop provider. The blank destination in this check follows `--schedule none`.
 
 ```sh
-SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 \
+SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy OPENBUS_VULKAN_SOFTWARE=1 \
 MESA_SHADER_CACHE_DISABLE=true build/omsi-native --game-dir "$GAME" \
   --map DBC_Map --schedule none --range 380 --camera exterior \
   --frames 1 --size 992x558 --no-ui --no-audio --no-traffic --hidden \

@@ -19,7 +19,7 @@ mkdir -p build/validation
 ctest --test-dir build --output-on-failure
 ```
 
-The ordinary CTest targets use examples and synthetic fixtures. They do not need the original Windows executable, a network connection or a running Steam client. A desktop test uses an offscreen SDL video driver, software OpenGL and an installed font. The audio test supplies a fixture and a dummy output. Python integration tests are registered when the required interpreter is available.
+The ordinary CTest targets use examples and synthetic fixtures. They do not need the original Windows executable, a network connection or a running Steam client. Linux desktop tests use SDL’s offscreen driver, a software Vulkan adapter and an installed font. The audio test supplies a fixture and a dummy output. Python integration tests are registered when the required interpreter is available.
 
 ### Test map
 
@@ -30,7 +30,7 @@ The ordinary CTest targets use examples and synthetic fixtures. They do not need
 | `terrain`, `profile` | Grid decoding and the separate historical comparison profile's file handling using temporary fixtures | [Terrain](../tests/terrain_test.py), [profile](../tests/profile_test.py) |
 | `host`, `help` | Case folding, unsafe or conflicting paths, controls, time, parser error cases, cameras, terrain layers, body geometry and usage text | [Host](../tests/app/core.cpp) |
 | `render-plan` | Cull totals, stable transparent order, mirror recursion avoidance, shadow depth mapping, invalid indices, nonfinite values and resource lifetime | [Planner](../tests/render/contract.cpp) |
-| `display` | OpenGL projection, occlusion, overlay origin, generated texture replacement, alpha mask, particle compositing and cache cleanup | [GL test](../tests/render/display.cpp) |
+| `display` | Diligent Vulkan projection, depth ties, occlusion, overlay origin, texture replacement, mipmap switching, masks, particles, mirrors, caching, timing and resized readback | [GPU test](../tests/render/display.cpp) |
 | `normals` | Alternate SDL provider, screen-space depth and near/far clipping. Only configured for the normals example | [Software renderer test](../examples/normals/test.cpp) |
 | `assets` | Reader fixtures, material selection, text and image handling, instances, animation and substitute geometry | [Asset tests](../tests/assets/assets.cpp) |
 | `world`, `traffic`, `chrono`, `collision` | Tile and spline reconstruction, graph continuity, crossing rules, calendar changes and swept contacts | [World tests](../tests/world/) |
@@ -42,7 +42,7 @@ The ordinary CTest targets use examples and synthetic fixtures. They do not need
 | `catalog` | Calendar eligibility, service ordinals, directed starts and rejection of unsuitable entries | [Catalog](../tests/navigation/catalog.cpp) |
 | `audio` | Decoding and mixing a synthetic sound graph, events, positioning and device handoff | [Audio tests](../tests/audio/) |
 
-Use `ctest --test-dir build -N` for the configured inventory. For a failed case use, for example, `ctest --test-dir build -R '^render-plan$' --output-on-failure -V`. The recorded OpenGL and alternate provider builds each ran 22 tests at the point the rendering contract was introduced. Counts can change as new suites are registered or optional dependencies are disabled.
+Use `ctest --test-dir build -N` for the configured inventory. For a failed case use, for example, `ctest --test-dir build -R '^render-plan$' --output-on-failure -V`. Counts can change as new suites are registered or optional dependencies are disabled.
 
 ## Installed-content integration
 
@@ -53,7 +53,7 @@ cmake --build build --target omsi-native controls-verify --parallel 4
 python3 -u tests/app/installed.py --game-dir "$OMSI_DIR" --build build --desktop --berlin
 ```
 
-[The driver](../tests/app/installed.py) runs binaries from a temporary working directory. It supplies the installation path explicitly, checks the ELF header and direct dependencies, captures stdout and stderr, applies timeouts and discards its own temporary files on completion. `--desktop` includes software GL captures and [SDL input checks](../tests/app/controls.cpp). `--berlin` opts into the long city test and dated timetable checks. A CPU-only run omits `--desktop` and the `controls-verify` build target. The specific stock tests expect the named Grundorf, MAN and, when requested, Berlin files.
+[The driver](../tests/app/installed.py) runs binaries from a temporary working directory. It supplies the installation path explicitly, checks the ELF header and direct dependencies, captures stdout and stderr, applies timeouts and discards its own temporary files on completion. `--desktop` includes software Vulkan captures on Linux and [SDL input checks](../tests/app/controls.cpp). `--berlin` opts into the long city test and dated timetable checks. A CPU-only run omits `--desktop` and the `controls-verify` build target. The specific stock tests expect the named Grundorf, MAN and, when requested, Berlin files.
 
 For recurring local development integrate the host checks into an ordinary CTest configuration. This opts the build directory into local content access.
 
@@ -199,7 +199,7 @@ python3 tests/app/scenes.py --game-dir "$OMSI_DIR" --build build \
 
 [The frame sweep](../tests/app/scenes.py) runs one host process per requested combination, using 25 ticks at a 250 metre radius by default. It selects no player schedule, disables background scheduled buses and trains and skips the audio device and HUD. Ordinary car and walker activity is retained. For a narrower test use `--filter D92`, `--filter Spandau`, `--range 500` or `--frames 100` with the appropriate selection. For large inventories run `--shard 1/3`, `--shard 2/3` and `--shard 3/3` for three disjoint groups. The selection number advances before the filter and all requested views stay together. Use one frozen copy of the executable, data and vehicle list for the entire set. Retain one header when combining the TSV outputs. The fleet input includes only `controlled` and `single-door` rows. `--buses` also attempts independent starts with trailers and AI-only definitions and consequently can have expected failures.
 
-With `--render` the survey compares CPU and OpenGL visibility, main draw and triangle totals, mirror totals, interaction counts, vehicle geometry origin and runtime error counters. The offscreen capture is a temporary file. The TSV contains the failed selection and final diagnostic on an error. Inspect `missing_textures`, `unresolved`, `substitutes` and `asset_warnings` even when `status` is `ok`. A successfully substituted scene can differ significantly from the original.
+With `--render` the survey compares CPU and Diligent visibility, main draw and triangle totals, mirror totals, interaction counts, vehicle geometry origin and runtime error counters. The offscreen capture is a temporary file. The TSV contains the failed selection and final diagnostic on an error. Inspect `missing_textures`, `unresolved`, `substitutes` and `asset_warnings` even when `status` is `ok`. A successfully substituted scene can differ significantly from the original.
 
 An initial 306-entry scan found one CPU bounds failure at Hauptbahnhof Nord on `Muenchen_DEMO_1,02`. Eight extreme positions in a plain street mesh affected four faces. Both starts on that map passed the same CPU and GL checks after filtering the affected faces at import. On the next frozen build all 306 entries across 14 maps passed, as did both camera views of 288 controlled buses on Grundorf. This total of 882 comparisons used a 250 metre radius, 25 ticks, 640 × 360 output and software OpenGL. None reported an unhandled script callback, a lost surface tick or a texture upload failure. Unresolved scenery remained at 217 starts and 12 of the 576 vehicle views used supplementary or generated geometry. The build had SHA-256 `fd52839b06639e937275d26c734a834afecc89f2e0bdc189e419faf0a11ba3a2`. The sky, contact-shadow and later model changes followed that baseline. To repeat just those two entries, append `--filter Muenchen` to the map command. The vector guard, retained material and index ranges also have a synthetic test. See [assets](assets.md) for the policy and diagnostics.
 

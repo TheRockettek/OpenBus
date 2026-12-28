@@ -12,6 +12,37 @@ from view_cases import view_cases
 
 
 class RunnerTests(unittest.TestCase):
+    def test_provider_diagnostics_and_heap_exhaustion(self):
+        summary = "visible=3 culled=5 draw_calls=7 triangles=9 mirrors=1 mirror_triangles=4\n"
+        reference = run.graphics_details("OpenGL Mesa\n" + summary)
+        current = run.graphics_details("Diligent Vulkan 1.4 | Mesa\n" + summary)
+        self.assertNotEqual(reference["device"], current["device"])
+        self.assertEqual(reference["workload"], current["workload"])
+        self.assertEqual(current["workload"]["mirror_triangles"], 4)
+        for error in ("error: GPU device lost", "warning: Space in dynamic heap is almost exhausted"):
+            with self.assertRaises(RuntimeError):
+                run.graphics_details("Diligent Vulkan 1.4 | Mesa\n" + summary + "Diligent " + error)
+
+    def test_synchronized_throughput(self):
+        log = "benchmark_frames=3 synchronized=1 wall_ms=30.0 final_drain_ms=5 throughput_fps=100"
+        self.assertEqual(run.throughput(log)["throughput_fps"], 100)
+        for invalid in (log.replace("=1 ", "=0 "), log.replace("=100", "=nan")):
+            with self.assertRaises(RuntimeError):
+                run.throughput(invalid)
+
+    def test_renderer_selection_for_both_providers(self):
+        for key in ("OPENBUS_VULKAN_SOFTWARE", "LIBGL_ALWAYS_SOFTWARE"):
+            self.assertEqual(run.environment(Path("case"), "software")[key], "1")
+            with patch.dict(run.os.environ, {key: "1"}):
+                self.assertNotIn(key, run.environment(Path("case"), "hardware"))
+
+    def test_map_cases_select_distinct_installed_maps(self):
+        cases = run.selected(argparse.Namespace(case=[]), "maps")
+        self.assertEqual(len({c["id"] for c in cases}), len(cases))
+        maps = {c["args"][c["args"].index("--map") + 1] for c in cases}
+        self.assertEqual(len(maps), len(cases))
+        self.assertTrue(all(c["purpose"] and c["frames"] > 0 for c in cases))
+
     def test_wrong_data_cannot_pass(self):
         fake = subprocess.CompletedProcess([], 0, "number=0\nelevation_m=0\nnormal=0 1 0\n", "")
         with patch.object(run, "execute", return_value=fake):

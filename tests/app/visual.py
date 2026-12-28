@@ -192,7 +192,7 @@ def snapshot(host, game, work, name, size, args):
     folder.mkdir(exist_ok=True)
     env = dict(os.environ, HOME=str(folder), XDG_STATE_HOME=str(folder), XDG_DATA_HOME=str(folder),
                XDG_CONFIG_HOME=str(folder), XDG_CACHE_HOME=str(folder), SDL_VIDEO_DRIVER="offscreen",
-               SDL_AUDIO_DRIVER="dummy", LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
+               SDL_AUDIO_DRIVER="dummy", OPENBUS_VULKAN_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
     target = work / f"{name}.png"
     flags = ["--hidden", "--no-audio", "--no-traffic", "--size", f"{size[0]}x{size[1]}", *args]
     if name in waiting.STOPS:
@@ -210,7 +210,7 @@ def snapshot(host, game, work, name, size, args):
         allowed = ("complete", "partial") if name == "cab" else ("complete",)
         if stats.get("vehicle_substitute") != "0" or stats.get("vehicle_body") not in allowed:
             raise RuntimeError(f"{name} needs the installed vehicle, got {stats}")
-        if name == "cab" and ("SD200 - SD84" not in run.stdout or stats.get("mirrors") != "3"
+        if name == "cab" and ("SD200 - SD84" not in run.stdout or stats.get("mirrors") != "1"
                               or int(stats.get("interactions", 0)) < 40):
             raise RuntimeError(f"driver view unavailable, got {stats}")
     return frame, {"args": [s.replace(str(game), "$GAME") for s in flags], "scene": stats}

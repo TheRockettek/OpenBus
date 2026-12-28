@@ -105,7 +105,7 @@ For simulation tests, `--headless` advances the specified ticks without drawing 
 ./omsi-linux --tutorial 1 --lesson 2300 --headless --frames 100 --save build/check.omsi
 ./omsi-linux --resume build/check.omsi --headless --frames 100
 ./omsi-linux --tutorial 1 --lesson 2300 --inspect-frame --size 1152x675
-SDL_VIDEO_DRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 ./omsi-linux \
+SDL_VIDEO_DRIVER=offscreen OPENBUS_VULKAN_SOFTWARE=1 ./omsi-linux \
     --tutorial 1 --lesson 2300 --hidden --no-audio --size 1152x675 --capture build/map-lesson.png
 ```
 

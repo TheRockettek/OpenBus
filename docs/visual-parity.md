@@ -69,7 +69,7 @@ For example, run from the project directory after building. Each destination is 
 ```sh
 mkdir -p build/parity
 export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
-export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
+export OPENBUS_VULKAN_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 
 ./omsi-linux --hidden --no-audio --no-ui --no-traffic --frames 25 \
   --size 1070x516 --look-at bus 0 1.25 -10 0 1 -5 22 \
@@ -109,7 +109,7 @@ Recheck the number, type badge, vents, handles and all four lower lamp housings 
 
 ## Running the visual report
 
-Use the normal desktop build, Python 3 and Pillow. Set `OMSI_DIR` to the existing data root as in [validation](validation.md). The script starts the native executable with offscreen software OpenGL and isolated home and state directories. It reads local content and saves its comparisons outside the installation. The Grundorf and Berlin-Spandau views use the supplied base content. The London cases run when `maps/London/TTData/201.ttl` is present.
+Use the normal desktop build, Python 3 and Pillow. Set `OMSI_DIR` to the existing data root as in [validation](validation.md). The script starts the native executable with offscreen software Vulkan and isolated home and state directories. It reads local content and saves its comparisons outside the installation. The Grundorf and Berlin-Spandau views use the supplied base content. The London cases run when `maps/London/TTData/201.ttl` is present.
 
 ```sh
 python3 tests/app/visual.py --game-dir "$OMSI_DIR" --build build \

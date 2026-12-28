@@ -79,7 +79,7 @@ The example needs this specific bus. The default D92 has a different transmissio
 
 ## Device and profile commands
 
-The following diagnostic commands do not need an active service, local game folder, OpenGL context or audio output. Listing and monitoring use SDL in a desktop build. Profile syntax checking is also available on the CPU-only build.
+The following diagnostic commands do not need an active service, local game folder, graphics device or audio output. Listing and monitoring use SDL in a desktop build. Profile syntax checking is also available on the CPU-only build.
 
 ```sh
 ./omsi-linux --list-inputs

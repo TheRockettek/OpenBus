@@ -14,13 +14,14 @@ Follow README.md here. Baselines are immutable. Keep actual images, mutants and 
 
 - Use separate immutable capture references for each operating system, graphics driver and renderer.
 
+- Use the opt-in `maps` suite for fixed viewpoints in additional installations. Keep renderer changes explicit when comparing preserved provider captures. Verify primary and mirror workloads in every suite, reject graphics errors and heap pressure, and report synchronized benchmark throughput alongside frame timings.
 - Maintain scenario IDs and expected values in the JSON manifests and the deterministic view matrix in view_cases.py.
 - Pair distance and rotation captures with layer-off controls. Require nonempty subject contribution, verify scene counts and compare subject masks as well as full images. Keep analytic pixel oracles independent of installed-content screenshots.
 - Use explicit test failures that remain active under optimized Python.
 - Capture with an explicit executable and content root. Review image differences before creating a new baseline.
 - Route every mutation to its relevant CMake targets and CTest cases. Verify unmodified and restored baselines, preserve exact anchors, and report compilation errors, timeouts, stale patches, platform skips and survivors separately. Never count invalid mutations as killed. Compare benchmark timings only with matching workloads.
 
-- Use the installed-content Kowloon desktop sweep for a continuous ten-minute automatic drive with five settings phases. Preserve matching workloads and machine configuration between whole-run comparisons.
+- Use the installed-content Kowloon desktop sweep for a continuous ten-minute automatic drive with five settings phases. Keep the `kowloon-cab` capture's departure and vehicle selection aligned with the sweep defaults. Preserve matching workloads and machine configuration between whole-run comparisons.
 
 ## Verification
 

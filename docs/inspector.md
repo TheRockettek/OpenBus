@@ -43,7 +43,7 @@ Use a directory outside the installed data. The examples use the existing build 
 The CPU path validates the frame and prepares visibility, ordering, shadow and mirror packets without opening a window. An SDL desktop run can produce the same report alongside an image and mixer data.
 
 ```sh
-SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy LIBGL_ALWAYS_SOFTWARE=1 \
+SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy OPENBUS_VULKAN_SOFTWARE=1 \
   ./omsi-linux --hidden --camera cab --frames 20 --time 04:08:10 \
   --schedule none --scene-report build/rendered.json --capture build/rendered.png
 ```

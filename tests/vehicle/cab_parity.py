@@ -84,7 +84,7 @@ def run_tests(args, scratch):
     env = dict(os.environ, HOME=str(scratch), XDG_STATE_HOME=str(scratch),
                XDG_CONFIG_HOME=str(scratch), SDL_AUDIO_DRIVER="dummy")
     env.setdefault("SDL_VIDEO_DRIVER", "offscreen")
-    env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
+    env.setdefault("OPENBUS_VULKAN_SOFTWARE", "1")
     host, game = args.host.resolve(), args.game.resolve()
     base = ("--situation", "Linie 5.osn")
 

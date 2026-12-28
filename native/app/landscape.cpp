@@ -555,7 +555,7 @@ Region Landscape::load(std::size_t index) {
   }
   // Configuration and visible mesh preparation are independent between
   // distinct models. Publish the results before placing objects in authored
-  // order; collision, traffic and GL resources remain on the caller thread.
+  // order. Collision, traffic and GPU resources remain on the caller thread.
   std::vector<fs::path> pending;
   std::set<fs::path> unique, signal_models;
   for (const auto &obj : region.tile.objects) {

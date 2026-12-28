@@ -38,7 +38,7 @@
   [
     "disable-mirror-primitive-cull",
     "native/render/plan.cpp",
-    "if (!frustum.visible_box(box.center, box.half, local_view) || small_part(box))\n          continue;\n      }\n      const Packet",
+    "if (!frustum.visible_box(box.center, box.half, local_view) ||\n            small_part(box))\n          continue;\n      }\n      const Packet",
     "if (small_part(box))\n          continue;\n      }\n      const Packet"
   ],
   [
@@ -49,20 +49,56 @@
   ],
   [
     "force-depth-write",
-    "native/render/opengl.cpp",
-    "glDepthMask(s.depth_write(blend));",
-    "glDepthMask(GL_TRUE);"
+    "native/render/diligent/device.cpp",
+    "packet.depth_write(pass.blend)",
+    "true"
   ],
   [
     "disable-alpha-cutout",
-    "native/render/opengl.cpp",
-    "surface.set(\"cutout\", m.alpha_test);",
-    "surface.set(\"cutout\", false);"
+    "native/render/diligent/device.cpp",
+    "params.cutout = m.alpha_test;\n      params.blending",
+    "params.cutout = false;\n      params.blending"
   ],
   [
     "disable-depth-test",
-    "native/render/opengl.cpp",
-    "if (b.depth_test)",
-    "if (false)"
+    "native/render/diligent/device.cpp",
+    "pass.blend, b.depth_test,",
+    "pass.blend, false,"
+  ],
+  [
+    "invert-mirror-panel",
+    "native/render/diligent/shaders/surface.frag",
+    "vec4 texel=materialSample(albedo,t);",
+    "vec4 texel=materialSample(albedo,(layers & 256)!=0 ? vec2(t.x,1.-t.y) : t);"
+  ],
+  [
+    "invert-world",
+    "native/render/diligent/shaders/overlay.frag",
+    "pixel.y=textureSize(image,0).y-1-pixel.y;",
+    "pixel.y=pixel.y;"
+  ],
+  [
+    "ignore-shadow-cutout",
+    "native/render/diligent/shaders/shadow.frag",
+    "if(alpha<=alphaReference) discard;",
+    "if(alpha<0.) discard;"
+  ],
+  [
+    "reuse-first-packet",
+    "native/render/diligent/pipelines.hpp",
+    "variable->SetBufferOffset(offset);",
+    "variable->SetBufferOffset(0);"
+  ],
+  [
+    "reject-equal-depth",
+    "native/render/diligent/pipelines.cpp",
+    "DepthFunc = COMPARISON_FUNC_LESS_EQUAL;",
+    "DepthFunc = COMPARISON_FUNC_LESS;"
+  ],
+  [
+    "ignore-live-mipmaps",
+    "native/render/diligent/device.cpp",
+    "images.set_mipmaps(f.mipmaps);",
+    "images.set_mipmaps(true);"
   ]
 ]

@@ -22,11 +22,11 @@ python3 tests/quality/run.py compare --binary build/dev-desktop/omsi-native --ga
 python3 tests/quality/run.py benchmark --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --output build/quality/bench-1
 ```
 
-Choose scenarios with repeatable regular expression options such as --case weather --case berlin. The default offscreen renderer uses software OpenGL. Use --renderer hardware where offscreen GPU support exists. Choose a consistent --size, for example 1280x720, for release comparisons. Keep identical assets, Mesa or GPU driver, fonts, resolution and configuration for each comparison.
+Choose scenarios with repeatable regular expression options such as --case weather --case berlin. Linux defaults to SDL offscreen rendering and selects a Vulkan software adapter with `OPENBUS_VULKAN_SOFTWARE=1`. Install Mesa lavapipe for that mode. Use `--renderer hardware` for GPU captures and verify the selected device in each log. Choose a consistent --size, for example 1280x720, for release comparisons. Keep identical assets, Mesa or GPU driver, fonts, resolution and configuration for each comparison.
 
 The headless and sanitize presets provide display-free and sanitizer builds in independent directories. Run CTest for each preset before releases.
 
-On Windows use the `windows-desktop` preset, pass the `.exe` paths and capture a separate baseline. The runner uses the system SDL video driver and defaults to hardware rendering on Windows. Set a compatible software OpenGL implementation explicitly for software tests.
+On Windows use the `windows-desktop` preset, pass the `.exe` paths and capture a separate baseline. The runner uses the system SDL video driver and defaults to hardware rendering on Windows. For software tests, install a Vulkan software adapter and pass `--renderer software`.
 
 ## Kowloon automatic-drive benchmark
 
@@ -36,12 +36,16 @@ Run the visible desktop benchmark with installed HK West Kowloon and the Dennis_
 build/dev-desktop/omsi-native --benchmark-kowloon
 ```
 
-The scenario starts at 15:30 from entry point 3 (Kowloon City, Shing Tak Street),
-line 5A, zero-based tour 4 and trip 0, using ATE_MKI_voith with Replay
+The scenario starts at 13:30 from entry point 9 (Laguna Verde Bus Terminus),
+line 8P Tsim Sha Tsui (Circular), zero-based tour 1 and trip 30, using ATE_MKI_voith with Replay
 paint and the installed West Kowloon depot from Dennis_Enviro500MMC. It uses
-the cab camera, automatic driving, and targets of 500 road vehicles, 100
+the cab camera, automatic driving, and targets of 100 road vehicles, 100
 pedestrians and 50 scheduled buses. Display and simulation settings otherwise
 start from native defaults.
+
+The `kowloon-cab` case in the maps suite uses the same departure, vehicle,
+and livery for fixed-view captures. Capture a matching reference for this
+scenario in a new baseline directory when comparing with earlier builds.
 
 After loading and an initial presentation, five consecutive 120-second phases
 run in the same session. Each variant begins with the baseline settings.
@@ -71,9 +75,20 @@ a different installation append `--game-dir PATH`.
 
 The manifest covers map and vehicle cameras, lighting, climate, seasons, terrain, roads, texture and effects isolation, traffic, passenger viewpoints, articulation, signs, moving vehicles, menu pages, dashboard tools and selected Berlin rail and historical scenes. Layers are tested by hiding them in a fixed scene. Some layers may be inactive at a given camera or time. Review the scene JSON alongside the image before treating a scenario as proof of feature coverage. Use corresponding scene-specific assertions and additional captures as new features are introduced.
 
-Each capture records the final PNG, scene report, command log and executable hash. A completed baseline is immutable. Use new output directories for every run. Keep reference assets locally. Optional new baselines require a visual review of differences and an explanation of the intended changes. Default thresholds allow a mean channel difference of 0.25 and at most 0.5% of pixels with a channel difference greater than 8. Tighten these for pixel-exact scenarios or use an explicitly documented tolerance for platform differences. The report shows both images and amplified differences. A failed command, missing capture, invalid dimensions, uniform image or missing baseline fails the run.
+Each capture records the final PNG, scene report, command log, graphics device, workload counts and executable hash. Comparisons also verify the visible and culled counts, calls, triangles and mirror workload. For older references these values come from the preserved log. Diligent errors and dynamic heap warnings fail the run. A completed baseline is immutable. Use new output directories for every run. Keep reference assets locally. Optional new baselines require a visual review of differences and an explanation of the intended changes. Default thresholds allow a mean channel difference of 0.25 and at most 0.5% of pixels with a channel difference greater than 8. Tighten these for pixel-exact scenarios or use an explicitly documented tolerance for platform differences. The report shows both images and amplified differences. A failed command, missing capture, invalid dimensions, uniform image or missing baseline fails the run.
 
 An extended suite asserts live onboard passenger, scheduled service, train and traffic counts, and adds a water view. Capture and compare it with --suite extended and distinct output/baseline directories. The standard suite and extended suite have separate immutable manifests.
+
+### Additional maps
+
+`--suite maps` covers twelve installed add-on maps beyond Grundorf and Berlin-Spandau. The cases include Kowloon and Numazu cab views, central London, Hamburg in rain, Chicago at dusk, X10 at night, autumn foliage in Yorkshire and overlapping road surfaces at Massy. See [scenarios.json](scenarios.json) for the exact map names, clocks, cameras and spawn points. Choose the same subset in both runs when only some maps are installed.
+
+```sh
+python3 tests/quality/run.py baseline --suite maps --size 1280x720 --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --output local-baselines/maps-v1
+python3 tests/quality/run.py compare --suite maps --size 1280x720 --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --baseline local-baselines/maps-v1 --output build/quality/maps-1
+```
+
+`--case 'london|kowloon|hamburg'` selects a smaller run. Keep each capture directory immutable. Review `report.html` and its amplified differences before accepting a baseline.
 
 ## Mutation and data
 
@@ -81,7 +96,7 @@ Data cases cover operators, signed arithmetic, stack order, string conversions, 
 
 ## Performance
 
-The native profiler supplies CSV samples and SVG charts. The stress suite exercises CPU planner workloads and desktop rendering, large traffic and pedestrian targets up to 500 each, 64 scheduled buses, 16 trains, longer streaming ranges, mirrors, lighting, weather, collisions and layer toggles. Targets are upper bounds. Actual loaded entities depend on map infrastructure and available space. Inspect logs and sample draw counts to verify load before drawing conclusions. Use repeated runs on the same machine with the same renderer and scene setup for performance comparisons. Timing summaries include median and p95. Use the paired report to check every sample workload and the p95 frame-time change. The default acceptance limit is 10% and can be adjusted with --max-regression.
+The native profiler supplies CSV samples and SVG charts. The stress suite exercises CPU planner workloads and desktop rendering, large traffic and pedestrian targets up to 500 each, 64 scheduled buses, 16 trains, longer streaming ranges, mirrors, lighting, weather, collisions and layer toggles. Targets are upper bounds. Actual loaded entities depend on map infrastructure and available space. Inspect logs and sample draw counts to verify load before drawing conclusions. Use repeated runs on the same machine with the same renderer and scene setup for performance comparisons. Timing summaries include median and p95. Compare synchronized throughput as well, since the final GPU drain is outside individual frame times. Use the paired report to check every sample workload and the p95 frame-time change. The default acceptance limit is 10% and can be adjusted with --max-regression.
 
 ```sh
 python3 tests/quality/run.py benchmark-compare --binary build/dev-desktop/omsi-native --baseline build/quality/bench-1 --candidate build/quality/bench-2 --output build/quality/bench-comparison.json
@@ -107,17 +122,17 @@ python3 tests/quality/run.py compare --suite views --binary build/dev-desktop/om
 python3 tests/quality/run.py compare --suite views --case '^d92-d120' --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --baseline local-baselines/views-v1 --output build/quality/d92-far
 ```
 
-Open `views.html` in each output directory for full scenes, layer-off controls and contribution masks. Comparison also produces `report.html`, amplified differences, `comparison.json` and per-case execution logs. The runner verifies scene schema, expected body source, actual layer presence or absence, nonempty render plans and minimum visible mask area. The baseline records screenshots, masks and scene-report SHA-256 hashes, platform, machine architecture and OpenGL device/driver. Candidate render counts must match the baseline. Comparison defaults to pixel exact for `views`; explicit tolerance flags can relax global image differences after review. Mask overlap must remain at least 97% and at most 1% of subject pixels may change beyond the pixel threshold, protecting distant and small subjects from whole-image dilution. Keep the content installation and fonts immutable during comparisons. The runner fingerprints names, byte sizes and modification times across the relevant map and asset trees before and after capture, and rejects a changed inventory when comparing. It records this metadata locally, without hashing every installed asset byte or recording system font files.
+Open `views.html` in each output directory for full scenes, layer-off controls and contribution masks. Comparison also produces `report.html`, amplified differences, `comparison.json` and per-case execution logs. The runner verifies scene schema, expected body source, actual layer presence or absence, nonempty render plans and minimum visible mask area. The baseline records screenshots, masks and scene-report SHA-256 hashes, platform, machine architecture and graphics provider and adapter. Candidate render counts must match the baseline. Comparison defaults to pixel exact for `views`; explicit tolerance flags can relax global image differences after review. Mask overlap must remain at least 97% and at most 1% of subject pixels may change beyond the pixel threshold, protecting distant and small subjects from whole-image dilution. Keep the content installation and fonts immutable during comparisons. The runner fingerprints names, byte sizes and modification times across the relevant map and asset trees before and after capture, and rejects a changed inventory when comparing. It records this metadata locally, without hashing every installed asset byte or recording system font files.
 
 A passing comparison detects changes relative to the accepted reference. Inspect the baseline for correctness before accepting it, especially genuinely hidden objects and currently substituted vehicle geometry. The synthetic display tests independently specify expected ordering and visibility, and the runner's own tests verify that malformed data, missing layers, and disappearing small subjects fail. CTest invokes the runner tests under Python optimization to prevent accidentally removing test verdicts.
 
-The renderer mutation suite builds the independent planner and display tests, then changes one rendering condition at a time in an isolated source copy. It covers reversed stage order, near-first blending, sorting authored submeshes independently, ignored no-Z-write, disabled authored blend depth writes, centre-only frustum culling, disabled primary primitive culling, forced GL depth writes, disabled alpha cutouts and disabled depth tests. The test log records the failing CTest. A working OpenGL context is required (the Linux display test uses offscreen software rendering). Run it separately from the quick test gate.
+The renderer mutation suite builds the independent planner and display tests, then changes one rendering condition at a time in an isolated source copy. It covers reversed stage order, near-first blending, sorting authored submeshes independently, ignored no-Z-write, disabled authored blend depth writes, centre-only frustum culling, disabled primary and mirror primitive culling, forced depth writes, disabled cutouts, changed depth ties, disabled depth tests, mirror and world inversion, stale packet offsets and stale mipmap sampling. The test log records the failing CTest. The Linux display test uses offscreen software Vulkan. A fresh desktop mutation build also needs the [Diligent build dependencies](../../docs/build.md#diligentcore-and-shader-builds). Run it separately from the quick test gate.
 
 ```sh
 python3 tests/quality/run.py mutation --suite render --output build/quality/render-mutants
 ```
 
-For the planned backend migration, the renderer can report a device line beginning with `Graphics device` or `Diligent` as well as the existing `OpenGL` line. Use `--allow-device-change` only for an intentional same-platform cross-provider comparison, with explicit image tolerances if needed. Device differences are recorded and all subject masks and scene-count checks still apply. Normal reference comparisons require matching devices.
+The runner accepts `Diligent` and `Graphics device` adapter lines and recognizes `OpenGL` in preserved reference runs. It sets both software driver selectors when running a software comparison. Use `--allow-device-change` only for an intentional same-platform cross-provider comparison, with explicit image tolerances if needed. Device differences are recorded and all subject masks and scene-count checks still apply. Normal reference comparisons require matching devices.
 
 
 ## Cross-subsystem mutation campaigns
@@ -136,7 +151,7 @@ python3 tests/quality/run.py mutation --suite desktop --output build/quality/des
 python3 tests/quality/run.py mutation --suite all --jobs 6 --output build/quality/mutations-all-v1
 ```
 
-`--jobs` controls parallel compilation. `--build-timeout` and `--test-timeout` are per-command upper bounds in seconds. The initial build and restored verification are included in the selected campaign. No commercial assets or physical devices are required. Desktop groups require SDL and the normal desktop build dependencies; the render group requires a working graphics context. Linux display tests use offscreen software OpenGL. The systems suite does not require graphics or SDL. A Linux-only anchor for the POSIX colon-file fixture is recorded as `skipped-platform` on other systems.
+`--jobs` controls parallel compilation. `--build-timeout` and `--test-timeout` are per-command upper bounds in seconds. The initial build and restored verification are included in the selected campaign. No commercial assets or physical devices are required. Desktop groups require SDL and the normal desktop build dependencies; the render group requires a working graphics context. Linux display tests use offscreen software Vulkan. The systems suite does not require graphics or SDL. A Linux-only anchor for the POSIX colon-file fixture is recorded as `skipped-platform` on other systems.
 
 The output contains `manifest.json` with selected mutation anchors and snapshot provenance, `baseline.log`, per-mutation logs, incremental `results.json`, `summary.json`, a readable `report.html`, and `restored.log`. A valid score is killed / (killed + survived). Errors, stale anchors, timeouts, skipped platforms and targets that did not rebuild are reported separately. Only a successfully built mutant with a real failing CTest is counted as killed. Review survivors for an observable behaviour difference: add a targeted test, reassign the relevant CTest, or document and replace an equivalent mutation. Do not remove a survivor solely to improve the score.
 

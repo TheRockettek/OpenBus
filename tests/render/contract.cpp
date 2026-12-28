@@ -321,7 +321,7 @@ void errors() {
     reject([&](auto& f,auto&){f.draws[0].world.m[13]=bad;},"transform");
     reject([&](auto& f,auto&){f.environment.light.z=bad;},"radiance");
     reject([&](auto& f,auto&){f.draws[0].model_origin=Point3{0,bad,0};},"model origin");
-    reject([&](auto& f,auto&){f.environment.light_curves.emplace().secondary.y=bad;},"sky light curves");
+    reject([&](auto& f,auto&){f.environment.light_curves.emplace(Environment::LightCurves{}).secondary.y=bad;},"sky light curves");
     reject([](auto& f,auto&){f.contacts.emplace_back().strength=2;},"shadow strength");
     reject([](auto& f,auto&){f.contacts.emplace_back().forward={0,1,0};},"shadow slope");
     reject([](auto& f,auto&){f.contacts.resize(max_contact_shadows+1);},"shadow count");

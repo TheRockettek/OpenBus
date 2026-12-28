@@ -20,7 +20,8 @@ def test_benchmarks(run, metrics, require, out, desktop):
         require([int(r["tick"]) for r in rows] == [6, 8, 10, 12], "warmup and measured ticks")
         for row in rows:
             require(int(row["calls"]) > 1 and int(row["triangles"]) > 1, "planner counters")
-            require(row["mirrors"] == "3" and int(row["mirror_triangles"]) > 0, "cab mirrors")
+            # Only one D92 mirror panel intersects this cab frustum.
+            require(row["mirrors"] == "1" and int(row["mirror_triangles"]) > 0, "visible cab mirror")
             require(not row["audio_ms"] and bool(row["present_ms"]) == (mode == "hidden"), "stage availability")
             if mode == "headless":
                 require(not row["graphics_ms"], "no graphics in planning mode")
@@ -62,5 +63,10 @@ def test_benchmarks(run, metrics, require, out, desktop):
     if desktop:
         candidate, rendered = measure("hidden")
         metrics(run("--compare-frames", baseline, candidate), frame_counts="matched", differences=0)
-        require(reference.read_bytes() == rendered.read_bytes(), "different journeys in planner and GL")
+        require(reference.read_bytes() == rendered.read_bytes(), "different journeys in planner and desktop renderer")
+        wide = ["--size", "1600x400", "--camera", "cab", "--no-traffic", "--no-audio", "--frames", 1]
+        planned = metrics(run("--inspect-frame", *wide), mirrors=2)
+        drawn = metrics(run("--hidden", *wide), mirrors=2)
+        require(int(planned["mirror_triangles"]) > 0 and
+                planned["mirror_triangles"] == drawn["mirror_triangles"], "wide cab mirror workload")
     print("Frame measurements, matching draws, static replay, CSV and SVG passed", flush=True)

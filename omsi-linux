@@ -2,11 +2,16 @@
 # Native entry point. The optional comparison launcher is a separate program.
 set -eu
 base=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-app="$base/build/omsi-native"
+app="$base/build/dev-desktop/omsi-native"
+if [ ! -x "$app" ]; then
+    # Retain support for a manually configured traditional build directory.
+    app="$base/build/omsi-native"
+fi
 if [ ! -x "$app" ]; then
     printf '%s\n' "Build the native application first" \
-        "  cmake -S \"$base\" -B \"$base/build\" -DCMAKE_BUILD_TYPE=Release" \
-        "  cmake --build \"$base/build\" --parallel 4" >&2
+        "  cd \"$base\"" \
+        "  cmake --preset desktop -DCMAKE_BUILD_TYPE=Release" \
+        "  cmake --build --preset desktop --parallel 4" >&2
     exit 1
 fi
 exec "$app" "$@"

@@ -1,6 +1,6 @@
-#include "render/opengl.hpp"
+#include "render/backend.hpp"
 #include "render/capture.hpp"
-#include "render/gl_resources.hpp"
+#include "render/diligent/resources.hpp"
 
 #include <SDL3/SDL.h>
 #include <atomic>
@@ -29,6 +29,45 @@ std::shared_ptr<Image> solid(std::uint8_t r,std::uint8_t g,std::uint8_t b) {
 }
 std::uint8_t pixel(const Image& image,int x,int y,int channel) {
     return image.rgba.at((std::size_t(y)*image.width+x)*4+channel);
+}
+
+// Over 8 MiB of surface constants in a single view. Tiny repeated parts keep
+// fragment work small while exercising growth, offset changes and reuse of
+// the same descriptor with new transforms and colors.
+void dense_packets(Device& device) {
+    Frame f;
+    f.width=480; f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.sky_enabled=false;
+    f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.light_curves=Environment::LightCurves{}; // Unattenuated display-space white.
+    f.environment.light={};
+    f.environment.fog_density=0;
+    f.images["dense"]=solid(255,255,255);
+    auto tiny=rectangle("dense");
+    for(auto& v:tiny->vertices) {
+        v.position.x*=.001f;
+        v.position.y*=.001f;
+    }
+    constexpr std::size_t count=42000;
+    tiny->parts.assign(count,{0,3,0});
+    f.draws.resize(2);
+    f.draws.front().mesh=tiny;
+    f.draws.front().tint={1,0,0};
+    f.draws.back().mesh=rectangle("dense");
+    f.draws.back().tint={0,1,0};
+    check(device.render(f).calls==count+1,"dense view keeps every packet");
+    const auto last=device.capture();
+    check(pixel(last,240,155,1)==255 && pixel(last,240,155,0)==0,
+          "last packet uses its own constants");
+    device.present();
+    f.draws.erase(f.draws.begin());
+    f.draws.front().tint={0,0,1};
+    check(device.render(f).calls==1,"small view after dense view");
+    const auto first=device.capture();
+    check(pixel(first,240,155,2)==255 && pixel(first,240,155,1)==0,
+          "new view resets constant offsets");
 }
 
 // Dashboard layers can be separated by less than a millimetre. Translating
@@ -90,7 +129,7 @@ void material_lamps(Device& device) {
     f.height=300;
     f.camera.aspect=1.6f;
     f.environment.ambient={.25f,.25f,.25f};
-    f.environment.light_curves.emplace();
+    f.environment.light_curves=Environment::LightCurves{};
     f.environment.light={};
     f.environment.shadows=false;
     f.environment.fog_density=0;
@@ -167,7 +206,7 @@ void night_lighting(Device& device) {
     frame.camera.aspect=1.6f;
     auto& e=frame.environment;
     e.sun={0,-1,0};
-    e.light_curves.emplace();
+    e.light_curves=Environment::LightCurves{};
     e.light={};
     e.shadows=false;
     e.fog_density=0;
@@ -307,6 +346,16 @@ void map_priorities(Device& device) {
           "inner glass must precede the outer panel");
     check(pixel(panel,240,150,0)>210 && pixel(panel,240,150,1)>210,
           "authored blended label writes depth unless suppressed");
+
+    // A decal can sit on the exact same surface as its depth-writing paint.
+    // Both draws use the same vertices and transform so the depth tie is exact.
+    frame.draws.clear();
+    add(RenderStage::Vehicles,"coating",4,1).model_origin=Point3{0,0,4};
+    add(RenderStage::Vehicles,"label",4,1,true).model_origin=Point3{0,0,4};
+    device.render(frame);
+    const auto decal=device.capture();
+    check(pixel(decal,240,150,0)>210 && pixel(decal,240,150,1)>210 &&
+          pixel(decal,240,150,2)<5,"equal-depth authored decal covers paint");
 }
 
 // Exercise the same authored ordering at changing world positions, camera
@@ -477,39 +526,68 @@ void reflections(Device& device) {
 }
 
 // Verify actual GPU storage and the mipmap upload/toggle contract.
-void texture_buffers(Device& device) {
-    gl::Geometry geometry(rectangle("test"));
-    check(glIsBuffer(geometry.buffers[0]) && glIsBuffer(geometry.buffers[1]),"GPU vertex and index buffers");
-    glBindVertexArray(geometry.vao);
-    glBindBuffer(GL_ARRAY_BUFFER,geometry.buffers[0]);
-    GLint bytes=0;
-    glGetBufferParameteriv(GL_ARRAY_BUFFER,GL_BUFFER_SIZE,&bytes);
-    check(bytes==4*static_cast<GLint>(sizeof(Vertex)),"GPU vertex bytes");
-    glGetBufferParameteriv(GL_ELEMENT_ARRAY_BUFFER,GL_BUFFER_SIZE,&bytes);
-    check(bytes==6*static_cast<GLint>(sizeof(std::uint32_t)),"GPU index bytes");
-    glBindVertexArray(0);
-    gl::Texture tex;
+void texture_buffers(const diligent::Context& gpu) {
+    using namespace diligent;
+    Geometry geometry(gpu,rectangle("test"));
+    const auto& vertices=geometry.vertices->GetDesc();
+    const auto& indices=geometry.indices->GetDesc();
+    check(vertices.Size==4*sizeof(Vertex) && vertices.Usage==dg::USAGE_IMMUTABLE &&
+          vertices.BindFlags==dg::BIND_VERTEX_BUFFER,"immutable GPU vertex storage");
+    check(indices.Size==6*sizeof(std::uint32_t) && indices.Usage==dg::USAGE_IMMUTABLE &&
+          indices.BindFlags==dg::BIND_INDEX_BUFFER,"immutable GPU index storage");
+
+    Samplers samplers(gpu);
+    Texture tex;
     Image pixels{8,8,std::vector<std::uint8_t>(8*8*4,255)};
-    tex.upload(pixels,false,false,false);
-    GLint level=0,filter=0;
-    glGetTexLevelParameteriv(GL_TEXTURE_2D,1,GL_TEXTURE_WIDTH,&level);
-    check(level==0,"mipmaps disabled during upload");
-    tex.set_mipmaps(true);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D,1,GL_TEXTURE_WIDTH,&level);
-    check(level==4,"enabling mipmaps generates levels on resident texture");
-    tex.set_mipmaps(false);
-    glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,&level);
-    glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,&filter);
-    check(level==0 && filter==GL_LINEAR,"disabling mipmaps selects base level");
-    Frame f;
-    f.width=480; f.height=300;
-    for(bool enabled:{false,true}) {
-        f.mipmaps=enabled;
-        device.render(f);
-        GLint sampler=0;
-        glGetIntegeri_v(GL_SAMPLER_BINDING,8,&sampler);
-        glGetSamplerParameteriv(static_cast<GLuint>(sampler),GL_TEXTURE_MIN_FILTER,&filter);
-        check(filter==(enabled?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR),"coverage sampler follows live mipmap setting");
+    tex.upload(gpu,pixels,false,false);
+    check(tex.image->GetDesc().MipLevels==1,"mipmaps disabled during upload");
+    for(bool enabled:{true,false,true}) {
+        tex.set_mipmaps(gpu,enabled);
+        check(tex.image->GetDesc().MipLevels==4,"retain generated mip levels on resident texture");
+        auto* mask=tex.view(samplers,Sampling::Mask);
+        auto* paint=tex.view(samplers,Sampling::Repeat);
+        check((mask->GetSampler()->GetDesc().MaxLOD>0)==enabled &&
+              (paint->GetSampler()->GetDesc().MaxLOD>0)==enabled,
+              "color and coverage samplers follow live mipmap setting");
+        check(mask->GetSampler()->GetDesc().AddressU==dg::TEXTURE_ADDRESS_CLAMP &&
+              paint->GetSampler()->GetDesc().AddressU==dg::TEXTURE_ADDRESS_WRAP,
+              "material and coverage views retain independent sampler state");
+    }
+}
+
+// A minified repeating pattern must smooth out without reloading the image.
+// Toggling back also catches a stale binding that retains a filtered view.
+void live_mipmaps(Device& device) {
+    Frame frame;
+    frame.width=480; frame.height=300; frame.camera.aspect=1.6f;
+    frame.environment.light={};
+    frame.environment.ambient={1,1,1};
+    frame.environment.fog_density=0;
+    frame.environment.shadows=false;
+    auto stripes=std::make_shared<Image>(Image{128,128,{}});
+    for(int i=0;i<128*128;++i) {
+        const auto value=static_cast<std::uint8_t>((i/4)%2 ? 255 : 0);
+        stripes->rgba.insert(stripes->rgba.end(),{value,value,value,255});
+    }
+    frame.images["stripes"]=stripes;
+    auto mesh=rectangle("stripes");
+    for(auto& vertex:mesh->vertices) {
+        vertex.u*=19;
+        vertex.v*=19;
+    }
+    frame.draws.emplace_back().mesh=mesh;
+    for(bool enabled:{false,true,false,true}) {
+        frame.mipmaps=enabled;
+        device.render(frame);
+        const auto image=device.capture();
+        int lo=255,hi=0;
+        for(int x=200;x<280;++x) {
+            const int v=pixel(image,x,150,0);
+            lo=std::min(lo,v);
+            hi=std::max(hi,v);
+        }
+        check(enabled ? hi-lo<10 && lo>80 && hi<230 : hi-lo>170,
+              "live mipmaps update the bound sampler and image");
     }
 }
 
@@ -632,28 +710,21 @@ void addressing(Device& device) {
     device.render(frame);
     check(pixel(device.capture(),240,150,1)<20,"ground-map daylight suppression");
 }
-}
-int main(int argc,char** argv) try {
-    struct SDLStart {
-        SDLStart() { if(!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError()); }
-        ~SDLStart(){SDL_Quit();}
-    } sdl;
-    setup_gl();
-    std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(
-        SDL_CreateWindow("Test",480,300,SDL_WINDOW_OPENGL|SDL_WINDOW_HIDDEN),SDL_DestroyWindow);
-    check(!!window,SDL_GetError());
-    int loads=0;
-    auto dev=opengl(window.get(),[&](const auto&){++loads;return solid(235,40,37);},false);
-    std::cout<<dev->adapter()<<'\n';
+
+void resources(SDL_Window* window) {
+    diligent::Context gpu(window,false);
+    texture_buffers(gpu);
     {
-        gl::Images textures([](const auto&){return solid(90,120,160);});
+        diligent::Images textures(gpu,[](const auto&){return solid(90,120,160);});
         Frame empty;
         auto& color_texture=textures.get(empty,"same",false);
         auto& linear_texture=textures.get(empty,"same",true);
-        check(color_texture.id!=linear_texture.id && textures.size()==2,
+        check(color_texture.image.RawPtr()!=linear_texture.image.RawPtr() && textures.size()==2 &&
+              color_texture.image->GetDesc().Format==Diligent::TEX_FORMAT_RGBA8_UNORM_SRGB &&
+              linear_texture.image->GetDesc().Format==Diligent::TEX_FORMAT_RGBA8_UNORM,
               "color and linear textures remain independent");
-        check(textures.get(empty,"same",false).id==color_texture.id &&
-              textures.get(empty,"same",true).id==linear_texture.id,
+        check(textures.get(empty,"same",false).image.RawPtr()==color_texture.image.RawPtr() &&
+              textures.get(empty,"same",true).image.RawPtr()==linear_texture.image.RawPtr(),
               "both formats reuse their own upload");
         textures.set_mipmaps(false);
         check(!textures.mipmaps,"mipmap switch applies to both texture maps");
@@ -664,7 +735,7 @@ int main(int argc,char** argv) try {
         std::atomic_int loads=0;
         std::mutex decoder_mutex;
         std::set<std::thread::id> decoder_threads;
-        gl::Images textures([&](const auto& path) -> std::shared_ptr<const Image> {
+        diligent::Images textures(gpu,[&](const auto& path) -> std::shared_ptr<const Image> {
             ++loads;
             {
                 std::lock_guard guard(decoder_mutex);
@@ -692,8 +763,8 @@ int main(int argc,char** argv) try {
               "parallel decode deduplicates paths by color space and retains missing status");
         check(!decoder_threads.empty() && decoder_threads.size()<=4,
               "cold texture batches reuse a bounded number of workers");
-        check(textures.get(f,"texture0").id!=textures.get(f,"texture0",true).id &&
-              textures.get(f,"missing").id==textures.white.id && loads==13,
+        check(textures.get(f,"texture0").image.RawPtr()!=textures.get(f,"texture0",true).image.RawPtr() &&
+              textures.get(f,"missing").image.RawPtr()==textures.white.image.RawPtr() && loads==13,
               "prefetched textures are reused without further loader calls");
         textures.get(f,"generated");
         check(loads==13,"generated image bypasses parallel decoder");
@@ -704,6 +775,26 @@ int main(int argc,char** argv) try {
         check(loads==21 && textures.size()==23,
               "new streamed region triggers cold decoding before submission");
     }
+}
+}
+int main(int argc,char** argv) try {
+    struct SDLStart {
+        SDLStart() { if(!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError()); }
+        ~SDLStart(){SDL_Quit();}
+    } sdl;
+    const auto backend=desktop_backend();
+    const bool visible=argc>1 && std::string_view(argv[1])=="--window";
+    std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Test",480,300,backend.window_flags|(visible?0:SDL_WINDOW_HIDDEN)),SDL_DestroyWindow);
+    check(!!window,SDL_GetError());
+    resources(window.get());
+    int loads=0;
+    auto dev=backend.open(window.get(),[&](const auto&){++loads;return solid(235,40,37);},false);
+    std::cout<<backend.name<<' '<<dev->adapter()<<'\n';
+    bool rejected=false;
+    try { dev->capture(); }
+    catch(const std::logic_error&) { rejected=true; }
+    check(rejected,"capture before rendering is rejected");
     Frame f;
     f.width=480;f.height=300;
     f.camera.aspect=1.6f;
@@ -751,7 +842,7 @@ int main(int argc,char** argv) try {
     check(dev->capture().rgba==cached.rgba,"cached background redraw matches fresh rendering");
     check(cached.rgba!=first.rgba,"cached background redraw updates UI");
     f.ui=original_ui;
-    if(argc>1) write_png(argv[1],first);
+    if(argc>1 && !visible) write_png(argv[1],first);
     dev->present();
     f.images["generated"]=solid(36,45,250);
     f.environment.shadows=false;
@@ -885,9 +976,42 @@ int main(int argc,char** argv) try {
     map_priorities(*dev);
     order_at_distance(*dev);
     reflections(*dev);
-    texture_buffers(*dev);
+    live_mipmaps(*dev);
     addressing(*dev);
-    std::cout<<"OpenGL rendering test passed\n";
+    dense_packets(*dev);
+    dev->present();
+
+    // Exercise a non-aligned row pitch, frozen background invalidation on
+    // resize, and query reuse across submissions.
+    auto timer=dev->timer();
+    for(int width:{391,513,480}) {
+        if(visible) {
+            check(SDL_SetWindowSize(window.get(),width,300),SDL_GetError());
+            check(SDL_SyncWindow(window.get()),SDL_GetError());
+        }
+        Frame resized;
+        resized.width=width; resized.height=300;
+        resized.environment.sky_enabled=false;
+        resized.environment.shadows=false;
+        resized.ui.box(0,0,width,150,rgb(0xe81226));
+        resized.ui.box(0,150,width,150,rgb(0x1234ef));
+        if(timer) timer->begin();
+        dev->render_frozen(resized,true);
+        if(timer) timer->end();
+        const auto pixels=dev->capture();
+        check(pixels.width==width && pixels.height==300,"capture follows viewport size");
+        check(pixel(pixels,width-1,0,0)==0xe8 && pixel(pixels,width-1,299,2)==0xef,
+              "capture respects row pitch, orientation and channel order");
+        dev->present();
+        check(dev->wait_idle(),"device completion available");
+        if(timer) {
+            check(timer->ready(),"frame duration ready after completed submission");
+            const auto elapsed=timer->elapsed_ns();
+            check(timer->ready() && timer->elapsed_ns()==elapsed,
+                  "reading a duration preserves it until the next interval");
+        }
+    }
+    std::cout<<"Diligent rendering test passed\n";
     return 0;
 } catch(const std::exception& ex) {
     std::cerr<<ex.what()<<'\n';

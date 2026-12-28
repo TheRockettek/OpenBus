@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Install dependencies
-        run: pacman -Syu --noconfirm --needed git gcc cmake ninja pkgconf sdl3 sdl3_ttf libepoxy fontconfig libpng libjpeg-turbo python python-pillow noto-fonts mesa
+        run: pacman -Syu --noconfirm --needed git gcc cmake ninja pkgconf sdl3 sdl3_ttf glslang vulkan-icd-loader vulkan-swrast libx11 libxcb wayland fontconfig libpng libjpeg-turbo python python-pillow noto-fonts
       - uses: actions/checkout@v4
       - name: Run isolated mutation campaign
         env:

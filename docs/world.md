@@ -1,6 +1,6 @@
 # Native map, road and traffic runtime
 
-`omsi_world` is the C++23 implementation of tile loading, scenery placement, spline generation, drivable surfaces, lane connections, traffic signals and background movement. A tile is a collection of ordinary CPU data. A client can load it without a display, use it to query wheel contact, or upload the generated meshes to a renderer. The current Linux application uses all three capabilities. A future Diligent Engine adapter can consume the same data.
+`omsi_world` is the C++23 implementation of tile loading, scenery placement, spline generation, drivable surfaces, lane connections, traffic signals and background movement. A tile is a collection of ordinary CPU data. A client can load it without a display, use it to query wheel contact, or upload the generated meshes to a renderer. The desktop application uses all three capabilities. Diligent Engine consumes the same mesh and image data as the CPU planner.
 
 Map files, model definitions and images stay in the user's installation. This library reads map and configuration records, generates geometry and returns canonical paths for the asset library. It has no Windows runtime dependency. The code does not launch the installed game or write into its directories. See [automatic route testing](navigation.md) for the player bus controller and station links, and [vehicle simulation](vehicle.md) for the force and suspension model.
 

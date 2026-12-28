@@ -12,8 +12,8 @@ Resolve inputs from explicit paths. Keep generated outputs separate from origina
 
 ## Work Guidance
 
-- Include native CMake helper scripts and root build launchers in the rebuildable source inventory.
-- tools/package_windows.py packages Windows runtime imports and third-party notices. Supply dependency folders explicitly.
+- Include native CMake helpers, Vulkan GLSL stages and shared includes, and root build launchers in the rebuildable source inventory.
+- tools/package_windows.py packages Windows runtime imports and third-party notices. Include the staged DiligentCore notices for the built-in provider. Supply runtime dependency folders explicitly.
 
 ## Verification
 

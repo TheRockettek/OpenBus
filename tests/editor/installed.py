@@ -20,11 +20,11 @@ def main():
     args = parser.parse_args()
     root = args.game_dir.resolve(strict=True)
     env = dict(os.environ, SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
-               LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
+               OPENBUS_VULKAN_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
 
     if os.name == "nt":
         env.pop("SDL_VIDEO_DRIVER", None)
-        env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+        env.pop("OPENBUS_VULKAN_SOFTWARE", None)
 
     def run(binary, *argv, batch=None, reject=None):
         cmd = [args.build / (binary + ".exe" if os.name == "nt" else binary), "--game-dir", root, *argv]

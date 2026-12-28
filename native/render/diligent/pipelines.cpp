@@ -1,0 +1,225 @@
+#include "pipelines.hpp"
+
+#include <bit>
+#include <stdexcept>
+
+namespace openbus::render::diligent {
+using namespace Diligent;
+namespace {
+#include "flare.frag.h"
+#include "flare.vert.h"
+#include "overlay.frag.h"
+#include "overlay.vert.h"
+#include "particle.frag.h"
+#include "particle.vert.h"
+#include "shadow.frag.h"
+#include "shadow.vert.h"
+#include "sky.frag.h"
+#include "sky.vert.h"
+#include "stars.frag.h"
+#include "stars.vert.h"
+#include "surface.frag.h"
+#include "surface.vert.h"
+#include "weather.frag.h"
+#include "weather.vert.h"
+
+struct Stages {
+  const char *name;
+  std::span<const std::uint32_t> vertex, fragment;
+};
+
+Stages stages(Pass pass) {
+  switch (pass) {
+  case Pass::Surface:
+    return {"Surface", surface_vert, surface_frag};
+  case Pass::Shadow:
+    return {"Sun shadow", shadow_vert, shadow_frag};
+  case Pass::Sky:
+    return {"Sky", sky_vert, sky_frag};
+  case Pass::Stars:
+    return {"Stars", stars_vert, stars_frag};
+  case Pass::Particle:
+    return {"Particles", particle_vert, particle_frag};
+  case Pass::Flare:
+    return {"Flares", flare_vert, flare_frag};
+  case Pass::Weather:
+    return {"Precipitation", weather_vert, weather_frag};
+  case Pass::Overlay:
+    return {"Overlay", overlay_vert, overlay_frag};
+  }
+  throw std::logic_error("Unknown Diligent pass");
+}
+
+Handle<IShader> shader(const Context &gpu, const char *name, SHADER_TYPE type,
+                       std::span<const std::uint32_t> code) {
+  ShaderCreateInfo info;
+  info.Desc = ShaderDesc{name, type};
+  info.SourceLanguage = SHADER_SOURCE_LANGUAGE_BYTECODE;
+  info.ByteCode = code.data();
+  info.ByteCodeSize = code.size_bytes();
+  Handle<IShader> result;
+  gpu.device->CreateShader(info, &result);
+  if (!result)
+    throw std::runtime_error(
+        std::string("Diligent shader creation failed for ") + name);
+  return result;
+}
+
+InputLayoutDesc layout(Pass pass) {
+  static constexpr LayoutElement surface[] = {
+      {0, 0, 3, VT_FLOAT32, false, offsetof(Vertex, position), sizeof(Vertex)},
+      {1, 0, 3, VT_FLOAT32, false, offsetof(Vertex, normal), sizeof(Vertex)},
+      {2, 0, 2, VT_FLOAT32, false, offsetof(Vertex, u), sizeof(Vertex)}};
+  static constexpr LayoutElement shadow[] = {surface[0], surface[2]};
+  constexpr auto instance = INPUT_ELEMENT_FREQUENCY_PER_INSTANCE;
+  static constexpr LayoutElement stars[] = {
+      {0, 0, 3, VT_FLOAT32, false, offsetof(Star, direction), sizeof(Star),
+       instance},
+      {1, 0, 3, VT_FLOAT32, false, offsetof(Star, color), sizeof(Star),
+       instance},
+      {2, 0, 1, VT_FLOAT32, false, offsetof(Star, diameter), sizeof(Star),
+       instance}};
+  static constexpr LayoutElement particles[] = {
+      {0, 0, 4, VT_FLOAT32, false, offsetof(Sprite, center_radius),
+       sizeof(Sprite), instance},
+      {1, 0, 4, VT_FLOAT32, false, offsetof(Sprite, color_opacity),
+       sizeof(Sprite), instance},
+      {2, 0, 2, VT_FLOAT32, false, offsetof(Sprite, angle), sizeof(Sprite),
+       instance}};
+  switch (pass) {
+  case Pass::Surface:
+    return {surface, std::size(surface)};
+  case Pass::Shadow:
+    return {shadow, std::size(shadow)};
+  case Pass::Stars:
+    return {stars, std::size(stars)};
+  case Pass::Particle:
+    return {particles, std::size(particles)};
+  default:
+    return {};
+  }
+}
+} // namespace
+
+Program::Program(const Context &context, Pass type, std::size_t bytes,
+                 std::span<const char *const> texture_names)
+    : gpu(context), pass(type), block_size(bytes),
+      names(texture_names.begin(), texture_names.end()) {
+  const auto code = stages(pass);
+  name = code.name;
+  vertex = shader(gpu, name, SHADER_TYPE_VERTEX, code.vertex);
+  fragment = shader(gpu, name, SHADER_TYPE_PIXEL, code.fragment);
+  if (pass != Pass::Surface && pass != Pass::Shadow)
+    constants = buffer(gpu, name, BIND_UNIFORM_BUFFER, bytes);
+  if (pass == Pass::Surface)
+    lighting = buffer(gpu, "Lighting", BIND_UNIFORM_BUFFER, sizeof(Lighting));
+}
+
+bool Program::reserve_constants(std::size_t bytes) {
+  if (!bytes || (constants && constants->GetDesc().Size >= bytes))
+    return false;
+  BufferDesc desc;
+  desc.Name = name;
+  desc.Size = std::bit_ceil(bytes);
+  desc.BindFlags = BIND_UNIFORM_BUFFER;
+  desc.Usage = USAGE_DEFAULT;
+  BufferHandle next;
+  gpu.device->CreateBuffer(desc, nullptr, &next);
+  if (!next)
+    throw std::runtime_error(std::string("Cannot allocate constants for ") +
+                             name);
+  constants = std::move(next);
+  return true;
+}
+
+IPipelineState *Program::pipeline(RasterState raster) {
+  auto &state = states[raster.index()];
+  if (!state)
+    state = create_pipeline(raster);
+  return state;
+}
+
+Handle<IPipelineState> Program::create_pipeline(RasterState raster) {
+  GraphicsPipelineStateCreateInfo info;
+  info.PSODesc.Name = name;
+  info.PSODesc.ResourceLayout.DefaultVariableType =
+      SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+  info.pVS = vertex;
+  info.pPS = fragment;
+  auto &pipeline = info.GraphicsPipeline;
+  pipeline.InputLayout = layout(pass);
+  pipeline.PrimitiveTopology =
+      (pass == Pass::Surface || pass == Pass::Shadow || pass == Pass::Sky)
+          ? PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+          : PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+  pipeline.DSVFormat = gpu.depth_format;
+  pipeline.RasterizerDesc.CullMode =
+      raster.cull ? CULL_MODE_BACK : CULL_MODE_NONE;
+  pipeline.RasterizerDesc.FrontCounterClockwise = true;
+  pipeline.DepthStencilDesc.DepthEnable = raster.depth_test;
+  pipeline.DepthStencilDesc.DepthWriteEnable =
+      raster.depth_write && raster.depth_test;
+  pipeline.DepthStencilDesc.DepthFunc = COMPARISON_FUNC_LESS_EQUAL;
+  if (pass == Pass::Shadow) {
+    pipeline.RasterizerDesc.DepthBias = 3;
+    pipeline.RasterizerDesc.SlopeScaledDepthBias = 1.7f;
+  } else {
+    pipeline.NumRenderTargets = 1;
+    pipeline.RTVFormats[0] = gpu.color_format;
+  }
+  if (raster.blend) {
+    auto &target = pipeline.BlendDesc.RenderTargets[0];
+    target.BlendEnable = true;
+    target.SrcBlend = BLEND_FACTOR_SRC_ALPHA;
+    target.DestBlend = target.DestBlendAlpha = BLEND_FACTOR_INV_SRC_ALPHA;
+    target.SrcBlendAlpha = BLEND_FACTOR_ONE;
+    if (pass == Pass::Sky)
+      target.SrcBlend =
+          BLEND_FACTOR_ONE; // sky alpha attenuates the star catalogue
+    if (pass == Pass::Flare) {
+      target.SrcBlend = target.DestBlend = target.DestBlendAlpha =
+          BLEND_FACTOR_ONE;
+      target.SrcBlendAlpha = BLEND_FACTOR_ZERO;
+    }
+  }
+  Handle<IPipelineState> state;
+  gpu.device->CreateGraphicsPipelineState(info, &state);
+  if (!state)
+    throw std::runtime_error(
+        std::string("Diligent pipeline creation failed for ") + name);
+  return state;
+}
+
+Program::Binding Program::bind(IPipelineState *state,
+                               std::span<ITextureView *const> views) {
+  Binding binding;
+  auto &result = binding.resources;
+  state->CreateShaderResourceBinding(&result);
+  if (!result)
+    throw std::runtime_error(
+        std::string("Cannot allocate Diligent resources for ") + name);
+  for (auto stage : {SHADER_TYPE_VERTEX, SHADER_TYPE_PIXEL}) {
+    auto *params = result->GetVariableByName(stage, "Params");
+    if (pass == Pass::Surface || pass == Pass::Shadow) {
+      if (!params)
+        throw std::runtime_error(std::string("Missing packet constants for ") +
+                                 name);
+      params->SetBufferRange(constants, 0, block_size);
+      binding.params[stage == SHADER_TYPE_VERTEX ? 0 : 1] = params;
+    } else if (params) {
+      params->Set(constants);
+    }
+    if (lighting)
+      if (auto *lights = result->GetVariableByName(stage, "Lighting"))
+        lights->Set(lighting);
+  }
+  for (std::size_t i = 0; i < views.size(); ++i) {
+    auto *slot = result->GetVariableByName(SHADER_TYPE_PIXEL, names[i]);
+    if (!slot || !views[i])
+      throw std::runtime_error(std::string(name) + " missing texture " +
+                               names[i]);
+    slot->Set(views[i]);
+  }
+  return binding;
+}
+} // namespace openbus::render::diligent

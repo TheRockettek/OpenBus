@@ -51,7 +51,7 @@ build/actors/omsi-human --headless --activity walk --phase .35 --play --frames 8
 ### Reproducible frames
 
 ```sh
-SDL_VIDEO_DRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
+SDL_VIDEO_DRIVER=offscreen OPENBUS_VULKAN_SOFTWARE=1 \
   build/actors/omsi-human --hidden --activity sit --seat .45 --umbrella \
   --right --look --reach --target .2 1.08 .53 --size 1280 800 \
   --capture build/actors/seat.png
@@ -184,7 +184,7 @@ auto reference = rig.skin(bones);
 6. For each vertex accumulate the weighted homogeneous position with `w = 1` and normal with `w = 0`. Normalize the resulting normal, using the rest normal below length 10⁻¹². Apply the instance transform after skinning, then the rider placement, camera and projection. For a seat transform already located at the cushion, subtract `request.seat` from the actor-local Y translation to convert the editor's ground-relative origin.
 7. Compare the shader's local results with `Rig::skin` before introducing camera, projection, lighting or texture differences. A zero pose should reproduce every rest position. The [test vertex entry point](../tests/passengers/actors/skin.vert.hlsl) uses ATTRIB0/1 for position/normal and ATTRIB3/4 for joints/weights. It emits local values solely to verify HLSL compilation. A real graphics backend must supply world and clip transforms.
 
-This package provides a CPU reference and checked shader inputs. The standalone inspector currently submits CPU-skinned meshes through `render::Frame`. It does not create a Diligent device or claim hardware validation.
+This package provides a CPU reference and checked shader inputs. The standalone inspector submits CPU-skinned meshes through `render::Frame`. The desktop provider draws those meshes with Diligent. The separate HLSL skinning fixture checks compilation only.
 
 ## Live pose cache
 

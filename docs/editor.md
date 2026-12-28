@@ -478,7 +478,7 @@ A custom renderer should observe these conventions.
 
 1. Use `Project::paint` before building the terrain draw. It appends layers to `world::Tile::layers` in submission order. The appended records retain the active base texture, detail texture and repetition factors.
 2. Keep every returned `shared_ptr<const Image>` alive with its region. Add these pairs to `render::Frame::images` for each frame in which that region is drawn. The keys have form `:terrainpaint/TILE_INDEX/LAYER_INDEX` and are generated identities. Do not pass them to an installation path resolver. Replace the shared image when its pixels change.
-3. Sample `MaterialBinding::coverage_mask` in whole-tile UVs, separately from the repeating base and detail textures. Use the alpha byte and clamp to the edge in both axes at every mip level. The [OpenGL backend](../native/render/opengl.cpp) binds a separate coverage sampler on unit 8. Repeat addressing would show paint from the opposite edge. Preserve a stable draw order for equally distant transparent layers.
+3. Sample `MaterialBinding::coverage_mask` in whole-tile UVs, separately from the repeating base and detail textures. Use the alpha byte and clamp to the edge in both axes at every mip level. The [Diligent provider](../native/render/diligent/device.cpp) uses a separate clamped view for `coverage`. Repeat addressing would show paint from the opposite edge. Preserve a stable draw order for equally distant transparent layers.
 4. Release the generated images when the region is unloaded. An RGBA8 mask uses 16 KiB at 64 × 64, 1 MiB at 512 × 512 and 4 MiB at 1024 × 1024 before GPU mipmaps. The editable project stores only the brush path and layer reference.
 
 ### Placement rules
@@ -559,7 +559,7 @@ python3 tests/editor/installed.py --game-dir "$OMSI_DIR" --build build --desktop
 To capture a view independently, pass `--capture FILE.png`, optionally `--size WIDTHxHEIGHT`, `--hidden`, `--frames N` or `--no-ui` to the desktop editor. Capture and hidden mode default to one frame. A fixed-frame window exits after that many presentations. Use `--save` explicitly if the session should persist initial command edits.
 
 ```sh
-SDL_VIDEO_DRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 \
+SDL_VIDEO_DRIVER=offscreen OPENBUS_VULKAN_SOFTWARE=1 \
   "$EDITOR" --project bank.omproject --command "select 118" \
   --size 1152x675 --hidden --frames 2 --capture bank.png
 ```

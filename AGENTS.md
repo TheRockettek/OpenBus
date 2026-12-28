@@ -88,7 +88,7 @@ When the user requests a durable behavior change, record it here or in the relev
 
 - Preserve a reproducible baseline for visual and behavioral comparisons. Use data-driven regressions, targeted mutation checks and repeatable graphics and AI benchmarks for subsequent development.
 - Keep native function tracing opt-in through `OPENBUS_ENABLE_TRACING` (default OFF). Tracing builds record completed calls of at least 1 µs in Perfetto-compatible JSON, with generated symbol maps alongside executables. Aggregate high-frequency leaf implementation work in its caller by default. Preserve a detailed build option for investigating those leaves. Keep normal builds free of instrumentation.
-- `build.sh` and `build-trace.sh` configure separate Release desktop builds under `build/dev-desktop` and `build/trace-desktop`, explicitly selecting the tracing state. Both accept CMake build arguments and respect `CMAKE_BUILD_PARALLEL_LEVEL` (default 4).
+- `build.sh` and `build-trace.sh` configure separate Release desktop builds under `build/dev-desktop` and `build/trace-desktop`, explicitly selecting the tracing state. `build-benchmark.sh` runs the traced Kowloon sweep. All accept CMake build arguments, respect `CMAKE_BUILD_PARALLEL_LEVEL` (default 4) and use the optional MangoHud Vulkan layer by default on X11 only. Honor an explicit `MANGOHUD` setting.
 - Root owns build options, launchers, cross-domain integration and release decisions. Keep CMake 3.20+, C++23 source compatibility and the display-free build working on Linux and Windows. Select C++26 automatically when the compiler and CMake advertise support, with explicit 23 and 26 modes for reproducibility. Preserve public CLI and content formats or document migrations.
 - Treat installed game files as read-only. Keep builds, captures and local analysis in ignored output. Never package game data, private recovery exports or user profiles.
 - Scope every change to an observable requirement. Add a regression for changed behavior, run affected tests and the default suite, document compatibility gaps and report skipped checks. Review visual differences before accepting a new baseline. Compare performance on the same machine with matching workloads.
@@ -98,6 +98,9 @@ When the user requests a durable behavior change, record it here or in the relev
 
 - Use the existing simulator component boundaries under native/ and test directories under tests/. Keep scenario manifests and quality automation under tests/quality/. Require deterministic reproductions and diagnostics for changes to rendering, physics, traffic or script behavior.
 - Use CMakePresets.json desktop, headless, sanitize, windows-desktop and windows-headless configurations to isolate development builds. Build and test both desktop and headless configurations for shared API changes. Performance review uses median and p95 sample times with the matching draw counts and machine configuration.
+
+- Use Diligent Engine with Vulkan for the built-in Linux and Windows desktop provider. Keep DiligentCore, shader tools and graphics drivers optional for headless and alternate-provider builds. Preserve pre-migration comparison images and compare multiple maps before accepting visual changes.
+- `omsi-linux` forwards arguments to the desktop preset executable in `build/dev-desktop` with `build/omsi-native` as a fallback for manual builds.
 
 - Keep operating-system differences in native/platform/. Preserve native Linux and Windows CI builds. Treat graphics baselines as platform and renderer specific and exercise native hardware before releases.
 

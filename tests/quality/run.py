@@ -120,10 +120,27 @@ def environment(output, renderer):
     if os.name != "nt":
         env.setdefault("SDL_VIDEO_DRIVER", "offscreen")
     if renderer == "software":
+        env["OPENBUS_VULKAN_SOFTWARE"] = "1"
+        # Retained reference executables still use the Mesa GL driver.
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     else:
+        env.pop("OPENBUS_VULKAN_SOFTWARE", None)
         env.pop("LIBGL_ALWAYS_SOFTWARE", None)
     return env
+
+
+def graphics_details(log):
+    """Read both providers' diagnostics, including archived capture logs."""
+    device = re.search(r"^(?:OpenGL|Diligent Vulkan|Graphics device) .+$", log, re.M)
+    check(device, "Missing graphics device information")
+    problem = re.search(r"^Diligent (?:error:|warning: Space in dynamic heap).*$", log, re.M)
+    if problem:
+        raise RuntimeError(problem[0])
+    summary = re.search(r"^visible=.+$", log, re.M)
+    check(summary, "Missing graphics workload")
+    fields = dict(re.findall(r"(\w+)=(\d+)\b", summary[0]))
+    keys = ("visible", "culled", "draw_calls", "triangles", "mirrors", "mirror_triangles")
+    return {"device": device[0], "workload": {key: int(fields[key]) for key in keys}}
 
 
 def scene_checks(case, path):
@@ -268,12 +285,10 @@ def run_cases(args, cases, output, benchmark=False):
             if result.returncode or not artifact.is_file():
                 raise RuntimeError(f"exit {result.returncode}, artifact exists={artifact.is_file()}")
             row = {"id": name, "status": "pass", "sha256": digest(artifact)}
+            if not benchmark or not case.get("cpu"):
+                row.update(graphics_details(log))
             if "layer" in case:
                 row.update(scene_checks(case, output / (name + ".json")))
-                row["scene_sha256"] = digest(output / (name + ".json"))
-                driver = re.search(r"^(?:OpenGL|Diligent|Graphics device) .+$", log, re.M)
-                check(driver, "Missing graphics device information")
-                row["device"] = driver[0]
             for metric, minimum in case.get("expect_min", {}).items():
                 match = re.search(r"\b" + re.escape(metric) + r"=(\d+)\b", log)
                 if not match or int(match[1]) < minimum:
@@ -290,7 +305,9 @@ def run_cases(args, cases, output, benchmark=False):
                         raise ValueError(f"Invalid {field}")
                     row[field] = {"median": statistics.median(values),
                                   "p95": values[math.ceil(len(values)*.95)-1]}
+                row.update(throughput(log))
             else:
+                row["scene_sha256"] = digest(output / (name + ".json"))
                 from PIL import Image
                 with Image.open(artifact) as image:
                     image.load()
@@ -332,6 +349,15 @@ def compare(args, cases):
         name = case["id"]
         if digest(baseline / (name + ".png")) != hashes[name]:
             raise ValueError(f"Baseline image changed: {name}")
+        row = old_rows[name]
+        if "workload" not in row:
+            # Older references already contain the command log. Recover its
+            # diagnostics in memory without writing to the reference.
+            logged = graphics_details((baseline / (name + ".log")).read_text())
+            row.setdefault("device", logged["device"])
+            row["workload"] = logged["workload"]
+        if "scene_sha256" in row:
+            check(digest(baseline / (name + ".json")) == row["scene_sha256"], f"Baseline scene changed: {name}")
     paired = any("control" in case for case in cases)
     if paired:
         check(metadata.get("content_signature") == content_signature(args.game_dir), "Installed asset inventory differs")
@@ -341,9 +367,7 @@ def compare(args, cases):
                 name = case["id"]
                 check(digest(baseline / (name + "-mask.png")) == effects[name]["mask_sha256"], f"Baseline mask changed: {name}")
         check((metadata.get("platform"), metadata.get("machine")) == (platform.platform(), platform.machine()), "Baseline platform differs")
-        for case in cases:
-            name = case["id"]
-            check(digest(baseline / (name + ".json")) == old_rows[name]["scene_sha256"], f"Baseline scene changed: {name}")
+        check(all("scene_sha256" in old_rows[case["id"]] for case in cases), "Missing baseline scene checksum")
     run_cases(args, cases, actual)
     new_rows = {row["id"]: row for row in read_json(actual / "results.json")}
     results = []
@@ -357,18 +381,18 @@ def compare(args, cases):
             mean = sum(sum(pixel) for pixel in pixels)/(len(pixels)*3)
             difference.point(lambda channel: min(255, channel*4)).save(actual / (name+"-diff.png"))
         passed = changed <= args.changed_fraction and mean <= args.mean_delta
-        details = {}
+        previous, current = old_rows[name], new_rows[name]
+        details = {"device_match": previous["device"] == current["device"],
+                   "scene_counts_match": previous["workload"] == current["workload"]}
+        if not args.allow_device_change:
+            check(details["device_match"], f"Graphics device differs: {name}")
         if paired:
-            previous, current = old_rows[name], new_rows[name]
-            details["device_match"] = previous["device"] == current["device"]
-            if not args.allow_device_change:
-                check(details["device_match"], f"Graphics device differs: {name}")
             keys = ("layer_source", "layer_kept", "visible", "culled", "opaque", "transparent", "triangles")
-            details["scene_counts_match"] = all(previous[k] == current[k] for k in keys)
-            passed = passed and details["scene_counts_match"]
+            details["scene_counts_match"] &= all(previous[k] == current[k] for k in keys)
             if "control" in case:
                 details.update(compare_effect(baseline, actual, name, args.pixel_delta))
                 passed = passed and details["mask_iou"] >= .97 and details["subject_changed_fraction"] <= .01
+        passed = passed and details["scene_counts_match"]
         results.append({"id": name, "pass": passed, "changed_fraction": changed, "mean_delta": mean, **details})
         # Embed relative paths to local baseline and candidate images.
         reference = html.escape(os.path.relpath(baseline / (name+".png"), actual))
@@ -390,6 +414,18 @@ def mutation(args):
     run_mutations(args, ROOT)
 
 
+def throughput(log):
+    """Account for GPU work that completes after the final timed frame."""
+    line = re.search(r"^benchmark_frames=.+$", log, re.M)
+    check(line, "Missing benchmark summary")
+    fields = dict(item.split("=", 1) for item in line[0].split())
+    check(fields.get("synchronized") == "1", "Benchmark did not wait for GPU completion")
+    stats = {key: float(fields[key]) for key in ("throughput_fps", "wall_ms", "final_drain_ms")}
+    check(all(math.isfinite(v) and v >= 0 for v in stats.values()) and
+          stats["wall_ms"] > 0 and stats["throughput_fps"] > 0, "Invalid benchmark summary")
+    return stats
+
+
 def benchmark_compare(args):
     before, after = args.baseline.resolve(), args.candidate.resolve()
     for path in (before, after):
@@ -408,6 +444,8 @@ def benchmark_compare(args):
         for directory, row in ((before, old), (after, new)):
             if digest(directory / (name + ".csv")) != row["sha256"]:
                 raise ValueError(f"Benchmark CSV changed: {name}")
+            if "throughput_fps" not in row:
+                row.update(throughput((directory / (name + ".log")).read_text()))
         # Native count comparison uses all sampled frames, including tick and draw counts.
         counts = execute([args.binary.resolve(), "--compare-frames",
                           before / (name + ".csv"), after / (name + ".csv")])
@@ -421,6 +459,8 @@ def benchmark_compare(args):
                 timings[field][statistic] = {"baseline": a, "candidate": b,
                     "percent_change": 100 * (b-a)/a if a else None}
         ratio = timings["frame_ms"]["p95"]["percent_change"]
+        a, b = old["throughput_fps"], new["throughput_fps"]
+        timings["throughput_fps"] = {"baseline": a, "candidate": b, "percent_change": 100 * (b-a)/a}
         passed = counts.returncode == 0 and ratio is not None and ratio <= args.max_regression
         comparisons.append({"id": name, "pass": passed, "counts_match": counts.returncode == 0,
                             "timings": timings})
@@ -458,7 +498,7 @@ def main():
         p.add_argument("--output", type=Path, required=True)
         p.add_argument("--case", action="append")
         if mode != "benchmark":
-            p.add_argument("--suite", choices=("visual", "extended", "views"), default="visual")
+            p.add_argument("--suite", choices=("visual", "extended", "views", "maps"), default="visual")
         p.add_argument("--size", default="640x360")
         p.add_argument("--renderer", choices=("software", "hardware"), default="hardware" if os.name == "nt" else "software")
         p.add_argument("--timeout", type=int, default=180)

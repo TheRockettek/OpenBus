@@ -26,7 +26,7 @@ def main():
     game = opts.game_dir.resolve()
     host = opts.build.resolve() / "omsi-native"
     env = dict(os.environ, OMSI_DIR=str(game), SDL_VIDEO_DRIVER="offscreen",
-               MESA_SHADER_CACHE_DISABLE="true", LIBGL_ALWAYS_SOFTWARE="1", SDL_AUDIO_DRIVER="dummy")
+               MESA_SHADER_CACHE_DISABLE="true", OPENBUS_VULKAN_SOFTWARE="1", SDL_AUDIO_DRIVER="dummy")
     with tempfile.TemporaryDirectory(prefix="native-situations-") as work:
         home = Path(work)
 

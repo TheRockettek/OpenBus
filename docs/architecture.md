@@ -44,11 +44,11 @@ Read each row as the place to change that responsibility. The rightmost column n
 | `omsi_journey` | Choose manual or automatic input, record and restore, own a session | `app/journey.hpp` |
 | `omsi_presentation` | Build the scene and user interface, measure and compare rendered frames | `app/presentation.hpp`, `app/interface.hpp`, `app/benchmark.hpp` |
 | `omsi_capture` | PNG encoding of the final CPU RGBA8 image | `render/capture.hpp` |
-| `omsi_opengl` | Default graphics provider, context, GPU resources, shaders and UI text | `render/opengl.hpp` |
+| `omsi_graphics` | Diligent Vulkan device, GPU resources, shaders and UI text | `render/backend.hpp` |
 | `omsi_audio` | Sample graphs, 3D listeners, speech and SDL audio | `audio/audio.hpp` |
 | `omsi_desktop` | SDL lifetime, keyboard, gamepad, pointer, event loop, live service changes and display | `app/desktop.cpp`, `app/input.hpp` |
 
-`OMSI_BUILD_DESKTOP=OFF` removes the bottom four libraries and the SDL entry point. The presentation library still builds. The reference OpenGL provider can also be replaced at build time using `OMSI_BACKEND_DIR`. This is useful when embedding the simulator, testing camera math or developing a different graphics backend. See [build variants](build.md) and [rendering](rendering.md).
+`OMSI_BUILD_DESKTOP=OFF` removes the bottom four libraries and the SDL entry point. The presentation library still builds. The built-in Diligent Vulkan provider can also be replaced at build time using `OMSI_BACKEND_DIR`. This is useful when embedding the simulator, testing camera math or developing a different graphics backend. See [build variants](build.md) and [rendering](rendering.md).
 
 ### Ownership graph
 

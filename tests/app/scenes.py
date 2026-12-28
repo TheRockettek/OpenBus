@@ -26,7 +26,7 @@ def main():
     parser.add_argument("--views", nargs="+", choices=["exterior", "cab", "passenger", "free", "map"])
     parser.add_argument("--frames", type=int, default=25)
     parser.add_argument("--range", type=int, default=250)
-    parser.add_argument("--render", action="store_true", help="also render and check a software GL image")
+    parser.add_argument("--render", action="store_true", help="also render and check a software Vulkan image")
     parser.add_argument("--filter", default="", help="case-insensitive substring of selection")
     parser.add_argument("--require-all", action="store_true")
     parser.add_argument("--shard", default="1/1", metavar="K/N",
@@ -43,7 +43,7 @@ def main():
     root = opts.game_dir.resolve(strict=True)
     host = (opts.build/"omsi-native").resolve(strict=True)
     env = dict(os.environ, OMSI_DIR=str(root), SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
-               LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
+               OPENBUS_VULKAN_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
     views = opts.views or (["exterior"] if opts.maps else ["cab"])
     with tempfile.TemporaryDirectory(prefix="omsi-scenes-") as tmp:
         def run(*args):

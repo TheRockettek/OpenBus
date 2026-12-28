@@ -263,8 +263,18 @@ void exercise(const Content& game, const std::string& file, unsigned expected, u
     if (file.find("MAN_SD") != std::string::npos) check(upper >= 30, "upper deck access");
     cabin.update(2, 0, 0, 0);
     check(cabin.onboard() == expected, "closed door departure");
+    // Door numbers are local when the GN92 trailer is exercised by itself.
+    // Its sole physical doorway is then door 1, even with two exit lanes.
+    const bool isolated = l.next_vehicle.has_value();
+    if (isolated) {
+        const auto doors = l.door_map();
+        for (const auto& exit : l.exits)
+            check(doors.at(exit.point) == 1, file + " isolated exit numbering");
+        cabin.update(2, 0, 0, 1);
+        check(cabin.onboard() == expected, file + " closed local door");
+    }
     for (int i = 0; i < 2400; ++i) {
-        cabin.update(.1f, 0, 0, 1);
+        cabin.update(.1f, 0, isolated ? 1.f : 0.f, isolated ? 0.f : 1.f);
         for (const auto& p : cabin.riders())
             if (p.link != none) used_links.insert(p.link);
     }

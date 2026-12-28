@@ -11,7 +11,7 @@ Use the existing London installation and a desktop build. Both commands exit aft
 ```sh
 mkdir -p build/waiting
 export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
-export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
+export OPENBUS_VULKAN_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 
 ./omsi-linux --map London --schedule 201.ttl --tour 0 --trip 1 --match-trip \
   --time 12:00 --frames 12 --hidden --no-ui --no-audio --no-traffic --size 960x540 \

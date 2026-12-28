@@ -1293,5 +1293,223 @@
         "agents": 100
       }
     }
+  ],
+  "maps": [
+    {
+      "id": "kowloon-cab",
+      "purpose": "Dense streets, cab displays and reflected scenery",
+      "args": [
+        "--map",
+        "HK West Kowloon",
+        "--spawn",
+        "9",
+        "--time",
+        "13:30",
+        "--camera",
+        "cab",
+        "--no-ui",
+        "--bus",
+        "Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus",
+        "--hof",
+        "Vehicles/Dennis_Enviro500MMC/HK West Kowloon.hof",
+        "--livery",
+        "Replay",
+        "--schedule",
+        "8P.ttl",
+        "--tour",
+        "1",
+        "--trip",
+        "30"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "london-oxford",
+      "purpose": "Street furniture, road markings and building facades",
+      "args": [
+        "--map",
+        "London",
+        "--spawn",
+        "0",
+        "--time",
+        "12:30",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "hamburg-rain",
+      "purpose": "Wet roads, overlapping glass and rain sprites",
+      "args": [
+        "--map",
+        "Hamburg109",
+        "--spawn",
+        "0",
+        "--time",
+        "18:30",
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--rain",
+        "0.8",
+        "--wetness",
+        "1",
+        "--cloud",
+        "0.75"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "yorkshire-autumn",
+      "purpose": "Seasonal foliage, cutouts and sun shadows",
+      "args": [
+        "--map",
+        "Yorkshire",
+        "--spawn",
+        "0",
+        "--time",
+        "09:10",
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--season",
+        "autumn",
+        "--date",
+        "1992-10-15"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "numazu-station",
+      "purpose": "Dashboard depth precision far from the world origin",
+      "args": [
+        "--map",
+        "Project_Numazu",
+        "--spawn",
+        "4",
+        "--time",
+        "15:00",
+        "--camera",
+        "cab",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "munich-hauptbahnhof",
+      "purpose": "Large street meshes, road overlays and shadow casters",
+      "args": [
+        "--map",
+        "Muenchen_DEMO_1,02",
+        "--spawn",
+        "0",
+        "--time",
+        "12:00",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "chicago-navy-pier",
+      "purpose": "Dusk, distant scenery and the horizon",
+      "args": [
+        "--map",
+        "DBC_Map",
+        "--spawn",
+        "5",
+        "--time",
+        "20:35",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "berlin300-alexanderplatz",
+      "purpose": "City centre buildings and distant surfaces",
+      "args": [
+        "--map",
+        "Berlin 300",
+        "--spawn",
+        "4",
+        "--time",
+        "10:05",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "brt-berlin-depot",
+      "purpose": "Low sunlight, cabin materials and glazing",
+      "args": [
+        "--map",
+        "BRT Berlin",
+        "--spawn",
+        "6",
+        "--time",
+        "06:15",
+        "--camera",
+        "passenger",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "x10-zoo",
+      "purpose": "Night textures, illuminated windows and point lights",
+      "args": [
+        "--map",
+        "X10 Berlin",
+        "--spawn",
+        "3",
+        "--time",
+        "22:00",
+        "--camera",
+        "exterior",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "hamburg-innovationslinie",
+      "purpose": "Mirrors, cockpit instruments and street geometry",
+      "args": [
+        "--map",
+        "Hamburg109_2",
+        "--spawn",
+        "6",
+        "--time",
+        "14:00",
+        "--camera",
+        "cab",
+        "--no-ui"
+      ],
+      "frames": 2
+    },
+    {
+      "id": "express-massy",
+      "purpose": "Overcast terrain, platforms and signs",
+      "args": [
+        "--map",
+        "Express 91.06",
+        "--spawn",
+        "1",
+        "--time",
+        "12:15",
+        "--camera",
+        "exterior",
+        "--no-ui",
+        "--cloud",
+        "1"
+      ],
+      "frames": 2
+    }
   ]
 }

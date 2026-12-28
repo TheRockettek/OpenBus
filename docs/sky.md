@@ -189,7 +189,7 @@ For right ascension `a` and declination `b` the unit direction before local rota
 | O | 209, 198, 255 |
 | W | 215, 205, 255 |
 
-[The OpenGL implementation](../native/render/opengl.cpp) retains a weak reference to the immutable catalogue. Replacement invalidates the GPU copy. A cache reset drops that identity so the next visible night uploads it again. Star records are three floats for direction, three floats for display colour and one for diameter. The code supplies individual attribute offsets and the actual structure stride. A Diligent implementation can use a vertex buffer with equivalent fields and instance small camera-facing quads if point size control differs.
+[The Diligent implementation](../native/render/diligent/device.cpp) retains a weak reference to the immutable catalogue. Replacement invalidates the GPU copy. A cache reset drops that identity so the next visible night uploads it again. Star records are three floats for direction, three floats for display colour and one for diameter. The code supplies individual attribute offsets and the actual structure stride. The [star vertex shader](../native/render/diligent/shaders/stars.vert) expands each instance to a camera-facing quad so diameter control is independent of native point-size support.
 
 For every main and mirror view, the following operations occur before drawing world geometry.
 
@@ -200,7 +200,7 @@ For every main and mirror view, the following operations occur before drawing wo
 5. Composite sky colour with source factor one and destination factor `T`. The shader emits alpha `1 − T`. Use separate alpha blending so the cleared destination remains opaque. With no stars this pass writes the sky directly. Restore regular straight-alpha blending for subsequent transparent surfaces and UI.
 6. Restore world lighting, shadow depth and material texture bindings. Some slots used by the background have different uses in the mesh shader. Bind the completed shadow depth target before drawing meshes.
 
-The reference shaders are in [shaders.hpp](../native/render/shaders.hpp). Sky plate, moon and solar textures use the ordinary colour decoder. The renderer's world triangle counts cover submitted mesh parts. They exclude this background triangle and the star point list. `--inspect-frame` counts referenced background texture paths among its external resources. The uploaded texture count depends on the current view, fog, current transition and resource cache.
+The [sky](../native/render/diligent/shaders/sky.frag) and [star](../native/render/diligent/shaders/stars.frag) shaders produce the background. Sky plate, moon and solar textures use the ordinary colour decoder. The renderer's world triangle counts cover submitted mesh parts. They exclude this background triangle and the instanced star quads. `--inspect-frame` counts referenced background texture paths among its external resources. The uploaded texture count depends on the current view, fog, current transition and resource cache.
 
 ## Ground contact
 
@@ -227,7 +227,7 @@ For a visual comparison, use an existing output directory outside the installati
 
 ```sh
 mkdir -p build/validation
-export SDL_VIDEO_DRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
+export SDL_VIDEO_DRIVER=offscreen OPENBUS_VULKAN_SOFTWARE=1
 ./omsi-linux --hidden --frames 20 --no-ui --no-audio --cloud .1 --time 12:00 \
   --capture build/validation/sky-noon.png
 ./omsi-linux --hidden --frames 20 --no-ui --no-audio --cloud .1 --time 21:10 \

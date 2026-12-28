@@ -10,7 +10,7 @@ Use a [desktop build](build.md) and the local content installation. Set `GAME` t
 
 ```sh
 export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
-export LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
+export OPENBUS_VULKAN_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
 
 ./build/omsi-native --hidden --no-ui --no-audio --no-traffic --size 946x672 \
   --frames 1 --map Grundorf --time 21:33 --date 1992-03-16 \
@@ -80,7 +80,7 @@ The weather field at offset `0xac` holds the mean of the three LightAll channels
 
 The host caches the selected scattered cloud sheet and samples it under the sun once for the frame. The projected UV is the cloud origin plus the horizontal solar direction times the relative height divided by the vertical solar component. The sampler wraps at both edges and interpolates the four nearest alpha bytes. Some installed 32-bit TGA sheets have zero descriptor alpha bits but still contain varying fourth bytes. An image reader that fills these bytes with 255 changes the lighting. The CPU sky inspector uses a nominal origin because it has no live camera.
 
-The [world shader](../native/render/shaders.hpp) multiplies overhead by the positive vertical normal component and directional light by the positive solar incidence and shadow visibility. It adds the applicable local lamps and baked ground lighting before applying the colour transfer. For sampled weather, clamp this sum into [0, 1], then raise it to 2.2 before multiplying by linear albedo. A switched material light map operates on the display-space sum before this conversion. Synthetic frames without light curves already supply linear coefficients. The sky uses a separate sRGB output transfer and keeps the night panorama down to the horizon.
+The [world shader](../native/render/diligent/shaders/surface.frag) multiplies overhead by the positive vertical normal component and directional light by the positive solar incidence and shadow visibility. It adds the applicable local lamps and baked ground lighting before applying the colour transfer. For sampled weather, clamp this sum into [0, 1], then raise it to 2.2 before multiplying by linear albedo. A switched material light map operates on the display-space sum before this conversion. Synthetic frames without light curves already supply linear coefficients. The sky uses a separate sRGB output transfer and keeps the night panorama down to the horizon.
 
 ## Tests and remaining differences
 
@@ -91,7 +91,7 @@ ctest --test-dir build -R '^(assets|sky|render-plan|display)$' --output-on-failu
 
 - [Image tests](../tests/assets/assets.cpp) preserve all three synthetic alpha values when the TGA descriptor says zero.
 - [Sky tests](../tests/render/sky.cpp) exercise the horizon ramp, one-kilometre transmission, snow and overcast limits, transparent and opaque texels, repeat seams, wind and both brightness samples.
-- [Frame tests](../tests/render/contract.cpp) validate the light curves and ordering independently of OpenGL.
+- [Frame tests](../tests/render/contract.cpp) validate the light curves and ordering independently of the GPU.
 - [Display tests](../tests/render/display.cpp) check sky output, dark surface response, lamp contribution and the no-depth-write panel with separate material layers.
 
 The original cloud projection uses a mesh. The native projection uses a plane and derives movement from the current wind and local clock. A weather history with wind changes can therefore shift the pattern. The original sets linear vertex fog at `008257cc` and its distance at `00753224`. The current [distance haze](sky.md#weather-and-illumination) still uses a squared exponential approximation. Distant contrast, wet glass, individual trees, local illumination of vehicles and the exact shelter poster can differ. The two captures establish a narrower exposure error in the measured regions. They do not establish complete visual parity.

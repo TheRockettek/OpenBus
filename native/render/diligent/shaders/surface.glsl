@@ -1,0 +1,28 @@
+// std140 counterparts of SurfaceParams and Lighting in constants.hpp.
+layout(std140, binding=0) uniform Params {
+    mat4 world;
+    vec4 diffuse;
+    vec3 specular; float power;
+    vec3 emissive; float reflection;
+    vec4 groundRegion; // owner origin X Z, inverse tile width, twilight
+    vec2 slide; vec2 repeats;
+    float bump; float alphaReference; int layers; bool cutout;
+    bool blending; bool twoSided; bool receiveLamp; bool receiveMap;
+    bool ground; bool useBorder;
+    vec4 border;
+};
+
+layout(std140, binding=1) uniform Lighting {
+    mat4 vp, lightVP;
+    vec3 sun; float fog;
+    vec3 sunlight; float wet;
+    vec3 ambient; float headlights;
+    vec3 overhead; float lampRange;
+    vec3 horizon; float lampInner;
+    vec3 lampPosition; float lampOuter;
+    vec3 lampDirection; bool displayLighting;
+    vec3 lampColor; bool shadows;
+    int lightCount; int contactCount;
+    vec4 lightPosition[20], lightColor[20];
+    vec4 contactCenter[32], contactShape[32], contactStrength[32];
+};

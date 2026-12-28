@@ -39,7 +39,7 @@ def test_reports(run, metrics, require, out: Path, game: Path, desktop: bool):
     full = out / "full.omsi"
     filtered = out / "filtered.omsi"
     probe = metrics(run(*opts, "--headless", "--scene-report", report, "--save", full),
-                    frame_check="passed", scene_tables=15, ticks=20, mirrors=3)
+                    frame_check="passed", scene_tables=15, ticks=20, mirrors=1)
     tables = read(report, 20)
     objects = {row[0] for row in tables["objects"]["rows"]}
     labels = tables["labels"]["rows"]
@@ -54,7 +54,8 @@ def test_reports(run, metrics, require, out: Path, game: Path, desktop: bool):
     require(list(layer) == keys and all(r[1] and r[2] == r[3] for r in layer.values()), "unfiltered layer counts")
     require(len(tables["geometry"]["rows"]) == int(probe["draws"]), "geometry row count")
     require(layer["terrain"][2] == len(tables["tiles"]["rows"]) and layer["player"][3] > 20, "layer attribution")
-    require(sum(r[2] == "mirror" for r in tables["textures"]["rows"]) == 3, "mirror texture keys")
+    require([r[3] for r in tables["textures"]["rows"] if r[2] == "mirror"] == [":mirror/0"],
+            "visible mirror texture keys")
     require(len(tables["services"]["rows"]) == 1 and len(tables["scripts"]["rows"]) > 100, "service and VM")
     metrics(run(*opts, "--headless", "--scene-report", report, "--save", filtered,
                 "--hide", "player,terrain,sky,contacts", "--hide", "shadows"), mirrors=0, contact_shadows=0)
@@ -67,10 +68,10 @@ def test_reports(run, metrics, require, out: Path, game: Path, desktop: bool):
             "filtered simulation state")
     if desktop:
         metrics(run(*opts, "--hidden", "--scene-report", report), scene_tables=15, ticks=20, missing_textures=0)
-        gl = read(report, 20)
+        gpu = read(report, 20)
         for name in tables.keys() - {"audio", "issues"}:
-            require(tables[name] == gl[name], "CPU/GL scene report differs in " + name)
-        require(dict(gl["audio"]["rows"])["mixer"] == "connected" and dict(gl["audio"]["rows"])["nodes"] > 0,
+            require(tables[name] == gpu[name], "CPU/GPU scene report differs in " + name)
+        require(dict(gpu["audio"]["rows"])["mixer"] == "connected" and dict(gpu["audio"]["rows"])["nodes"] > 0,
                 "mixer stats")
         metrics(run(*opts, "--hidden", "--hide", "textures,sky,fog", "--no-audio"), mirrors=0, missing_textures=0)
     print("Frame reports, layer provenance, simulation isolation and protected destinations passed", flush=True)
