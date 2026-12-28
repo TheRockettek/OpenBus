@@ -48,6 +48,25 @@
       }
     },
     {
+      "name": "windows-clang-desktop",
+      "displayName": "Windows x64 Clang-cl and vcpkg",
+      "inherits": "desktop",
+      "binaryDir": "${sourceDir}/build/windows-clang-desktop",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "$env{OPENBUS_CLANG_BIN}/clang-cl.exe",
+        "CMAKE_CXX_COMPILER": "$env{OPENBUS_CLANG_COMPILER}",
+        "CMAKE_TOOLCHAIN_FILE": "$env{OPENBUS_VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "OPENBUS_TARGET_WINDOWS": "ON"
+      }
+    },
+    {
+      "name": "windows-clang-headless",
+      "inherits": "windows-clang-desktop",
+      "binaryDir": "${sourceDir}/build/windows-clang-headless",
+      "cacheVariables": { "OMSI_BUILD_DESKTOP": "OFF" }
+    },
+    {
       "name": "windows-headless",
       "displayName": "Windows x64 headless (MSYS2 UCRT64)",
       "inherits": "windows-desktop",
@@ -58,6 +77,8 @@
     }
   ],
   "buildPresets": [
+    { "name": "windows-clang-desktop", "configurePreset": "windows-clang-desktop" },
+    { "name": "windows-clang-headless", "configurePreset": "windows-clang-headless" },
     {
       "name": "desktop",
       "configurePreset": "desktop"
@@ -80,6 +101,8 @@
     }
   ],
   "testPresets": [
+    { "name": "windows-clang-desktop", "configurePreset": "windows-clang-desktop", "output": { "outputOnFailure": true } },
+    { "name": "windows-clang-headless", "configurePreset": "windows-clang-headless", "output": { "outputOnFailure": true } },
     {
       "name": "desktop",
       "configurePreset": "desktop",

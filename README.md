@@ -57,6 +57,8 @@ The content directory should contain the `maps` and `Vehicles` folders. You can 
 
 Use the MSYS2 UCRT64 toolchain and the Windows preset. Install the dependencies listed in the build guide first.
 
+The Windows batch launchers have experimental Clang-cl and vcpkg support. Install LLVM, Visual Studio C++ build tools, the Windows SDK, Ninja and vcpkg, then install `sdl3`, `sdl3-ttf`, `fontconfig`, `libpng` and `glslang[tools]` for `x64-windows`. `windows_clang_env.bat` discovers the tools and defaults to `C:\vcpkg`; set `OPENBUS_VCPKG_ROOT` for another installation. Run `build.bat` to build and launch, `build-trace.bat` for tracing, or `build-benchmark.bat` for the traced Kowloon drive. These launchers and Clang-cl tracing have not yet been verified end to end. They default to 75% of logical processors, rounded down to at least one job, or 12 jobs if the processor count is unavailable; set `CMAKE_BUILD_PARALLEL_LEVEL` to override this. Arguments passed to these scripts go to `cmake --build`.
+
 ```sh
 cmake --preset windows-desktop
 cmake --build --preset windows-desktop --parallel 4

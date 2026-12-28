@@ -1,6 +1,17 @@
 # Build shaders once with a host tool (also when cross compiling). The executable
 # contains the bytecode, including the resource names required by reflection.
-find_program(OMSI_GLSLANG_VALIDATOR NAMES glslangValidator glslang REQUIRED)
+set(glslang_vcpkg_hints)
+if(VCPKG_INSTALLED_DIR)
+    if(VCPKG_HOST_TRIPLET)
+        list(APPEND glslang_vcpkg_hints "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/glslang")
+    elseif(NOT CMAKE_CROSSCOMPILING AND VCPKG_TARGET_TRIPLET)
+        list(APPEND glslang_vcpkg_hints "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/glslang")
+    endif()
+endif()
+find_program(OMSI_GLSLANG_VALIDATOR NAMES glslangValidator glslang HINTS ${glslang_vcpkg_hints})
+if(NOT OMSI_GLSLANG_VALIDATOR)
+    message(FATAL_ERROR "A host glslangValidator is required to compile shaders. With vcpkg, install glslang[tools] for the host triplet, or set OMSI_GLSLANG_VALIDATOR to the executable path.")
+endif()
 set(shader_headers)
 foreach(program surface shadow sky stars particle flare weather overlay)
     foreach(stage vert frag)
