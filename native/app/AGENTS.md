@@ -36,6 +36,8 @@ Keep simulation ticks independent of render time. Document option defaults in he
 - Submit civilian traffic after player physics and terrain streaming, overlapping route service, ticketing and cabin updates. Capture the player footprint and guided road observation before passenger service changes them. Synchronize before the scheduled-service commit, road monitor, reporting and presentation. Scheduled services share the terrain reader and consume completed civilian positions.
 - Default new player journeys to 60 Hz authored scripts; preserve the 50 Hz native physics and traffic clocks. `--player-script-hz` selects 25, 50 or 60 Hz for a journey. Version 11 journals store the rate; version 10 preserves the previous interval format and version 9 and older replay at 50 Hz. Default AI vehicle and scenery sound scripts to 10 Hz at every distance, with independent rate and optional near-distance preferences. Cull vehicle audio candidates outside the mixer admission radius before resolving profiles.
 
+- Mark desktop frame work for optional tracing samples, including benchmark iterations and menu redraws.
+
 ## Work Guidance
 
 - Use native/platform/ for file locks, user folders, clocks and arguments. Preserve save formats and safe publication.

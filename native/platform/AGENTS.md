@@ -11,11 +11,15 @@ Owns native/platform/ and platform-specific filesystem, environment, process arg
 Keep Windows and Linux semantics aligned for root containment, temporary files, exclusive publication, file locks and Unicode paths. Preserve the original file when validation or publication fails.
 
 - `trace.cpp` owns the uninstrumented function tracing runtime. Buffer complete calls per thread, filter durations below 1 µs before buffering, and defer JSON and symbol processing until shutdown where possible. Use `OPENBUS_TRACE_FILE` for the output override or `off` for capture suppression. The default output is `openbus-trace-<pid>.json` in the working directory.
+- `OPENBUS_TRACE_SPANS_PER_FRAME` limits repeated spans shorter than 100 µs per function and thread within desktop frame windows (default 8 in focused builds, 0 means unlimited and is the detailed-build default). Retain longer spans and all spans outside frame windows. Report the suppressed count in JSON.
+- `OPENBUS_TRACE_EVERY_N_FRAMES` optionally records selected desktop frame windows across threads, starting with the first frame. Omit calls crossing a window boundary; default `1` covers all frames. Headless tools have no sampling windows.
 - `trace_symbols.cmake` generates address-to-name maps beside traced executables. Preserve relocation-aware name resolution and independent thread timelines, including recovery from missing Clang exception-exit hooks. Use concise timeline labels that preserve lambda/local scopes and distinguish nested seasonal image overloads. Retain the entire demangled signature in event arguments.
 
 - `trace_detail.hpp` marks high-frequency implementation boundaries that omit compiler instrumentation in focused builds. `OPENBUS_TRACE_DETAILED=ON` restores those hooks. Keep cold operations and meaningful parent timings visible.
 
 - `diligent_desktop.cpp` translates SDL window properties into borrowed Win32, X11 or Wayland handles for the built-in desktop provider. It also selects the native UI font, honoring `OMSI_UI_FONT` before looking up a system font. Compile this bridge only into that provider. SDL owns the window and display connection.
+
+- `steam.cpp` initializes an optional desktop Steam session as OMSI 2 (252530), keeps it alive until the desktop exits, and continues when Steam is unavailable. `OPENBUS_STEAM_API_PATH` selects a redistributable library.
 
 ## Work Guidance
 

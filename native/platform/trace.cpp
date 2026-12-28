@@ -1,4 +1,6 @@
+#include "trace_frame.hpp"
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -27,6 +29,8 @@ using Address = std::uintptr_t;
 constexpr std::int64_t minimum_duration_ns = 1000;
 constexpr std::size_t stack_capacity = 2048;
 constexpr std::size_t batch_capacity = 1024;
+constexpr std::size_t repeat_slots = 2048;
+constexpr std::int64_t preserve_slow_ns = 100000;
 #ifdef __clang__
 constexpr bool recover_unwinding = true;
 #else
@@ -269,6 +273,7 @@ class Writer {
 public:
   const std::int64_t epoch = now_ns();
   std::atomic<unsigned> next_thread{1};
+  std::atomic<std::uint64_t> suppressed_repeats{0};
   std::atomic<bool> enabled{false};
 
   Writer() {
@@ -367,7 +372,11 @@ public:
       std::fclose(spool_);
       spool_ = nullptr;
     }
-    std::fputs("\n],\"displayTimeUnit\":\"ns\"}\n", file_);
+    std::fprintf(file_,
+                 "\n],\"displayTimeUnit\":\"ns\","
+                 "\"openbusSuppressedRepeatedSpans\":%llu}\n",
+                 static_cast<unsigned long long>(
+                     suppressed_repeats.load(std::memory_order_relaxed)));
     const bool failed = std::ferror(file_) != 0;
     if (std::fclose(file_) != 0 || failed)
       std::fprintf(stderr, "OpenBus: function trace write failed\n");
@@ -379,23 +388,48 @@ public:
 
 // All hot-path state is thread-local. No allocation, symbol lookup or lock is
 // needed to discard a short function; only complete events fill the batch.
+struct RepeatSlot {
+  Address function = 0;
+  std::uint64_t frame = 0;
+  std::uint64_t count = 0;
+};
 struct ThreadState {
   Writer *writer = nullptr;
   unsigned id = 0;
   std::size_t depth = 0;
   std::size_t overflow = 0;
   std::size_t count = 0;
+  std::uint64_t suppressed = 0;
   Frame stack[stack_capacity];
   Event events[batch_capacity];
+  RepeatSlot repeats[repeat_slots];
   bool busy = false;
   bool finalized = false;
   bool initialized = false;
+  std::uint64_t generation = 0;
 };
 constinit thread_local ThreadState thread{};
 constinit std::atomic<Writer *> output{nullptr};
+// Even generations are capture windows; odd generations suppress tracing.
+// Generation zero is the existing continuous mode.
+constinit std::atomic<std::uint64_t> capture_generation{0};
+constinit std::atomic<std::uint64_t> current_frame{0};
+#ifdef OPENBUS_TRACE_DETAILED
+std::uint64_t repeat_limit = 0;
+#else
+std::uint64_t repeat_limit = 8;
+#endif
+std::uint64_t frame_interval = 1;
+std::uint64_t frame_index = 0;
+unsigned frame_nesting = 0;
 
 void flush(ThreadState &state) noexcept {
-  if (!state.writer || !state.count)
+  if (!state.writer)
+    return;
+  state.writer->suppressed_repeats.fetch_add(state.suppressed,
+                                             std::memory_order_relaxed);
+  state.suppressed = 0;
+  if (!state.count)
     return;
   // Instrumented weak inline definitions may be shared with the runtime.
   // Suppress any such re-entry while the profiler does its own work.
@@ -429,6 +463,31 @@ void finish() noexcept {
 // Register before ordinary static constructors so their destructors can also
 // emit events during an orderly process shutdown.
 __attribute__((constructor(101))) void register_finalizer() {
+  if (const char *text = std::getenv("OPENBUS_TRACE_EVERY_N_FRAMES")) {
+    errno = 0;
+    char *end = nullptr;
+    const auto value = std::strtoull(text, &end, 10);
+    if (text[0] >= '0' && text[0] <= '9' && end && *end == '\0' &&
+        errno != ERANGE && value >= 1) {
+      frame_interval = value;
+      if (value > 1)
+        capture_generation.store(1, std::memory_order_relaxed);
+    } else {
+      std::fprintf(stderr, "OpenBus: invalid OPENBUS_TRACE_EVERY_N_FRAMES; "
+                           "tracing every frame.\n");
+    }
+  }
+  if (const char *text = std::getenv("OPENBUS_TRACE_SPANS_PER_FRAME")) {
+    errno = 0;
+    char *end = nullptr;
+    const auto value = std::strtoull(text, &end, 10);
+    if (text[0] >= '0' && text[0] <= '9' && end && *end == '\0' &&
+        errno != ERANGE)
+      repeat_limit = value;
+    else
+      std::fprintf(stderr, "OpenBus: invalid OPENBUS_TRACE_SPANS_PER_FRAME; "
+                           "using the build default.\n");
+  }
   std::atexit(finish);
 }
 
@@ -458,10 +517,64 @@ bool ready(ThreadState &state) noexcept {
   }
   return state.writer && state.writer->enabled.load(std::memory_order_relaxed);
 }
+// Bound repeated short events per function and thread. A fixed table avoids
+// allocating or resolving symbols in instrumented hot paths. On collisions
+// or saturation, retain the event rather than suppress an unrelated function.
+bool keep_event(ThreadState &state, Address function,
+                std::int64_t elapsed) noexcept {
+  if (!repeat_limit || elapsed >= preserve_slow_ns)
+    return true;
+  const auto frame = current_frame.load(std::memory_order_relaxed);
+  if (!frame)
+    return true;
+  const auto hash = (function >> 4) * std::uint64_t{11400714819323198485ull};
+  for (std::size_t probe = 0; probe < 8; ++probe) {
+    auto &slot = state.repeats[(hash + probe) % repeat_slots];
+    if (slot.frame != frame) {
+      slot = {function, frame, 1};
+      return true;
+    }
+    if (slot.function == function) {
+      if (slot.count >= repeat_limit) {
+        ++state.suppressed;
+        return false;
+      }
+      ++slot.count;
+      return true;
+    }
+  }
+  return true;
+}
 } // namespace
+
+bool begin_frame() noexcept {
+  if (frame_nesting++ != 0)
+    return false;
+  const auto index = frame_index++;
+  current_frame.store(index + 1, std::memory_order_release);
+  if (frame_interval > 1 && index % frame_interval == 0)
+    capture_generation.fetch_add(1, std::memory_order_acq_rel);
+  return true;
+}
+void end_frame(bool outer) noexcept {
+  --frame_nesting;
+  if (outer) {
+    if (frame_interval > 1 &&
+        !(capture_generation.load(std::memory_order_relaxed) & 1))
+      capture_generation.fetch_add(1, std::memory_order_acq_rel);
+    current_frame.store(0, std::memory_order_release);
+  }
+}
 
 void enter(Address function, Address call_frame) noexcept {
   auto &state = thread;
+  const auto generation = capture_generation.load(std::memory_order_acquire);
+  if (state.generation != generation) {
+    state.depth = state.overflow = 0;
+    state.generation = generation;
+  }
+  if (generation & 1)
+    return;
   if (state.busy)
     return;
   state.busy = true;
@@ -485,6 +598,14 @@ void enter(Address function, Address call_frame) noexcept {
 
 void leave(Address function, Address call_frame) noexcept {
   auto &state = thread;
+  const auto generation = capture_generation.load(std::memory_order_acquire);
+  if (state.generation != generation) {
+    state.depth = state.overflow = 0;
+    state.generation = generation;
+    return;
+  }
+  if (generation & 1)
+    return;
   if (state.busy || !state.writer || !state.depth)
     return;
   if (state.overflow) {
@@ -508,7 +629,8 @@ void leave(Address function, Address call_frame) noexcept {
     state.depth = depth - 1;
     const auto elapsed = end - frame.start;
     if (elapsed >= minimum_duration_ns &&
-        state.writer->enabled.load(std::memory_order_relaxed)) {
+        state.writer->enabled.load(std::memory_order_relaxed) &&
+        keep_event(state, function, elapsed)) {
       state.events[state.count++] = {
           function, frame.start - state.writer->epoch, elapsed};
       if (state.count == batch_capacity || state.finalized)

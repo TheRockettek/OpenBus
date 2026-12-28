@@ -3,6 +3,7 @@
 #include "canvas.hpp"
 #include "input.hpp"
 #include "journey.hpp"
+#include "platform/trace_frame.hpp"
 #include "render/backend.hpp"
 #include "render/capture.hpp"
 #include "scene_report.hpp"
@@ -777,6 +778,7 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
   };
   while (!quit) {
     if (dirty && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+      [[maybe_unused]] trace::FrameScope trace_frame;
       render::Frame frame;
       if (SDL_GetWindowSizeInPixels(window, &frame.width, &frame.height) &&
           frame.width > 0 && frame.height > 0) {
@@ -877,6 +879,7 @@ void settings_sweep(Ride &ride, render::Device &device, SDL_Window *window) {
   SweepSample latest{};
   double next_overlay = 0;
   while (true) {
+    [[maybe_unused]] trace::FrameScope trace_frame;
     const auto now = Clock::now();
     SDL_Event event;
     while (SDL_PollEvent(&event))
@@ -970,6 +973,7 @@ void settings_sweep(Ride &ride, render::Device &device, SDL_Window *window) {
   // Present an immutable report until the operator closes the window.
   bool quit = false;
   do {
+    [[maybe_unused]] trace::FrameScope trace_frame;
     render::Frame frame;
     SDL_GetWindowSizeInPixels(window, &frame.width, &frame.height);
     frame.environment.shadows = frame.environment.sky_enabled = false;
@@ -1098,6 +1102,7 @@ int desktop(Options options) {
   } else if (options.benchmark.samples) {
     Benchmark run(options.benchmark, backend.name, device.get());
     run.run([&](Benchmark *bench) {
+      [[maybe_unused]] trace::FrameScope trace_frame;
       SDL_Event e;
       while (SDL_PollEvent(&e))
         if (e.type == SDL_EVENT_QUIT ||
@@ -1114,6 +1119,7 @@ int desktop(Options options) {
     run.report(ride->sim.content);
   } else if (options.frames > 0) {
     for (int i = 0; i < options.frames; ++i) {
+      [[maybe_unused]] trace::FrameScope trace_frame;
       if (options.resume.empty() || options.explicit_frames)
         ride->step(false);
       if (i % 20 == 0) {
@@ -1246,6 +1252,7 @@ int desktop(Options options) {
         last = SDL_GetTicksNS();
         continue;
       }
+      [[maybe_unused]] trace::FrameScope trace_frame;
       const auto now = SDL_GetTicksNS();
       const double seconds =
           std::min(.2, static_cast<double>(now - last) * 1e-9);

@@ -10,7 +10,7 @@ Owns tests/ and its unlisted descendants.
 
 Keep default CTest offline with synthetic fixtures. Gate installation tests on explicit local content. Use temporary output directories. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
-- `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf instrumentation, qualified local/lambda labels, output naming and runtime capture suppression.
+- `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf instrumentation, qualified local/lambda labels, output naming, runtime capture suppression, frame sampling across threads, repeated-span limits, slow-span retention and unlimited capture.
 
 - Renderer and host regressions cover per-view primitive culling, mirror cadence and cap, stagger scheduling, dynamic sizing and cache reuse, GPU vertex/index storage and live mipmap settings.
 - `display-test` covers Diligent offscreen rendering, dense packet buffer growth and reuse, pitched readback, resizing, timer reuse and immutable sampler views. Use `display-test --window` on a Vulkan-capable display to exercise the swap chain. Linux CTest selects a software Vulkan adapter.
@@ -38,6 +38,8 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - Verify rear-only exit availability, accepted-transfer exit selection, Kowloon fare-point approach and middle-door alighting, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states. The optional installed Kowloon journey verifies all five 8P calls with a 250 m scenery range.
 - Verify independent 10 Hz audio script defaults, elapsed time integration, same-tick redraw suppression, optional near and signal transition promotion, player 25/60 Hz execution with 50 Hz native time and retained passenger requests, cadence preference serialization and journal previews through version 11.
+
+- `steam_test.py` checks the optional Steam session app ID, shutdown lifecycle and failure fallback with a synthetic library.
 
 ## Work Guidance
 

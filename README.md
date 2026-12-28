@@ -49,6 +49,8 @@ export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 ./build/dev-desktop/omsi-native --menu
 ```
 
+Desktop sessions attempt to connect to Steam as OMSI 2 (App ID 252530), so Steam can track play time when the client is running and the account owns OMSI 2. On Linux, OpenBus looks for the Steamworks redistributable in the system library path or `~/OpenBusTest/third_party/steamworks/redistributable_bin`; on Windows, place `steam_api64.dll` beside the executable. Set `OPENBUS_STEAM_API_PATH` to select a specific library. OpenBus continues normally if Steam is unavailable. Steam controls whether time is credited.
+
 The content directory should contain the `maps` and `Vehicles` folders. You can also specify it with `--game-dir`. OpenBus uses local game content as input.
 
 ### Windows
@@ -151,7 +153,7 @@ To capture native function timings for Perfetto, configure a separate tracing bu
 OPENBUS_TRACE_FILE=build/session-trace.json ./build/trace-desktop/omsi-native --menu
 ```
 
-Close the program normally, then open `build/session-trace.json` in [Perfetto](https://ui.perfetto.dev/). The tracing build records completed native functions lasting at least 1 µs. Every ordinary build has tracing disabled by default. The default capture is `openbus-trace-<pid>.json` in the working directory. Set `OPENBUS_TRACE_FILE=off` to suppress capture in a tracing build. Keep the generated `.symbols` file alongside each executable for named events. See the [function tracing guide](docs/profiling.md#capture-native-function-timings) for coverage and overhead details.
+Close the program normally, then open `build/session-trace.json` in [Perfetto](https://ui.perfetto.dev/). Tracing builds record native functions lasting at least 1 µs; focused desktop traces limit repeated short spans per frame. Set `OPENBUS_TRACE_SPANS_PER_FRAME=0` to retain every qualifying call. Every ordinary build has tracing disabled by default. The default capture is `openbus-trace-<pid>.json` in the working directory. Set `OPENBUS_TRACE_FILE=off` to suppress capture in a tracing build. Set `OPENBUS_TRACE_EVERY_N_FRAMES=60` to capture every 60th desktop frame instead of a continuous trace. Keep the generated `.symbols` file alongside each executable for named events. See the [function tracing guide](docs/profiling.md#capture-native-function-timings) for coverage and overhead details.
 
 A `sanitize` preset provides AddressSanitizer and UndefinedBehaviorSanitizer coverage. The quality suite also captures reference screenshots, measures CPU and graphics workload, and checks deterministic behavior against the preserved baseline. See the [quality testing guide](tests/quality/README.md) for commands and requirements.
 

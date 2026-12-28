@@ -17,6 +17,8 @@ detailed = sys.argv[2] == "1"
 with tempfile.TemporaryDirectory() as directory:
     output = Path(directory) / 'capture.json'
     env = dict(os.environ, OPENBUS_TRACE_FILE=str(output))
+    env.pop('OPENBUS_TRACE_EVERY_N_FRAMES', None)
+    env.pop('OPENBUS_TRACE_SPANS_PER_FRAME', None)
     subprocess.run([executable], cwd=directory, env=env, check=True)
     events = json.loads(output.read_text(encoding='utf-8'))['traceEvents']
     require(events, 'Missing trace events')
@@ -52,3 +54,41 @@ with tempfile.TemporaryDirectory() as directory:
     files = list(Path(directory).glob('openbus-trace-*.json'))
     require(len(files) == 1 and json.loads(files[0].read_text(encoding='utf-8'))['traceEvents'],
             'A tracing build did not generate its default capture')
+
+    for interval, expected in [('1', 6), ('3', 2), ('100', 1)]:
+        output.unlink(missing_ok=True)
+        sampled_env = dict(env, OPENBUS_TRACE_EVERY_N_FRAMES=interval)
+        subprocess.run([executable, 'sampling'], cwd=directory, env=sampled_env, check=True)
+        sampled = json.loads(output.read_text(encoding='utf-8'))['traceEvents']
+        for name in ('trace_sample_main', 'trace_sample_worker'):
+            require(sum(event['name'] == name for event in sampled) == expected,
+                    f'{name}: incorrect sampling at interval {interval}')
+        crossed = sum(event['name'] == 'trace_cross_boundary' for event in sampled)
+        require(crossed == (1 if interval == '1' else 0), 'Boundary-crossing call was recorded')
+        outside = sum(event['name'] == 'trace_outside_frame' for event in sampled)
+        require(outside == (2 if interval == '1' else 0), 'Outside-frame capture mismatch')
+    output.unlink(missing_ok=True)
+    bad_env = dict(env, OPENBUS_TRACE_EVERY_N_FRAMES='0')
+    result = subprocess.run([executable, 'sampling'], cwd=directory, env=bad_env,
+                            capture_output=True, text=True, check=True)
+    require('invalid OPENBUS_TRACE_EVERY_N_FRAMES' in result.stderr, 'Missing invalid interval diagnostic')
+    sampled = json.loads(output.read_text(encoding='utf-8'))['traceEvents']
+    require(sum(event['name'] == 'trace_sample_main' for event in sampled) == 6,
+            'Invalid interval must preserve continuous capture')
+
+    for limit, expected_max in [('8', 32), ('2', 8), ('0', 128), ('default', 128 if detailed else 32)]:
+        output.unlink(missing_ok=True)
+        repeat_env = dict(env)
+        if limit != 'default':
+            repeat_env['OPENBUS_TRACE_SPANS_PER_FRAME'] = limit
+        subprocess.run([executable, 'repeat'], cwd=directory, env=repeat_env, check=True)
+        capture = json.loads(output.read_text(encoding='utf-8'))
+        repeats = [event for event in capture['traceEvents'] if event['name'] == 'trace_repeated']
+        short = [event for event in repeats if event['dur'] < 100]
+        require(len(short) <= expected_max and len(short) >= expected_max - 8,
+                f'Wrong number of short repeated spans for limit {limit}: {len(short)}')
+        slow = [event for event in capture['traceEvents'] if event['name'] == 'trace_slow_repeated']
+        require(len(slow) == 24 and all(event['dur'] >= 100 for event in slow),
+                'Long repeated spans must be preserved')
+        suppressed = capture['openbusSuppressedRepeatedSpans']
+        require((suppressed > 0) == (expected_max < 128), 'Incorrect suppressed span count')

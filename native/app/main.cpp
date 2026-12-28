@@ -1,6 +1,9 @@
 #include "benchmark.hpp"
 #include "input/profile.hpp"
 #include "platform/platform.hpp"
+#ifdef OMSI_DESKTOP
+#include "platform/steam.hpp"
+#endif
 #include "session.hpp"
 #include "user_files.hpp"
 #ifdef OMSI_DESKTOP
@@ -164,6 +167,7 @@ int run(Options options) {
     return 0;
   if (!options.headless) {
 #ifdef OMSI_DESKTOP
+    platform::SteamSession steam;
     return desktop(std::move(options));
 #else
     throw std::runtime_error("this build is simulation-only, use --headless or "

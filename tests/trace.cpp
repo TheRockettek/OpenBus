@@ -2,6 +2,8 @@
 #include <chrono>
 #include <thread>
 #include "platform/trace_detail.hpp"
+#include "platform/trace_frame.hpp"
+#include <cstring>
 
 using namespace std::chrono_literals;
 
@@ -62,7 +64,55 @@ using namespace std::chrono_literals;
   lambda(10);
 }
 
-int main() {
+[[gnu::noinline]] void trace_sample_main() { trace_leaf(); }
+[[gnu::noinline]] void trace_sample_worker() { trace_leaf(); }
+[[gnu::noinline]] void trace_outside_frame() { trace_leaf(); }
+[[gnu::noinline]] void trace_cross_boundary(bool outer) {
+  trace_leaf();
+  openbus::trace::end_frame(outer);
+}
+
+[[gnu::noinline]] void trace_repeated() {
+  const auto end = std::chrono::steady_clock::now() + 3us;
+  while (std::chrono::steady_clock::now() < end)
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+[[gnu::noinline]] void trace_slow_repeated() {
+  const auto end = std::chrono::steady_clock::now() + 150us;
+  while (std::chrono::steady_clock::now() < end)
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+[[gnu::noinline]] void trace_repeat_work() {
+  for (int i = 0; i < 32; ++i) trace_repeated();
+  for (int i = 0; i < 6; ++i) trace_slow_repeated();
+}
+
+int main(int argc, char **argv) {
+  if (argc > 1 && std::strcmp(argv[1], "repeat") == 0) {
+    for (int i = 0; i < 2; ++i) {
+      openbus::trace::FrameScope frame;
+      std::thread worker(trace_repeat_work);
+      trace_repeat_work();
+      worker.join();
+    }
+    return 0;
+  }
+  if (argc > 1 && std::strcmp(argv[1], "sampling") == 0) {
+    trace_outside_frame();
+    for (int i = 0; i < 6; ++i) {
+      openbus::trace::FrameScope frame;
+      {
+        openbus::trace::FrameScope nested;
+        trace_sample_main();
+      }
+      std::thread worker(trace_sample_worker);
+      worker.join();
+    }
+    trace_outside_frame();
+    const bool outer = openbus::trace::begin_frame();
+    trace_cross_boundary(outer);
+    return 0;
+  }
   trace_excluded_leaf();
   trace_label_scope();
   std::thread first(trace_worker);
