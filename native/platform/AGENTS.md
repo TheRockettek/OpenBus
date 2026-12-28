@@ -19,7 +19,7 @@ Keep Windows and Linux semantics aligned for root containment, temporary files, 
 
 - `diligent_desktop.cpp` translates SDL window properties into borrowed Win32, X11 or Wayland handles for the built-in desktop provider. It also selects the native UI font, honoring `OMSI_UI_FONT` before looking up a system font. Compile this bridge only into that provider. SDL owns the window and display connection.
 
-- `steam.cpp` initializes an optional desktop Steam session as OMSI 2 (252530), keeps it alive until the desktop exits, and continues when Steam is unavailable. `OPENBUS_STEAM_API_PATH` selects a redistributable library.
+- `steam.cpp` initializes an optional desktop Steam session as OMSI 2 (252530), keeps it alive until the desktop exits, and continues when Steam is unavailable. `OPENBUS_STEAM_API_PATH` selects a redistributable library. Prefer the flat Steamworks initializer for detailed failure diagnostics, with the legacy safe initializer as a fallback.
 
 ## Work Guidance
 

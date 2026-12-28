@@ -537,7 +537,10 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
       rollover = 0;
     if (i && nominal + rollover < plan.back().departure - 43200)
       rollover += 86400;
-    const auto first = i ? joined->stops.size() - 1 : 0;
+    const bool shared =
+        i && part.stops.front().object_id &&
+        part.stops.front().object_id == joined->stops.back().object_id;
+    const auto first = joined->stops.size() - (shared ? 1 : 0);
     const float offset =
         (i ? joined->stops.back().distance : 0) - part.stops.front().distance;
     for (auto &stop : part.stops) {
@@ -548,18 +551,14 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
     auto &entry = part.stops.front();
     if (i) {
       auto &terminal = joined->stops.back();
-      if (!entry.object_id || entry.object_id != terminal.object_id)
-        throw std::runtime_error(
-            "disconnected tour before trip " + std::to_string(selection.trip) +
-            ", different terminal IDs " + std::to_string(terminal.object_id) +
-            " and " + std::to_string(entry.object_id));
       if (entry.departure < terminal.arrival - .05f)
         throw std::runtime_error("tour timetable overlaps before trip " +
                                  std::to_string(selection.trip));
-      terminal.departure = std::max(terminal.arrival, entry.departure);
+      if (shared)
+        terminal.departure = std::max(terminal.arrival, entry.departure);
       // Keep the passenger call when a through waypoint on a
       // deadhead and a public platform share the same stop ID.
-      if (terminal.stopping == 2)
+      if (shared && terminal.stopping == 2)
         terminal.stopping = entry.stopping;
     }
     plan.push_back({selection.trip, first, first + part.stops.size() - 1,
@@ -569,7 +568,8 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
       track.first_stop += first;
       joined->tracks.push_back(std::move(track));
     }
-    joined->stops.insert(joined->stops.end(), part.stops.begin() + (i ? 1 : 0),
+    joined->stops.insert(joined->stops.end(),
+                         part.stops.begin() + (shared ? 1 : 0),
                          part.stops.end());
     ++selection.trip;
   }
@@ -599,11 +599,12 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
   };
   for (std::size_t i = 1; i < plan.size(); ++i) {
     const auto k = plan[i].first;
-    for (auto m : {k - 1, k, k + 1})
+    const auto first = plan[i - 1].last;
+    for (auto m = first - 1; m <= k + 1; ++m)
       if (auto found = stops.find(joined->stops[m].object_id);
           found != stops.end())
         load(found->second);
-    for (auto leg : {k, k + 1})
+    for (auto leg = first; leg <= k + 1; ++leg)
       for (const auto &ref : probe.legs[leg])
         load(ref.tile);
   }
@@ -611,22 +612,41 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
   for (std::size_t i = 1; i < plan.size(); ++i) {
     const auto k = plan[i].first;
     const auto &a = probe.guides[k];
-    const auto &b = probe.guides[k + 1];
+    if (k != plan[i - 1].last && probe.legs[k].empty())
+      throw std::runtime_error(
+          "Missing authored terminal transfer before trip " +
+          std::to_string(plan[i].trip));
     const auto fail = [&] {
       throw std::runtime_error("disconnected tour geometry before trip " +
                                std::to_string(plan[i].trip));
     };
-    if (!probe.stands[k].located || !a.end || !b.start || !a.start || !b.end ||
-        a.references != probe.legs[k].size() ||
-        b.references != probe.legs[k + 1].size() || *a.end <= *a.start ||
-        *b.end <= *b.start)
-      fail();
-    const auto from = a.sample(*a.end), to = b.sample(*b.start);
-    const auto in = normalized(from - a.sample(*a.end - 2)),
-               out = normalized(b.sample(*b.start + 2) - to);
-    if (horizontal(from, to) > 7 || std::abs(from.y - to.y) > 2 ||
-        dot(in, out) < .6f || std::abs(dot(to - from, out)) > 2)
-      fail();
+    const auto validate = [&](std::size_t boundary) {
+      const auto &incoming = probe.guides[boundary];
+      const auto &outgoing = probe.guides[boundary + 1];
+      if (!probe.stands[boundary].located || !incoming.end || !outgoing.start ||
+          !incoming.start || !outgoing.end ||
+          incoming.references != probe.legs[boundary].size() ||
+          outgoing.references != probe.legs[boundary + 1].size() ||
+          *incoming.end <= *incoming.start || *outgoing.end <= *outgoing.start)
+        fail();
+      const auto from = incoming.sample(*incoming.end);
+      const auto to = outgoing.sample(*outgoing.start);
+      const auto in = normalized(from - incoming.sample(*incoming.end - 2));
+      const auto out = normalized(outgoing.sample(*outgoing.start + 2) - to);
+      if (horizontal(from, to) > 7 || std::abs(from.y - to.y) > 2 ||
+          dot(in, out) < .6f || std::abs(dot(to - from, out)) > 2)
+        fail();
+    };
+    validate(k);
+    if (k != plan[i - 1].last)
+      validate(plan[i - 1].last);
+    if (k != plan[i - 1].last) {
+      // Distinct stands retain their own stop rows, including the
+      // distance travelled between them before the next service starts.
+      const auto distance = *a.end - *a.start;
+      for (auto it = joined->stops.begin() + k; it != joined->stops.end(); ++it)
+        it->distance += distance;
+    }
   }
   using namespace std::chrono;
   service_day =
@@ -843,9 +863,12 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
       if (ref.length > 0) {
         if (start_here)
           lanes.start = std::clamp(link.along_start / ref.length, 0.f, .85f);
-        if (end_here)
-          lanes.end =
-              std::clamp(link.along_end / ref.length, lanes.start + .1f, 1.f);
+        if (end_here) {
+          lanes.end = std::clamp(link.along_end / ref.length, .001f, 1.f);
+          // The authored destination lane must already be reached at
+          // the stop, even when both stations share a short section.
+          lanes.start = std::min(lanes.start, std::max(0.f, lanes.end - .1f));
+        }
       }
       auto &points = part->points;
       bool reverse = part->direction == 1;
@@ -853,6 +876,9 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
         reverse = horizontal(r.origin + points.back(), *previous) <
                   horizontal(r.origin + points.front(), *previous);
       float begin = guide.distances.empty() ? 0 : guide.distances.back();
+      std::vector<float> lane_stations;
+      if (part != exit)
+        lane_stations.reserve(points.size());
       for (std::size_t j = 0; j < points.size(); ++j) {
         const auto p = r.origin + lanes.sample(j, reverse);
         if (!guide.points.empty()) {
@@ -864,12 +890,17 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
               break;
             }
           }
-          if (delta < .001f)
+          if (delta < .001f) {
+            if (part != exit)
+              lane_stations.push_back(guide.distances.back());
             continue;
+          }
           guide.distances.push_back(guide.distances.back() + delta);
         } else
           guide.distances.push_back(0);
         guide.points.push_back(p);
+        if (part != exit)
+          lane_stations.push_back(guide.distances.back());
         previous = p;
       }
       if (interrupted || guide.distances.back() <= begin)
@@ -877,7 +908,18 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
       const float end = guide.distances.back();
       auto station = [&](const Stand &stand, float d) {
         const float scale = ref.length > 0 ? (end - begin) / ref.length : 1.f;
-        const float nominal = std::clamp(begin + d * scale, begin, end);
+        float nominal = std::clamp(begin + d * scale, begin, end);
+        if (lane_stations.size() >= 2 && ref.length > 0) {
+          // A lane change adds arc length. Map the authored offset to
+          // the same sampled spline parameter used for the lane blend.
+          const auto last = lane_stations.size() - 1;
+          const float parameter =
+              std::clamp(d / ref.length, 0.f, 1.f) * static_cast<float>(last);
+          const auto j =
+              std::min(static_cast<std::size_t>(parameter), last - 1);
+          nominal = std::lerp(lane_stations[j], lane_stations[j + 1],
+                              parameter - static_cast<float>(j));
+        }
         return stand.located ? guide.station(stand.position, nominal, begin)
                              : nominal;
       };
@@ -917,9 +959,12 @@ bool Route::final_call() const {
     return true;
   // On approach the next leg has not necessarily been selected yet.
   // An empty departure from a shared platform still unloads the bus.
-  for (std::size_t i = 1; i < services.size(); ++i)
+  for (std::size_t i = 1; i < services.size(); ++i) {
+    if (services[i - 1].last == index && services[i].first != index)
+      return true;
     if (services[i].first == index)
       return services[i].starts_without_boarding;
+  }
   return false;
 }
 
@@ -980,7 +1025,7 @@ void Route::select_service(vehicle::Bus &bus, bool at_boundary) {
   if (selected == service)
     return;
   const auto &leg = services.at(selected);
-  bus.set_service(leg.line, leg.target, leg.profile, selected);
+  bus.set_service(leg.line, leg.target, leg.profile, selected, leg.first);
   service = selected;
 }
 

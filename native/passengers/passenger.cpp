@@ -489,7 +489,7 @@ struct Cabin::Impl {
       if (rider.walking && !rider.alighting &&
           (motions[i].index < motions[i].entrance_steps ||
            (rider.section == layout.section(point.point) &&
-            length(rider.position - layout.points[point.point]) < .7f)))
+            length(rider.position - point.position) < .7f)))
         return false;
     }
     entering = approach_service(point, gates);

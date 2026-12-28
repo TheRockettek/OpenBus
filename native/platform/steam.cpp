@@ -66,10 +66,14 @@ SteamSession::SteamSession() {
     return;
   }
   using Init = bool (*)();
+  // Steamworks exposes a flat initializer with a 1024-byte error buffer.
+  using InitFlat = int (*)(char *);
+  auto init_flat =
+      reinterpret_cast<InitFlat>(symbol(library_, "SteamAPI_InitFlat"));
   auto init = reinterpret_cast<Init>(symbol(library_, "SteamAPI_InitSafe"));
   shutdown_ =
       reinterpret_cast<void (*)()>(symbol(library_, "SteamAPI_Shutdown"));
-  if (!init || !shutdown_) {
+  if ((!init_flat && !init) || !shutdown_) {
     std::cerr << "OpenBus: Steam library is incompatible; continuing without "
                  "Steam.\n";
     close_library(library_);
@@ -84,9 +88,13 @@ SteamSession::SteamSession() {
   setenv("SteamAppId", "252530", 1);
   setenv("SteamGameId", "252530", 1);
 #endif
-  if (!init()) {
-    std::cerr
-        << "OpenBus: Steam initialization failed; continuing without Steam.\n";
+  char error[1024] = {};
+  const bool initialized = init_flat ? init_flat(error) == 0 : init();
+  if (!initialized) {
+    std::cerr << "OpenBus: Steam initialization failed";
+    if (*error)
+      std::cerr << " (" << error << ")";
+    std::cerr << "; continuing without Steam.\n";
     close_library(library_);
     library_ = nullptr;
     shutdown_ = nullptr;

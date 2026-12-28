@@ -15,6 +15,8 @@ Preserve service day, direction and stop identity. Validate guide continuity and
 
 - Use authored rear-door controls when passenger departures require a rear exit. Hold the automatic service until accepted crossings finish and close both door groups before leaving.
 
+- AUTO initializes the selected timetable and HOF sign when taking control. AUTO selects supported climate controls using cabin temperature and humidity and adjusts wipers for current precipitation.
+
 ## Work Guidance
 
 ## Verification

@@ -10,6 +10,7 @@ namespace openbus {
 
 struct Point3 {
     float x, y, z;
+    bool operator==(const Point3&) const = default;
 };
 struct Surface {
     float elevation;

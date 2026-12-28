@@ -30,7 +30,6 @@ struct alignas(16) Lighting {
 static_assert(offsetof(Lighting, light_position) == 272 && sizeof(Lighting) == 2448);
 
 struct alignas(16) SurfaceParams {
-    Mat4 world;
     Color diffuse;
     Point3 specular; float power;
     Point3 emissive; float reflection;
@@ -40,9 +39,16 @@ struct alignas(16) SurfaceParams {
     Flag layers, cutout;
     Flag blending, two_sided, receive_lamp, receive_map;
     Flag ground, use_border;
+    // Explicit zeroes keep byte comparisons of the material prefix stable.
+    Float2 padding{};
     alignas(16) Color border;
+    // Additional instances append matrices directly after this one.
+    Mat4 world;
 };
-static_assert(offsetof(SurfaceParams, layers) == 152 && sizeof(SurfaceParams) == 208);
+constexpr unsigned max_surface_instances = 8;
+constexpr auto surface_tail = (max_surface_instances - 1) * sizeof(Mat4);
+static_assert(offsetof(SurfaceParams, layers) == 88 &&
+              offsetof(SurfaceParams, world) == 144 && sizeof(SurfaceParams) == 208);
 
 struct alignas(16) ShadowParams {
     Mat4 transform;

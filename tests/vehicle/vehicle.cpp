@@ -304,6 +304,18 @@ void instruments(Config config) {
     near(v.at("ibis_routeindex"),0);
     near(v.at("ibis_route"),5);
     near(v.at("display_number"),3);
+    depot.routes.push_back({81601,u"Circular",7,u"XXX",{u"Market",u"Park"}});
+    check(bus.set_sign("8P",7),"encoded alphanumeric HOF route");
+    near(v.at("ibis_liniekurs"),8);
+    near(v.at("ibis_linie_suffix"),16);
+    near(v.at("ibis_linie_complex"),816);
+    near(v.at("ibis_route"),1);
+    near(v.at("ibis_routeindex"),1);
+    depot.termini.push_back({8,u"Return",false,{}});
+    check(bus.set_sign("8P",8),"alphanumeric line without a return HOF route");
+    near(v.at("ibis_linie_complex"),816);
+    near(v.at("ibis_terminuscode"),8);
+    near(v.at("ibis_routeindex"),-1);
     check(bus.command(Action::StartEngine),"parked starter");
     bus.step(4,{});
     check(bus.state().engine_on && !bus.ignition().starting,"start from battery power");

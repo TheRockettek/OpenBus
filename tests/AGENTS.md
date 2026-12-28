@@ -12,6 +12,7 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf instrumentation, qualified local/lambda labels, output naming, runtime capture suppression, frame sampling across threads, repeated-span limits, slow-span retention and unlimited capture.
 
+- Check static index batching across gaps, blend and material changes, independent mirror and shadow visibility, and single-part road bounds. Compare instanced scenery against separate draws across a tint change and a full transform array.
 - Renderer and host regressions cover per-view primitive culling, mirror cadence and cap, stagger scheduling, dynamic sizing and cache reuse, GPU vertex/index storage and live mipmap settings.
 - `display-test` covers Diligent offscreen rendering, dense packet buffer growth and reuse, pitched readback, resizing, timer reuse and immutable sampler views. Use `display-test --window` on a Vulkan-capable display to exercise the swap chain. Linux CTest selects a software Vulkan adapter.
 
@@ -24,7 +25,7 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows, identical serial and busy parallel view packet order, and skipped mirror worker reuse. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
 
-- Traffic regressions compare serial, worker-prepared and session-worker solver outcomes at high population, including replenishment and articulated footprints at both update intervals, and check half-rate motion, interpolation across replenishment, reset behavior, continuous spline seams, closed branches and crossing clearance with separated segments and grazing opposing turns.
+- Traffic regressions compare serial, worker-prepared and session-worker solver outcomes at high population, including replenishment and articulated footprints at both update intervals, ten-second cyclic wait recovery with a surviving vehicle that resumes driving and separated retirements for simultaneous deadlocks, and check half-rate motion, interpolation across replenishment, reset behavior, continuous spline seams, closed branches and crossing clearance with separated segments and grazing opposing turns.
 
 - Host option regressions verify the Kowloon sweep scenario, duration override and incompatible execution modes. Installed desktop controls verify that settings sweeps start with the speed gauge and minimap visible.
 
@@ -34,12 +35,12 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 - Verify cold-start and minimap preference defaults and serialization, rotated markers, perspective building faces, arrival timing labels, and removal requests in the host and desktop control fixtures.
 - Verify top-down minimap rejection of distant paths and retention of both strokes for paths crossing the entire map viewport.
 
-- Asset and host regressions cover scenery bounds across hidden meshes, offset origins, unknown animation envelopes, reflected visibility, retained shadows and UK LED signal phase channels, map light influence, ICU400 script opacity and blind selection. Navigation regressions cover the lateral berth target for a long vehicle on a late lane change.
+- Asset and host regressions cover scenery bounds across hidden meshes, offset origins, unknown animation envelopes, reflected visibility, retained shadows and UK LED signal phase channels, map light influence, ICU400 script opacity and blind selection. Navigation regressions cover the lateral berth target for a long vehicle on a late lane change, short station links, and distinct terminal transfer geometry.
 
 - Verify rear-only exit availability, accepted-transfer exit selection, Kowloon fare-point approach and middle-door alighting, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states. The optional installed Kowloon journey verifies all five 8P calls with a 250 m scenery range.
 - Verify independent 10 Hz audio script defaults, elapsed time integration, same-tick redraw suppression, optional near and signal transition promotion, player 25/60 Hz execution with 50 Hz native time and retained passenger requests, cadence preference serialization and journal previews through version 11.
 
-- `steam_test.py` checks the optional Steam session app ID, shutdown lifecycle and failure fallback with a synthetic library.
+- `steam_test.py` checks the optional Steam session app ID, shutdown lifecycle, flat initialization diagnostics and failure fallback with a synthetic library.
 
 ## Work Guidance
 

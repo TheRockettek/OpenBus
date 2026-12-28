@@ -156,10 +156,11 @@ private:
     const Packet *packet;
     Textures views;
     RasterState raster;
+    dg::Uint32 offset, instances;
   };
   std::vector<Pending> pending;
   std::vector<std::byte> data;
-  std::size_t stride{};
+  std::size_t stride{}, used{};
 
 public:
   using Base::Base;
@@ -167,12 +168,16 @@ public:
   void begin(std::size_t count) {
     Base::begin();
     pending.clear();
+    used = 0;
     const auto alignment =
         this->gpu.device->GetAdapterInfo().Buffer.ConstantBufferOffsetAlignment;
     stride = (sizeof(Params) + alignment - 1) / alignment * alignment;
-    if (count > std::numeric_limits<dg::Uint32>::max() / stride)
+    // Each descriptor exposes the full array even on the last single draw.
+    // Only the transforms indexed by the submitted instances are read.
+    constexpr auto tail = std::is_same_v<Params, SurfaceParams> ? surface_tail : 0;
+    if (count > (std::numeric_limits<dg::Uint32>::max() - tail) / stride)
       throw std::length_error("Diligent packet buffer exceeds offset range");
-    if (this->reserve_constants(stride * count))
+    if (count && this->reserve_constants(stride * count + tail))
       this->clear(); // All cached sets still refer to the old allocation.
     pending.reserve(count);
     if (data.size() < stride * count)
@@ -181,23 +186,47 @@ public:
 
   OPENBUS_TRACE_LEAF void add(const Packet &packet, const Params &params,
                               const Textures &textures, RasterState raster) {
-    if ((pending.size() + 1) * stride > data.size())
+    if (used + stride > data.size())
       throw std::logic_error("Packet plan exceeds reserved constants");
-    std::memcpy(data.data() + pending.size() * stride, &params, sizeof params);
-    pending.push_back({&packet, textures, raster});
+    if constexpr (std::is_same_v<Params, SurfaceParams>) {
+      // Keep submission order. Only adjacent opaque copies of a single
+      // scenery primitive can share the resolved shader state.
+      if (!pending.empty() && !raster.blend &&
+          packet.draw->source.layer == Layer::Scenery &&
+          packet.draw->mesh->parts.size() == 1) {
+        auto &last = pending.back();
+        constexpr auto prefix = offsetof(SurfaceParams, world);
+        auto *base = data.data() + last.offset;
+        if (last.instances < max_surface_instances &&
+            last.packet->part == packet.part &&
+            last.packet->draw->source.layer == Layer::Scenery &&
+            last.packet->draw->stage == packet.draw->stage &&
+            last.raster.index() == raster.index() && last.views == textures &&
+            std::memcmp(base, &params, prefix) == 0) {
+          std::memcpy(base + prefix + last.instances * sizeof(Mat4),
+                      &params.world, sizeof(Mat4));
+          ++last.instances;
+          if (last.offset + prefix + last.instances * sizeof(Mat4) > used)
+            used += stride;
+          return;
+        }
+      }
+    }
+    std::memcpy(data.data() + used, &params, sizeof params);
+    pending.push_back({&packet, textures, raster, static_cast<dg::Uint32>(used), 1});
+    used += stride;
   }
 
-  void draw(auto submit) {
+  std::size_t draw(auto submit) {
     if (pending.empty())
-      return;
+      return 0;
     this->gpu.commands->UpdateBuffer(
-        this->constants, 0, pending.size() * stride, data.data(), transition);
-    dg::Uint32 offset = 0;
+        this->constants, 0, used, data.data(), transition);
     for (const auto &item : pending) {
-      this->select(item.views, item.raster, offset);
-      submit(*item.packet);
-      offset += static_cast<dg::Uint32>(stride);
+      this->select(item.views, item.raster, item.offset);
+      submit(*item.packet, item.instances);
     }
+    return pending.size();
   }
 };
 } // namespace openbus::render::diligent

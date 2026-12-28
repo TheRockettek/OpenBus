@@ -1633,7 +1633,8 @@ struct Bus::Impl {
   }
 
   void service(Text line, Text target, Text profile,
-               std::optional<std::size_t> requested) {
+               std::optional<std::size_t> requested,
+               std::optional<std::size_t> first) {
     if (!host.schedule)
       throw std::runtime_error(
           "a service change requires a selected timetable");
@@ -1648,8 +1649,14 @@ struct Bus::Impl {
           state.next_stop > boundaries[selected] ||
           (selected && state.next_stop < boundaries[selected - 1]))
         throw std::out_of_range("current stop outside selected service");
+      const auto origin =
+          first.value_or(selected ? boundaries[selected - 1] : 0);
+      if (origin > state.next_stop ||
+          (selected && origin < boundaries[selected - 1]) ||
+          (!selected && origin != 0))
+        throw std::out_of_range("invalid first stop for selected service");
       leg_index = selected;
-      service_origin = selected ? boundaries[selected - 1] : 0;
+      service_origin = origin;
     } else
       service_origin = state.next_stop;
     timetable.line = std::move(line);
@@ -1716,17 +1723,64 @@ struct Bus::Impl {
         target_only && !efad_printer &&
         uses("macro:ibis_setcomplexlinestring", "ibis_liniekurs") &&
         uses("trigger:ibis_eingabe", "ibis_routeindex");
-    const int number = blank ? 0 : numeric_line(line);
+    int number = blank ? 0 : numeric_line(line);
+    // HOF routes normally encode the five-digit IBIS line (number and
+    // two-digit suffix) followed by the two-digit route. Older content
+    // also uses a plain line number followed by the route.
+    if (!blank && number < 0 && !line.empty()) {
+      int prefix = 0;
+      const auto parsed =
+          std::from_chars(line.data(), line.data() + line.size(), prefix);
+      if (parsed.ec == std::errc{} && prefix <= 999)
+        number = prefix;
+    }
     const auto &routes = host.depot->routes;
     const bool icu400 = program.blocks.contains("macro:signcontroller_init") &&
                         program.blocks.contains("macro:powerblind_settarget");
-    const auto route =
-        blank ? routes.end()
-              : std::find_if(routes.begin(), routes.end(), [&](const auto &r) {
-                  return r.terminus_code == code &&
-                         (icu400 || r.code / 100 == number ||
-                          (!line.empty() && to_utf8(r.line) == line));
-                });
+    auto route = routes.end();
+    int best = -1;
+    if (!blank)
+      for (auto it = routes.begin(); it != routes.end(); ++it) {
+        if (it->terminus_code != code)
+          continue;
+        const int encoded = it->code / 100;
+        const int match = !line.empty() && to_utf8(it->line) == line ? 4
+                          : number >= 0 && encoded / 100 == number   ? 3
+                          : encoded == number                        ? 2
+                          : icu400                                   ? 1
+                                                                     : -1;
+        if (match > best) {
+          best = match;
+          route = it;
+        }
+      }
+    const int encoded = route == routes.end() ? -1 : route->code / 100;
+    int suffix = number > 0 && encoded / 100 == number ? encoded % 100 : 0;
+    if (route == routes.end() && number > 0 && numeric_line(line) < 0) {
+      // Some HOFs define only one direction of an alphanumeric route.
+      // Retain the line suffix from another matching HOF direction.
+      // An absent route index remains absent for the new destination.
+      int inferred = -1;
+      bool ambiguous = false;
+      for (const auto &other : routes) {
+        const int value = other.code / 100;
+        if (value / 100 != number || value % 100 == 0)
+          continue;
+        const auto target =
+            std::ranges::find(terms, other.terminus_code, &Terminus::code);
+        if (target != terms.end() &&
+            to_utf8(target->name).starts_with(std::string(line) + " ")) {
+          suffix = value % 100;
+          ambiguous = true;
+          break;
+        }
+        if (inferred >= 0 && inferred != value % 100)
+          ambiguous = true;
+        inferred = value % 100;
+      }
+      if (!ambiguous && inferred >= 0)
+        suffix = inferred;
+    }
     auto &v = vm.locals;
     vm.string_vars["setlineto"] = from_utf8(line);
     state.line = std::string(line);
@@ -1736,8 +1790,9 @@ struct Bus::Impl {
         index;
     v["ibis_terminuscode"] = static_cast<float>(code);
     v["ibis_liniekurs"] = static_cast<float>(std::max(0, number));
-    v["ibis_linie_complex"] = v["ibis_liniekurs"] * 100;
-    v["ibis_linie_suffix"] = 0;
+    v["ibis_linie_complex"] =
+        v["ibis_liniekurs"] * 100 + static_cast<float>(suffix);
+    v["ibis_linie_suffix"] = static_cast<float>(suffix);
     v["ibis_route"] =
         route == routes.end() ? 0 : static_cast<float>(route->code % 100);
     v["ibis_routeindex"] =
@@ -2091,9 +2146,10 @@ void Bus::clear_schedule() {
     edit().clear_schedule();
 }
 void Bus::set_service(const Text &line, const Text &target, const Text &profile,
-                      std::optional<std::size_t> leg) {
+                      std::optional<std::size_t> leg,
+                      std::optional<std::size_t> first) {
   edit();
-  impl_->service(line, target, profile, leg);
+  impl_->service(line, target, profile, leg, first);
 }
 void Bus::set_passengers(unsigned count) {
   edit().dynamics.set_passengers(count);

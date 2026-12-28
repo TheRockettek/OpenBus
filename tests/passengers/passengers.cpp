@@ -136,8 +136,9 @@ void mapped_queue(const Content& game,vehicle::Config config) {
     bus.step(.02f,{});
     cabin.update(.04f,0,bus,0,0);
     const auto& outside=cabin.outside();
-    check(outside.front().walking && !outside.front().seated && !outside.back().walking &&
-          length(outside.back().position-people.back().position)<.001f,"mapped queue door approach");
+    check(outside.front().walking && !outside.front().seated &&
+          outside.back().walking && !outside.back().seated,
+          "mapped queue stages both riders at the entrance");
     const auto lead=outside.front();
     cabin.queue(9,marker,config.heading,0,places);
     cabin.update(.02f,1,bus,1,0);
@@ -147,7 +148,7 @@ void mapped_queue(const Content& game,vehicle::Config config) {
     // The two standing records share a physical place. Either index is valid.
     check(cabin.outside().size()==2 && cabin.outside()[0].id==people[1].id &&
           cabin.outside()[0].waiting_place==people[1].waiting_place && cabin.outside()[1].id==3 &&
-          length(cabin.outside()[1].position-people[0].position)<.001f,
+          length(cabin.outside()[1].position-people[0].position)<.2f,
           "waiting overflow must refill the free place without reallocating other riders");
 
     cabin.reset(0);

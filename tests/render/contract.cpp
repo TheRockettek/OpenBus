@@ -28,6 +28,64 @@ std::shared_ptr<Mesh> triangle() {
     return m;
 }
 
+void static_ranges() {
+    Frame f;
+    f.width=400; f.height=300;
+    auto mesh=triangle();
+    mesh->materials.resize(3,mesh->materials.front());
+    mesh->indices={0,1,2,0,1,2,0,1,2,0,1,2,0,1,2};
+    mesh->parts={{0,3,0},{3,3,1},{6,3,2},{12,3,0}};
+    auto& d=f.draws.emplace_back();
+    d.mesh=mesh;
+    d.source.layer=Layer::Roads;
+    d.world=Mat4::translation({0,0,5});
+    d.model_origin=Point3{0,0,5};
+    f.mirrors.push_back({":mirror/road",f.camera,128,128});
+    Planner planner;
+    const auto& p=planner.prepare(f);
+    for(const auto* view:{&p.main,&p.mirrors.front()}) {
+        check(view->triangles==4 && view->opaque.size()==2 &&
+              view->opaque[0].part->index_count==9 && view->opaque[1].part->first_index==12,
+              "combine contiguous ranges without filling an index gap");
+    }
+    check(mesh->parts.front().index_count==3 && p.casters.size()==4,
+          "view batching leaves mesh and shadow ranges intact");
+    d.bindings.resize(3);
+    d.bindings[1].reverse_u=true;
+    d.freeze_materials();
+    check(planner.prepare(f).stats().calls==4,"different frozen bindings break a run");
+    d.edit_materials();
+    d.bindings.clear();
+    d.overrides=mesh->materials;
+    d.overrides[1].blend=true;
+    const auto& split=planner.prepare(f);
+    check(split.stats().calls==4 && split.main.passes.size()==3,
+          "blended override retains authored pass boundaries");
+    d.overrides[1].blend=false;
+    d.overrides[1].power=2;
+    check(planner.prepare(f).stats().calls==4,"material override splits opaque ranges");
+}
+
+void long_road() {
+    Frame f;
+    f.width=400; f.height=300;
+    auto road=triangle();
+    for(auto& vertex:road->vertices) vertex.position.x*=400;
+    auto& draw=f.draws.emplace_back();
+    draw.mesh=road;
+    draw.source.layer=Layer::Roads;
+    draw.world=Mat4::translation({0,190,150});
+    auto mirror=f.camera;
+    mirror.position.y=190;
+    f.mirrors.push_back({":mirror/high",mirror,128,128});
+    Planner planner;
+    const auto& p=planner.prepare(f);
+    check(p.main.visible==1 && p.main.triangles==0 && p.mirrors[0].triangles==1,
+          "large road sphere overlaps main view but only mirror sees its thin geometry");
+    draw.world=Mat4::translation({0,0,150});
+    check(planner.prepare(f).main.triangles==1,"distant road crossing the view stays visible");
+}
+
 void mirror_schedule() {
     Frame f;
     f.width=400; f.height=300;
@@ -405,6 +463,8 @@ void errors() {
 }
 
 int main() try {
+    static_ranges();
+    long_road();
     mirror_schedule();
     map_passes();
     busy_views();

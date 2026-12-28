@@ -70,6 +70,34 @@ void dense_packets(Device& device) {
           "new view resets constant offsets");
 }
 
+void repeated_scenery(Device& device) {
+    Frame f;
+    f.width=480; f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.sky_enabled=false;
+    f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.light={};
+    f.environment.fog_density=0;
+    f.images["trees"]=solid(255,255,255);
+    const auto tree=rectangle("trees");
+    for(int i=0;i<19;++i) {
+        auto& d=f.draws.emplace_back();
+        d.mesh=tree;
+        d.world=Mat4::translation({float(i-9)*.26f,0,0})*Mat4::scale({.1f,.5f,1});
+        if(i==9) d.tint={1,0,0};
+    }
+    device.render(f);
+    const auto reference=device.capture();
+    check(pixel(reference,240,150,0)>100 && pixel(reference,240,150,1)==0,
+          "tinted middle copy visible");
+    device.present();
+    for(auto& d:f.draws) d.source.layer=Layer::Scenery;
+    device.render(f);
+    check(device.capture().rgba==reference.rgba,
+          "scenery instances preserve transforms and tint across full and partial batches");
+}
+
 // Dashboard layers can be separated by less than a millimetre. Translating
 // the camera and both meshes together must preserve which layer is visible.
 void close_depth_at_distance(Device& device) {
@@ -978,6 +1006,7 @@ int main(int argc,char** argv) try {
     reflections(*dev);
     live_mipmaps(*dev);
     addressing(*dev);
+    repeated_scenery(*dev);
     dense_packets(*dev);
     dev->present();
 

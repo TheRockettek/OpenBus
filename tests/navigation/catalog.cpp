@@ -301,6 +301,13 @@ void lane_change() {
     CHECK(guide.points.front().x==0 && guide.points.back().x==3);
     CHECK(std::abs(route.lines[1].back().x-3)<.005f);
     CHECK(route.lines[1].back().z<33 && route.lines[1].back().z>31);
+    // A short station link must finish the lane change by its berth.
+    route.links[1].along_start=28;
+    route.links[1].along_end=30;
+    route.bind(tiles,schedule);
+    CHECK(guide.end && guide.sample(*guide.end).x>2.9f);
+    route.links[1].along_start=0;
+    route.links[1].along_end=32;
     for(auto& p:tiles[0].tile.paths) p.spline=false;
     route.bind(tiles,schedule);
     CHECK(!guide.end && guide.largest_gap>39);
@@ -517,7 +524,18 @@ void joined_tour() {
         catch(const std::runtime_error&) {return true;}
         return false;
     };
-    CHECK(rejected("[addtrip]\nLast\n0\n1450\n")); // different stand
+    write(file,first+"[addtrip]\nLast\n0\n1450\n");
+    joined=route.join(content,file,{},2,date);
+    CHECK(joined->stops.size()==4 && route.services[0].last==1 &&
+          route.services[1].first==2 && route.services[1].last==3);
+    CHECK(joined->stops[1].object_id==43 && joined->stops[2].object_id==44);
+    route.prepare(*joined,file);
+    CHECK(!route.legs[2].empty());
+    // The same distinct stops must still reject an absent transfer link.
+    write(fixture.tt/"StnLinks.cfg",
+          "[stnlink]\n40\n42\n43\n1\n1\n15\n55\n0\n0\n[stnlink_entry]\n41\n0\n0\n150\n"
+          "[stnlink]\n40\n44\n45\n1\n1\n95\n135\n0\n0\n[stnlink_entry]\n41\n0\n0\n150\n");
+    CHECK(rejected("[addtrip]\nLast\n0\n1450\n"));
     CHECK(rejected("[addtrip]\nMiddle\n0\n1437\n")); // overlapping services
     CHECK(rejected("")); // no second trip
     write(fixture.map/"platform.map","[version]\n14\n[terrain]\n");

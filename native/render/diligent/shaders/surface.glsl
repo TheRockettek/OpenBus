@@ -1,6 +1,5 @@
 // std140 counterparts of SurfaceParams and Lighting in constants.hpp.
 layout(std140, binding=0) uniform Params {
-    mat4 world;
     vec4 diffuse;
     vec3 specular; float power;
     vec3 emissive; float reflection;
@@ -10,6 +9,7 @@ layout(std140, binding=0) uniform Params {
     bool blending; bool twoSided; bool receiveLamp; bool receiveMap;
     bool ground; bool useBorder;
     vec4 border;
+    mat4 transforms[8];
 };
 
 layout(std140, binding=1) uniform Lighting {

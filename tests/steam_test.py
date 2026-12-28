@@ -15,7 +15,9 @@ with tempfile.TemporaryDirectory() as directory:
         raise RuntimeError('successful Steam lifecycle or app ID mismatch')
     log.unlink()
     env['OPENBUS_STEAM_TEST_RESULT'] = 'failure'
-    subprocess.run([session], env=env, check=True)
+    result = subprocess.run([session], env=env, check=True, capture_output=True, text=True)
+    if 'synthetic Steam failure' not in result.stderr:
+        raise RuntimeError('Steam initialization error detail missing')
     if log.read_text() != 'init 252530 252530\n':
         raise RuntimeError('failed Steam initialization called shutdown')
     env['OPENBUS_STEAM_API_PATH'] = str(pathlib.Path(directory) / 'missing')

@@ -1,6 +1,8 @@
 #include "pipelines.hpp"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <numbers>
 #include <stdexcept>
 #include <utility>
@@ -141,7 +143,7 @@ private:
     gpu.commands->SetVertexBuffers(0, 1, &stream, &offset, transition,
                                    SET_VERTEX_BUFFERS_FLAG_RESET);
   }
-  OPENBUS_TRACE_LEAF void submit(const Packet &packet) {
+  OPENBUS_TRACE_LEAF void submit(const Packet &packet, Uint32 instances) {
     const auto &mesh = packet.draw->mesh;
     if (mesh.get() != active_mesh) {
       const auto &buffers =
@@ -151,7 +153,7 @@ private:
       active_mesh = mesh.get();
     }
     gpu.commands->DrawIndexed({packet.part->index_count, VT_UINT32,
-                               DRAW_FLAG_VERIFY_ALL, 1,
+                               DRAW_FLAG_VERIFY_ALL, instances,
                                packet.part->first_index});
   }
 };
@@ -207,7 +209,8 @@ void Renderer::shadow_map(const Frame &f, const Plan &plan) {
     shadow.add(packet, params, {base, alpha, mask},
                {.depth_test = true, .depth_write = true});
   }
-  shadow.draw([this](const Packet &packet) { submit(packet); });
+  shadow.draw(
+      [this](const Packet &packet, Uint32 count) { submit(packet, count); });
 }
 
 void Renderer::background(const Frame &f, const Camera &camera, int w, int h) {
@@ -419,7 +422,13 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
                    !m.double_sided});
     }
   }
-  surface.draw([this](const Packet &packet) { submit(packet); });
+  const auto calls = surface.draw(
+      [this](const Packet &packet, Uint32 count) { submit(packet, count); });
+  static const bool report = std::getenv("OPENBUS_VULKAN_STATS") != nullptr;
+  if (report)
+    std::fprintf(stderr, "Vulkan %s packets=%zu indexed_draws=%zu\n",
+                 &camera == &f.camera ? "main" : "mirror",
+                 view.opaque.size() + view.transparent.size(), calls);
 }
 
 void Renderer::effects(const Frame &f, const Camera &camera,

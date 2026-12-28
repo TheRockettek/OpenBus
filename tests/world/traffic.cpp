@@ -1,5 +1,6 @@
 #include "world/traffic.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 
@@ -380,6 +381,97 @@ void opposing_turns() {
             waited|=actors[1].stopped && approach(actors[1])>8;
         }
         CHECK(waited && actors.empty());
+    }
+    CHECK(exercised);
+}
+
+void deadlock_recovery() {
+    Tile tile;
+    // Two opposed approaches share a narrow middle section. Neither
+    // car can proceed without physically intersecting the other.
+    auto a=lane(500,0,60);
+    a.points={{-60,0,-4},{-12,0,-2},{-3,0,0},{3,0,0},{12,0,2},{60,0,4}};
+    auto b=a;
+    b.index=1;
+    std::reverse(b.points.begin(),b.points.end());
+    tile.paths={a,b};
+    const auto observer=Mat4::translation({100,0,100});
+    bool exercised=false;
+    for(unsigned seed=1;seed<=512 && !exercised;++seed) {
+        Traffic traffic(seed);
+        traffic.add(tile,{});
+        traffic.spawn(2,0,{},38);
+        const auto& actors=traffic.agents();
+        if(actors.size()!=2 || actors[0].path==actors[1].path) continue;
+        const auto approach=[](const Agent& car) {
+            return (car.path==0?-1:1)*car.transform.point({}).x;
+        };
+        if(std::min(approach(actors[0]),approach(actors[1]))<15) continue;
+        float waiting=0;
+        for(int i=0;i<800 && actors.size()==2;++i) {
+            const bool stopped=actors[0].stopped && actors[1].stopped;
+            const auto prior=actors;
+            traffic.step(.05f,observer);
+            if(stopped) waiting+=.05f;
+            else waiting=0;
+            if(actors.size()==1 && waiting>9.5f) {
+                CHECK(waiting>=9.95f && waiting<10.5f);
+                CHECK(std::abs(prior[0].transform.point({}).x)<20 &&
+                      std::abs(prior[1].transform.point({}).x)<20);
+                const auto survivor=actors.front().id;
+                traffic.step(1,observer);
+                CHECK(actors.size()==1 && actors.front().id==survivor);
+                traffic.step(20,observer);
+                CHECK(actors.empty());
+                exercised=true;
+                break;
+            }
+        }
+    }
+    CHECK(exercised);
+
+    // Two independent deadlocks can mature in the same tick. The
+    // second must stay intact until the first has had time to clear.
+    auto c=a,d=b;
+    c.object_id=d.object_id=501;
+    for(auto* path:{&c,&d})
+        for(auto& point:path->points) point.z+=90;
+    tile.paths={a,b,c,d};
+    exercised=false;
+    for(unsigned seed=1;seed<=2048 && !exercised;++seed) {
+        Traffic traffic(seed);
+        traffic.add(tile,{});
+        traffic.spawn(4,0,{0,0,45},100);
+        const auto& actors=traffic.agents();
+        if(actors.size()!=4) continue;
+        std::array<bool,4> present{};
+        bool approaching=true;
+        for(const auto& car:actors) {
+            present[2*(car.object_id-500)+car.path]=true;
+            const auto x=car.transform.point({}).x;
+            approaching &= (car.path==0?-x:x)>15;
+        }
+        if(!approaching || !std::ranges::all_of(present,[](bool p){return p;})) continue;
+        int first=-1,second=-1;
+        for(int tick=0;tick<900 && second<0;++tick) {
+            const auto prior=actors;
+            traffic.step(.05f,observer);
+            unsigned removed=0;
+            for(const auto& car:prior) {
+                if(std::abs(car.transform.point({}).x)>20) continue;
+                if(std::ranges::none_of(actors,[&](const Agent& current){return current.id==car.id;}))
+                    ++removed;
+            }
+            CHECK(removed<=1);
+            if(removed) {
+                if(first<0) first=tick;
+                else second=tick;
+            }
+        }
+        if(second>=0) {
+            CHECK(second-first>=199);
+            exercised=true;
+        }
     }
     CHECK(exercised);
 }
@@ -777,7 +869,7 @@ int main() {
     try {
         signals_and_streaming(); avoidance(); warnings(); scheduled_footprints(); crossing_clearance();
         crossing_clearance(true); queue_beyond_crossing();
-        opposing_turns(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
+        opposing_turns(); deadlock_recovery(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
         closed_lane(); spline_seam(); parallel_traffic(); worker_traffic(); interpolated_traffic(); road_observer(); merging_car(); articulated_player();
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

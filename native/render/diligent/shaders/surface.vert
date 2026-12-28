@@ -19,6 +19,7 @@ vec4 transformPosition(mat4 m, vec4 v) {
 }
 
 void main(){
+    mat4 world=transforms[gl_InstanceIndex];
     vec4 w=transformPosition(world,vec4(position,1.));
     P=w.xyz;
     N=transpose(inverse(mat3(world)))*normal;

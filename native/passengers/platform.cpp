@@ -222,7 +222,7 @@ void Platform::advance(float dt) {
     const auto row = rows[column]++;
     const auto index = 2 * row + column;
     const bool lead = &rider == &line.front() && receiving;
-    const bool staging = lead || (receiving && index < 6 && line.size() > 2);
+    const bool staging = lead || (receiving && index < 6);
     if (rider.waiting_place != none) {
       const auto &place = layout.places[rider.waiting_place];
       if (!staging && !rider.walking &&

@@ -111,8 +111,10 @@ Program::Program(const Context &context, Pass type, std::size_t bytes,
   fragment = shader(gpu, name, SHADER_TYPE_PIXEL, code.fragment);
   if (pass != Pass::Surface && pass != Pass::Shadow)
     constants = buffer(gpu, name, BIND_UNIFORM_BUFFER, bytes);
-  if (pass == Pass::Surface)
+  if (pass == Pass::Surface) {
+    block_size += surface_tail;
     lighting = buffer(gpu, "Lighting", BIND_UNIFORM_BUFFER, sizeof(Lighting));
+  }
 }
 
 bool Program::reserve_constants(std::size_t bytes) {

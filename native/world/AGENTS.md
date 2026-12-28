@@ -19,6 +19,8 @@ Preserve tile-local coordinates, path indices and seeded traffic. Test seams and
 
 - The session-owned persistent civilian worker starts lazily for populations of at least 64 actors (including large replenishments) and receives copied player footprints and replenishment parameters. Smaller populations use the direct solver to avoid handoff overhead. Complete the tick before traffic queries, publication, reset or terrain streaming. Keep ordered actor movement and seeded spawning on the same solver. Future parallel work can partition read-only approach and spatial preparation, with stable actor-index outputs and ordered collision commits. Measure contention and tail latency before adding workers.
 
+- Detect closed civilian-car wait chains after ten seconds of stationary blocking. Retire one member at a time, with a ten-second recovery interval before reconsidering the remaining cars. Preserve ordinary signal queues and waits behind external vehicles.
+
 ## Work Guidance
 
 ## Verification

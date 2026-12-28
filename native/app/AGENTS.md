@@ -38,6 +38,8 @@ Keep simulation ticks independent of render time. Document option defaults in he
 
 - Mark desktop frame work for optional tracing samples, including benchmark iterations and menu redraws.
 
+- Join timetable trips across shared stands or distinct terminal stands with authored connecting station links. Preserve per-trip stop indices and update the onboard service at each boundary. Complete authored spline lane changes by the stop parameter and keep station offsets aligned with the blended guide.
+
 ## Work Guidance
 
 - Use native/platform/ for file locks, user folders, clocks and arguments. Preserve save formats and safe publication.

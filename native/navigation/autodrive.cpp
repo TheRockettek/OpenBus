@@ -342,7 +342,52 @@ void Driver::reset() { *this = {}; }
 // The route-following policy produces driver inputs. A manual gearbox adds
 // clutch and lever decisions while the installed vehicle script owns torque.
 vehicle::Controls Driver::update(app::Session &session, float dt) {
+  if (!service_initialized) {
+    if (const auto &schedule = session.bus->host().schedule) {
+      const auto &route = session.route;
+      if (route.services.empty())
+        session.bus->set_service(schedule->line, schedule->target,
+                                 schedule->profile);
+      else {
+        const auto &leg = route.services.at(route.service);
+        session.bus->set_service(leg.line, leg.target, leg.profile,
+                                 route.service, leg.first);
+      }
+    }
+    service_initialized = true;
+  }
   auto controls = follow(session, dt);
+  climate_timer -= dt;
+  if (climate_timer <= 0) {
+    climate_timer = 1;
+    auto &bus = *session.bus;
+    const auto air = bus.climate();
+    const int wipers =
+        session.options.rain > .01f
+            ? std::min(air.wiper_modes, session.options.rain > .5f ? 2 : 1)
+            : 0;
+    if (air.wiper_mode != wipers)
+      bus.trigger(air.wiper_mode < wipers ? "vehicle_wiper_more"
+                                          : "vehicle_wiper_less");
+    const bool cold = air.cabin_temperature < 19;
+    const bool hot = air.cabin_temperature > 24;
+    if (air.heater && ((cold && !air.heater_on) ||
+                       (air.cabin_temperature > 22 && air.heater_on)))
+      bus.trigger("vehicle_heater");
+    if (air.aircon && ((hot && !air.aircon_on) ||
+                       (air.cabin_temperature < 22 && air.aircon_on)))
+      bus.trigger("vehicle_aircon");
+    if (air.temperature_control && cold && air.temperature_setting < .8f)
+      bus.trigger("vehicle_temp_more");
+    if (air.temperature_control && hot && air.temperature_setting > .2f)
+      bus.trigger("vehicle_temp_less");
+    if (air.fan && (cold || hot) && air.fan_setting < .45f)
+      bus.trigger("vehicle_fan_more");
+    if (air.defrost && air.relative_humidity > .85f && !air.defrost_on)
+      bus.trigger("vehicle_defrost");
+    if (air.defrost && air.relative_humidity < .65f && air.defrost_on)
+      bus.trigger("vehicle_defrost");
+  }
   if (session.state().manual)
     drive_manual(*session.bus, controls, dt);
   return controls;
@@ -416,7 +461,11 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   if (!(dt > 0 && std::isfinite(dt)))
     throw std::invalid_argument("invalid controller step");
   if (resets != session.resets || route.index != stop_index) {
+    const auto initialized = service_initialized;
+    const auto climate = climate_timer;
     reset();
+    service_initialized = initialized;
+    climate_timer = climate;
     stop_index = route.index;
     resets = session.resets;
   }

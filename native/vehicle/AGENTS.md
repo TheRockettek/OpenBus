@@ -15,6 +15,8 @@ Keep section-local coordinates and callback stack effects explicit. Test cold an
 - Let automatic rear doors complete the authored closure timer and travel after release. Repeated door commands during closure must not re-latch the hold-open control.
 - New app journeys run authored player frames at 60 Hz using integer phase scheduling over the authoritative 50 Hz motion clock. Supply a 1/60 s timegap and distinct monotonic script timestamps. Preserve the legacy 50 Hz and optional 25 Hz rates, hold startup at 50 Hz, and retain passenger input until script consumption. Release script-latched controls after an executed frame. Native motion and controls remain at 50 Hz.
 
+- Resolve encoded HOF line and suffix codes for alphanumeric services, preserving legacy plain numeric route codes. Keep onboard timetable callbacks relative to each trip’s explicit first and last stops, including distinct terminal transfers.
+
 ## Work Guidance
 
 ## Verification

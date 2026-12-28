@@ -8,8 +8,8 @@
 
 namespace openbus::render {
 
-// Every packet borrows its draw and primitive from the input Frame. Keep the
-// frame immutable until recording has finished. No graphics or window headers.
+// Packets borrow draws from the immutable Frame and index ranges from the
+// mesh or the planner's per-view storage until the next prepare or reset.
 struct Packet {
     const Draw* draw;
     const Primitive* part;
@@ -83,6 +83,8 @@ class Planner {
     std::unordered_map<const Mesh*,Entry> cache;
     Plan result;
     std::vector<WorldDraw> world;
+    // One vector per view, including serial mirrors that reuse scratch.
+    std::vector<std::vector<Primitive>> batches;
     Scratch scratch;
     std::array<std::unique_ptr<Worker>,2> workers;
 public:
@@ -92,7 +94,8 @@ public:
     const Plan& prepare(Frame&&)=delete;
     void reset();
 private:
-    void view(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height,Scratch&);
+    void view(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height,Scratch&,
+              std::vector<Primitive>&);
 };
 
 // Mirror timing belongs to a consuming renderer, separate from simulation ticks.

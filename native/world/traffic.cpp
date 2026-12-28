@@ -20,6 +20,8 @@ namespace {
 using Index = std::size_t;
 using Id = std::uint32_t;
 using Key = std::tuple<Index, Index, bool>; // tile, source path, reversed
+constexpr Index no_actor = std::numeric_limits<Index>::max();
+constexpr float deadlock_wait = 10.f;
 constexpr float cell_size = 2;
 constexpr float max_coordinate = 1e7f;
 bool valid(Point3 p) {
@@ -256,6 +258,9 @@ struct Moving {
   Index lane{};
   float progress{}, factor{1}, sidestep{}, stalled{}, yield_step{};
   float endpoint_wait{};
+  Index blocker = no_actor;
+  Id blocking_id{};
+  float blocked_seconds{};
   std::deque<Index> route;
 
   void locate(const Lane &current) {
@@ -349,6 +354,8 @@ struct Traffic::Data {
   double time{};
   std::optional<Body> bus;
   float bus_speed{};
+  float recovery_cooldown{};
+  std::vector<Index> deadlock_marks;
 
   // A lane contains only actors whose current or reachable planned path
   // includes it. Maintain population order as each actor commits its step.
@@ -862,7 +869,7 @@ struct Traffic::Data {
   // Cars yielding at a crossing stop before the swept area of the
   // conflicting path. Waiting until the other car is directly ahead can
   // strand two front bumpers inside each other's intended turning arcs.
-  float crossing_room(const Moving &move) const {
+  float crossing_room(const Moving &move, Index &blocker) const {
     float room = std::numeric_limits<float>::infinity();
     const auto evaluate = [&](const Lane &lane, float offset) {
       for (const auto &crossing : lane.crossings) {
@@ -882,7 +889,8 @@ struct Traffic::Data {
             // A rectangular following gap only gives headway
             // along this car's heading and can block the walker.
             if (theirs >= -2 && theirs < other.agent.speed * 3 + 1.7f) {
-              room = std::min(room, stop);
+              room = stop;
+              blocker = no_actor;
               break;
             }
             continue;
@@ -917,7 +925,8 @@ struct Traffic::Data {
           if (theirs < crossing.clearance - .15f ||
               priority(other_lane, other.agent.id) >
                   priority(lane, move.agent.id)) {
-            room = std::min(room, stop);
+            room = stop;
+            blocker = candidate.actor;
             break;
           }
         }
@@ -943,8 +952,18 @@ struct Traffic::Data {
     const float brake = car ? 3.5f : 2.5f, accelerate = car ? 2.1f : 1.5f;
     const auto &body = bodies[actor];
     float desired = lane.speed * move.factor;
-    float room =
-        car ? crossing_room(move) : std::numeric_limits<float>::infinity();
+    move.blocker = no_actor;
+    float room = car ? crossing_room(move, move.blocker)
+                     : std::numeric_limits<float>::infinity();
+    // Remember only the obstacle that actually limits forward motion.
+    // Signals, pedestrians and externally controlled vehicles terminate
+    // the wait chain because they are not eligible for civilian recovery.
+    const auto constrain = [&](float limit, Index blocker = no_actor) {
+      if (limit < room || (limit == room && blocker == no_actor)) {
+        room = limit;
+        move.blocker = blocker;
+      }
+    };
     float horn_room = std::numeric_limits<float>::infinity();
     agent.horn_distance = -1;
     agent.priority_warning = false;
@@ -970,7 +989,7 @@ struct Traffic::Data {
       for (auto next : move.route)
         terminal += graph[next].total();
       const float remaining = terminal - body.half_length - .35f;
-      room = std::min(room, remaining);
+      constrain(remaining);
       if (remaining < .2f && agent.speed < .05f) {
         move.endpoint_wait += dt;
         if (move.endpoint_wait >= 8)
@@ -985,8 +1004,7 @@ struct Traffic::Data {
       const auto &next = graph[i];
       warning(next, distance);
       if (red(next)) {
-        room =
-            std::min(room, distance - body.half_length - (car ? 0.75f : 0.15f));
+        constrain(distance - body.half_length - (car ? 0.75f : 0.15f));
         break;
       }
       float speed = next.speed * move.factor;
@@ -1138,7 +1156,10 @@ struct Traffic::Data {
             std::abs(across) < reach - .1f &&
             dot(body.forward, target.forward) < .70f)
           horn_room = gap - 1.3f;
-        room = std::min(room, gap - (car ? 1.3f : 0.3f));
+        constrain(gap - (car ? 1.3f : 0.3f),
+                  other && other->agent.kind == 0
+                      ? static_cast<Index>(other - population.data())
+                      : no_actor);
         return;
       }
       if (!other || !car || other->agent.speed < 0.5f)
@@ -1158,8 +1179,10 @@ struct Traffic::Data {
       auto priority = graph[other->lane].priority;
       if (other->agent.kind == 1 || priority > lane.priority ||
           (priority == lane.priority && across > 0))
-        room = std::min(room,
-                        crossing - body.half_length - target.half_width - 1.0f);
+        constrain(crossing - body.half_length - target.half_width - 1.0f,
+                  other->agent.kind == 0
+                      ? static_cast<Index>(other - population.data())
+                      : no_actor);
     };
     enum class BusPart { player, trailer, service };
     const auto bus_section = [&](const Body &part, float part_speed,
@@ -1203,7 +1226,7 @@ struct Traffic::Data {
                 std::abs(dot(proposed, part.right)) >
                     part.half_width + next.extent(part.right) + .22f)
               continue;
-            room = std::min(room, travel - .65f);
+            constrain(travel - .65f);
             break;
           }
         }
@@ -1221,7 +1244,7 @@ struct Traffic::Data {
                 part_speed * t;
             const float reach = part.half_length + body.extent(part.forward);
             if (ahead >= -reach && ahead < reach + part_speed * .8f)
-              room = std::min(room, distance - .7f);
+              constrain(distance - .7f);
           }
         }
       }
@@ -1247,6 +1270,7 @@ struct Traffic::Data {
       agent.horn_distance = std::max(0.f, horn_room + 1.3f);
     const bool retreat = move.yield_step > 0;
     if (retreat) {
+      move.blocker = no_actor;
       room = 0;
       avoid = 0;
       move.yield_step -= dt;
@@ -1297,6 +1321,8 @@ struct Traffic::Data {
         break;
       }
     const auto old_position = agent.transform.point({});
+    if (blocked)
+      move.blocker = no_actor;
     if (!blocked) {
       candidates(next.centre, 6.f, nearby_collision, false);
       for (auto i : nearby_collision) {
@@ -1307,6 +1333,7 @@ struct Traffic::Data {
           continue;
         if (next.overlaps(bodies[i], 0.03f)) {
           blocked = true;
+          move.blocker = population[i].agent.kind == 0 ? i : no_actor;
           break;
         }
       }
@@ -1322,6 +1349,13 @@ struct Traffic::Data {
     }
     agent.speed = blocked || travel >= room ? 0 : speed;
     move.stalled = agent.speed < .05f ? move.stalled + dt : 0;
+    const Id blocking_id = move.blocker < population.size() && move.stalled > 0
+                               ? population[move.blocker].agent.id
+                               : 0;
+    move.blocked_seconds = blocking_id && blocking_id == move.blocking_id
+                               ? move.blocked_seconds + dt
+                               : 0;
+    move.blocking_id = blocking_id;
     move.locate(graph[move.lane]);
     if (!blocked) {
       const auto movement = agent.transform.point({}) - old_position;
@@ -1331,6 +1365,50 @@ struct Traffic::Data {
       agent.travelled += direction * length(movement);
     }
     return true;
+  }
+
+  // A closed wait chain of stationary cars is a deadlock. A queue
+  // ending at a signal, moving actor or player is ordinary traffic.
+  // Keep indices valid until all actors have completed this slice.
+  void recover_deadlock(float dt) {
+    recovery_cooldown = std::max(0.f, recovery_cooldown - dt);
+    if (recovery_cooldown > 0)
+      return;
+    deadlock_marks.assign(population.size(), no_actor);
+    Index victim = no_actor;
+    for (Index start = 0; start < population.size(); ++start) {
+      Index actor = start;
+      while (actor < population.size()) {
+        const auto &move = population[actor];
+        if (!move.agent.id || move.agent.kind != 0 ||
+            move.blocked_seconds < deadlock_wait || move.blocker == no_actor)
+          break;
+        if (deadlock_marks[actor] != no_actor) {
+          if (deadlock_marks[actor] == start) {
+            // Oldest wait wins; stable IDs break simultaneous ties.
+            Index member = actor;
+            do {
+              const auto &candidate = population[member];
+              if (victim == no_actor ||
+                  candidate.blocked_seconds >
+                      population[victim].blocked_seconds ||
+                  (candidate.blocked_seconds ==
+                       population[victim].blocked_seconds &&
+                   candidate.agent.id < population[victim].agent.id))
+                victim = member;
+              member = candidate.blocker;
+            } while (member != actor);
+          }
+          break;
+        }
+        deadlock_marks[actor] = start;
+        actor = move.blocker;
+      }
+    }
+    if (victim != no_actor) {
+      population[victim].agent.id = 0;
+      recovery_cooldown = deadlock_wait;
+    }
   }
 
   // Refresh the player collision envelope, advance traffic in bounded time
@@ -1400,6 +1478,7 @@ struct Traffic::Data {
           move.agent.id = 0;
         refresh_occupancy(actor);
       }
+      recover_deadlock(dt);
       std::erase_if(population,
                     [](const Moving &move) { return move.agent.id == 0; });
     }

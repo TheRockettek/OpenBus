@@ -319,7 +319,7 @@ public:
     void set_stop(std::size_t index);
     void clear_schedule(); // detach the timetable and retain the active destination sign
     void set_service(const Text& line,const Text& target,const Text& profile,
-                     std::optional<std::size_t> leg={});
+                     std::optional<std::size_t> leg={}, std::optional<std::size_t> first={});
     void set_passengers(unsigned count);
     bool set_sign(std::string_view line, int terminus_code, bool target_only=false);
 

@@ -89,6 +89,7 @@ struct Material {
     Point3 specular{}, emissive{};
     float power=0;
     bool double_sided=false, alpha_test=false, blend=false;
+    bool operator==(const Material&) const = default;
 };
 struct MaterialBinding {
     std::filesystem::path light_map, night_map, environment, environment_mask, bump_map, transparency;
@@ -110,6 +111,7 @@ struct MaterialBinding {
     // Further active [matl_lightmap] layers in file order. The game
     // shader supports four independently switched light maps in all.
     std::vector<std::filesystem::path> extra_light_maps;
+    bool operator==(const MaterialBinding&) const = default;
 };
 
 struct Primitive {

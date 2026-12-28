@@ -173,7 +173,7 @@ struct Planner::Worker {
             try {
               const auto &mirror = frame->mirrors[index];
               owner.view(*frame, mirror.camera, *plan, true, mirror.height,
-                         scratch);
+                         scratch, owner.batches[index + 1]);
             } catch (...) {
               failure = std::current_exception();
             }
@@ -204,6 +204,7 @@ Planner::~Planner() = default;
 void Planner::reset() {
   cache.clear();
   result = {};
+  batches.clear();
   world.clear();
   scratch = {};
   for (auto &worker : workers)
@@ -270,7 +271,7 @@ const Plan &Planner::prepare(const Frame &f,
       throw std::invalid_argument(diagnostic.str());
     }
     if ((prepare_mirrors || (f.environment.shadows && draw.casts_shadow) ||
-         (b.radius >= primary_refine_radius && draw.mesh->parts.size() > 1)) &&
+         b.radius >= primary_refine_radius) &&
         it->second.parts.empty()) {
       const auto &mesh = *draw.mesh;
       auto &parts = it->second.parts;
@@ -296,6 +297,7 @@ const Plan &Planner::prepare(const Frame &f,
   }
   result.casters.clear();
   result.mirrors.resize(f.mirrors.size());
+  batches.resize(f.mirrors.size() + 1);
   const bool parallel =
       f.draws.size() >= 1500 && std::thread::hardware_concurrency() >= 3;
   std::size_t running = 0;
@@ -320,8 +322,8 @@ const Plan &Planner::prepare(const Frame &f,
             continue;
           }
         }
-        view(f, f.mirrors[i].camera, mirror, true, f.mirrors[i].height,
-             scratch);
+        view(f, f.mirrors[i].camera, mirror, true, f.mirrors[i].height, scratch,
+             batches[i + 1]);
       } else {
         mirror.opaque.clear();
         mirror.transparent.clear();
@@ -331,7 +333,7 @@ const Plan &Planner::prepare(const Frame &f,
         mirror.updated = false;
       }
     }
-    view(f, f.camera, result.main, false, f.height, scratch);
+    view(f, f.camera, result.main, false, f.height, scratch, batches[0]);
   } catch (...) {
     failure = std::current_exception();
   }
@@ -348,7 +350,8 @@ const Plan &Planner::prepare(const Frame &f,
 // Cull whole draws first, then refine secondary views by primitive bounds.
 // Primary-view shadow casters may lie outside the visible frustum.
 void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
-                   bool secondary, int view_height, Scratch &work) {
+                   bool secondary, int view_height, Scratch &work,
+                   std::vector<Primitive> &ranges) {
   auto &submissions = work.submissions;
   auto &groups = work.groups;
   groups.clear();
@@ -415,11 +418,10 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
         visible && draw.model_origin
             ? length(*draw.model_origin - camera.position)
             : 0;
-    // Large primary meshes can span an entire street or tile. Refine their
-    // visible packets without dropping offscreen shadow casters.
-    const bool refine_primary = !secondary && visible &&
-                                b.radius >= primary_refine_radius &&
-                                draw.mesh->parts.size() > 1;
+    // Even a single long road segment can have a sphere spanning an entire
+    // street. Test the tighter box independently of shadow visibility.
+    const bool refine_primary =
+        !secondary && visible && b.radius >= primary_refine_radius;
     const auto *part_bounds =
         secondary || refine_primary ? &prepared.mesh->parts : nullptr;
     const auto local_view =
@@ -501,6 +503,10 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
       return a.order > b.order;
     return a.first < b.first;
   });
+  // Each new range consumes at least two submissions. Reserve before
+  // publishing pointers so growth cannot invalidate earlier packets.
+  ranges.clear();
+  ranges.reserve(submissions.size() / 2);
   for (const auto &group : groups)
     for (const auto &sub :
          std::span(submissions).subspan(group.first, group.count)) {
@@ -508,7 +514,30 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
       if (plan.passes.empty() || plan.passes.back().stage != group.stage ||
           plan.passes.back().blend != sub.blend)
         plan.passes.push_back({group.stage, sub.blend, list.size(), 0});
-      list.push_back(sub.packet);
+      // Merge only after per-part visibility and pass ordering. A skipped
+      // index range, material override or blend transition breaks the run.
+      const auto &next = sub.packet;
+      const auto layer = next.draw->source.layer;
+      if (!sub.blend && plan.passes.back().count &&
+          (layer == Layer::Roads || layer == Layer::Scenery) &&
+          list.back().draw == next.draw) {
+        auto &prev = list.back();
+        const auto &a = *prev.part;
+        const auto &b = *next.part;
+        if (a.first_index <= b.first_index &&
+            b.first_index - a.first_index == a.index_count &&
+            b.index_count <= 0x7fffffffu - a.index_count &&
+            (a.material == b.material || (prev.material() == next.material() &&
+                                          prev.layers() == next.layers()))) {
+          if (ranges.empty() || prev.part != &ranges.back()) {
+            ranges.push_back(a);
+            prev.part = &ranges.back();
+          }
+          ranges.back().index_count += b.index_count;
+          continue;
+        }
+      }
+      list.push_back(next);
       ++plan.passes.back().count;
     }
 }
