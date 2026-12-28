@@ -82,9 +82,13 @@ void walking(const assets::Model& actor) {
     const auto second=one.sample(actor,1,movement);
     check(first && second && one.info().poses==1 && one.info().evictions==1,"bounded cache");
     compare(*first);
+    auto rebuilt=one.sample(actor,1,{});
+    check(rebuilt!=first && one.info().evictions==2 &&
+          one.sample(actor,1,{})==rebuilt,"evicted hash entry must be rebuilt and reused");
+    compare(*rebuilt);
     Live bypass(1);
     check(bypass.sample(actor,1,movement) && bypass.info().poses==0,"oversized pose");
-    for (const auto& [ratio,count]:{std::pair{.13f,24u},std::pair{.04f,12u}}) {
+    for (const auto& [ratio,count]:{std::pair{.13f,48u},std::pair{.04f,48u},std::pair{.02f,24u}}) {
         Live far;
         for (int i=0;i<48;++i) far.sample(actor,ratio,{Role::Walking,static_cast<float>(i)/48});
         check(far.info().builds==count,"distant motion quantization");

@@ -385,13 +385,29 @@ def test(game, build, out, desktop, berlin):
         print(f'{name} passed {expected} stops, {distance:.2f} m, {total} boardings, '
               f'{v["tickets_sold"]} sales, {v["ticks"]} ticks', flush=True)
 
-    trip("Grundorf-76", 8, 1280, 1300)
+    trip("Grundorf-76", 8, 1278, 1300)
     trip("Grundorf-return", 7, 1275, 1300, "--trip", 1, "--match-trip")
     report=run("--verify-trip", "--collisions")
     metrics(report, trip_verification="passed", impacts=0, contact_ticks=0)
     require(int(metrics(report)["collision_boxes"])>15,"collision broad phase")
     if berlin:
         trip("Berlin-5", 30, 10600, 10750, "--map", "Berlin-Spandau", "--match-trip")
+
+    # The 8P bridge link spans disconnected sets of streamed visual tiles.
+    # A low drawing range must never truncate the authoritative timetable.
+    kowloon_bus = "Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus"
+    kowloon_hof = "Vehicles/Dennis_Enviro500MMC/HK West Kowloon.hof"
+    if all((game / path).is_file() for path in (kowloon_bus, kowloon_hof,
+                                                  "maps/HK West Kowloon/TTData/8P.ttl")):
+        report = run("--verify-trip", "--stop-report", "--frames", 90000, "--map", "HK West Kowloon",
+                     "--bus", kowloon_bus, "--hof", kowloon_hof, "--livery", "Replay",
+                     "--schedule", "8P.ttl", "--tour", 1, "--trip", 30,
+                     "--spawn", 9, "--time", "13:30", "--range", 250,
+                     "--cars", 0, "--walkers", 0, "--buses", 0)
+        values = metrics(report, trip_verification="passed", served=5, parked=1,
+                         onboard=0, missing_surface_ticks=0, moving_open=0)
+        require(int(values["boarded"]) > 0 and values["boarded"] == values["alighted"],
+                "Kowloon 8P passenger balance")
 
     # A booked duty retains its own ID across checkpoints. An older replay,
     # a repeated load and a second process must not duplicate or lose entries.

@@ -708,6 +708,12 @@ void interpolated_traffic() {
     traffic.step(.02f,player);
     traffic.interpolate(0,sample);
     CHECK(std::abs(sample.front().transform.point({}).z-(initial.z+latest.z)*.5f)<1e-4f);
+    const auto halfway=sample.front();
+    CHECK(halfway.travelled>0 && halfway.travelled<traffic.agents().front().travelled);
+    traffic.spawn(1,0,{0,0,40},30);
+    traffic.interpolate(0,sample);
+    CHECK(sample.front().id==halfway.id && sample.front().travelled==halfway.travelled);
+    CHECK(sample.front().transform.point({}).z==halfway.transform.point({}).z);
     traffic.interpolate(1,sample);
     CHECK(sample.front().transform.point({}).z==latest.z);
     traffic.step(0,player);
@@ -718,7 +724,9 @@ void interpolated_traffic() {
 void closed_lane() {
     Tile tile;
     tile.paths.push_back(lane(310,0,55));
+    tile.paths.back().spline=true;
     auto blocked=lane(311,0,110);
+    blocked.spline=true;
     blocked.points.front().z=55;
     blocked.rules.push_back({"trafficdensity",0,0});
     tile.paths.push_back(blocked);
@@ -726,11 +734,41 @@ void closed_lane() {
     traffic.add(tile,{});
     traffic.spawn(1,0,{0,0,15},14);
     CHECK(traffic.agents().size()==1);
-    for(int i=0;i<400 && !traffic.agents().empty();++i) {
+    bool waited=false;
+    for(int i=0;i<800 && !traffic.agents().empty();++i) {
         CHECK(traffic.agents().front().object_id==310);
+        if (traffic.agents().front().stopped) waited=true;
         traffic.step(.05f,Mat4::translation({50,0,25}));
     }
-    CHECK(traffic.agents().empty());
+    CHECK(waited && traffic.agents().empty());
+}
+
+void spline_seam() {
+    Tile tile;
+    auto first=lane(1,0,30);
+    auto continuation=lane(2,0,90);
+    continuation.points.front().z=30.95f;
+    first.spline=continuation.spline=true;
+    auto other=lane(3,2.5f,100);
+    other.points.front().z=30.95f;
+    other.spline=true;
+    tile.paths={first,continuation,other};
+    Traffic traffic(17);
+    traffic.add(tile,{});
+    traffic.connect();
+    CHECK(traffic.stats().connections==1 && traffic.stats().exits==2);
+    traffic.spawn(1,0,{0,0,10},9);
+    CHECK(traffic.agents().size()==1 && traffic.agents().front().object_id==1);
+    const auto id=traffic.agents().front().id;
+    bool continued=false;
+    for(int i=0;i<180 && !continued;++i) {
+        const auto before=position(traffic);
+        traffic.step(.02f,Mat4::translation({50,0,15}));
+        CHECK(traffic.agents().size()==1 && traffic.agents().front().id==id);
+        CHECK(length(position(traffic)-before)<.4f);
+        continued=traffic.agents().front().object_id==2;
+    }
+    CHECK(continued);
 }
 
 } // namespace
@@ -740,7 +778,7 @@ int main() {
         signals_and_streaming(); avoidance(); warnings(); scheduled_footprints(); crossing_clearance();
         crossing_clearance(true); queue_beyond_crossing();
         opposing_turns(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
-        closed_lane(); parallel_traffic(); worker_traffic(); interpolated_traffic(); road_observer(); merging_car(); articulated_player();
+        closed_lane(); spline_seam(); parallel_traffic(); worker_traffic(); interpolated_traffic(); road_observer(); merging_car(); articulated_player();
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Native lane traversal, signals, streaming and avoidance tests passed\n";

@@ -1,6 +1,7 @@
 #include "route.hpp"
 
 #include "data_reader.hpp"
+#include "editor/project.hpp"
 #include "passengers/demand.hpp"
 
 #include <limits>
@@ -650,7 +651,7 @@ void Route::prepare(const Schedule &schedule, const fs::path &file) {
   guides.assign(legs.size(), {});
 }
 
-void Route::start(const Landscape &l, vehicle::Bus &bus, const fs::path &file) {
+void Route::start(Landscape &l, vehicle::Bus &bus, const fs::path &file) {
   auto plan = std::move(services);
   auto map_density = std::move(density);
   const auto factor = passenger_factor;
@@ -699,11 +700,51 @@ void Route::seek(vehicle::Bus &bus, std::size_t stop) {
   select_service(bus, false);
 }
 
-void Route::refresh(const Landscape &l, const vehicle::Bus &bus) {
+void Route::refresh(Landscape &l, const vehicle::Bus &bus) {
   revision = l.revision;
   if (!bus.host().schedule)
     return;
-  bind(l.loaded, *bus.host().schedule, &l.map);
+  // A long link can leave and re-enter the visible tile set. Binding only
+  // streamed scenery then selects the first unrelated contiguous fragment.
+  // Keep the authored path and platform data independently of draw range.
+  if (l.options.project)
+    route_regions.clear();
+  std::set<std::size_t> required;
+  for (const auto &leg : legs)
+    for (const auto &ref : leg)
+      required.insert(ref.tile);
+  for (const auto &track : bus.host().schedule->tracks)
+    for (const auto &station : track.stations)
+      required.insert(station.tile);
+  std::erase_if(route_regions, [&](const auto &entry) {
+    return !required.contains(entry.first) && !l.loaded.contains(entry.first);
+  });
+  const auto remember = [&](std::size_t index, const world::Tile &tile) {
+    auto &r = route_regions[index];
+    r.origin = l.origins[index];
+    r.tile.paths = tile.paths;
+    r.tile.stops = tile.stops;
+    r.tile.waiting_areas = tile.waiting_areas;
+  };
+  for (const auto &[index, region] : l.loaded)
+    if (!route_regions.contains(index))
+      remember(index, region.tile);
+  const auto load = [&](std::size_t index) {
+    if (route_regions.contains(index) || index >= l.map.tiles.size() ||
+        !l.map.tiles[index].available())
+      return;
+    try {
+      auto tile = l.loader.load(index);
+      if (l.options.project)
+        l.options.project->apply(tile, l.map);
+      remember(index, tile);
+    } catch (const std::runtime_error &error) {
+      l.warn(error.what());
+    }
+  };
+  for (auto index : required)
+    load(index);
+  bind(route_regions, *bus.host().schedule, &l.map);
 }
 
 void Route::bind(const std::map<std::size_t, Region> &regions,
@@ -943,7 +984,7 @@ void Route::select_service(vehicle::Bus &bus, bool at_boundary) {
   service = selected;
 }
 
-Route::Observation Route::prepare_step(const Landscape &l, vehicle::Bus &bus) {
+Route::Observation Route::prepare_step(Landscape &l, vehicle::Bus &bus) {
   if (revision != l.revision)
     refresh(l, bus);
   const auto &state = bus.state();
@@ -961,15 +1002,14 @@ void Route::observe_road(float dt, const world::Traffic &traffic,
                          const Observation &o) {
   monitor.step(traffic, o.nose, o.forward, o.speed, dt, o.guided);
 }
-void Route::step(float dt, const Landscape &l, vehicle::Bus &bus,
-                 ticketing::Desk *desk, const passengers::Cabin *cabin) {
+void Route::step(float dt, Landscape &l, vehicle::Bus &bus,
+                 ticketing::Desk *desk, passengers::Cabin *cabin) {
   const auto observation = prepare_step(l, bus);
   observe_road(dt, l.traffic, observation);
   step_service(dt, l, bus, desk, cabin);
 }
 void Route::step_service(float dt, const Landscape &l, vehicle::Bus &bus,
-                         ticketing::Desk *desk,
-                         const passengers::Cabin *cabin) {
+                         ticketing::Desk *desk, passengers::Cabin *cabin) {
   const auto &state = bus.state();
   const auto *stand = current();
   if (!stand || complete)
@@ -1058,6 +1098,7 @@ void Route::step_service(float dt, const Landscape &l, vehicle::Bus &bus,
         ++alighted;
       }
       if (boarding && state.door_front > .65f &&
+          (!cabin || cabin->prepare_boarding(bus)) &&
           (!desk || desk->admit(bus, boarded))) {
         --boarding;
         ++onboard;

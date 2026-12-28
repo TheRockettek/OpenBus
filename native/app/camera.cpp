@@ -272,14 +272,15 @@ void Cameras::fly(Point3 motion) {
       Point3{std::cos(yaw) * motion.x, motion.y, -std::sin(yaw) * motion.x};
 }
 
-render::Camera Cameras::camera(const Session &s, float aspect) const {
+render::Camera Cameras::camera(const Session &s, float aspect,
+                               float fraction) const {
   const auto &state = s.state();
   const auto &vehicle = s.bus->spec();
   render::Camera c;
   c.aspect = aspect;
   c.far_plane = s.options.range + 220;
   c.near_plane = .075f;
-  const auto transform = state.transform();
+  const auto transform = s.presentation_pose(fraction);
   const auto mid = transform.point(vehicle.outside_centre);
   if (inside()) {
     const auto &list =
@@ -294,7 +295,10 @@ render::Camera Cameras::camera(const Session &s, float aspect) const {
     c.vertical_fov = std::clamp(cam.fov + fov_offset, 20.f, 112.f);
     c.near_plane = .035f;
   } else if (view == View::Exterior) {
-    c.forward = -aim(state.heading + yaw, pitch);
+    const auto direction = transform.vector({0, 0, 1});
+    const auto heading =
+        fraction >= 1 ? state.heading : std::atan2(direction.x, direction.z);
+    c.forward = -aim(heading + yaw, pitch);
     auto target =
         mid +
         Point3{0,
@@ -302,7 +306,8 @@ render::Camera Cameras::camera(const Session &s, float aspect) const {
                0};
     if (auto sections = s.bus->trailers(); !sections.empty()) {
       const auto &trailer = sections.back();
-      const auto rear = trailer.transform().point(trailer.spec.centre);
+      const auto rear = s.presentation_pose(fraction, sections.size())
+                            .point(trailer.spec.centre);
       target = target + (rear - target) * .38f;
     }
     target += transform.vector({0, 0, 1.42f});

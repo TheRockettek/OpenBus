@@ -255,6 +255,7 @@ struct Moving {
   Agent agent;
   Index lane{};
   float progress{}, factor{1}, sidestep{}, stalled{}, yield_step{};
+  float endpoint_wait{};
   std::deque<Index> route;
 
   void locate(const Lane &current) {
@@ -537,8 +538,8 @@ struct Traffic::Data {
     public_agents.reserve(population.size());
     for (auto &move : population)
       public_agents.push_back(move.agent);
-    if (!advance)
-      previous_agents = public_agents;
+    // Replenishment and tile changes publish membership without advancing
+    // surviving actors. Retain their preceding motion snapshot.
   }
 
   void connect() {
@@ -608,6 +609,48 @@ struct Traffic::Data {
             ++stats.connections;
           }
         }
+      if (from.next.empty() && !from.junction) {
+        // Some separately placed splines have a small longitudinal seam.
+        // Repair only an unambiguous, nearly straight continuation at the
+        // same elevation. Do not join neighbouring lanes or invent U-turns.
+        std::optional<Index> continuation;
+        bool ambiguous = false;
+        for (int dz = -1; dz <= 1; ++dz)
+          for (int dx = -1; dx <= 1; ++dx) {
+            auto it = starts.find(bucket(cell(end.x) + dx, cell(end.z) + dz));
+            if (it == starts.end())
+              continue;
+            for (const auto i : it->second) {
+              const auto &to = graph[i];
+              const auto delta = to.points.front() - end;
+              const float along = dot(delta, tangent);
+              if (from.kind != to.kind || to.density <= 0 || &from == &to ||
+                  (std::get<0>(from.key) == std::get<0>(to.key) &&
+                   std::get<1>(from.key) == std::get<1>(to.key)) ||
+                  along <= 0 || along > 1.2f || std::abs(delta.y) > .15f ||
+                  length(delta - tangent * along) > .2f ||
+                  dot(tangent, to.tangent(0)) < .98f)
+                continue;
+              ambiguous |= continuation.has_value();
+              continuation = i;
+            }
+          }
+        if (continuation && !ambiguous) {
+          const auto next = *continuation;
+          const auto point = graph[next].points.front();
+          from.lengths.push_back(from.total() + length(point - end));
+          from.points.push_back(point);
+          from.low = {std::min(from.low.x, point.x),
+                      std::min(from.low.y, point.y),
+                      std::min(from.low.z, point.z)};
+          from.high = {std::max(from.high.x, point.x),
+                       std::max(from.high.y, point.y),
+                       std::max(from.high.z, point.z)};
+          from.next.push_back(next);
+          incoming[next] = true;
+          ++stats.connections;
+        }
+      }
       if (from.next.empty())
         ++stats.exits;
     }
@@ -618,7 +661,18 @@ struct Traffic::Data {
       if (it == lookup.end())
         return true;
       move.lane = it->second;
-      move.route.clear();
+      std::deque<Index> retained;
+      auto previous = move.lane;
+      for (auto next : move.route) {
+        const auto found = lookup.find(old[next].key);
+        if (found == lookup.end() || graph[found->second].density <= 0 ||
+            std::ranges::find(graph[previous].next, found->second) ==
+                graph[previous].next.end())
+          break;
+        retained.push_back(found->second);
+        previous = found->second;
+      }
+      move.route = std::move(retained);
       move.progress = std::min(move.progress, graph[move.lane].total());
       move.locate(graph[move.lane]);
       return false;
@@ -825,7 +879,14 @@ struct Traffic::Data {
           // entire signal cycle. Only release a car behind
           // that tail if its full chosen arc clears the stopped
           // body. The signal and per-step SAT tests still apply.
-          if (theirs < 0 && other.stalled > 2) {
+          const auto priority = [](const Lane &l, Id id) {
+            return std::tuple{l.priority, l.blinker == 0,
+                              std::numeric_limits<Id>::max() - id};
+          };
+          const bool our_turn =
+              move.stalled > 2 && priority(lane, move.agent.id) >
+                                      priority(other_lane, other.agent.id);
+          if ((theirs < 0 || our_turn) && other.stalled > 2) {
             const auto &stationary = bodies[candidate.actor];
             bool clear = true;
             for (float d = -crossing.clearance;
@@ -837,10 +898,6 @@ struct Traffic::Data {
             if (clear)
               continue;
           }
-          const auto priority = [](const Lane &l, Id id) {
-            return std::tuple{l.priority, l.blinker == 0,
-                              std::numeric_limits<Id>::max() - id};
-          };
           if (theirs < crossing.clearance - .15f ||
               priority(other_lane, other.agent.id) >
                   priority(lane, move.agent.id)) {
@@ -886,6 +943,26 @@ struct Traffic::Data {
           agent.priority_warning = true;
     };
     warning(lane, -move.progress);
+    const auto &last_lane =
+        graph[move.route.empty() ? move.lane : move.route.back()];
+    const bool dead_end = std::ranges::none_of(
+        last_lane.next, [&](Index next) { return graph[next].density > 0; });
+    const auto player_delta = body.centre - bus->centre;
+    const bool near_player = dot(player_delta, player_delta) < 80 * 80;
+    if (car && !last_lane.junction && dead_end && near_player) {
+      float terminal = lane.total() - move.progress;
+      for (auto next : move.route)
+        terminal += graph[next].total();
+      const float remaining = terminal - body.half_length - .35f;
+      room = std::min(room, remaining);
+      if (remaining < .2f && agent.speed < .05f) {
+        move.endpoint_wait += dt;
+        if (move.endpoint_wait >= 8)
+          return false;
+      } else
+        move.endpoint_wait = 0;
+    } else
+      move.endpoint_wait = 0;
     // Preview the chosen branch. Signal controls apply at lane entry.
     float distance = lane.total() - move.progress;
     for (auto i : move.route) {
@@ -941,7 +1018,7 @@ struct Traffic::Data {
       // the bumper even after moving beyond its leading plane.
       const bool nose = !car && other && other->agent.kind == 0 &&
                         other->stalled > 1.5f &&
-                        dot(body.forward, target.forward) < -.15f &&
+                        dot(body.forward, target.forward) < .75f &&
                         dot(delta, target.forward) < 0;
       if (nose && move.sidestep != 0 && std::abs(forward) < 4 &&
           std::abs(across) < reach + .7f)
@@ -955,6 +1032,24 @@ struct Traffic::Data {
         // This does not grant any extra forward stopping room.
         if (nose && move.stalled > 1.5f && forward < 4 && avoid == 0)
           avoid = across < 0 ? 1.f : -1.f;
+        if (nose && move.stalled > 1.5f && gap < .5f) {
+          // At a perpendicular crossing the stationary bumper and the
+          // walker's tangent can overlap without intersecting either body.
+          // Let the person clear the lane if their actual path is clear.
+          std::array<Mat4, 17> poses;
+          const auto count = preview(move, poses, .25f);
+          bool clear = count >= 3;
+          for (Index i = 0; i < count && clear; ++i)
+            clear = !Body(poses[i], agent.length, agent.width)
+                         .overlaps(target, .04f);
+          if (clear)
+            return;
+          // If the bumper physically obstructs the path, step back
+          // along the authored walk to let the stopped car clear.
+          // The normal footprint check also guards the backward step.
+          if (move.stalled > 5 && move.progress > .5f && move.yield_step <= 0)
+            move.yield_step = 3.25f;
+        }
         if (!car && other && other->agent.kind == 1 && move.stalled > 1.5f &&
             dot(target.forward, body.forward) < .45f && forward < nearest) {
           avoid = across < .05f ? 1.f : -1.f;
@@ -999,6 +1094,25 @@ struct Traffic::Data {
           if (clear)
             return;
         }
+        // A stopped car on a curved junction can appear to overlap a
+        // neighbour in the tangent frame even though its chosen lane
+        // curves clear. Recover without removing either vehicle.
+        if (car && move.stalled > 2 && gap < 1.5f &&
+            ((other && other->agent.speed < .1f) ||
+             (player && std::abs(bus_speed) < .1f))) {
+          std::array<Mat4, 25> poses;
+          const auto count = preview(move, poses, .5f);
+          bool clear = count >= 6;
+          for (Index i = 0; i < count && clear; ++i)
+            clear = !Body(poses[i], agent.length, agent.width)
+                         .overlaps(target, .08f);
+          if (clear)
+            return;
+        }
+        if (car && scheduled_bus && move.stalled > 5 && gap < .5f &&
+            dot(target.forward, body.forward) < .85f && move.progress > .5f &&
+            move.yield_step <= 0)
+          move.yield_step = 3.25f;
         // A queue behind a bus travelling in the same direction
         // is ordinary traffic. Only a crossing or oncoming player
         // blocking this car more closely than another obstacle
@@ -1166,6 +1280,7 @@ struct Traffic::Data {
         blocked = true;
         break;
       }
+    const auto old_position = agent.transform.point({});
     if (!blocked) {
       candidates(next.centre, 6.f, nearby_collision);
       for (auto i : nearby_collision) {
@@ -1190,6 +1305,13 @@ struct Traffic::Data {
     agent.speed = blocked || travel >= room ? 0 : speed;
     move.stalled = agent.speed < .05f ? move.stalled + dt : 0;
     move.locate(graph[move.lane]);
+    if (!blocked) {
+      const auto movement = agent.transform.point({}) - old_position;
+      const float direction =
+          car && dot(movement, agent.transform.vector({0, 0, 1})) < 0 ? -1.f
+                                                                      : 1.f;
+      agent.travelled += direction * length(movement);
+    }
     return true;
   }
 
@@ -1232,6 +1354,7 @@ struct Traffic::Data {
     if (seconds == 0) {
       pending_seconds = 0;
       publish();
+      previous_agents = public_agents;
       return;
     }
     // Player envelopes and the signal clock still update every host tick.
@@ -1434,6 +1557,13 @@ void Traffic::interpolate(float fraction, std::vector<Agent> &out) const {
       agent.transform =
           interpolate_pose(prior->transform, agent.transform, alpha);
       agent.speed = std::lerp(prior->speed, agent.speed, alpha);
+      if (agent.kind == 1)
+        agent.speed = std::max(
+            agent.speed,
+            static_cast<float>(std::abs(agent.travelled - prior->travelled) /
+                               (.02 * data->update_interval)));
+      agent.travelled = std::lerp(prior->travelled, agent.travelled,
+                                  static_cast<double>(alpha));
     }
   }
 }

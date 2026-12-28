@@ -56,9 +56,18 @@ struct Plan {
 class Planner {
     struct Submission {
         Packet packet;
-        float order;
         bool blend;
     };
+    struct Group {
+        RenderStage stage;
+        float order;
+        std::size_t first, count;
+    };
+    struct Scratch {
+        std::vector<Submission> submissions;
+        std::vector<Group> groups;
+    };
+    struct Worker;
     struct PartBounds {Point3 center,half;};
     struct Entry {
         std::weak_ptr<const Mesh> owner;
@@ -74,13 +83,16 @@ class Planner {
     std::unordered_map<const Mesh*,Entry> cache;
     Plan result;
     std::vector<WorldDraw> world;
-    std::vector<Submission> submissions;
+    Scratch scratch;
+    std::array<std::unique_ptr<Worker>,2> workers;
 public:
+    Planner();
+    ~Planner();
     const Plan& prepare(const Frame&,std::span<const std::uint8_t> mirror_updates={});
     const Plan& prepare(Frame&&)=delete;
     void reset();
 private:
-    void view(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height);
+    void view(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height,Scratch&);
 };
 
 // Mirror timing belongs to a consuming renderer, separate from simulation ticks.

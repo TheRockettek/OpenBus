@@ -18,6 +18,8 @@ struct Agent {
     // civilian car's path. Negative suppresses the vehicle horn.
     float horn_distance=-1;
     bool priority_warning=false;
+    // Completed ground travel used by presentation, interpolated with pose.
+    double travelled{};
 };
 
 // Presentation-only interpolation of completed authoritative poses.

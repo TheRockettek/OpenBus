@@ -156,7 +156,7 @@ endif()
 
 # This target and the scene data contain no API-specific GPU objects.
 add_library(omsi_render native/render/frame.cpp native/render/layers.cpp native/render/plan.cpp native/render/sky.cpp)
-target_link_libraries(omsi_render PUBLIC omsi_script)
+target_link_libraries(omsi_render PUBLIC omsi_script PRIVATE Threads::Threads)
 add_subdirectory(native/assets)
 add_subdirectory(native/world)
 add_subdirectory(native/vehicle)

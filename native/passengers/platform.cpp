@@ -143,8 +143,9 @@ Point3 Platform::goal(std::size_t index, std::uint64_t id, bool lead) {
       1.45f + 1.01f * column + .28f * (variation(id, 3) - .5f);
   const float longitudinal =
       .62f + .51f * column + 1.10f * row + .3f * (variation(id, 4) - .5f);
+  const auto base = receiving && index < 6 ? curb : anchor;
   auto p = lead ? curb + side * .12f
-                : anchor + side * lateral - forward * longitudinal;
+                : base + side * lateral - forward * longitudinal;
   auto &slot = slots[index];
   if (!slot.sampled ||
       std::hypot(slot.position.x - p.x, slot.position.z - p.z) > .12f) {
@@ -221,9 +222,10 @@ void Platform::advance(float dt) {
     const auto row = rows[column]++;
     const auto index = 2 * row + column;
     const bool lead = &rider == &line.front() && receiving;
+    const bool staging = lead || (receiving && index < 6 && line.size() > 2);
     if (rider.waiting_place != none) {
       const auto &place = layout.places[rider.waiting_place];
-      if (!lead && !rider.walking &&
+      if (!staging && !rider.walking &&
           length(rider.position - place.position) < .001f)
         continue;
       if (rider.seated) {
@@ -232,15 +234,20 @@ void Platform::advance(float dt) {
         rider.seated = false;
       }
       const auto feet = place.position - Point3{0, place.height, 0};
-      if (walk(rider, lead ? goal(0, rider.id, true) : feet, dt)) {
+      const auto target =
+          staging ? goal(lead ? 0 : index, rider.id, lead) : feet;
+      const bool close = ahead[column] && length(ahead[column]->position -
+                                                 rider.position) < .76f;
+      if ((!lead && staging && close) || walk(rider, target, dt)) {
         rider.walking = false;
-        if (!lead) {
+        if (!staging) {
           rider.position = place.position;
           rider.heading = place.heading;
           rider.waiting_height = place.height;
           rider.seated = place.height > 0;
         }
       }
+      ahead[column] = &rider;
       continue;
     }
     const auto p = goal(std::min(index, limit - 1), rider.id, lead);
@@ -308,6 +315,14 @@ void Platform::finish() {
 
 std::uint64_t Platform::first(std::uint64_t fallback) const {
   return line.empty() ? fallback : line.front().id;
+}
+
+bool Platform::entrance_ready() const {
+  // Maps without authored waiting places still have timetable demand.
+  // A visible lead passenger, however, must reach the actual doorway.
+  return line.empty() ||
+         (receiving && !line.front().seated &&
+          length(line.front().position - (curb + side * .12f)) <= 1.f);
 }
 
 std::optional<Rider> Platform::take() {

@@ -1,5 +1,6 @@
 #include "audio/audio.hpp"
 #include "benchmark.hpp"
+#include "canvas.hpp"
 #include "input.hpp"
 #include "journey.hpp"
 #include "render/backend.hpp"
@@ -324,7 +325,7 @@ struct Ride {
   SDL_Window *window;
   std::optional<assets::Season> loaded_season;
   std::optional<render::Frame> frozen_frame;
-  std::string sweep_overlay;
+  std::string sweep_phase, sweep_metrics_text;
 
   bool static_menu() const {
     return ui.frozen() && !ui.configuring && !ui.inspector.open() &&
@@ -621,11 +622,14 @@ struct Ride {
         ui.last = device.render(frame);
       ui.draw(frame, sim, scene);
     }
-    if (!sweep_overlay.empty()) {
-      frame.ui.box(8, 8, static_cast<float>(w) - 16, 34,
-                   render::rgb(0x101c28, .9f), 4);
-      frame.ui.text(18, 15, 16, sweep_overlay, render::rgb(0xffffff),
-                    static_cast<float>(w) - 36);
+    if (!sweep_phase.empty()) {
+      Canvas c(frame);
+      // Leave the speed, minimap, route status and bottom-centre hints visible.
+      const float x = c.w / 2 - 210, y = c.h - 120;
+      c.box(x, y, 420, 48, render::rgb(0x101c28, .9f), 6);
+      c.text(x + 12, y + 4, 15, sweep_phase, render::rgb(0xffffff), 396);
+      c.text(x + 12, y + 25, 13, sweep_metrics_text, render::rgb(0xffffff),
+             396);
     }
     if (final)
       write_scene_report(sim, scene, frame, sound ? &sound->stats() : nullptr);
@@ -903,13 +907,13 @@ void settings_sweep(Ride &ride, render::Device &device, SDL_Window *window) {
     }
     if (elapsed >= next_overlay) {
       next_overlay = elapsed + .5;
-      ride.sweep_overlay = std::string(sweep_names[phase]) + " | " +
-                           std::to_string(static_cast<int>(elapsed)) + "/" +
-                           std::to_string(static_cast<int>(duration)) +
-                           "s | FPS " + sweep_number(latest[0]) + " | Draws " +
-                           sweep_number(latest[1], 0) + " | Triangles " +
-                           sweep_number(latest[2], 0) + " | Textures " +
-                           sweep_number(latest[3], 0);
+      ride.sweep_phase = std::string(sweep_names[phase]) + " | " +
+                         std::to_string(static_cast<int>(elapsed)) + "/" +
+                         std::to_string(static_cast<int>(duration)) + "s";
+      ride.sweep_metrics_text = "FPS " + sweep_number(latest[0]) + " | Draws " +
+                                sweep_number(latest[1], 0) + " | Triangles " +
+                                sweep_number(latest[2], 0) + " | Textures " +
+                                sweep_number(latest[3], 0);
     }
     ride.render_frame(
         device, false, nullptr,

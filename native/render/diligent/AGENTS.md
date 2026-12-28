@@ -10,7 +10,7 @@ Owns DiligentCore integration, device lifetime, passes, resource caches, shaders
 
 - Build the pinned Vulkan provider only for the built-in desktop configuration. Keep third-party code out of native tracing. Compile and embed SPIR-V at build time.
 - Both visible and offscreen rendering use the same device and passes. Render offscreen without a window surface for hidden captures. Return top-left RGBA8, respecting staging pitch and color format.
-- Cache pipeline states by compatible pass and raster state. Keep each submitted binding valid until the GPU retires it. Upload mesh and shadow constants in packet order to growable buffers. Respect device offset alignment in both stages and invalidate bindings on resize. Reserve discard maps for per-view data, instances, effects and UI.
+- Cache pipeline states by compatible pass and raster state. Keep each submitted binding valid until the GPU retires it. Upload mesh and shadow constants in packet order to growable buffers. Respect device offset alignment in both stages and invalidate bindings on resize. Reserve discard maps for per-view data, instances, effects and UI. Cache resolved material texture views by immutable path identity within a single world pass; invalidate before each new view or attachment change.
 - Preserve the planner's order, camera-relative surface precision, display-space blending, linear data maps and sRGB color decoding. Resolve the upward world image to the top-left output once before UI. Reuse the same world image when frozen.
 
 ## Work Guidance

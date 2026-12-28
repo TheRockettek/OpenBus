@@ -49,6 +49,7 @@ public:
     Session(Options,Progress progress={});
     Session(const Session&)=delete;
     const vehicle::State& state() const { return bus->state(); }
+    Mat4 presentation_pose(float fraction=1,std::size_t section=0) const;
     std::size_t expected_stops() const {
         // Only assess calls for which this driver accepted responsibility.
         // A teleport resets the route to the first call.
@@ -79,6 +80,7 @@ public:
     float status_seconds=0;
     void message(std::string value);
 private:
+    std::array<std::vector<Mat4>,2> previous_poses;
     friend class Journey;
     bool recording=false,overflow=false;
     std::vector<Command> commands,history;

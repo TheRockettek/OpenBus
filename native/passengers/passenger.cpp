@@ -103,8 +103,10 @@ struct Motion {
   std::vector<Step> steps;
   std::size_t index = 0;
   std::size_t entrance_steps = 0; // leading waypoints up to the door sill
+  Point3 service_position{};
+  std::size_t service_node = none;
   float speed = 1.2f;
-  bool outside = false, rear_exit = false;
+  bool outside = false, rear_exit = false, accepted_closed = false;
   std::size_t exit_door = 0;
   std::size_t footfalls = 0;
 };
@@ -155,6 +157,7 @@ struct Cabin::Impl {
   detail::Platform platform{layout};
   std::array<bool, 8> exit_requests{};
   std::bitset<8> entry_lanes, exit_lanes;
+  bool entry_flags_declared = false;
   std::vector<Rider> riders;
   std::vector<std::string> departures;
   std::vector<std::string> footfalls;
@@ -170,6 +173,7 @@ struct Cabin::Impl {
   unsigned onboard = 0;
   float cooldown = 0;
   bool waiting = false;
+  bool entering = false;
   float release_grace = 0;
 
   Impl(const Content &game, const std::filesystem::path &bus)
@@ -189,6 +193,7 @@ struct Cabin::Impl {
     exit_requests = {};
     entry_lanes.reset();
     exit_lanes.reset();
+    entry_flags_declared = false;
     individual_doors = bus && door_count && door_count == bus->door_count() &&
                        door_count < open.size();
     if (individual_doors) {
@@ -214,6 +219,8 @@ struct Cabin::Impl {
              ++i) {
           const auto number = door_numbers[doors[i].point];
           const auto it = vars.find(names[base + i]);
+          if (base == 0 && it != vars.end())
+            entry_flags_declared = true;
           if (open[number] && (base != 0 || number == 1) && it != vars.end() &&
               it->second > .5f)
             flags.set(i);
@@ -305,6 +312,7 @@ struct Cabin::Impl {
     cooldown = 0;
     last_open = {};
     waiting = false;
+    entering = false;
     release_grace = 0;
     last_boarded = boarded;
     last_alighted = alighted;
@@ -335,12 +343,16 @@ struct Cabin::Impl {
     if (layout.exits.empty())
       return bus.state().door_front >= .65f;
     const bool individual = door_count == bus.door_count();
-    for (const auto &exit : layout.exits) {
+    for (std::size_t i = 0; i < layout.exits.size(); ++i) {
+      const auto &exit = layout.exits[i];
       const auto door = door_numbers[exit.point];
       const float opening = individual  ? bus.door_opening(door)
                             : door == 1 ? bus.state().door_front
                                         : bus.state().door_rear;
-      if (opening >= (door == 1 ? .65f : .60f))
+      const auto &vars = bus.machine().locals;
+      const auto flag = vars.find("pax_exit" + std::to_string(i) + "_open");
+      if (opening >= (door == 1 ? .65f : .60f) &&
+          (flag == vars.end() || flag->second > .5f))
         return true;
     }
     return false;
@@ -392,25 +404,20 @@ struct Cabin::Impl {
     return none;
   }
 
-  void buyer(bool active) {
-    waiting = active;
-    if (!active || !layout.ticket_sale || onboard >= capacity() ||
-        buyer_index() != none)
-      return;
-    std::vector<std::size_t> gates;
-    for (const auto &entry : layout.entries)
-      if (entry.ticket_sale && door_numbers[entry.point] == 1)
-        gates.push_back(entry.point);
-    if (gates.empty())
-      return;
+  bool approach_service(const ServicePoint &service,
+                        const std::vector<std::size_t> &gates) {
+    if (gates.empty() || onboard >= capacity() || buyer_index() != none)
+      return false;
     const auto routes = network.routes(gates, false);
-    auto node = layout.ticket_sale->point;
+    auto node = service.point;
     if (!std::isfinite(routes[node].length))
-      return;
+      return false;
     const auto source = platform.take();
     auto &rider = add(none, source);
     rider.buying = true;
     auto &motion = motions.back();
+    motion.service_position = service.position;
+    motion.service_node = service.point;
     while (routes[node].via != none) {
       motion.steps.push_back(step(node, routes[node].link));
       node = routes[node].via;
@@ -419,6 +426,77 @@ struct Cabin::Impl {
     std::reverse(motion.steps.begin(), motion.steps.end());
     enter(rider, motion, node, source);
     release_grace = 2; // allow the service clock to commit the transfer
+    return true;
+  }
+
+  void buyer(bool active) {
+    waiting = active || entering;
+    if (!active || !layout.ticket_sale)
+      return;
+    if (const auto buyer = buyer_index(); buyer != none) {
+      // A validating passenger can discover that a cash sale is needed.
+      // If the counter is on a different path node, walk there before
+      // completing admission rather than moving the person instantly.
+      auto &rider = riders[buyer];
+      auto &motion = motions[buyer];
+      if (!entering || rider.walking ||
+          motion.service_node == layout.ticket_sale->point)
+        return;
+      const auto from = near_walker(rider);
+      const auto routes = network.routes({from}, false);
+      auto node = layout.ticket_sale->point;
+      if (!std::isfinite(routes[node].length))
+        return;
+      motion.steps.clear();
+      motion.index = motion.entrance_steps = 0;
+      motion.service_node = node;
+      motion.service_position = layout.ticket_sale->position;
+      while (routes[node].via != none) {
+        motion.steps.push_back(step(node, routes[node].link));
+        node = routes[node].via;
+      }
+      std::reverse(motion.steps.begin(), motion.steps.end());
+      if (!motion.steps.empty())
+        start(rider, motion.steps.front().target - rider.position);
+      return;
+    }
+    std::vector<std::size_t> gates;
+    for (const auto &entry : layout.entries)
+      if (entry.ticket_sale && door_numbers[entry.point] == 1)
+        gates.push_back(entry.point);
+    approach_service(*layout.ticket_sale, gates);
+  }
+
+  bool prepare_boarding(const vehicle::Bus &bus) {
+    if (const auto i = buyer_index(); i != none)
+      return !riders[i].walking;
+    poses(&bus);
+    if (!platform.entrance_ready() ||
+        (entry_flags_declared && entry_lanes.none()))
+      return false;
+    const auto gates = portals(false, bus.state().door_front >= .65f, false);
+    if (gates.empty() || onboard >= capacity())
+      return false;
+    const auto &service =
+        layout.validator ? layout.validator : layout.ticket_sale;
+    ServicePoint fallback;
+    fallback.position = layout.points[gates.front()];
+    fallback.point = gates.front();
+    const auto point = service.value_or(fallback);
+    // Wait for the preceding rider to clear the fare position and door.
+    for (std::size_t i = 0; i < riders.size(); ++i) {
+      const auto &rider = riders[i];
+      if (rider.walking && !rider.alighting &&
+          (motions[i].index < motions[i].entrance_steps ||
+           (rider.section == layout.section(point.point) &&
+            length(rider.position - layout.points[point.point]) < .7f)))
+        return false;
+    }
+    entering = approach_service(point, gates);
+    if (!entering && point.point != fallback.point)
+      entering = approach_service(fallback, gates);
+    waiting = entering;
+    return false;
   }
 
   bool board() {
@@ -468,6 +546,7 @@ struct Cabin::Impl {
       motion.index = 0;
       motion.entrance_steps = 0;
       waiting = false;
+      entering = false;
     }
     std::size_t current = seat.point;
     while (routes[current].via != none) {
@@ -546,6 +625,10 @@ struct Cabin::Impl {
     motion.outside = layout.next_vehicle != current;
     motion.rear_exit = door_numbers[current] > 1;
     motion.exit_door = door_numbers[current];
+    const bool available = individual_doors   ? open[motion.exit_door]
+                           : motion.rear_exit ? rear
+                                              : front;
+    motion.accepted_closed = accepted && !available;
     // A late counter change records an already accepted crossing. A
     // second request here would reopen the last stop's closed door.
     if (individual_doors && open[motion.exit_door]) {
@@ -574,11 +657,11 @@ struct Cabin::Impl {
         ++motion.index;
         continue;
       }
-      // Retire a committed exit at the door sill if it closed while
-      // the rider was walking along the aisle.
+      // A live passenger waits for the exit to reopen. Only a late
+      // already-committed counter transfer may retire at a closed sill.
       if (motion.outside && !door_open &&
           motion.index + 1 == motion.steps.size())
-        return true;
+        return motion.accepted_closed;
       const auto direction = delta / distance;
       float travel =
           std::min(distance, remaining / (1 + std::abs(direction.y) * 0.55f));
@@ -612,7 +695,7 @@ struct Cabin::Impl {
     if (rider.alighting)
       return true;
     if (rider.buying) {
-      const auto counter = layout.ticket_sale->position - rider.position;
+      const auto counter = motion.service_position - rider.position;
       rider.heading = std::atan2(counter.x, counter.z);
       rider.walking = false;
       rider.link = none;
@@ -649,6 +732,10 @@ struct Cabin::Impl {
     target = std::min(target, capacity());
     const bool in = front >= 0.65f;
     const bool out = rear >= 0.60f;
+    if (entering && !in) {
+      entering = false;
+      waiting = false;
+    }
     platform.reconcile(next_id, buyer_index() != none);
     double remaining = seconds;
     while (remaining > 0) {
@@ -724,6 +811,12 @@ struct Cabin::Impl {
     for (std::size_t i = 0; i < exit_requests.size(); ++i)
       if (exit_requests[i])
         bus.request_exit(i);
+    for (std::size_t n = 0; n < riders.size(); ++n)
+      if (riders[n].alighting && !motions[n].accepted_closed)
+        for (std::size_t i = 0;
+             i < std::min(layout.exits.size(), exit_requests.size()); ++i)
+          if (door_numbers[layout.exits[i].point] == motions[n].exit_door)
+            bus.request_exit(i);
     for (const auto &event : footfalls)
       bus.machine().notify("step", event);
     for (const auto &line : departures)
@@ -781,6 +874,9 @@ bool Cabin::crossing_doors() const {
 }
 bool Cabin::exit_available(const vehicle::Bus &bus) const {
   return impl_->exit_available(bus);
+}
+bool Cabin::prepare_boarding(const vehicle::Bus &bus) {
+  return impl_->prepare_boarding(bus);
 }
 bool Cabin::rear_crossing() const {
   for (std::size_t i = 0; i < impl_->riders.size(); ++i)

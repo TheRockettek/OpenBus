@@ -22,11 +22,11 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - Asset regressions verify shared texture identity and animation history across hidden parts. The Diligent display tests check linear and color variants independently alongside material and view state transitions.
 
-- Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
+- Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows, identical serial and busy parallel view packet order, and skipped mirror worker reuse. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
 
-- Traffic regressions compare serial, worker-prepared and session-worker solver outcomes at high population, including replenishment and articulated footprints at both update intervals, and check half-rate motion, interpolation, reset behavior, and crossing clearance with separated segments and grazing opposing turns.
+- Traffic regressions compare serial, worker-prepared and session-worker solver outcomes at high population, including replenishment and articulated footprints at both update intervals, and check half-rate motion, interpolation across replenishment, reset behavior, continuous spline seams, closed branches and crossing clearance with separated segments and grazing opposing turns.
 
-- Host option regressions verify the Kowloon sweep scenario, duration override and incompatible execution modes.
+- Host option regressions verify the Kowloon sweep scenario, duration override and incompatible execution modes. Installed desktop controls verify that settings sweeps start with the speed gauge and minimap visible.
 
 - Check projected mirror visibility, independent primary and reflected size culling, passenger doorway completion, and automatic focus-loss behavior in the respective host, planner, passenger and desktop fixtures.
 
@@ -34,7 +34,7 @@ Keep default CTest offline with synthetic fixtures. Gate installation tests on e
 
 - Asset and host regressions cover scenery bounds across hidden meshes, offset origins, unknown animation envelopes, reflected visibility, retained shadows and UK LED signal phase channels, map light influence, ICU400 script opacity and blind selection. Navigation regressions cover the lateral berth target for a long vehicle on a late lane change.
 
-- Verify rear-only exit availability, accepted-transfer exit selection, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states.
+- Verify rear-only exit availability, accepted-transfer exit selection, Kowloon fare-point approach and middle-door alighting, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states. The optional installed Kowloon journey verifies all five 8P calls with a 250 m scenery range.
 
 ## Work Guidance
 

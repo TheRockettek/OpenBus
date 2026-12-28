@@ -268,6 +268,8 @@ void berth_approach() {
     CHECK(guide.sample(stop-8).x<2 && std::abs(approach.point.x-3)<.001f);
     CHECK(approach.alignment==1);
     CHECK(std::abs(approach.point.z-guide.sample(stop-8).z)<.001f);
+    CHECK(navigation::berth_aligned(guide,stop,guide.sample(stop),{0,0,1}));
+    CHECK(!navigation::berth_aligned(guide,stop,guide.sample(stop)+Point3{-3,0,0},{0,0,1}));
     app::Guide straight;
     straight.points={{0,0,0},{0,0,40}};
     straight.distances={0,40};

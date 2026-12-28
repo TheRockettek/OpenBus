@@ -182,6 +182,7 @@ int run(Options options) {
   const bool until_parked = journey.automatic && !sim.options.explicit_frames;
   auto last_distance = sim.state().distance;
   int last_move = sim.frame;
+  auto last_boarded = sim.route.boarded, last_alighted = sim.route.alighted;
   auto frames = sim.options.frames;
   if (until_parked && frames > 0 && sim.options.trip_count > 1)
     frames =
@@ -199,9 +200,13 @@ int run(Options options) {
       continue;
     if (parked(sim) || sim.route.stands.size() < 2)
       break;
-    if (sim.route.layover > 0 || sim.state().distance - last_distance > 1) {
+    if (sim.route.layover > 0 || sim.state().distance - last_distance > 1 ||
+        sim.route.boarded != last_boarded ||
+        sim.route.alighted != last_alighted) {
       last_move = sim.frame;
       last_distance = sim.state().distance;
+      last_boarded = sim.route.boarded;
+      last_alighted = sim.route.alighted;
     }
     // A broken guide or an incompatible door script must not keep a
     // validator waiting indefinitely. Fixed-length runs always finish.

@@ -216,6 +216,60 @@ void exits(const Content& game,const std::string& file,std::size_t count) {
     std::cout<<file<<" isolated departure paths="<<count-1<<" including accepted late crossings\n";
 }
 
+void kowloon_doors(const Content& game,const std::string& file) {
+    vehicle::Config cfg;
+    cfg.bus=game.require(file);
+    vehicle::Bus bus(cfg);
+    Cabin cabin(game,file);
+    const auto& layout=cabin.layout();
+    const auto doors=layout.door_map();
+    check(bus.door_count()==2 &&
+          std::ranges::all_of(layout.entries,[&](const auto& d){return doors[d.point]==1;}) &&
+          std::ranges::all_of(layout.exits,[&](const auto& d){return doors[d.point]==2;}),
+          "Kowloon authored front entries and middle exits");
+    const vehicle::Controls stopped{.brake=1};
+    bus.step(.5f,stopped);
+    check(bus.trigger("vehicle_door_1"),"Kowloon front control");
+    bus.step(5,stopped);
+    check(bus.door_opening(1)>.9f && !cabin.exit_available(bus),
+          "Kowloon front door cannot discharge passengers");
+    check(!cabin.prepare_boarding(bus) && cabin.onboard()==0,
+          "Kowloon admission waits for entrance approach");
+    float elapsed=0;
+    while (!cabin.prepare_boarding(bus) && elapsed<15) {
+        cabin.buyer(false);
+        cabin.update(.02f,0,bus,0,0);
+        elapsed+=.02f;
+    }
+    check(elapsed>.5f && elapsed<15 && cabin.riders().size()==1 &&
+          !cabin.riders().front().walking && cabin.onboard()==0,
+          "Kowloon rider reaches the validator before admission");
+    const auto id=cabin.riders().front().id;
+    cabin.update(.02f,1,bus,1,0);
+    check(cabin.onboard()==1 && cabin.riders().front().id==id,
+          "Kowloon admitted rider retains identity");
+    cabin.update(15,1,bus,1,0);
+    check(bus.trigger("vehicle_door_2"),"Kowloon middle door control");
+    bus.step(5,stopped);
+    check(cabin.exit_available(bus),"Kowloon middle exit becomes available");
+    bool left=false;
+    bus.set_event_sink([&](std::string_view kind,std::string_view text) {
+        if (kind!="voice_at" || !text.ends_with(" goodbye")) return;
+        std::istringstream input{std::string(text)};
+        std::size_t section;
+        Point3 p;
+        check(static_cast<bool>(input>>section>>p.x>>p.y>>p.z),"Kowloon exit point");
+        check(std::ranges::any_of(layout.exits,[&](const auto& d){
+            return doors[d.point]==2 && layout.section(d.point)==section &&
+                   std::abs(layout.points[d.point].z-p.z)<.01f;
+        }),"Kowloon passenger used the middle exit");
+        left=true;
+    });
+    cabin.update(30,0,bus,1,1);
+    check(left && !cabin.onboard() && cabin.riders().empty(),"Kowloon alighting complete");
+    std::cout<<"Kowloon entrance pacing and middle exit passed\n";
+}
+
 void exercise(const Content& game, const std::string& file, unsigned expected, unsigned expected_standing,
               unsigned rear = 0, unsigned exit_count = 2) {
     Cabin cabin(game, file);
@@ -307,6 +361,8 @@ int main(int argc, char** argv) try {
     if (!game.find(a325).empty()) exercise(game,a325,182,131,112,8);
     if (!game.find(a325).empty()) exits(game,a325,5);
     if (!game.find(a525).empty()) exercise(game,a525,167,92,97,6);
+    const auto* kowloon="Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus";
+    if (!game.find(kowloon).empty()) kowloon_doors(game,kowloon);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "Installed passenger test failed: " << e.what() << '\n';

@@ -117,6 +117,9 @@ public:
     // True while an accepted passenger still needs an open doorway.
     bool crossing_doors() const;
     bool exit_available(const vehicle::Bus&) const;
+    // Start one entrance approach and return true when that rider reaches
+    // the validator or fare position. The route commits admission afterward.
+    bool prepare_boarding(const vehicle::Bus&);
     bool rear_crossing() const;
     unsigned onboard() const;
     unsigned capacity() const;

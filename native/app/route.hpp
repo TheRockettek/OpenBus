@@ -79,18 +79,18 @@ struct Route {
     // Pure path assembly is shared by the player and scheduled services.
     void prepare(const Schedule&,const fs::path& timetable);
     void bind(const std::map<std::size_t,Region>& regions,const Schedule&,const TerrainMap* map=nullptr);
-    void start(const Landscape&,vehicle::Bus&,const fs::path& timetable);
+    void start(Landscape&,vehicle::Bus&,const fs::path& timetable);
     void seek(vehicle::Bus&,std::size_t stop);
-    void refresh(const Landscape&,const vehicle::Bus&);
+    void refresh(Landscape&,const vehicle::Bus&);
     struct Observation {
         Point3 nose,forward;
         float speed{};
         world::RoadReading guided;
     };
-    Observation prepare_step(const Landscape&,vehicle::Bus&);
+    Observation prepare_step(Landscape&,vehicle::Bus&);
     void observe_road(float dt,const world::Traffic&,const Observation&);
-    void step_service(float dt,const Landscape&,vehicle::Bus&,ticketing::Desk*,const passengers::Cabin*);
-    void step(float dt,const Landscape&,vehicle::Bus&,ticketing::Desk* desk=nullptr,const passengers::Cabin* cabin=nullptr);
+    void step_service(float dt,const Landscape&,vehicle::Bus&,ticketing::Desk*,passengers::Cabin*);
+    void step(float dt,Landscape&,vehicle::Bus&,ticketing::Desk* desk=nullptr,passengers::Cabin* cabin=nullptr);
     const Stand* current() const;
     unsigned waiting() const;
     float stand_heading() const; // radians, positive from +Z towards +X
@@ -98,6 +98,8 @@ struct Route {
     bool waypoint_halt(std::size_t i) const;
     const RoadReport& road() const {return monitor.report();}
 private:
+    // Route-only tile data survives scenery streaming; no render meshes or collisions.
+    std::map<std::size_t,Region> route_regions;
     world::RoadMonitor monitor;
     std::vector<bool> pass;
     std::size_t last_call{};

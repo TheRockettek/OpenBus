@@ -53,6 +53,15 @@ class Renderer final : public Device {
   Planner planner;
   std::unordered_map<const Mesh *, Geometry> geometry;
   const Mesh *active_mesh{};
+  struct TextureLookup {
+    const std::filesystem::path *path{};
+    ITextureView *view{};
+    unsigned mode{};
+  };
+  // Material paths are stable for the lifetime of the frame. A small
+  // direct-mapped cache avoids path hashing and generated-image lookups
+  // for repeated materials within one view, without retaining GPU objects.
+  std::array<TextureLookup, 4096> texture_lookups{};
   std::weak_ptr<const StarCatalog> star_owner;
   BufferHandle star_buffer, particle_buffer;
   std::vector<Sprite> sprites;
@@ -111,6 +120,21 @@ private:
   void render_mirrors(const Frame &, const Plan &);
   void render_primary(const Frame &, const ViewPlan &);
   Stats render_scene(const Frame &, bool cache);
+
+  OPENBUS_TRACE_LEAF ITextureView *
+  material_view(const Frame &f, const std::filesystem::path &path,
+                Sampling sampling = Sampling::Repeat, bool linear = false) {
+    const unsigned mode =
+        static_cast<unsigned>(sampling) * 2 + unsigned(linear);
+    const auto key = reinterpret_cast<std::uintptr_t>(&path) >> 3;
+    auto &slot =
+        texture_lookups[(key * 16777619u ^ mode) % texture_lookups.size()];
+    if (slot.path == &path && slot.mode == mode)
+      return slot.view;
+    auto *view = images.view(f, path, sampling, linear);
+    slot = {&path, view, mode};
+    return view;
+  }
 
   OPENBUS_TRACE_LEAF void vertices(IBuffer *stream) {
     constexpr Uint64 offset = 0;
@@ -294,6 +318,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
                           const ViewPlan &view) {
   if (view.passes.empty())
     return;
+  texture_lookups.fill({});
   surface.begin(view.opaque.size() + view.transparent.size());
   surface.set_lighting(lighting(f, camera, light_vp));
   active_mesh = nullptr;
@@ -332,7 +357,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
       params.bump = b.bump;
       const auto mode = addressing(packet, params);
       auto textures = defaults;
-      textures[Albedo] = images.view(f, m.texture, mode);
+      textures[Albedo] = material_view(f, m.texture, mode);
       auto &layers = params.layers;
       if (!m.texture.empty() && m.texture.native().front() == ':' &&
           m.texture.generic_string().starts_with(":mirror/"))
@@ -342,47 +367,47 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
       if (b.reverse_u)
         layers |= 2048;
       if (lit && !b.night_map.empty()) {
-        textures[Night] = images.view(f, b.night_map, mode);
+        textures[Night] = material_view(f, b.night_map, mode);
         layers |= 1;
       }
       if (!b.light_map.empty() && b.light >= .5f) {
-        textures[Light] = images.view(f, b.light_map, mode, true);
+        textures[Light] = material_view(f, b.light_map, mode, true);
         layers |= 2;
       }
       for (unsigned i = 0; i < 3 && i < b.extra_light_maps.size(); ++i) {
         textures[Light1 + i] =
-            images.view(f, b.extra_light_maps[i], mode, true);
+            material_view(f, b.extra_light_maps[i], mode, true);
         layers |= 4096 << i;
       }
       if (!b.environment.empty() && b.reflection > 0) {
-        textures[Reflection] = images.view(f, b.environment, mode);
+        textures[Reflection] = material_view(f, b.environment, mode);
         layers |= 4;
         if (!b.environment_mask.empty()) {
           textures[ReflectionMask] =
-              images.view(f, b.environment_mask, mode, true);
+              material_view(f, b.environment_mask, mode, true);
           layers |= 8;
         }
       }
       if (!b.transparency.empty()) {
-        textures[Alpha] = images.view(f, b.transparency, mode, true);
+        textures[Alpha] = material_view(f, b.transparency, mode, true);
         layers |= 16;
       }
       if (!b.bump_map.empty() && b.bump != 0) {
-        textures[Bump] = images.view(f, b.bump_map, mode, true);
+        textures[Bump] = material_view(f, b.bump_map, mode, true);
         layers |= 32;
       }
       if (!b.coverage_mask.empty()) {
         textures[Coverage] =
-            images.view(f, b.coverage_mask, Sampling::Mask, true);
+            material_view(f, b.coverage_mask, Sampling::Mask, true);
         layers |= 64;
       }
       if (!b.detail_map.empty()) {
-        textures[Detail] = images.view(f, b.detail_map);
+        textures[Detail] = material_view(f, b.detail_map);
         layers |= 128;
       }
       if (const auto &map = draw.ground_light;
           map && draw.ground && draw.receives_map_light && glow > 0) {
-        textures[Ground] = images.view(f, map->image, Sampling::Mask, true);
+        textures[Ground] = material_view(f, map->image, Sampling::Mask, true);
         params.ground_region = {map->origin.x - camera.position.x,
                                 map->origin.z - camera.position.z,
                                 1 / map->width, glow};

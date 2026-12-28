@@ -544,6 +544,8 @@ void Session::reset(std::size_t id) {
   stream_center = target.position;
   landscape.start = id;
   bus->teleport(target.position, target.heading);
+  for (auto &poses : previous_poses)
+    poses.clear();
   if (!state().parking_brake)
     bus->command(Action::ToggleParkingBrake);
   bus->set_gear(Gear::Neutral);
@@ -700,6 +702,19 @@ void Session::execute(const Command &c) {
 
 // Advance one fixed simulation tick. Commands and vehicle physics precede
 // traffic and route updates so passengers and reports see the same bus state.
+Mat4 Session::presentation_pose(float fraction, std::size_t section) const {
+  const auto current =
+      section ? bus->trailers()[section - 1].transform() : state().transform();
+  if (fraction >= 1 || section >= previous_poses[0].size())
+    return current;
+  // Match the civilian solver's presentation delay so a car travelling
+  // beside a moving cab does not oscillate against discrete player ticks.
+  if (options.traffic_interval == 2 && section < previous_poses[1].size())
+    return world::interpolate_pose(previous_poses[1][section],
+                                   previous_poses[0][section], fraction);
+  return world::interpolate_pose(previous_poses[0][section], current, fraction);
+}
+
 void Session::step(vehicle::Controls c, bool automatic) {
   while (cursor < commands.size() && commands[cursor].frame == frame)
     execute(commands[cursor++]);
@@ -708,6 +723,11 @@ void Session::step(vehicle::Controls c, bool automatic) {
   last = c;
   const auto date = state().date;
   const auto prior = state().contact;
+  previous_poses[0].swap(previous_poses[1]);
+  previous_poses[0].clear();
+  previous_poses[0].push_back(state().transform());
+  for (const auto &trailer : bus->trailers())
+    previous_poses[0].push_back(trailer.transform());
   bus->step(tick, c);
   if (date != state().date)
     refresh_season();

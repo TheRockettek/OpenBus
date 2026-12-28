@@ -661,7 +661,8 @@ void FrameHistory::draw(render::Frame &frame, const Session &sim) const {
 }
 
 Interface::Interface(const Session &s)
-    : setup(s.options.menu), new_game(s.options.start_screen), lesson(s) {
+    : setup(s.options.menu), new_game(s.options.start_screen),
+      aids(s.options.benchmark.sweep_seconds != 0), lesson(s) {
   if (s.options.sheet == Sheet::Actions || s.options.sheet == Sheet::Labels)
     commands.show(s, *this, s.options.sheet == Sheet::Labels);
   else if (s.options.sheet == Sheet::Pause)

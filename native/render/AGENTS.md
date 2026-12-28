@@ -8,7 +8,7 @@ Owns native/render/ and its unlisted descendants.
 
 ## Local Contracts
 
-Keep frame plans free of backend handles. Compare affected layers with fixed cameras and review timing alongside draw counts.
+Keep frame plans free of backend handles. Compare affected layers with fixed cameras and review timing alongside draw counts. For busy frames, prepare up to two due mirror plans on persistent workers alongside the primary view, with isolated per-view scratch and immutable input. Keep original sequence as the tie-breaker when sorting equal stage and distance runs.
 
 - Schedule mirrors per rendered frame and monotonic refresh cap. Skip planning and submission for unselected views while retaining cached color targets. Use independent camera frusta and actual primitive bounds for secondary visibility. Apply independent size-to-distance thresholds; derive the mirror pixel threshold using each actual target height. Preserve near-plane geometry, ground, cab and required shadow casters.
 - Keep desktop geometry in persistent vertex/index buffers. Ordinary texture uploads and sampler filters honor the live mipmap preference. Mirror targets and glyphs use one texture level. Reuse depth storage by mirror attachment size.
@@ -19,7 +19,7 @@ Keep frame plans free of backend handles. Compare affected layers with fixed cam
 
 - Express surface positions relative to each primary or secondary camera before transforming local mesh vertices. Rebase positional lighting and ground-map inputs and compose the shadow projection in the same space to retain sub-millimetre cab geometry separation.
 
-- Reuse prepared draw bounds across views and skip distance calculations for rejected secondary draws. Refine visible primary draws with multiple primitives and world bounds of at least 20 m radius. Retain offscreen shadow casters. Avoid redundant pipeline and material changes within each pass. Keep color and linear texture identities separate without constructing prefixed paths.
+- Reuse prepared draw bounds across views and skip distance calculations for rejected secondary draws. Refine visible primary draws with multiple primitives and world bounds of at least 20 m radius. Cull shadow packets against the actual light projection with a texel margin, retaining casters outside the camera frustum that can affect the image. Avoid redundant pipeline and material changes within each pass. Keep color and linear texture identities separate without constructing prefixed paths.
 
 - Read frozen draw materials through material_overrides() and material_bindings(); detach with edit_materials() before modifying them. Keep world-pass texture and geometry bindings cached only within known binding boundaries.
 - The desktop host opts into concurrent image decoding. Prepare cold selected-view textures in batches of up to four, reusing the same workers for each decode pass on initial demand and streamed scenery revision changes. Reuse one CPU decode across both GPU color spaces and upload only on the render thread. Generated images and mirror targets use their original ownership paths.

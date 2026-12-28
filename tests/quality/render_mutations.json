@@ -2,8 +2,8 @@
   [
     "reverse-stage",
     "native/render/plan.cpp",
-    "return a.packet.draw->stage < b.packet.draw->stage;",
-    "return a.packet.draw->stage > b.packet.draw->stage;"
+    "return a.stage < b.stage;",
+    "return a.stage > b.stage;"
   ],
   [
     "near-first",
@@ -100,5 +100,17 @@
     "native/render/diligent/device.cpp",
     "images.set_mipmaps(f.mipmaps);",
     "images.set_mipmaps(true);"
+  ],
+  [
+    "ignore-shadow-volume",
+    "native/render/plan.cpp",
+    "if (shadow_visible(box.center, box.half, local_light))",
+    "if (true)"
+  ],
+  [
+    "reverse-equal-order",
+    "native/render/plan.cpp",
+    "return a.first < b.first;",
+    "return a.first > b.first;"
   ]
 ]

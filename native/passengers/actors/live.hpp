@@ -46,7 +46,7 @@ struct CacheInfo {
 // stay valid even if the corresponding cache entry is later discarded.
 class Live {
 public:
-    explicit Live(std::size_t geometry_budget=32u*1024*1024);
+    explicit Live(std::size_t geometry_budget=128u*1024*1024);
     ~Live();
     Live(const Live&)=delete;
     Live& operator=(const Live&)=delete;

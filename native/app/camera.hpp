@@ -44,7 +44,7 @@ struct Cameras {
     void zoom(float steps);
     void fly(Point3 movement);
     void prepare_exterior(const Session& s,float aspect);
-    render::Camera camera(const Session& s,float aspect) const;
+    render::Camera camera(const Session& s,float aspect,float fraction=1) const;
     bool inside() const {return view==View::Cab || view==View::Passenger;}
 private:
     std::optional<ReferenceView> reference;

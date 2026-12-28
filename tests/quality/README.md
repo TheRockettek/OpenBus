@@ -60,9 +60,13 @@ run in the same session. Each variant begins with the baseline settings.
 
 Driving and settings input are ignored. Close the window to cancel or dismiss
 the final screen. The live overlay shows elapsed time and FPS, draw calls,
-triangles and resident textures. The final report shows those metrics for each
+triangles and resident textures alongside the regular driving aids, including
+the speed gauge and minimap. The final report shows those metrics for each
 phase and the complete run in Avg / P90 / P99 order. FPS average is measured
 throughput, and FPS percentiles rank individual frame rates in ascending order.
+Draw calls and triangles count the primary scene's material packets.
+Mirror and shadow submissions add GPU work beyond those counts. Use a scene
+report to inspect their separate packet and triangle counts.
 The terminal receives the same report. The simulation follows interactive
 fixed-tick timing, so consecutive phases can visit different scenery. Compare
 matching full runs on the same machine and renderer. Use the fixed-sample
@@ -126,7 +130,7 @@ Open `views.html` in each output directory for full scenes, layer-off controls a
 
 A passing comparison detects changes relative to the accepted reference. Inspect the baseline for correctness before accepting it, especially genuinely hidden objects and currently substituted vehicle geometry. The synthetic display tests independently specify expected ordering and visibility, and the runner's own tests verify that malformed data, missing layers, and disappearing small subjects fail. CTest invokes the runner tests under Python optimization to prevent accidentally removing test verdicts.
 
-The renderer mutation suite builds the independent planner and display tests, then changes one rendering condition at a time in an isolated source copy. It covers reversed stage order, near-first blending, sorting authored submeshes independently, ignored no-Z-write, disabled authored blend depth writes, centre-only frustum culling, disabled primary and mirror primitive culling, forced depth writes, disabled cutouts, changed depth ties, disabled depth tests, mirror and world inversion, stale packet offsets and stale mipmap sampling. The test log records the failing CTest. The Linux display test uses offscreen software Vulkan. A fresh desktop mutation build also needs the [Diligent build dependencies](../../docs/build.md#diligentcore-and-shader-builds). Run it separately from the quick test gate.
+The renderer mutation suite builds the independent planner and display tests, then changes one rendering condition at a time in an isolated source copy. It covers reversed stage order, reversed equal-distance source order, near-first blending, sorting authored submeshes independently, ignored no-Z-write, disabled authored blend depth writes, centre-only frustum culling, disabled primary, mirror and light-volume primitive culling, forced depth writes, disabled cutouts, changed depth ties, disabled depth tests, mirror and world inversion, stale packet offsets and stale mipmap sampling. The test log records the failing CTest. The Linux display test uses offscreen software Vulkan. A fresh desktop mutation build also needs the [Diligent build dependencies](../../docs/build.md#diligentcore-and-shader-builds). Run it separately from the quick test gate.
 
 ```sh
 python3 tests/quality/run.py mutation --suite render --output build/quality/render-mutants
@@ -137,7 +141,7 @@ The runner accepts `Diligent` and `Graphics device` adapter lines and recognizes
 
 ## Cross-subsystem mutation campaigns
 
-The catalog contains 108 curated mutations across 25 domains: ten script and terrain cases, ten renderer cases, 82 display-free system cases and six desktop audio and virtual-wheel cases. Each manifest group declares the exact build targets and CTest names for its mutations. Existing simulator source is copied to an isolated tree with its tests and examples; the working tree is never patched. The runner builds and verifies the selected unmodified tests first, then applies one source change, compiles the affected targets, checks the selected tests, and restores the original source bytes after every mutation. At completion it rebuilds and reruns the restored baseline. Both LF and CRLF checkouts are supported. A deliberately selected operating-system-specific mutation can be marked as a platform skip.
+The catalog contains 117 curated mutations across 25 domains: ten script and terrain cases, nineteen renderer cases, 82 display-free system cases and six desktop audio and virtual-wheel cases. Each manifest group declares the exact build targets and CTest names for its mutations. Existing simulator source is copied to an isolated tree with its tests and examples; the working tree is never patched. The runner builds and verifies the selected unmodified tests first, then applies one source change, compiles the affected targets, checks the selected tests, and restores the original source bytes after every mutation. At completion it rebuilds and reruns the restored baseline. Both LF and CRLF checkouts are supported. A deliberately selected operating-system-specific mutation can be marked as a platform skip.
 
 ```sh
 # Inventory only (no build or output directory required)

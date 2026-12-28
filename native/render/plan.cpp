@@ -3,14 +3,30 @@
 
 #include <limits>
 #include <numbers>
+#include <semaphore>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <unordered_set>
 
 namespace openbus::render {
 namespace {
 constexpr float primary_refine_radius = 20.f;
+// Light clip space spans [-1,1] on all axes. Leave a texel of margin
+// for projection rounding and the shadow map's depth bias.
+bool shadow_visible(Point3 center, Point3 half, const Mat4 &light) {
+  const auto p = light.point(center);
+  const auto x = light.vector({half.x, 0, 0});
+  const auto y = light.vector({0, half.y, 0});
+  const auto z = light.vector({0, 0, half.z});
+  constexpr float edge = 1.f + 2.f / shadow_extent;
+  return std::abs(p.x) <=
+             edge + std::abs(x.x) + std::abs(y.x) + std::abs(z.x) &&
+         std::abs(p.y) <=
+             edge + std::abs(x.y) + std::abs(y.y) + std::abs(z.y) &&
+         std::abs(p.z) <= edge + std::abs(x.z) + std::abs(y.z) + std::abs(z.z);
+}
 OPENBUS_TRACE_LEAF void require(bool holds, const char *what) {
   if (!holds)
     throw std::invalid_argument(what);
@@ -134,11 +150,64 @@ Stats Plan::stats() const {
   return s;
 }
 
+// Each worker owns its sorting storage. The caller publishes immutable
+// frame and bound data before starting any view, then joins all work before
+// returning the borrowed plan. Only the primary view writes shadow casters.
+struct Planner::Worker {
+  Planner &owner;
+  Scratch scratch;
+  std::binary_semaphore request{0}, complete{0};
+  const Frame *frame{};
+  ViewPlan *plan{};
+  std::size_t index{};
+  bool stopping = false;
+  std::exception_ptr failure;
+  std::jthread thread;
+
+  explicit Worker(Planner &planner)
+      : owner(planner), thread([this] {
+          for (;;) {
+            request.acquire();
+            if (stopping)
+              return;
+            try {
+              const auto &mirror = frame->mirrors[index];
+              owner.view(*frame, mirror.camera, *plan, true, mirror.height,
+                         scratch);
+            } catch (...) {
+              failure = std::current_exception();
+            }
+            complete.release();
+          }
+        }) {}
+  ~Worker() {
+    stopping = true;
+    request.release();
+    thread.join();
+  }
+  void begin(const Frame &f, std::size_t i, ViewPlan &target) {
+    frame = &f;
+    index = i;
+    plan = &target;
+    failure = {};
+    request.release();
+  }
+  std::exception_ptr finish() {
+    complete.acquire();
+    return failure;
+  }
+};
+
+Planner::Planner() = default;
+Planner::~Planner() = default;
+
 void Planner::reset() {
   cache.clear();
   result = {};
   world.clear();
-  submissions.clear();
+  scratch = {};
+  for (auto &worker : workers)
+    worker.reset();
 }
 
 // Resolve geometry and transform its bounds once, then reuse those entries
@@ -200,7 +269,7 @@ const Plan &Planner::prepare(const Frame &f,
         diagnostic << ' ' << x;
       throw std::invalid_argument(diagnostic.str());
     }
-    if ((prepare_mirrors ||
+    if ((prepare_mirrors || (f.environment.shadows && draw.casts_shadow) ||
          (b.radius >= primary_refine_radius && draw.mesh->parts.size() > 1)) &&
         it->second.parts.empty()) {
       const auto &mesh = *draw.mesh;
@@ -226,28 +295,65 @@ const Plan &Planner::prepare(const Frame &f,
   }
   result.casters.clear();
   result.mirrors.resize(f.mirrors.size());
-  view(f, f.camera, result.main, false, f.height);
-  for (std::size_t i = 0; i < f.mirrors.size(); ++i) {
-    auto &mirror = result.mirrors[i];
-    if (mirror_updates.empty() || mirror_updates[i])
-      view(f, f.mirrors[i].camera, mirror, true, f.mirrors[i].height);
-    else {
-      mirror.opaque.clear();
-      mirror.transparent.clear();
-      mirror.passes.clear();
-      mirror.particles.clear();
-      mirror.visible = mirror.culled = mirror.triangles = 0;
-      mirror.updated = false;
+  const bool parallel =
+      f.draws.size() >= 1500 && std::thread::hardware_concurrency() >= 3;
+  std::size_t running = 0;
+  // Start up to two due mirror plans, then prepare the main view on the
+  // calling thread. Small frames keep the cheaper serial path.
+  std::exception_ptr failure;
+  try {
+    for (std::size_t i = 0; i < f.mirrors.size(); ++i) {
+      auto &mirror = result.mirrors[i];
+      if (mirror_updates.empty() || mirror_updates[i]) {
+        if (parallel && running < workers.size()) {
+          auto &worker = workers[running];
+          if (!worker)
+            try {
+              worker = std::make_unique<Worker>(*this);
+            } catch (const std::system_error &) {
+              // Limited hosts can still prepare the same view locally.
+            }
+          if (worker) {
+            worker->begin(f, i, mirror);
+            ++running;
+            continue;
+          }
+        }
+        view(f, f.mirrors[i].camera, mirror, true, f.mirrors[i].height,
+             scratch);
+      } else {
+        mirror.opaque.clear();
+        mirror.transparent.clear();
+        mirror.passes.clear();
+        mirror.particles.clear();
+        mirror.visible = mirror.culled = mirror.triangles = 0;
+        mirror.updated = false;
+      }
     }
+    view(f, f.camera, result.main, false, f.height, scratch);
+  } catch (...) {
+    failure = std::current_exception();
   }
+  for (std::size_t i = 0; i < running; ++i) {
+    const auto error = workers[i]->finish();
+    if (!failure)
+      failure = error;
+  }
+  if (failure)
+    std::rethrow_exception(failure);
   return result;
 }
 
 // Cull whole draws first, then refine secondary views by primitive bounds.
 // Primary-view shadow casters may lie outside the visible frustum.
 void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
-                   bool secondary, int view_height) {
+                   bool secondary, int view_height, Scratch &work) {
+  auto &submissions = work.submissions;
+  auto &groups = work.groups;
+  groups.clear();
   const Frustum frustum(camera);
+  const auto light =
+      !secondary && f.environment.shadows ? sun_matrix(f) : Mat4{};
   const float pixel_ratio =
       2 * std::tan(camera.vertical_fov * std::numbers::pi_v<float> / 360.f) /
       static_cast<float>(view_height);
@@ -297,7 +403,9 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
     // Distance affects shadow range and packet order, so rejected mirror
     // draws need no square root or mesh-cache lookup.
     const float distance = length(b.center - camera.position);
-    const bool cast = may_cast && distance <= 118 + b.radius;
+    const bool cast =
+        may_cast && distance <= 118 + b.radius &&
+        shadow_visible(b.center, {b.radius, b.radius, b.radius}, light);
     if (!visible && !cast)
       continue;
     const float model_distance =
@@ -313,6 +421,7 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
         secondary || refine_primary ? &prepared.mesh->parts : nullptr;
     const auto local_view =
         part_bounds ? frustum.local_view(draw.world) : Mat4{};
+    const auto local_light = cast ? light * draw.world : Mat4{};
     // Reuse the conservative transform scale already computed for the draw.
     // Tiny submeshes on a large object can disappear in a low-resolution
     // mirror.
@@ -345,8 +454,11 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
                                    }))
         continue;
       const bool blend = m.blend || (m.diffuse[3] < .999f && !m.alpha_test);
-      if (cast && !blend)
-        result.casters.push_back(sub);
+      if (cast && !blend && part.index_count) {
+        const auto &box = prepared.mesh->parts[part_index];
+        if (shadow_visible(box.center, box.half, local_light))
+          result.casters.push_back(sub);
+      }
       if (!visible)
         continue;
       if (refine_primary) {
@@ -364,28 +476,37 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
                           : !blend ? std::numeric_limits<float>::infinity()
                           : draw.stage == RenderStage::Terrain ? 0
                                                                : distance;
-      submissions.push_back({sub, order, blend});
+      if (groups.empty() || groups.back().stage != draw.stage ||
+          groups.back().order != order)
+        groups.push_back({draw.stage, order, submissions.size(), 0});
+      ++groups.back().count;
+      submissions.push_back({sub, blend});
       plan.triangles += part.index_count / 3;
     }
   }
   // Complete each map priority before beginning the next, including its
   // blended materials. A late coverage mask can overwrite a nearer opaque
   // [matl_noZwrite] panel even with a perfectly functioning depth test.
-  std::stable_sort(submissions.begin(), submissions.end(),
-                   [](const auto &a, const auto &b) {
-                     if (a.packet.draw->stage != b.packet.draw->stage)
-                       return a.packet.draw->stage < b.packet.draw->stage;
-                     return a.order > b.order;
-                   });
-  for (const auto &sub : submissions) {
-    const auto stage = sub.packet.draw->stage;
-    auto &list = sub.blend ? plan.transparent : plan.opaque;
-    if (plan.passes.empty() || plan.passes.back().stage != stage ||
-        plan.passes.back().blend != sub.blend)
-      plan.passes.push_back({stage, sub.blend, list.size(), 0});
-    list.push_back(sub.packet);
-    ++plan.passes.back().count;
-  }
+  // Sort runs with equal keys instead of copying every material packet
+  // through a stable sort. Original sequence is the tie-breaker, including
+  // alternating opaque and blended primitives within an authored model.
+  std::sort(groups.begin(), groups.end(), [](const auto &a, const auto &b) {
+    if (a.stage != b.stage)
+      return a.stage < b.stage;
+    if (a.order != b.order)
+      return a.order > b.order;
+    return a.first < b.first;
+  });
+  for (const auto &group : groups)
+    for (const auto &sub :
+         std::span(submissions).subspan(group.first, group.count)) {
+      auto &list = sub.blend ? plan.transparent : plan.opaque;
+      if (plan.passes.empty() || plan.passes.back().stage != group.stage ||
+          plan.passes.back().blend != sub.blend)
+        plan.passes.push_back({group.stage, sub.blend, list.size(), 0});
+      list.push_back(sub.packet);
+      ++plan.passes.back().count;
+    }
 }
 
 void MirrorScheduler::reset() {

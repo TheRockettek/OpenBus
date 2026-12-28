@@ -946,7 +946,27 @@ struct ScheduledTraffic::Data : TimetableRoutes {
           ahead + .5f * target.length < .5f * vehicle_length &&
           std::abs(dot(delta, right)) >= width - .05f)
         return;
-      const float gap = ahead - (vehicle_length + target.length) * .5f - 1.3f;
+      float gap = ahead - (vehicle_length + target.length) * .5f - 1.3f;
+      if (bus.stopped && target.speed < .1f && gap < 1.5f) {
+        // On a junction a stationary adjacent car can appear to occupy
+        // our tangent even when the timetable's curved path clears it.
+        // Verify the complete short sweep before releasing the hold.
+        Agent probe = footprint(bus);
+        const float horizon =
+            std::min(12.f, path.stands[pattern.halt[i]] - actor.station);
+        float safe_distance = 0;
+        for (float d = 0; d <= horizon; d += .5f) {
+          probe.transform = path.pose(actor.station + d);
+          if (world::footprints_overlap(probe, target, .15f))
+            break;
+          safe_distance = d;
+        }
+        if (safe_distance >= horizon - .5f)
+          return;
+        // Approach the actual swept conflict at low speed instead of
+        // remaining indefinitely at an exaggerated tangent clearance.
+        gap = std::max(gap, safe_distance - 1.f);
+      }
       const float follow = std::max(0.f, dot(facing, forward) * target.speed);
       desired = std::min(desired, decelerate(follow, gap - bus.speed * .9f));
       if (follow < .4f || gap < 1.f)

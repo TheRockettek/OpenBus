@@ -41,6 +41,7 @@ public:
     void advance(float dt);
     void publish(vehicle::Bus&,const Layout&,const std::vector<std::size_t>& door_numbers) const;
     void finish();
+    bool entrance_ready() const;
     std::uint64_t first(std::uint64_t fallback) const;
     std::optional<Rider> take();
     void alight(const Rider&,const Mat4&);

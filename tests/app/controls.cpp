@@ -47,6 +47,18 @@ struct Tester:Rig {
         key(SDL_SCANCODE_F6);
         check(scene.cameras.view==View::Free,"free");
         check(!ui.aids && draw().ui.items.empty(),"unobstructed driving view");
+        sim.options.benchmark.sweep_seconds=600;
+        Interface sweep(sim);
+        check(sweep.aids,"benchmark starts with driving aids");
+        auto sweep_frame=scene.build(1152,675);
+        sweep.draw(sweep_frame,sim,scene);
+        check(std::any_of(sweep_frame.ui.items.begin(),sweep_frame.ui.items.end(),[](const auto& item) {
+            return item.text=="km/h";
+        }),"benchmark displays speed");
+        check(std::any_of(sweep_frame.ui.items.begin(),sweep_frame.ui.items.end(),[](const auto& item) {
+            return item.text=="100 m";
+        }),"benchmark displays minimap");
+        sim.options.benchmark.sweep_seconds=0;
         key(SDL_SCANCODE_F8);
         const auto aids=draw();
         check(ui.aids && sim.options.ui && !aids.ui.items.empty(),"optional driving aids");
@@ -1154,6 +1166,33 @@ void verify_desktop(Options options,SDL_Window* window,const fs::path& path) {
     check(read_text(a)==read_text(b),"resumed manual history differs from reference");
     std::cout<<"Input, pause, views, service switch, cab, fare desk and manual journey replay passed\n";
 }
+
+void verify_presentation_interpolation(Options options,SDL_Window* window) {
+    Rig test(options,window);
+    auto& sim=test.sim;
+    sim.bus->set_gear(vehicle::Gear::Drive);
+    if (sim.state().parking_brake)
+        sim.bus->command(vehicle::Action::ToggleParkingBrake);
+    const vehicle::Controls drive{.throttle=.5f};
+    test.advance(150,drive);
+    check(sim.state().speed>.1f,"moving interpolation fixture");
+    const auto older=sim.state().transform();
+    test.advance(1,drive);
+    const auto previous=sim.state().transform();
+    test.advance(1,drive);
+    const auto current=sim.state().transform();
+    check(length(sim.presentation_pose(.5f).point({}) -
+                 (previous.point({})+current.point({}))*.5f)<.001f,
+          "50 Hz presentation between completed player poses");
+    sim.options.traffic_interval=2;
+    check(length(sim.presentation_pose(.5f).point({}) -
+                 (older.point({})+previous.point({}))*.5f)<.001f,
+          "25 Hz player presentation matches traffic delay");
+    check(sim.presentation_pose().m==current.m,"authoritative captures keep current pose");
+    sim.reset(0);
+    check(sim.presentation_pose(0).m==sim.state().transform().m,
+          "teleport discards presentation history");
+}
 }
 
 int main(int argc,char** argv) try {
@@ -1170,6 +1209,7 @@ int main(int argc,char** argv) try {
     o.controls="none";
     verify_commands(o,window.get());
     verify_desktop(o,window.get(),argv[2]);
+    verify_presentation_interpolation(o,window.get());
     verify_workshop(o,window.get(),std::string(argv[2])+"-workshop");
     verify_saves(o,window.get());
     verify_couplings(o,window.get());

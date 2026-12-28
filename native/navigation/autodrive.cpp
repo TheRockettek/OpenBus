@@ -35,8 +35,12 @@ Projection project(const Guide &path, Point3 position, float lo, float hi) {
       continue;
     const Point3 a = path.points[i - 1];
     const auto direction = flat(path.points[i] - a) / (end - start);
-    const float local = std::clamp(dot(flat(position - a), direction),
-                                   i == 1 ? -30.0f : 0.0f, end - start);
+    const float first = std::max(lo - start, i == 1 ? -30.f : 0.f);
+    const float last = std::min(hi - start, end - start);
+    if (last < first)
+      continue;
+    const float local =
+        std::clamp(dot(flat(position - a), direction), first, last);
     const float distance = length(flat(position - a) - direction * local);
     if (distance < nearest.offset)
       nearest = {start + local, distance};
@@ -324,6 +328,15 @@ BerthAim berth_aim(const app::Guide &guide, float preview, float station,
   return {point + right * (offset * blend), blend};
 }
 
+bool berth_aligned(const app::Guide &guide, float station, Point3 door_centre,
+                   Point3 forward) {
+  const auto lane = tangent(guide, station);
+  const Point3 lateral{lane.z, 0, -lane.x};
+  const auto delta = flat(door_centre - guide.sample(station));
+  return dot(lane, forward) > .8f && std::abs(dot(delta, lateral)) <= 1.35f &&
+         std::abs(dot(delta, lane)) <= 2.5f;
+}
+
 void Driver::reset() { *this = {}; }
 
 // The route-following policy produces driver inputs. A manual gearbox adds
@@ -500,7 +513,31 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
     issue(Action::StartEngine);
     return c;
   }
-  if (!waypoint && phase == Phase::approach && target && route.at_stop &&
+  const auto door_centre = pivot + forward * (front - 1.25f);
+  bool aligned = target && berth_aligned(guide, goal, door_centre, forward);
+  // A matched origin can start directly in an authored terminal berth,
+  // before the outgoing lane is tangent to the parked vehicle.
+  if (stop_index == 0 && state.distance < 2 && route.at_stop)
+    aligned = true;
+  // The first stop at a terminal can be on a parking bay beside the
+  // outgoing timetable path. Check the authored physical entrance
+  // against the actual stop marker when it is closer than the guide.
+  if (!aligned && target && session.cabin && route.current() &&
+      route.current()->located) {
+    const auto &stand = *route.current();
+    const auto &layout = session.cabin->layout();
+    const float heading = stand.stop.heading * std::numbers::pi_v<float> / 180;
+    const auto pose = state.transform();
+    if (dot(forward, {std::sin(heading), 0, std::cos(heading)}) > .7f)
+      for (const auto &entry : layout.entries)
+        if (layout.section(entry.point) == 0 &&
+            length(flat(pose.point(layout.points[entry.point]) -
+                        stand.position)) <= 2.5f) {
+          aligned = true;
+          break;
+        }
+  }
+  if (!waypoint && phase == Phase::approach && aligned && route.at_stop &&
       to_stop < 1.1f && std::abs(state.speed) < 0.15f) {
     phase = Phase::opening;
     retry = timer = 0;
@@ -840,7 +877,9 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
         for (std::size_t j = 1; j < count; ++j) {
           const auto crossing =
               project(guide, path[j].point({}), progress, progress + 60);
-          if (crossing.offset > .55f)
+          if (crossing.offset > .55f ||
+              std::abs(path[j].point({}).y - guide.sample(crossing.along).y) >
+                  1.5f)
             continue;
           const auto dir = tangent(guide, crossing.along);
           const float lateral =
@@ -881,10 +920,26 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
           const float reach =
               .5f * (other.length * std::abs(alignment) +
                      other.width * std::abs(dot(heading, normal)));
-          const float clearance = there.along - progress - front - reach +
-                                  arrival * alignment * other.speed;
-          if (arrival < 3 && clearance > -.5f &&
-              clearance < speed * (arrival + 1.5f) + 2 && clearance < room) {
+          auto forecast = p + heading * (arrival * other.speed);
+          bool valid_forecast = arrival < 3;
+          if (valid_forecast && other.kind == 0) {
+            // Use the actual chosen lane arc; a tangent forecast can
+            // cross a route even when the car turns away before it.
+            std::array<Mat4, 2> preview;
+            const auto count = traffic.preview(
+                other.id, preview, std::max(.25f, arrival * other.speed));
+            valid_forecast = count >= 2;
+            if (valid_forecast)
+              forecast = preview[1].point({});
+          }
+          const auto crossing =
+              project(guide, forecast, progress, progress + 60);
+          const float clearance = crossing.along - progress - front - reach;
+          if (valid_forecast &&
+              crossing.offset <= .5f * (bus.size.x + other.width) &&
+              std::abs(forecast.y - guide.sample(crossing.along).y) <= 1.5f &&
+              clearance > -.5f && clearance < speed * (arrival + 1.5f) + 2 &&
+              clearance < room) {
             // During a left turn, waiting at the lane centre
             // intersection can already occupy the oncoming lane.
             // Leave room for both vehicles' widths before it.
@@ -920,7 +975,9 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
         message = "Waiting for traffic";
       }
     }
-  desired = std::min(desired, safe_speed(0, room));
+  // Allow for the current travelling brake's pressure build-up before
+  // reaching the stopping point. This reduces late sharp applications.
+  desired = std::min(desired, safe_speed(0, room - .35f * speed));
   // A gradient change near a signal can eat up the final stopping
   // allowance while the proportional brake is still building pressure.
   if (braking_for_signal && room < 1.5f && speed > 2.4f &&
@@ -931,7 +988,11 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   // that creep against the proportional travelling brake.
   if (room <= 0 || (room < 0.75f && speed < 0.5f)) {
     if (room == to_stop)
-      message = target ? "Stopping" : "Waiting for the next tile";
+      message = !target                 ? "Waiting for the next tile"
+                : !waypoint && !aligned ? "Aligning with stop lane"
+                                        : "Stopping";
+    if (room >= -.15f && speed >= .05f && speed < .5f)
+      c.brake = std::max(filtered_brake, .35f);
     return c;
   }
 

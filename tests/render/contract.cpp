@@ -110,8 +110,13 @@ void mirror_schedule() {
     check(planner.prepare(f).mirrors[0].triangles==1,"per-primitive mirror bounds reject offscreen sections");
     f.draws.back().world=Mat4::translation({0,0,5});
     const auto& primary=planner.prepare(f,skip);
-    check(primary.main.triangles==1 && primary.casters.size()==2,
-          "large primary draws refine primitive visibility while retaining shadow casters");
+    check(primary.main.triangles==1 && primary.casters.size()==1,
+          "large primary draws reject primitives outside the camera and light");
+    f.draws.clear();
+    f.draws.emplace_back().mesh=mesh;
+    f.draws.back().world=Mat4::translation({0,0,-5});
+    check(planner.prepare(f,skip).casters.size()==1,
+          "offscreen geometry inside the shadow projection remains a caster");
 
 }
 
@@ -190,6 +195,54 @@ void map_passes() {
     f.draws.clear();
     const auto& empty=planner.prepare(f);
     check(empty.main.passes.empty() && empty.mirrors.at(0).passes.empty(),"clear old packet ranges");
+}
+
+void busy_views() {
+    Frame f;
+    f.width=400; f.height=300;
+    const auto mesh=triangle();
+    for(int i=0;i<3;++i) {
+        auto camera=f.camera;
+        camera.position={static_cast<float>(i)-1,0,0};
+        f.mirrors.push_back({":mirror/busy"+std::to_string(i),camera,128,128});
+    }
+    for(int i=0;i<30;++i) {
+        auto& d=f.draws.emplace_back();
+        d.mesh=mesh;
+        d.world=Mat4::translation({0,0,3.f+float(i%5)});
+        d.model_origin=Point3{0,0,3.f+float(i%5)};
+        d.overrides=mesh->materials;
+        d.overrides[0].blend=i%2==0;
+    }
+    auto sequence=[&](const ViewPlan& view) {
+        std::vector<std::pair<std::size_t,bool>> order;
+        for(const auto& pass:view.passes)
+            for(const auto& packet:view.packets(pass))
+                order.emplace_back(packet.draw-f.draws.data(),pass.blend);
+        return order;
+    };
+    Planner planner;
+    const auto& serial=planner.prepare(f);
+    const auto main=sequence(serial.main);
+    std::array<std::vector<std::pair<std::size_t,bool>>,3> mirrors;
+    for(std::size_t i=0;i<mirrors.size();++i)
+        mirrors[i]=sequence(serial.mirrors[i]);
+    f.draws.resize(1600);
+    for(std::size_t i=30;i<f.draws.size();++i) {
+        f.draws[i].mesh=mesh;
+        f.draws[i].world=Mat4::translation({10000,0,3});
+        f.draws[i].casts_shadow=false;
+    }
+    const auto& busy=planner.prepare(f);
+    check(sequence(busy.main)==main,"busy primary packet order");
+    for(std::size_t i=0;i<mirrors.size();++i)
+        check(sequence(busy.mirrors[i])==mirrors[i],"parallel mirror packet order");
+    const std::array<std::uint8_t,3> mask{1,0,1};
+    const auto& skipped=planner.prepare(f,mask);
+    check(!skipped.mirrors[1].updated && skipped.mirrors[1].passes.empty(),"parallel skip");
+    check(sequence(skipped.mirrors[0])==mirrors[0] && sequence(skipped.mirrors[2])==mirrors[2],"parallel reuse");
+    planner.reset();
+    check(sequence(planner.prepare(f).main)==main,"restart view workers");
 }
 
 void layout() {
@@ -342,6 +395,7 @@ void errors() {
 int main() try {
     mirror_schedule();
     map_passes();
+    busy_views();
     layout();
     errors();
     std::cout<<"Renderer-independent draw contract passed\n";

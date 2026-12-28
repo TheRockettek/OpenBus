@@ -259,6 +259,43 @@ void Presentation::load_traffic() {
   }
 }
 
+bool Presentation::posed_actor(render::Frame &f, const assets::Model &model,
+                               float ratio, const Mat4 &world,
+                               const actors::Movement &motion, std::uint64_t id,
+                               RenderStage stage) {
+  const auto pose = actors_live.sample(model, ratio, motion);
+  if (!pose || pose->instances.empty())
+    return false;
+  const auto &skins = model.liveries();
+  const auto *skin =
+      skins.empty() ? nullptr : &skins[(id + sim.options.seed) % skins.size()];
+  auto [entry, fresh] = actor_materials[pose->rig.get()].try_emplace(skin);
+  auto &materials = entry->second;
+  if (fresh) {
+    materials.reserve(pose->instances.size());
+    for (auto part : pose->instances) {
+      if (skin)
+        assets::apply_livery(part, *skin);
+      auto draw = draw_instance(Mat4{}, std::move(part));
+      draw.freeze_materials();
+      materials.push_back(std::move(draw.shared_materials));
+    }
+  }
+  // Skinning changes vertex positions, while material channels are fixed
+  // for this rig and livery. Share them across riders and gait samples.
+  for (std::size_t i = 0; i < pose->instances.size(); ++i) {
+    const auto &part = pose->instances[i];
+    auto &draw = f.draws.emplace_back();
+    draw.mesh = part.mesh;
+    draw.world = world * part.transform;
+    if (part.authored)
+      draw.model_origin = world.point({});
+    draw.shared_materials = materials[i];
+    draw.stage = stage;
+  }
+  return true;
+}
+
 void Presentation::actor(render::Frame &f, std::uint64_t id, const Mat4 &world,
                          const actors::Movement &motion) {
   const auto &list = motion.role == actors::Role::Driver && !drivers.empty()
@@ -272,6 +309,8 @@ void Presentation::actor(render::Frame &f, std::uint64_t id, const Mat4 &world,
   const auto &model =
       list[(id * 2654435761u + sim.options.seed) % list.size()].model;
   const float ratio = 1.6f / std::max(distance, .35f);
+  if (posed_actor(f, *model, ratio, world, motion, id, RenderStage::People))
+    return;
   auto instances = actors_live.instances(*model, ratio, motion);
   const auto &skins = model->liveries();
   for (auto &part : instances) {
@@ -560,12 +599,20 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
     const auto *model = road_model(a.id, a.kind == 1);
     if (!model)
       continue;
-    auto &metres = travel[a.id];
-    metres = std::fmod(metres + dt * a.speed, 32768.f);
+    const float metres = static_cast<float>(std::fmod(a.travelled, 32768.));
     const auto pos = a.transform.point({});
     const auto d = length(f.camera.position - pos);
     if (d > sim.options.range || (d > 75 && !visible_in_views(pos, 6)))
       continue;
+    const float ratio = (a.kind == 1 ? 1.8f : 4.f) / std::max(1.f, d);
+    const actors::Movement motion{a.speed > .08f ? actors::Role::Walking
+                                                 : actors::Role::Standing,
+                                  metres / std::max(.2f, model->info().stride)};
+    if (a.kind == 1 && posed_actor(f, *model, ratio, a.transform, motion, a.id,
+                                   RenderStage::Vehicles)) {
+      footprint(f, a.transform, a.width, a.length, {}, .48f);
+      continue;
+    }
     Numbers vars{{"velocity", a.speed * 3.6f},
                  {"ai_brakelights", a.stopped ? 1.f : 0.f},
                  {"ai_light", f.environment.sun.y < .1f ? 1.f : 0.f},
@@ -573,7 +620,6 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
     for (auto name : {"wheel_rotation_0_l", "wheel_rotation_0_r",
                       "wheel_rotation_1_l", "wheel_rotation_1_r"})
       vars[name] = metres / .31f;
-    const float ratio = (a.kind == 1 ? 1.8f : 4.f) / std::max(1.f, d);
     if (a.kind == 0) {
       vars["ai_blinker_l"] =
           a.blinker == 1 && std::fmod(f.environment.seconds, .75f) < .38f ? 1.f
@@ -583,13 +629,8 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
                                                                           : 0.f;
       lights(f, a.transform, *model, vars, assets::View::AI, ratio);
     }
-    auto parts = a.kind == 1
-                     ? actors_live.instances(
-                           *model, ratio,
-                           {a.speed > .08f ? actors::Role::Walking
-                                           : actors::Role::Standing,
-                            metres / std::max(.2f, model->info().stride)})
-                     : model->instances(vars, ratio, assets::View::AI);
+    auto parts = a.kind == 1 ? actors_live.instances(*model, ratio, motion)
+                             : model->instances(vars, ratio, assets::View::AI);
     if (parts.empty())
       parts = model->instances(vars, 1, assets::View::AI);
     if (!parts.empty())
@@ -714,7 +755,7 @@ void Presentation::scenery(render::Frame &f) {
   }
 }
 
-void Presentation::fare_pieces(render::Frame &f) {
+void Presentation::fare_pieces(render::Frame &f, const Mat4 &transform) {
   render::LayerScope fare(f, render::Layer::Fare, 0, render::Layer::Player);
   if (!sim.desk || !sim.desk->sale() || !sim.cabin || !cameras.inside())
     return;
@@ -742,8 +783,7 @@ void Presentation::fare_pieces(render::Frame &f) {
       const Point3 offset{x, .002f + .001f * float(i), z};
       auto &draw = f.draws.emplace_back();
       draw.mesh = it->second;
-      draw.world =
-          sim.state().transform() * Mat4::translation(point->position + offset);
+      draw.world = transform * Mat4::translation(point->position + offset);
       draw.receives_headlights = draw.casts_shadow = false;
     }
   };
@@ -751,10 +791,10 @@ void Presentation::fare_pieces(render::Frame &f) {
   place(sale.change, layout.change);
 }
 
-void Presentation::player(render::Frame &f, float dt) {
+void Presentation::player(render::Frame &f, float dt, float fraction) {
   render::LayerScope body_tag(f, render::Layer::Player);
   const auto &machine = sim.bus->machine();
-  const auto transform = sim.state().transform();
+  const auto transform = sim.presentation_pose(fraction);
   if (resets != sim.resets) {
     pose = {};
     for (auto &section : sections)
@@ -923,7 +963,7 @@ void Presentation::player(render::Frame &f, float dt) {
   for (std::size_t i = 0; i < sections.size(); ++i) {
     auto &[trailer, trailer_pose, tail_body] = sections[i];
     const auto &joint = sim.bus->trailers()[i];
-    const auto matrix = joint.transform();
+    const auto matrix = sim.presentation_pose(fraction, i + 1);
     const auto label = "trailer-" + std::to_string(i);
     auto tail = trailer->animate(trailer_pose, dt, machine.locals, 1,
                                  cameras.inside() ? assets::View::Cab
@@ -1000,8 +1040,8 @@ void Presentation::player(render::Frame &f, float dt) {
                                    render::Layer::Player);
       if (rider.section > trailers.size())
         continue;
-      auto m =
-          rider.section ? trailers[rider.section - 1].transform() : transform;
+      auto m = rider.section ? sim.presentation_pose(fraction, rider.section)
+                             : transform;
       actors::Movement motion{rider.walking ? actors::Role::Walking
                                             : actors::Role::Standing,
                               rider.cycle};
@@ -1011,8 +1051,9 @@ void Presentation::player(render::Frame &f, float dt) {
       } else if (rider.buying && !rider.walking && layout.ticket_sale) {
         motion.role = actors::Role::Buyer;
         const auto *sale = sim.desk ? sim.desk->sale() : nullptr;
-        const auto &target =
-            sale && sale->issued ? layout.change : layout.money;
+        const auto &target = !sale          ? layout.validator
+                             : sale->issued ? layout.change
+                                            : layout.money;
         motion.counter = actor_local(rider.transform(),
                                      target ? target->position
                                             : layout.ticket_sale->position);
@@ -1037,7 +1078,7 @@ render::Frame Presentation::build(int w, int h, float fraction) {
   f.height = h;
   const float aspect = static_cast<float>(w) / static_cast<float>(h);
   cameras.prepare_exterior(sim, aspect);
-  last_camera = f.camera = cameras.camera(sim, aspect);
+  last_camera = f.camera = cameras.camera(sim, aspect, fraction);
   auto &e = f.environment;
   e = sim.sky.sample(state.date, state.time, sim.options.cloud,
                      sim.options.rain);
@@ -1047,7 +1088,7 @@ render::Frame Presentation::build(int w, int h, float fraction) {
   e.school_day = e.workday && !calendar.vacation(date);
   e.shadows = e.shadows && sim.options.shadows && cameras.view != View::Map;
   e.headlights = state.headlights ? 1.f : 0.f;
-  const auto transform = state.transform();
+  const auto transform = sim.presentation_pose(fraction);
   f.mirror_settings = {sim.options.mirror_interval, sim.options.mirror_fps,
                        sim.options.stagger_mirrors};
   f.mipmaps = sim.options.mipmaps;
@@ -1094,13 +1135,15 @@ render::Frame Presentation::build(int w, int h, float fraction) {
   if (sim.options.shadows && cameras.view != View::Map) {
     render::LayerScope contacts(f, render::Layer::Player);
     player_contacts(f, sim.bus->spec(), transform);
-    for (const auto &trailer : sim.bus->trailers())
-      player_contacts(f, trailer.spec, trailer.transform());
+    const auto trailers = sim.bus->trailers();
+    for (std::size_t i = 0; i < trailers.size(); ++i)
+      player_contacts(f, trailers[i].spec,
+                      sim.presentation_pose(fraction, i + 1));
   }
   const auto player_count =
       std::min(f.contacts.size(), render::max_contact_shadows);
   // Discover actual visible mirror panels before preparing reflected scenery.
-  player(f, dt);
+  player(f, dt, fraction);
   for (const auto &mirror : f.mirrors)
     view_frusta.emplace_back(mirror.camera);
   const auto player_draws = f.draws.size();
@@ -1132,7 +1175,7 @@ render::Frame Presentation::build(int w, int h, float fraction) {
                       f.contacts.end(), by_distance);
     f.contacts.resize(render::max_contact_shadows);
   }
-  fare_pieces(f);
+  fare_pieces(f, transform);
   const auto scatter = e.ambient + e.overhead * .5f + e.light * .32f;
   f.particles.reserve(particles.particles().size());
   for (const auto &p : particles.particles()) {

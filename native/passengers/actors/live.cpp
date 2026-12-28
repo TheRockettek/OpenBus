@@ -6,6 +6,7 @@
 #include <list>
 #include <map>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace openbus::actors {
 namespace {
@@ -38,7 +39,9 @@ struct Key {
 
   Key(const Rig &rig, const Movement &m, float ratio) : role(m.role) {
     if (role == Role::Walking) {
-      const int step = ratio < .08f ? 4 : ratio < .2f ? 2 : 1;
+      // Nearby and mid-distance walkers need the full gait cadence.
+      // Keep a coarser cache only for small distant figures.
+      const int step = ratio < .035f ? 2 : 1;
       phase = (step * rounded(m.phase - std::floor(m.phase), 0, 1,
                               static_cast<float>(48 / step))) %
               48;
@@ -176,16 +179,33 @@ std::size_t geometry_bytes(const LivePose &pose) {
 
 struct Live::Impl {
   explicit Impl(std::size_t bytes) : budget(bytes) {}
+  struct CacheKey {
+    const Rig *rig;
+    Key pose;
+    bool operator==(const CacheKey &) const = default;
+  };
+  struct Hash {
+    std::size_t operator()(const CacheKey &key) const noexcept {
+      auto value = std::hash<const Rig *>{}(key.rig);
+      const auto &p = key.pose;
+      for (const int component :
+           {static_cast<int>(p.role), p.phase, p.room, p.seat, p.steering,
+            p.left.x, p.left.y, p.left.z, p.right.x, p.right.y, p.right.z})
+        value = value * 16777619u ^ static_cast<std::size_t>(component);
+      return value;
+    }
+  };
   struct Entry {
-    Key key;
+    CacheKey key;
     std::shared_ptr<const LivePose> sample;
     std::size_t bytes;
   };
   std::size_t budget;
-  std::map<std::pair<std::filesystem::path, std::size_t>,
-           std::shared_ptr<const Rig>>
+  std::map<std::filesystem::path,
+           std::vector<std::optional<std::shared_ptr<const Rig>>>>
       rigs;
   std::list<Entry> recent;
+  std::unordered_map<CacheKey, std::list<Entry>::iterator, Hash> index;
   CacheInfo counts;
 
   std::shared_ptr<const Rig> source(const assets::Model &model, float ratio) {
@@ -196,20 +216,27 @@ struct Live::Impl {
     while (lod + 1 < info.lod_thresholds.size() &&
            ratio < info.lod_thresholds[lod])
       ++lod;
-    auto [it, fresh] = rigs.try_emplace({info.source, lod});
-    if (fresh) {
+    // Lookup by borrowed source path. A temporary path/LOD pair would copy
+    // the filesystem path on every actor sample, even on a cache hit.
+    auto &levels = rigs.try_emplace(info.source).first->second;
+    if (levels.size() <= lod)
+      levels.resize(lod + 1);
+    auto &entry = levels[lod];
+    if (!entry) {
+      std::shared_ptr<const Rig> rig;
       try {
         if (auto data = model.human_rig(ratio))
-          it->second = std::make_shared<Rig>(std::move(*data), info);
+          rig = std::make_shared<Rig>(std::move(*data), info);
       } catch (const std::runtime_error &) {
         // The generic asset path can still draw unattached people.
       }
-      if (it->second)
+      if (rig)
         ++counts.rigs;
       else
         ++counts.unavailable;
+      entry = std::move(rig);
     }
-    return it->second;
+    return *entry;
   }
 
   std::shared_ptr<const LivePose>
@@ -218,11 +245,12 @@ struct Live::Impl {
     if (!rig)
       return {};
     const Key key(*rig, movement, ratio);
-    for (auto pos = recent.begin(); pos != recent.end(); ++pos) {
-      if (pos->sample->rig != rig || pos->key != key)
-        continue;
+    const CacheKey cache_key{rig.get(), key};
+    // The list keeps LRU eviction deterministic, while the index avoids
+    // scanning unrelated human rigs and gait phases for each visible rider.
+    if (const auto hit = index.find(cache_key); hit != index.end()) {
       ++counts.hits;
-      recent.splice(recent.begin(), recent, pos);
+      recent.splice(recent.begin(), recent, hit->second);
       return recent.front().sample;
     }
     auto current = evaluate(rig, key);
@@ -231,12 +259,14 @@ struct Live::Impl {
     if (bytes > budget)
       return current;
     while (!recent.empty() &&
-           (counts.geometry_bytes > budget - bytes || recent.size() >= 512)) {
+           (counts.geometry_bytes > budget - bytes || recent.size() >= 4096)) {
       counts.geometry_bytes -= recent.back().bytes;
       ++counts.evictions;
+      index.erase(recent.back().key);
       recent.pop_back();
     }
-    recent.push_front({key, current, bytes});
+    recent.push_front({cache_key, current, bytes});
+    index.emplace(cache_key, recent.begin());
     counts.geometry_bytes += bytes;
     counts.poses = recent.size();
     return current;

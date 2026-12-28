@@ -12,6 +12,7 @@ struct BerthAim {
 // Align the rear-axle steering target with the bus-stop lane before the
 // front door reaches its authored station.
 BerthAim berth_aim(const app::Guide&, float preview, float station, float door_to_pivot);
+bool berth_aligned(const app::Guide&,float station,Point3 door_centre,Point3 forward);
 
 // A feedback controller for interactive testing. Call update before each
 // fixed simulation step, then pass the returned controls to Session::step.

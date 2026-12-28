@@ -8,6 +8,8 @@
 #include "assets/rolling_stock.hpp"
 #include "passengers/actors/live.hpp"
 
+#include <unordered_map>
+
 namespace openbus::app {
 
 class Presentation {
@@ -36,11 +38,16 @@ class Presentation {
     };
     std::vector<Template> cars,people,drivers;
     actors::Live actors_live;
+    // A rig's material layout is shared by every cached gait pose.
+    using ActorMaterials = std::vector<std::shared_ptr<const render::Draw::Materials>>;
+    std::unordered_map<const actors::Rig*,
+        std::unordered_map<const assets::Livery*,ActorMaterials>> actor_materials;
+    bool posed_actor(render::Frame&,const assets::Model&,float,const Mat4&,
+                     const actors::Movement&,std::uint64_t,RenderStage);
     std::optional<actors::Wheel> player_wheel;
     void actor(render::Frame&,std::uint64_t id,const Mat4&,const actors::Movement&);
     const assets::Model* road_model(std::uint32_t id,bool person) const;
     std::vector<Clickable> clickable;
-    std::map<std::uint32_t,float> travel;
     std::map<std::uint32_t,float> rail_travel;
     std::map<fs::path,std::optional<assets::RailVisual>> rolling_stock;
     std::map<fs::path,std::shared_ptr<const Mesh>> cash;
@@ -50,7 +57,7 @@ class Presentation {
     mutable std::optional<render::Color> player_map_color;
     std::size_t displayed_services=0,substitute_services=0;
     std::size_t displayed_cars=0,substitute_cars=0;
-    void fare_pieces(render::Frame&);
+    void fare_pieces(render::Frame&,const Mat4&);
     render::Camera last_camera;
     std::vector<render::Frustum> view_frusta;
     std::size_t previous_draw_count{};
@@ -64,7 +71,7 @@ class Presentation {
     void agents(render::Frame&,float dt,float fraction);
     void rail(render::Frame&,float dt);
     void scenery(render::Frame&);
-    void player(render::Frame&,float dt);
+    void player(render::Frame&,float dt,float fraction);
 public:
     Cameras cameras;
     explicit Presentation(Session&);
