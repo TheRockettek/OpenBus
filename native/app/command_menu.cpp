@@ -291,9 +291,11 @@ void CommandMenu::category(std::size_t next) {
 void CommandMenu::text(std::string_view added) {
   if (!active || added.empty() || search.size() + added.size() > 128)
     return;
-  for (unsigned char c : added)
+  for (char raw : added) {
+    const auto c = static_cast<unsigned char>(raw);
     if (c < 0x20 || c == 0x7f)
       return;
+  }
   if (search.empty() && added == " ")
     return;
   quick = false;

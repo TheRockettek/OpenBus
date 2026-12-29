@@ -644,7 +644,8 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
       // Distinct stands retain their own stop rows, including the
       // distance travelled between them before the next service starts.
       const auto distance = *a.end - *a.start;
-      for (auto it = joined->stops.begin() + k; it != joined->stops.end(); ++it)
+      for (auto it = joined->stops.begin() + static_cast<std::ptrdiff_t>(k);
+           it != joined->stops.end(); ++it)
         it->distance += distance;
     }
   }

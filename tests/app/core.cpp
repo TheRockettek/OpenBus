@@ -355,7 +355,7 @@ void mouse_driving() {
     check(value.steer==-.5f && value.brake==.5f && value.throttle==0,"mouse reverse direction");
     drive.point(-14,1856,1152,675);
     value=drive.sample(10,.02f,{});
-    check(value.steer==-1 && value.brake==1 && !value.throttle,"mouse edges");
+    check(value.steer==-1 && value.brake==1 && value.throttle==0,"mouse edges");
     drive.point(576,337.5f,1152,675);
     drive.point(42,2,0,0);
     drive.point(std::numeric_limits<float>::infinity(),200,1152,675);

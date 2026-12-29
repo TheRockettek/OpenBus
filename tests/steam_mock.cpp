@@ -1,15 +1,30 @@
 #include <cstdlib>
 #include <fstream>
+#include <memory>
+#include <string>
 #include <string_view>
+namespace {
+std::string environment(const char *name, const char *fallback = "") {
+#if defined(_MSC_VER)
+  char *value = nullptr;
+  std::size_t size = 0;
+  _dupenv_s(&value, &size, name);
+  const std::unique_ptr<char, decltype(&std::free)> owned(value, &std::free);
+  return value ? value : fallback;
+#else
+  const auto *value = std::getenv(name);
+  return value ? value : fallback;
+#endif
+}
+}
 extern "C" bool SteamAPI_InitSafe() {
-  std::ofstream out(std::getenv("OPENBUS_STEAM_TEST_LOG"), std::ios::app);
-  const char *app = std::getenv("SteamAppId");
-  const char *game = std::getenv("SteamGameId");
-  out << "init " << (app ? app : "missing") << ' ' << (game ? game : "missing") << '\n';
-  return std::string_view(std::getenv("OPENBUS_STEAM_TEST_RESULT")) == "success";
+  std::ofstream out(environment("OPENBUS_STEAM_TEST_LOG"), std::ios::app);
+  out << "init " << environment("SteamAppId", "missing") << ' '
+      << environment("SteamGameId", "missing") << '\n';
+  return environment("OPENBUS_STEAM_TEST_RESULT") == "success";
 }
 extern "C" void SteamAPI_Shutdown() {
-  std::ofstream(std::getenv("OPENBUS_STEAM_TEST_LOG"), std::ios::app) << "shutdown\n";
+  std::ofstream(environment("OPENBUS_STEAM_TEST_LOG"), std::ios::app) << "shutdown\n";
 }
 
 extern "C" int SteamAPI_InitFlat(char *error) {

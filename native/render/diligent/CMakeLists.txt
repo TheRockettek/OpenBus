@@ -30,3 +30,8 @@ add_library(omsi_graphics device.cpp resources.cpp pipelines.cpp context.cpp
 target_include_directories(omsi_graphics PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(omsi_graphics PUBLIC omsi_render PkgConfig::SDL3
     PRIVATE PkgConfig::DESKTOP Threads::Threads Diligent-GraphicsEngineVk-static Diligent-Common)
+# Treat dependency interface headers as external when compiling our provider.
+# Diligent's own compilation still retains its upstream diagnostics.
+target_include_directories(omsi_graphics SYSTEM PRIVATE
+    "$<TARGET_PROPERTY:Diligent-GraphicsEngineVk-static,INTERFACE_INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:Diligent-Common,INTERFACE_INCLUDE_DIRECTORIES>")

@@ -2,7 +2,6 @@
 
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <numbers>
 #include <stdexcept>
 #include <utility>
@@ -424,7 +423,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
     }
   }
   const auto calls = submit_world();
-  static const bool report = std::getenv("OPENBUS_VULKAN_STATS") != nullptr;
+  static const bool report = SDL_getenv("OPENBUS_VULKAN_STATS") != nullptr;
   if (report)
     std::fprintf(stderr, "Vulkan %s packets=%zu indexed_draws=%zu\n",
                  &camera == &f.camera ? "main" : "mirror",

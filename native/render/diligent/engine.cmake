@@ -31,6 +31,16 @@ function(openbus_diligent_core)
         FetchContent_MakeAvailable(DiligentCore)
     endif()
 
+    # Forward the upstream Clang warning list in order. clang-cl appends
+    # /clang: arguments after its own options, so forwarding -Wall alone
+    # would override the upstream warning exclusions. Ninja handles jobs.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        get_target_property(diligent_warnings Diligent-BuildSettings INTERFACE_COMPILE_OPTIONS)
+        list(REMOVE_ITEM diligent_warnings /MP)
+        string(REGEX REPLACE "(^|[;:])-W" "\\1/clang:-W" diligent_warnings "${diligent_warnings}")
+        set_property(TARGET Diligent-BuildSettings PROPERTY INTERFACE_COMPILE_OPTIONS "${diligent_warnings}")
+    endif()
+
     # API256021 clears each acquired swap image once. Its UNDEFINED layout
     # transition can run before the default COLOR_OUTPUT | TRANSFER wait.
     # Cover that initial barrier too. Patch a build-local copy so shared,

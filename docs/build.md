@@ -24,6 +24,8 @@ The compiler consumes the files under `native/` and the CMake target definitions
 
 CMake selects C++26 mode when the compiler advertises support and otherwise selects C++23. CMake 3.20 or newer supports the C++23 configuration. The C++26 mode requires CMake support for that standard (3.25 or newer) and a compatible compiler. For a reproducible build, configure with `-DOPENBUS_CXX_STANDARD=23` or `-DOPENBUS_CXX_STANDARD=26`. Explicit requests fail configuration if the requested mode is unavailable. The shared source stays compatible with C++23 and uses no compiler-specific language extensions.
 
+Project targets use the standard `-Wall`, `-Wextra`, `-Wpedantic` and `-Wconversion` diagnostic groups. Clang-cl receives these options through `/clang:` so its MSVC-compatible `/Wall` interpretation does not accidentally enable every Clang warning. The DiligentCore integration similarly preserves its upstream warning groups and exclusions on Clang-cl. The OpenBus provider treats DiligentCore interface headers as system includes, while the dependency's own compilation retains its diagnostics.
+
 The simulation-only build omits SDL, DiligentCore, Vulkan, glslang, Fontconfig and screenshot dependencies. The core model and terrain readers still build. The image library can use PNG or turbojpeg if already installed. To diagnose missing modules, run these commands in the same environment used to configure CMake.
 
 ```sh

@@ -152,6 +152,25 @@ cmake --build build/trace-detail --parallel 4
 
 The profiler uses fixed-size thread-local timing buffers and batches compact records to temporary storage. JSON conversion normally occurs during orderly shutdown. Detailed traces also resolve names at shutdown. A forced termination can leave an incomplete capture. Instrumented functions still execute entry/exit hooks, and recorded functions incur clock reads even below the duration filter. Use an ordinary build and the matched frame benchmark for baseline performance measurements.
 
+### Query captures locally on Windows
+
+Keep the official native [Perfetto Trace Processor](https://perfetto.dev/docs/reference/trace-processor-cli) executable at `build/perfetto/trace_processor_shell.exe`. The [official download manifest](https://get.perfetto.dev/trace_processor) lists the native Windows x64 release URL and SHA-256 checksum for verification. The following commands run from the repository root using the v60 CLI.
+
+```powershell
+$tp = '.\build\perfetto\trace_processor_shell.exe'
+& $tp query --format markdown .\build\session-trace.json 'SELECT name, COUNT(*) AS calls, ROUND(SUM(dur)/1e6, 2) AS inclusive_ms FROM slice WHERE dur > 0 GROUP BY name ORDER BY inclusive_ms DESC LIMIT 20;'
+```
+
+Use `INCLUDE PERFETTO MODULE slices.self_dur;` and join `slice_self_dur` on `id` for self duration. Batch related queries in a SQL file with `& $tp query -f .\build\queries.sql .\build\session-trace.json`.
+
+For repeated analysis of a large capture, keep the imported trace in a local server session. Run the server in one terminal and issue queries from a second terminal using the same `$tp` definition. Stop the server with Ctrl+C when finished.
+
+```powershell
+& $tp server http --ip-address 127.0.0.1 --port 9001 .\build\session-trace.json
+# In a second terminal:
+& $tp query --remote 127.0.0.1:9001 --format markdown 'SELECT COUNT(*) AS slices FROM slice;'
+```
+
 ### Interpret aggregated traces
 
 Perfetto slice durations are expressed in nanoseconds in SQL. Divide by 1,000,000 for milliseconds. Inclusive duration includes recorded children, so nested wrappers and repeated calls can sum to more than the elapsed session. Use self duration and the complete `args.signature` to distinguish work from its call chain. The 1 µs filter removes only short recorded events. In a detailed build, their entry and exit hooks still execute and can distort the apparent self duration of a hot loop.

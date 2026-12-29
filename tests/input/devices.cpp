@@ -48,7 +48,7 @@ key B request
     check(SDL_SetJoystickVirtualAxis(joy,0,-32768),"initialize steering");
     SDL_UpdateJoysticks();
     const auto rest=devices.values(false);
-    check(!rest.brake && !rest.throttle && !rest.clutch && rest.steering==-1,"idle values");
+    check(rest.brake==0 && rest.throttle==0 && rest.clutch==0 && rest.steering==-1,"idle values");
     check(SDL_SetJoystickVirtualAxis(joy,0,32767) && SDL_SetJoystickVirtualAxis(joy,1,0)
           && SDL_SetJoystickVirtualAxis(joy,2,30000) && SDL_SetJoystickVirtualAxis(joy,3,-32768),"pedal values");
     check(SDL_SetJoystickVirtualButton(joy,2,true),"digital foot brake");

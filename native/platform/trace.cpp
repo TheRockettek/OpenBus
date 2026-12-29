@@ -82,6 +82,20 @@ unsigned long process_id() noexcept {
 #endif
 }
 
+// Keep the runtime independent of instrumented filesystem and environment
+// helpers, including during static initialization and shutdown.
+std::FILE *open_trace_file(const std::filesystem::path &path, bool write) {
+#if defined(_MSC_VER)
+  std::FILE *file = nullptr;
+  _wfopen_s(&file, path.c_str(), write ? L"wb" : L"r");
+  return file;
+#elif defined(_WIN32)
+  return _wfopen(path.c_str(), write ? L"wb" : L"r");
+#else
+  return std::fopen(path.c_str(), write ? "wb" : "r");
+#endif
+}
+
 std::string json_string(const std::string &value) {
   std::string result = "\"";
   for (const char byte : value) {
@@ -302,13 +316,8 @@ public:
     path += ".symbols";
     // This can run after C++ locale facets have been destroyed. Use buffered
     // C stdio so symbol resolution does not depend on iostream shutdown order.
-#ifdef _WIN32
     std::unique_ptr<std::FILE, decltype(&std::fclose)> input(
-        _wfopen(path.c_str(), L"r"), &std::fclose);
-#else
-    std::unique_ptr<std::FILE, decltype(&std::fclose)> input(
-        std::fopen(path.c_str(), "r"), &std::fclose);
-#endif
+        open_trace_file(path, false), &std::fclose);
     if (!input)
       return;
     std::string line;
@@ -402,7 +411,15 @@ public:
   std::atomic<bool> enabled{false};
 
   Writer() {
-#ifdef _WIN32
+#if defined(_MSC_VER)
+    wchar_t *value = nullptr;
+    std::size_t size = 0;
+    _wdupenv_s(&value, &size, L"OPENBUS_TRACE_FILE");
+    const std::unique_ptr<wchar_t, decltype(&std::free)> owned(value, &std::free);
+    const auto *configured = owned.get();
+    if (configured && std::wstring_view(configured) == L"off")
+      return;
+#elif defined(_WIN32)
     const wchar_t *configured = _wgetenv(L"OPENBUS_TRACE_FILE");
     if (configured && std::wstring_view(configured) == L"off")
       return;
@@ -416,18 +433,18 @@ public:
             ? std::filesystem::path(configured)
             : std::filesystem::path("openbus-trace-" + std::to_string(pid_) +
                                     ".json");
-#ifdef _WIN32
-    file_ = _wfopen(path.c_str(), L"wb");
-#else
-    file_ = std::fopen(path.c_str(), "wb");
-#endif
+    file_ = open_trace_file(path, true);
     if (!file_) {
       std::fprintf(stderr, "OpenBus: cannot open function trace output\n");
       return;
     }
     // Store compact timing records during execution and defer JSON
     // formatting and name resolution until shutdown.
+#if defined(_MSC_VER)
+    tmpfile_s(&spool_);
+#else
     spool_ = std::tmpfile();
+#endif
     if (spool_)
       std::setvbuf(spool_, nullptr, _IOFBF, 256 * 1024);
     std::setvbuf(file_, nullptr, _IOFBF, 256 * 1024);
@@ -608,7 +625,16 @@ void finish() noexcept {
 // Register before ordinary static constructors so their destructors can also
 // emit events during an orderly process shutdown.
 __attribute__((constructor(101))) void register_finalizer() {
-  if (const char *text = std::getenv("OPENBUS_TRACE_EVERY_N_FRAMES")) {
+#if defined(_MSC_VER)
+  char *frame_text = nullptr, *repeat_text = nullptr;
+  std::size_t size = 0;
+  _dupenv_s(&frame_text, &size, "OPENBUS_TRACE_EVERY_N_FRAMES");
+  _dupenv_s(&repeat_text, &size, "OPENBUS_TRACE_SPANS_PER_FRAME");
+#else
+  const auto *frame_text = std::getenv("OPENBUS_TRACE_EVERY_N_FRAMES");
+  const auto *repeat_text = std::getenv("OPENBUS_TRACE_SPANS_PER_FRAME");
+#endif
+  if (const auto *text = frame_text) {
     errno = 0;
     char *end = nullptr;
     const auto value = std::strtoull(text, &end, 10);
@@ -622,7 +648,7 @@ __attribute__((constructor(101))) void register_finalizer() {
                            "tracing every frame.\n");
     }
   }
-  if (const char *text = std::getenv("OPENBUS_TRACE_SPANS_PER_FRAME")) {
+  if (const auto *text = repeat_text) {
     errno = 0;
     char *end = nullptr;
     const auto value = std::strtoull(text, &end, 10);
@@ -633,6 +659,10 @@ __attribute__((constructor(101))) void register_finalizer() {
       std::fprintf(stderr, "OpenBus: invalid OPENBUS_TRACE_SPANS_PER_FRAME; "
                            "using the build default.\n");
   }
+#if defined(_MSC_VER)
+  std::free(frame_text);
+  std::free(repeat_text);
+#endif
   std::atexit(finish);
 }
 

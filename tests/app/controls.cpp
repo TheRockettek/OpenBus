@@ -735,11 +735,10 @@ void verify_lessons(Options options,SDL_Window* window,const fs::path& path) {
 
 void verify_saves(Options o,SDL_Window* window) {
     auto location=platform::temporary_directory(fs::temp_directory_path(),"omsi-slot-test-");
-    const auto original=std::getenv("XDG_STATE_HOME");
-    const std::string backup=original?original:"";
+    const auto backup=platform::environment_path("XDG_STATE_HOME");
     struct Cleanup {
         fs::path where;
-        std::string restore;
+        fs::path restore;
         ~Cleanup() {
             platform::set_environment("XDG_STATE_HOME",restore);
             std::error_code ec;

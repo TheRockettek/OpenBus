@@ -70,7 +70,8 @@ std::unique_ptr<Clip> decode(const fs::path &file, std::size_t remaining) {
   if (!bytes || bytes > file_limit || source.freq < 100 ||
       source.freq > 384000 || source.channels <= 0 || source.channels > 8)
     return {};
-  const auto stride = SDL_AUDIO_FRAMESIZE(source);
+  const auto stride = SDL_AUDIO_BYTESIZE(source.format) *
+                      static_cast<unsigned>(source.channels);
   if (!stride || bytes % stride)
     return {};
   if (source.format == SDL_AUDIO_S16 && source.channels <= 2) {

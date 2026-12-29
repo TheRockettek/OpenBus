@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
-#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -53,10 +52,10 @@ template <class T> T number(std::string_view arg, T lo, T hi) {
 }
 
 fs::path default_root() {
-  if (const auto *env = std::getenv("OPENBUS_DIR"); env && *env)
+  if (const auto env = platform::environment_path("OPENBUS_DIR"); !env.empty())
     return env;
-  if (const auto *home = std::getenv("HOME"))
-    return fs::path(home) / ".local/share/Steam/steamapps/common/OMSI 2";
+  if (const auto home = platform::environment_path("HOME"); !home.empty())
+    return home / ".local/share/Steam/steamapps/common/OMSI 2";
   throw std::runtime_error("supply --game-dir DIR or OPENBUS_DIR");
 }
 

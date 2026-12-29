@@ -1155,7 +1155,7 @@ void scenery_visibility(const Fixture& f) {
               vars.at("main_yellow") == ((phase >= 3 && phase <= 5) || (phase >= 8 && phase <= 11)) &&
               vars.at("supp_green") == (phase == 1 || phase == 4 || phase == 7),
               "UK LED signal controller phase channels");
-        check(model->instances(vars).size() == (vars.at("main_red") ? 2u : 1u),
+        check(model->instances(vars).size() == (vars.at("main_red") != 0.f ? 2u : 1u),
               "authored signal lens visibility");
     }
     check(road_signal_variables(8, .5f).at("main_yellow") == 0 &&

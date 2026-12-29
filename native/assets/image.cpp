@@ -5,6 +5,7 @@
 #endif
 #ifdef OPENBUS_ASSET_JPEG
 #include <turbojpeg.h>
+#include <utility>
 #endif
 
 namespace openbus::assets::detail {
@@ -184,17 +185,20 @@ Image read_png(Bytes data) {
 
 #ifdef OPENBUS_ASSET_JPEG
 Image read_jpeg(Bytes data) {
+  if (!std::in_range<unsigned long>(data.size()))
+    throw std::runtime_error("JPEG input exceeds decoder size limit");
+  const auto size = static_cast<unsigned long>(data.size());
   const auto destroy = [](tjhandle h) { tjDestroy(h); };
   const std::unique_ptr<void, decltype(destroy)> handle(tjInitDecompress(),
                                                         destroy);
   if (!handle)
     throw std::runtime_error("JPEG decoder unavailable");
   int w = 0, h = 0, subsampling = 0, colorspace = 0;
-  if (tjDecompressHeader3(handle.get(), data.data(), data.size(), &w, &h,
+  if (tjDecompressHeader3(handle.get(), data.data(), size, &w, &h,
                           &subsampling, &colorspace))
     throw std::runtime_error(tjGetErrorStr2(handle.get()));
   auto image = make_image(static_cast<unsigned>(w), static_cast<unsigned>(h));
-  if (tjDecompress2(handle.get(), data.data(), data.size(), image.rgba.data(),
+  if (tjDecompress2(handle.get(), data.data(), size, image.rgba.data(),
                     w, 0, h, TJPF_RGBA, 0))
     throw std::runtime_error(tjGetErrorStr2(handle.get()));
   return image;

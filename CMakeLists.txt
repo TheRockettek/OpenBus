@@ -31,6 +31,13 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
                         $<$<COMPILE_LANGUAGE:CXX>:-Wno-c++98-compat-pedantic>)
 endif()
 
+# clang-cl interprets -Wall as MSVC /Wall, which enables -Weverything.
+# Forward the intended GNU-style diagnostic groups to Clang explicitly.
+set(openbus_warning_options -Wall -Wextra -Wpedantic -Wconversion)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    list(TRANSFORM openbus_warning_options PREPEND "/clang:")
+endif()
+
 include(CTest)
 include(GNUInstallDirs)
 find_package(Threads REQUIRED)
@@ -281,7 +288,7 @@ if(OPENBUS_BUILD_DESKTOP)
     if(BUILD_TESTING)
         add_executable(controls-verify EXCLUDE_FROM_ALL tests/app/controls.cpp tests/input/host.cpp)
         target_link_libraries(controls-verify PRIVATE omsi_desktop)
-        target_compile_options(controls-verify PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+        target_compile_options(controls-verify PRIVATE ${openbus_warning_options})
     endif()
     if(BUILD_TESTING AND NOT OPENBUS_BACKEND_DIR AND OPENBUS_TEST_GRAPHICS)
         add_executable(display-test tests/render/display.cpp)
@@ -365,7 +372,7 @@ if(BUILD_TESTING)
 endif()
 
 foreach(target IN LISTS host_targets)
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+    target_compile_options(${target} PRIVATE ${openbus_warning_options})
 endforeach()
 
 install(TARGETS omsi-core omsi-native RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

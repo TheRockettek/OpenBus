@@ -1,6 +1,6 @@
 add_library(omsi_ticketing data.cpp desk.cpp)
 target_link_libraries(omsi_ticketing PUBLIC omsi_vehicle)
-target_compile_options(omsi_ticketing PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+target_compile_options(omsi_ticketing PRIVATE ${openbus_warning_options})
 if(BUILD_TESTING)
     add_executable(ticketing-test ${PROJECT_SOURCE_DIR}/tests/ticketing/ticketing.cpp)
     target_link_libraries(ticketing-test PRIVATE omsi_ticketing)

@@ -6,7 +6,6 @@
 
 #include <charconv>
 #include <cmath>
-#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -269,8 +268,7 @@ int run(int argc, char **argv) {
       throw std::invalid_argument("unknown option " + option);
   }
   if (root.empty())
-    if (const auto *folder = std::getenv("OPENBUS_DIR"); folder && *folder)
-      root = folder;
+    root = platform::environment_path("OPENBUS_DIR");
   if (root.empty())
     throw std::invalid_argument("provide --game-dir DIR or set OPENBUS_DIR");
   const Content content(root);

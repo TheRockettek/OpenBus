@@ -80,12 +80,12 @@ std::vector<std::string> wrap(std::string_view text) {
             : std::u16string_view(u"MW@mw").find(c) != std::u16string_view::npos
                 ? 10.f
                 : 7.f;
-      if (width && width + add + 4 > 344) {
+      if (width != 0.f && width + add + 4 > 344) {
         lines.push_back(std::move(row));
         row = {};
         width = 0;
       }
-      if (width) {
+      if (width != 0.f) {
         row += ' ';
         width += 4;
       }

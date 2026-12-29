@@ -1,6 +1,6 @@
 add_library(omsi_navigation autodrive.cpp)
 target_link_libraries(omsi_navigation PUBLIC omsi_session omsi_timetable)
-target_compile_options(omsi_navigation PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+target_compile_options(omsi_navigation PRIVATE ${openbus_warning_options})
 if(BUILD_TESTING)
     add_executable(catalog-test ../../tests/navigation/catalog.cpp)
     target_link_libraries(catalog-test PRIVATE omsi_navigation)
