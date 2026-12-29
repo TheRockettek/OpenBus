@@ -217,7 +217,7 @@ void Benchmark::report(const Content &content) const {
   if (!options.report.empty())
     write_user_file(content, options.report, chart(),
                     [](std::string_view s) { return s == svg_header; });
-  std::cout << summary();
+  std::cout << summary() << std::flush;
 }
 
 std::string Benchmark::chart() const {

@@ -22,13 +22,26 @@ python3 tests/quality/run.py compare --binary build/dev-desktop/omsi-native --ga
 python3 tests/quality/run.py benchmark --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --output build/quality/bench-1
 ```
 
-Choose scenarios with repeatable regular expression options such as --case weather --case berlin. Linux defaults to SDL offscreen rendering and selects a Vulkan software adapter with `OPENBUS_VULKAN_SOFTWARE=1`. Install Mesa lavapipe for that mode. Use `--renderer hardware` for GPU captures and verify the selected device in each log. Choose a consistent --size, for example 1280x720, for release comparisons. Keep identical assets, Mesa or GPU driver, fonts, resolution and configuration for each comparison.
+Choose scenarios with repeatable regular expression options such as --case weather --case berlin. If your installation stores saved situations in a different directory, pass `--situation-dir old_Situations` (or its relative directory) to both capture and comparison. The manifest records the actual situation filename. Linux defaults to SDL offscreen rendering and selects a Vulkan software adapter with `OPENBUS_VULKAN_SOFTWARE=1`. Install Mesa lavapipe for that mode. Use `--renderer hardware` for GPU captures and verify the selected device in each log. Choose a consistent --size, for example 1280x720, for release comparisons. Keep identical assets, Mesa or GPU driver, fonts, resolution and configuration for each comparison.
 
 Fixed quality scenarios retain the historical 500 m streaming range, every-frame mirrors, unlimited mirror cadence and 50 Hz player scripts unless the case specifies an override. The runner explicitly supplies supported controls to keep earlier references reproducible. New interactive drives default to a 1,000 m range; the visible Kowloon sweep uses 500 m. Both use 50 Hz traffic, 60 Hz player scripts and alternating two-frame mirrors capped at 60 Hz each by default.
 
 The headless and sanitize presets provide display-free and sanitizer builds in independent directories. Run CTest for each preset before releases.
 
-On Windows use the `windows-desktop` preset, pass the `.exe` paths and capture a separate baseline. The runner uses the system SDL video driver and defaults to hardware rendering on Windows. For software tests, install a Vulkan software adapter and pass `--renderer software`.
+On Windows use the `windows-clang-desktop` preset (or `windows-desktop` from MSYS2 UCRT64), pass the `.exe` paths and capture a separate baseline. The runner uses the system SDL video driver and defaults to hardware rendering on Windows. For software tests, install a Vulkan software adapter and pass `--renderer software`.
+
+For Clang-cl, open Command Prompt from the repository root and initialize the compiler environment. The same preset can configure isolated mutation builds.
+
+```bat
+call windows_clang_env.bat
+cmake --preset windows-clang-desktop
+cmake --build --preset windows-clang-desktop --parallel 8
+ctest --preset windows-clang-desktop --output-on-failure
+python tests/quality/run.py data --core build/windows-clang-desktop/omsi-core.exe
+python tests/quality/run.py mutation --preset windows-clang-headless --output build/quality/windows-mutants
+```
+
+Use `--preset windows-clang-desktop` for desktop/render mutation campaigns. To reuse an existing pinned DiligentCore checkout, pass `--cmake-arg=-DFETCHCONTENT_SOURCE_DIR_DILIGENTCORE=C:/path/to/diligentcore-src`. Pass one `--cmake-arg` per additional CMake setting. For MSYS2 UCRT64 select `windows-headless` or `windows-desktop` from that shell.
 
 ## Kowloon automatic-drive benchmark
 

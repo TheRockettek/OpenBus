@@ -4,6 +4,7 @@
 #include "render/plan.hpp"
 
 #include <SDL3_ttf/SDL_ttf.h>
+#include <list>
 
 namespace openbus::render::diligent {
 // Immutable geometry and dynamic per-draw/instance streams use the same
@@ -64,7 +65,7 @@ struct Images {
   bool parallel_loading = false, prefetch_next = true;
   std::size_t cold_loads = 0;
   std::uint64_t scenery_revision = 0;
-  Images(const Context &, ImageLoader);
+  Images(const Context &, ImageLoader, std::size_t decode_budget = 128 * 1024 * 1024);
   OPENBUS_TRACE_LEAF Texture &get(const Frame &, const std::filesystem::path &,
                                   bool linear = false);
   OPENBUS_TRACE_LEAF dg::ITextureView *view(const Frame &f,
@@ -79,6 +80,21 @@ struct Images {
   void sweep();
   void set_mipmaps(bool enabled);
   std::size_t size() const { return cache.size() + linear_cache.size(); }
+
+private:
+  // File pixels can outlive a GPU upload, independently of either color space.
+  // Only the device thread accesses this bounded least-recently-used cache.
+  struct DecodedFile {
+    std::filesystem::path path;
+    std::shared_ptr<const Image> pixels;
+  };
+  std::list<DecodedFile> recent;
+  std::unordered_map<std::filesystem::path, std::list<DecodedFile>::iterator> decoded_index;
+  std::size_t decoded_bytes = 0;
+  const std::size_t decode_budget;
+  std::shared_ptr<const Image> cached_decode(const std::filesystem::path &);
+  void remember_decode(const std::filesystem::path &, const std::shared_ptr<const Image> &);
+  OPENBUS_TRACE_BOUNDARY std::shared_ptr<const Image> decode_file(const std::filesystem::path &) const;
 };
 
 struct Fonts {

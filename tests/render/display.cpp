@@ -760,6 +760,26 @@ void resources(SDL_Window* window) {
         check(textures.size()==0,"clear both texture formats");
     }
     {
+        int loads=0;
+        diligent::Images textures(gpu,[&](const auto&) {++loads;return solid(90,120,160);},8);
+        Frame f;
+        textures.get(f,"a");
+        textures.get(f,"a",true);
+        check(loads==1,"color spaces share decoded file pixels");
+        textures.get(f,"b");
+        textures.frame=359;
+        textures.sweep();
+        check(textures.size()==0,"GPU eviction keeps its original lifetime");
+        textures.get(f,"a");
+        check(loads==2,"GPU eviction reuses cached CPU pixels");
+        textures.get(f,"c");
+        textures.get(f,"b");
+        check(loads==4,"decoded pixel budget evicts the least recently used file");
+        textures.clear();
+        textures.get(f,"b");
+        check(loads==5,"scene reset clears decoded file pixels");
+    }
+    {
         std::atomic_int loads=0;
         std::mutex decoder_mutex;
         std::set<std::thread::id> decoder_threads;
@@ -796,6 +816,13 @@ void resources(SDL_Window* window) {
               "prefetched textures are reused without further loader calls");
         textures.get(f,"generated");
         check(loads==13,"generated image bypasses parallel decoder");
+        for (int i=0;i<12;++i)
+            textures.cache.erase("texture"+std::to_string(i));
+        textures.linear_cache.erase("texture0");
+        ++f.scenery_revision;
+        textures.prefetch(f,planner.prepare(f));
+        check(loads==13 && textures.size()==15,
+              "prefetch restores evicted GPU textures using cached CPU pixels");
         for (int i=0;i<8;++i)
             f.draws.emplace_back().mesh=rectangle("streamed"+std::to_string(i));
         ++f.scenery_revision;

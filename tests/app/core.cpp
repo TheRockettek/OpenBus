@@ -258,7 +258,7 @@ void weather_profiles() {
 void filesystem() {
     const Workspace w;
     const auto game=w.root/"game";
-    const auto sub=game/"ÄPFEL";
+    const auto sub=game/u8"ÄPFEL";
     const auto out=w.root/"output";
     fs::create_directories(sub);
     fs::create_directories(out);
@@ -273,8 +273,8 @@ void filesystem() {
     const bool link = openbus::fixtures::symlink(out/"file.txt",out/"link");
     const bool broken = openbus::fixtures::symlink(out/"missing.txt",out/"broken");
     const Content content(game);
-    check(content.require("äpfel\\dePot.HOF")==sub/"depot.Hof","case folded path");
-    check(content.require("ÄPFEL/LOAD.txt")==sub/"LOAD.txt","exact case wins");
+    check(content.require(u8"äpfel\\dePot.HOF")==sub/"depot.Hof","case folded path");
+    check(content.require(u8"ÄPFEL/LOAD.txt")==sub/"LOAD.txt","exact case wins");
     if (case_sensitive) check(content.find(sub,"Load.Txt").empty(),"ambiguous spelling");
     else check(content.require(sub,"Load.Txt")==sub/"LOAD.txt","case insensitive filesystem");
     if (escape_link) {
@@ -290,8 +290,8 @@ void filesystem() {
     check(content.find("stream:alias").empty(),"colon rejected even if the file exists");
 #endif
     check(content.find("C:\\test").empty(),"drive path");
-    check(content.find(std::string("ÄPFEL\0/LOAD.txt"sv)).empty(),"NUL in input");
-    check(content.require(sub,"../ÄPFEL/LOAD.txt")==sub/"LOAD.txt","internal parent");
+    check(content.find(platform::path("ÄPFEL\0/LOAD.txt"sv)).empty(),"NUL in input");
+    check(content.require(sub,u8"../ÄPFEL/LOAD.txt")==sub/"LOAD.txt","internal parent");
     verify_output(content,out/"fresh");
     verify_output(content,out/"file.txt");
     std::vector<fs::path> unsafe{sub/"new",out/"hard",out/"unknown/test",out,out/"../game/NEW"};
@@ -508,6 +508,16 @@ void parsing() {
                       "--benchmark-csv","test.csv","--benchmark-report","run.svg"});
     check(timed.benchmark.samples==2 && timed.frames==5 && timed.benchmark.steps==0 &&
           timed.benchmark.csv=="test.csv" && timed.needs_scene(),"benchmark flags");
+    const auto unicode_benchmark=parse({"--game-dir","Äpfel","--benchmark","1",
+                                        "--benchmark-csv","Äpfel.csv","--benchmark-report","Äpfel.svg"});
+    check(unicode_benchmark.root==fs::path(u8"Äpfel") &&
+          unicode_benchmark.benchmark.csv==fs::path(u8"Äpfel.csv") &&
+          unicode_benchmark.benchmark.report==fs::path(u8"Äpfel.svg"),"UTF-8 benchmark paths");
+    const auto unicode_capture=parse({"--capture","Äpfel.png","--scene-report","Äpfel.json"});
+    check(unicode_capture.capture==fs::path(u8"Äpfel.png") &&
+          unicode_capture.scene_report==fs::path(u8"Äpfel.json"),"UTF-8 capture paths");
+    check(parse({"--situation","Äpfel.osn"}).situation==fs::path(u8"Äpfel.osn"),
+          "UTF-8 saved situation path");
     const auto kowloon=parse({"--benchmark-kowloon"});
     check(kowloon.benchmark.sweep_seconds==600 && kowloon.autodrive &&
           kowloon.map=="HK West Kowloon" && kowloon.bus=="Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus" &&
@@ -958,12 +968,60 @@ void streamed_regions() {
     check(std::count_if(detail.draws.begin(),detail.draws.end(),[](const auto& draw) {
         return draw.source.layer==render::Layer::Scenery;
     })==2,"all authored complexity levels restored");
+    Landscape::StaticDraws reuse;
+    render::Frame retained;
+    retained.camera=detail.camera;
+    scene.render_static(retained,&reuse);
+    const auto matches=[&] {
+        if(retained.draws.size()!=detail.draws.size() || retained.images!=detail.images)
+            return false;
+        for(std::size_t i=0;i<retained.draws.size();++i) {
+            const auto& a=retained.draws[i];
+            const auto& b=detail.draws[i];
+            if(a.mesh!=b.mesh || a.world.m!=b.world.m || a.source.id!=b.source.id ||
+               a.source.layer!=b.source.layer || a.shared_materials!=b.shared_materials ||
+               a.ground_light!=b.ground_light)
+                return false;
+        }
+        return true;
+    };
+    check(matches(),"retained static prefix matches independent frame");
+    retained.draws.emplace_back(); // previous frame's dynamic suffix
+    const auto* storage=retained.draws.data();
+    retained.images.clear();
+    scene.render_static(retained,&reuse);
+    check(matches() && retained.draws.data()==storage,
+          "unchanged scenery retains its ordered draw storage and removes dynamic suffix");
+    retained.camera.position={10000,12,10};
+    retained.images.clear();
+    scene.render_static(retained,&reuse);
+    check(retained.draws.empty() && retained.images.empty(),
+          "camera range invalidates the prefix without a streaming revision");
+    retained.camera=detail.camera;
+    scene.render_static(retained,&reuse);
+    check(matches(),"returning to prior camera range restores matching scenery");
+    options.max_complexity=0;
+    retained.images.clear();
+    scene.render_static(retained,&reuse);
+    check(std::count_if(retained.draws.begin(),retained.draws.end(),[](const auto& draw) {
+        return draw.source.layer==render::Layer::Scenery;
+    })==1,"live complexity invalidates static prefix");
+    options.max_complexity=5;
+    retained.images.clear();
+    scene.render_static(retained,&reuse);
+    check(matches(),"live complexity restores original ordered prefix");
     const auto height=scene.sample(605,10);
     check(height && close(height->elevation,12.f),
           "prefetched region retains its terrain");
     scene.stream({10,10,10});
     check(scene.loaded.contains(0) && !scene.loaded.contains(2),
           "teleport retires the previously streamed region");
+    retained.images.clear();
+    scene.render_static(retained,&reuse);
+    detail.draws.clear();
+    detail.images.clear();
+    scene.render_static(detail);
+    check(matches(),"streaming revision invalidates retired geometry and ground maps");
 }
 
 void initial_framing() {

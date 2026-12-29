@@ -91,7 +91,15 @@ struct Landscape {
     std::optional<std::size_t> tile_at(Point3 point) const;
     std::vector<DepotSite> service_sites(std::size_t tile_index);
     bool on_depot(const Mat4& body,Point3 size,Point3 centre) const;
-    void render_static(render::Frame&) const;
+    // A reusable frame keeps the original static prefix, followed by dynamic
+    // draws. The key includes camera-selected regions, not just streaming.
+    struct StaticDraws {
+        std::vector<std::size_t> regions;
+        std::size_t revision{}, count{};
+        int complexity=-1;
+        std::shared_ptr<const render::Frame::StaticPrefix> prefix;
+    };
+    void render_static(render::Frame&, StaticDraws* reuse=nullptr) const;
     void warn(const std::string&);
 private:
     std::vector<DepotSite> sites(const world::Tile&,Point3 origin);

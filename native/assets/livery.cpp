@@ -42,7 +42,8 @@ void catalogue(detail::ModelData &data, const detail::ChangeGroup &group,
       current = &data.liveries[where->second];
       // Resolve relative to the declaring .cti. Many repaint packages
       // put one skin inside a subdirectory of the catalogue directory.
-      const auto image = data.cache->content.find(file.parent_path(), source);
+      const auto image =
+          data.cache->content.find(file.parent_path(), platform::path(source));
       std::error_code ec;
       if (image.empty() || !fs::is_regular_file(image, ec)) {
         data.cache->warn(file.string() + ": missing livery texture " + source);
@@ -98,17 +99,17 @@ void collect(detail::ModelData &data) {
 const fs::path *matching(const Livery &livery, const fs::path &source) {
   if (source.empty())
     return nullptr;
-  const auto name = key(source.filename().string());
+  const auto name = key(platform::utf8(source.filename()));
   if (const auto it = livery.textures.find(name); it != livery.textures.end())
     return &it->second;
   if (key(source.extension().string()) != ".dds")
     return nullptr;
   // A secondary channel may have resolved from a .bmp or .tga to a DDS
   // during model loading. Accept only an unambiguous stem match.
-  const auto stem = key(source.stem().string());
+  const auto stem = key(platform::utf8(source.stem()));
   const fs::path *found = nullptr;
   for (const auto &[candidate, file] : livery.textures) {
-    if (fs::path(candidate).stem().string() != stem)
+    if (platform::utf8(platform::path(candidate).stem()) != stem)
       continue;
     if (found && *found != file)
       return nullptr;

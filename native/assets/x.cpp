@@ -254,7 +254,7 @@ struct XFile {
       if (key(t.name()) == "texturefilename") {
         t.open();
         m.name = t.name();
-        m.texture = m.name;
+        m.texture = platform::path(m.name);
         t.expect("}");
       } else
         t.skip();

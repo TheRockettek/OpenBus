@@ -28,6 +28,48 @@ std::shared_ptr<Mesh> triangle() {
     return m;
 }
 
+void retained_bounds() {
+    Frame f;
+    f.width=400; f.height=300;
+    f.environment.shadows=false;
+    auto mesh=triangle();
+    f.draws.resize(2);
+    f.draws[0].mesh=mesh;
+    f.draws[0].source.layer=Layer::Scenery;
+    f.draws[0].world=Mat4::translation({0,0,5});
+    f.draws[1].mesh=mesh;
+    f.draws[1].world=Mat4::translation({0,0,-5});
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),1);
+    Planner planner;
+    check(planner.prepare(f).main.triangles==1,"initial retained bounds");
+    f.draws[1].world=Mat4::translation({0,0,6});
+    check(planner.prepare(f).main.triangles==2,"dynamic suffix bounds follow movement");
+    f.camera.forward={0,0,-1};
+    check(planner.prepare(f).main.triangles==0,"retained world bounds use new camera");
+    f.camera.forward={0,0,1};
+    f.mirrors.push_back({":mirror/retained",f.camera,128,128});
+    check(planner.prepare(f).mirrors[0].triangles==2,
+          "new mirror request prepares primitive bounds for retained draws");
+    const std::array<std::uint8_t,1> skip{0};
+    check(planner.prepare(f,skip).main.triangles==2,"skip retained mirror");
+    f.environment.shadows=true;
+    check(planner.prepare(f).casters.size()==2,"new shadow request prepares retained casters");
+    auto copied=f;
+    copied.draws[0].world=Mat4::translation({0,0,-5});
+    check(planner.prepare(copied).main.triangles==1,
+          "independent frame cannot reuse original static bounds");
+    check(planner.prepare(f).main.triangles==2,"original retained snapshot remains intact");
+    // A new streamed prefix may reuse the same vector and mesh address.
+    f.draws[0].world=Mat4::translation({0,0,-5});
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),1);
+    check(planner.prepare(f).main.triangles==1,"new prefix identity invalidates old transform");
+    filter(f,parse_layers("scenery"));
+    check(!f.static_prefix && planner.prepare(f).main.triangles==1,
+          "layer filtering invalidates retained bounds");
+    planner.reset();
+    check(planner.prepare(f).main.triangles==1,"planner reset clears retained bounds");
+}
+
 void static_ranges() {
     Frame f;
     f.width=400; f.height=300;
@@ -463,6 +505,7 @@ void errors() {
 }
 
 int main() try {
+    retained_bounds();
     static_ranges();
     long_road();
     mirror_schedule();

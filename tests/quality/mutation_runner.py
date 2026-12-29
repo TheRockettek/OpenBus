@@ -17,13 +17,13 @@ def catalog(root, suite):
     if suite in ("core", "all"):
         groups.append({"domain": "core", "targets": ["script-test", "omsi-core"],
                        "tests": ["script", "quality-data"], "desktop": False,
-                       "mutations": json.loads((folder / "mutations.json").read_text())})
+                       "mutations": json.loads((folder / "mutations.json").read_text(encoding="utf-8"))})
     if suite in ("render", "all"):
         groups.append({"domain": "render", "targets": ["plan-test", "display-test"],
                        "tests": ["render-plan", "display"], "desktop": True,
-                       "mutations": json.loads((folder / "render_mutations.json").read_text())})
+                       "mutations": json.loads((folder / "render_mutations.json").read_text(encoding="utf-8"))})
     if suite in ("systems", "desktop", "all"):
-        configured = json.loads((folder / "system_mutations.json").read_text())
+        configured = json.loads((folder / "system_mutations.json").read_text(encoding="utf-8"))
         groups.extend(group for group in configured if suite == "all" or
                       bool(group.get("desktop")) == (suite == "desktop"))
     entries = []
@@ -179,6 +179,8 @@ def run_mutations(args, root):
         for name in ("native", "tests", "examples"):
             shutil.copytree(root / name, tree / name, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(root / "CMakeLists.txt", tree)
+        if args.preset:
+            shutil.copy2(root / "CMakePresets.json", tree)
         valid = []
         originals = {}
         for entry in entries:
@@ -211,8 +213,11 @@ def run_mutations(args, root):
         desktop = any(entry["desktop"] for entry in valid)
         configure = ["cmake", "-S", tree, "-B", build, "-G", "Ninja", "-DBUILD_TESTING=ON",
                      "-DOPENBUS_BUILD_DESKTOP=" + ("ON" if desktop else "OFF")]
+        if args.preset:
+            configure += ["--preset", args.preset]
         if desktop:
             configure += ["-DOPENBUS_TEST_GRAPHICS=ON"]
+        configure += args.cmake_arg
         print(f"Configuring and building {len(targets)} baseline targets", flush=True)
         code, log = command(configure, tree, args.build_timeout)
         if code == 0:

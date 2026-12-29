@@ -178,7 +178,7 @@ Data dds(std::string_view code) {
 void images(const Fixture& f) {
     f.put("Art/Texture/Grass.dds", dds("DXT1"));
     f.put("Art/Texture/Grass.bmp", bmp());
-    f.put("Art/Texture/Kübel.tga", tga());
+    f.put(u8"Art/Texture/Kübel.tga", tga());
     // Several cloud sheets carry useful alpha despite a zero descriptor.
     Data sheet;
     sheet.byte(0); sheet.byte(0); sheet.byte(2); sheet.append(9,'\0');
@@ -227,13 +227,13 @@ void images(const Fixture& f) {
     check(library.image("core.bmp")->rgba == bitmap->rgba &&
           library.image("mono.bmp")->rgba == std::vector<std::uint8_t>{255,255,255,255,0,0,0,255},
           "core-header BMP and three-byte palette");
-    const auto rgba = library.image("ART\\texture\\KÜBEL.TGA");
+    const auto rgba = library.image(u8"ART\\texture\\KÜBEL.TGA");
     check(rgba->rgba[0] == 255 && rgba->rgba[3] == 128 && rgba->rgba[5] == 255 &&
           rgba->rgba[10] == 255 && rgba->rgba[15] == 192, "TGA RLE, right origin and alpha");
     const auto clouds=library.image("sheet.tga");
     check(clouds->rgba[3]==0 && clouds->rgba[7]==99 && clouds->rgba[11]==255,
           "32-bit TGA preserves unadvertised cloud alpha");
-    check(library.image("Art/Texture/Kübel.tga") == rgba, "image sharing");
+    check(library.image(u8"Art/Texture/Kübel.tga") == rgba, "image sharing");
     check(library.image("renamed.png")->rgba == rgba->rgba, "TGA footer under incorrect extension");
     rejected([&] { library.image("short.png"); }, "unexpected end");
     const auto bc1 = library.image("art/texture/grass.dds");
@@ -336,7 +336,7 @@ void meshes(const Fixture& f) {
         check(m->vertices.size() == 4 && m->indices == std::vector<unsigned>{1, 2, 3, 0, 2, 1}, "O3D material batching");
         check(m->parts.size() == 2 && m->parts[1].first_index == 3 && m->parts[1].material == 1, "O3D parts");
         check(m->materials.size() == 2 && m->materials[0].texture.filename() == "Grass.dds" &&
-              m->materials[1].texture.filename() == "Kübel.tga", "local texture and CP1252");
+              m->materials[1].texture.filename() == u8"Kübel.tga", "local texture and CP1252");
         check(near(m->materials[0].emissive.x, .4f) && near(m->materials[1].power, 7), "O3D material fields");
     }
     check(library.mesh("art/model/ONE.o3d") == library.mesh("Art\\Model\\one.o3d"), "shared path alias");
@@ -765,14 +765,14 @@ void seasons_and_config_variants(const Fixture& f) {
           night.bindings.at(0).night_mode==2,
           "automatic night texture");
     const auto school = lib.model("Art/Explicit.sco")->instances().at(0);
-    check(school.bindings.at(0).night_map.filename()=="Kübel.tga" && school.bindings[0].night_mode==4,
+    check(school.bindings.at(0).night_map.filename()==u8"Kübel.tga" && school.bindings[0].night_mode==4,
           "explicit night texture takes precedence");
     check(lib.model("Art/Unknown.sco")->instances().at(0).bindings.at(0).night_mode==0,
           "optional invalid lighting schedule preserves next section");
     const auto scheduled=lib.model("Art/Scheduled.sco");
     const auto deferred=scheduled->instances().at(0);
     check(deferred.bindings.at(0).night_mode==2 && !deferred.bindings.at(0).night_active &&
-          deferred.bindings.at(0).night_map.filename()=="Kübel.tga" && !deferred.material(0).blend,
+          deferred.bindings.at(0).night_map.filename()==u8"Kübel.tga" && !deferred.material(0).blend,
           "static scenery defers only the night map");
     const auto off=scheduled->instances({{"nightlighta",0}}).at(0);
     const auto on=scheduled->instances({{"nightlighta",1}}).at(0);
@@ -1510,7 +1510,7 @@ glow
     vars["cab"]=.75f;
     item=model->instances(vars).at(0);
     check(item.bindings[0].extra_light_maps.size()==3 &&
-          item.bindings[0].extra_light_maps[1].filename()=="Kübel.tga","ordered switched light maps");
+          item.bindings[0].extra_light_maps[1].filename()==u8"Kübel.tga","ordered switched light maps");
     apply_livery(item, items[0]);
     check(item.bindings[0].extra_light_maps[0].filename()=="Skin.bmp" &&
           item.bindings[0].extra_light_maps[1].filename()=="Layer.tga","livery changes the lit decks");

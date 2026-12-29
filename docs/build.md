@@ -205,7 +205,7 @@ Use a separate directory per build type or provider. The generated build system 
 | `CMAKE_BUILD_TYPE` | Generator specific | For a single-configuration generator choose `Release`, `Debug` or `RelWithDebInfo`. With a multi-configuration generator also pass `--config` to the build and install commands |
 | `BUILD_TESTING` | `ON` | Enable the unit and component tests. The opt-in installed checks below depend on this switch |
 | `OPENBUS_ENABLE_TRACING` | `OFF` | Instrument native functions and emit Perfetto JSON for qualifying calls lasting at least 1 µs. Requires GCC or Clang, the toolchain `nm` utility and static project libraries. See [function tracing](profiling.md#capture-native-function-timings) |
-| `OPENBUS_TRACE_DETAILED` | `OFF` | In a tracing build, include high-frequency leaf functions that focused traces aggregate into their callers |
+| `OPENBUS_TRACE_DETAILED` | `OFF` | In a tracing build, include high-frequency leaves and outlined library utilities that focused traces aggregate into their callers |
 | `OPENBUS_CXX_STANDARD` | `AUTO` | Select the highest supported mode (26 or 23), or explicitly require 23 or 26 |
 | `OPENBUS_BUILD_DESKTOP` | `ON` | Build the SDL3 device host, real-time input and audio, PNG capture and desktop graphics. Turning it off retains CPU presentation, inspection and journal support |
 | `OPENBUS_BACKEND_DIR` | Empty | Use the built-in Diligent Vulkan provider when empty. An absolute directory containing a `CMakeLists.txt` can supply a replacement `omsi_graphics` target in a desktop build |

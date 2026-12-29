@@ -8,9 +8,11 @@ Owns tests/quality/ and its unlisted descendants.
 
 ## Local Contracts
 
-Follow README.md here. Read and write JSON manifests as explicit UTF-8 regardless of the process locale. Baselines are immutable. Keep actual images, mutants and measurements in private output.
+Follow README.md here. Read and write JSON manifests, reports and logs as explicit UTF-8 regardless of the process locale. Baselines are immutable. Keep actual images, mutants and measurements in private output.
 
 ## Work Guidance
+
+- Select an explicit CMake toolchain preset for Windows mutation campaigns. Initialize the Clang-cl environment before selecting its preset.
 
 - Use separate immutable capture references for each operating system, graphics driver and renderer.
 
@@ -19,7 +21,7 @@ Follow README.md here. Read and write JSON manifests as explicit UTF-8 regardles
 - Pin historical 500 m, every-frame mirror and 50 Hz player script defaults for existing fixed scenarios, honoring explicit overrides and the capabilities of preserved binaries. The Kowloon sweep uses a 500 m baseline scenery range and otherwise follows current launch defaults.
 - Pair distance and rotation captures with layer-off controls. Require nonempty subject contribution, verify scene counts and compare subject masks as well as full images. Keep analytic pixel oracles independent of installed-content screenshots.
 - Use explicit test failures that remain active under optimized Python.
-- Capture with an explicit executable and content root. Review image differences before creating a new baseline.
+- Capture with an explicit executable and content root. Review image differences before creating a new baseline. An explicit situation directory may select relocated installed situation files within the content root; record the resolved scenario argument.
 - Route every mutation to its relevant CMake targets and CTest cases. Verify unmodified and restored baselines, preserve exact anchors, and report compilation errors, timeouts, stale patches, platform skips and survivors separately. Never count invalid mutations as killed. Compare benchmark timings only with matching workloads.
 
 - Use the installed-content Kowloon desktop sweep for a continuous ten-minute automatic drive with five settings phases. Keep the `kowloon-cab` capture's departure and vehicle selection aligned with the sweep defaults. Preserve matching workloads and machine configuration between whole-run comparisons.
@@ -27,6 +29,7 @@ Follow README.md here. Read and write JSON manifests as explicit UTF-8 regardles
 ## Verification
 
 - `ctest --preset desktop -R "quality-data|quality-runner|display" --output-on-failure`
+- `ctest --preset windows-clang-desktop -R "quality-data|quality-runner|display" --output-on-failure`
 - Follow README.md for installed-content visual, mutation and stress checks.
 
 ## Child DOX Index

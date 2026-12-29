@@ -120,7 +120,7 @@ void read_materials(Reader &r, Mesh &mesh) {
     material.emissive = r.point();
     material.power = r.real();
     material.name = decode_name(r.text(r.u8()));
-    material.texture = material.name;
+    material.texture = platform::path(material.name);
     material.blend = material.diffuse[3] < 1;
   }
 }

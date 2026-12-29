@@ -3,6 +3,7 @@
 #include "assets.hpp"
 #include "rail.hpp"
 #include "platform/trace_detail.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <bit>

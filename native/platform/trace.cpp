@@ -1,4 +1,5 @@
 #include "trace_frame.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -11,8 +12,12 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include <unistd.h>
@@ -161,6 +166,12 @@ std::string short_name(std::string_view signature) {
         continue;
       }
     }
+    if (remaining.starts_with("`scalar deleting dtor'") ||
+        remaining.starts_with("`vector deleting dtor'")) {
+      result += "deleting_destructor";
+      i += std::string_view("`scalar deleting dtor'").size() - 1;
+      continue;
+    }
     // GCC names lambdas within their enclosing function signature. Keep
     // their identity instead of attributing every invocation to the parent.
     if (remaining.starts_with("{lambda")) {
@@ -189,13 +200,24 @@ std::string short_name(std::string_view signature) {
     }
     const char c = signature[i];
     if (c == '<') {
-      const auto scope = result.rfind("::");
-      const auto token = std::string_view(result).substr(
-          scope == std::string::npos ? 0 : scope + 2);
-      if (!token.starts_with("operator") || token.starts_with("operator()") ||
-          token.starts_with("operator[]")) {
+      if (result.ends_with("operator")) {
+        // Consume the operator token before its optional template arguments.
+        for (auto op : {std::string_view("<=>"), std::string_view("<<="),
+                        std::string_view("<<"), std::string_view("<="),
+                        std::string_view("<")}) {
+          if (remaining.starts_with(op)) {
+            result += op;
+            i += op.size() - 1;
+            break;
+          }
+        }
+        continue;
+      } else {
         const auto end = balanced_end(i, '<', '>');
         if (end != std::string_view::npos) {
+          if (result.ends_with(' ') &&
+              result.find("operator") != std::string::npos)
+            result.pop_back();
           result += "<...>";
           i = end - 1;
           continue;
@@ -209,6 +231,10 @@ std::string short_name(std::string_view signature) {
         continue;
       }
       const auto end = balanced_end(i, '(', ')');
+      if (end != std::string_view::npos && result.ends_with("decltype")) {
+        i = end - 1;
+        continue;
+      }
       if (end != std::string_view::npos &&
           signature.substr(end).starts_with("'::`")) {
         i = end - 1;
@@ -242,8 +268,22 @@ std::string short_name(std::string_view signature) {
 
 struct Symbol {
   std::string name, signature;
-  explicit Symbol(const std::string &value)
-      : name(json_string(short_name(value))), signature(json_string(value)) {}
+  bool utility;
+  explicit Symbol(const std::string &value) : signature(json_string(value)) {
+    const auto label = short_name(value);
+    name = json_string(label);
+    // Clang can instrument outlined library templates even after inlining.
+    // Give their cost to the invoking project boundary in focused captures.
+    utility = label.starts_with("std::") ||
+              label.starts_with("Concurrency::") ||
+              label.starts_with("Diligent::") ||
+              label.ends_with("::deleting_destructor") ||
+              value.find("::dtor$") != std::string::npos ||
+              value.find("::catch$") != std::string::npos ||
+              label == "render::Draw::Draw" || label == "render::Draw::~Draw" ||
+              label == "Material::operator==" ||
+              label == "MaterialBinding::operator==";
+  }
 };
 
 // The symbol file contains link-time addresses. Translate with the address of
@@ -251,6 +291,8 @@ struct Symbol {
 class Symbols {
   Address anchor_ = 0;
   std::unordered_map<Address, Symbol> names_;
+  Address ignored_base_ = 0;
+  std::vector<unsigned char> ignored_;
 
 public:
   Symbols() {
@@ -282,7 +324,8 @@ public:
       char *end = nullptr;
       const auto address =
           static_cast<Address>(std::strtoull(record.c_str(), &end, 16));
-      if (end == record.c_str() || *end != ' ' || end[1] == '\0' || end[2] != ' ')
+      if (end == record.c_str() || *end != ' ' || end[1] == '\0' ||
+          end[2] != ' ')
         continue;
       const char type = end[1];
       if (type != 'T' && type != 't' && type != 'W' && type != 'w')
@@ -290,8 +333,41 @@ public:
       const std::string name(end + 3);
       if (name == "__cyg_profile_func_enter")
         anchor_ = address;
-      names_.try_emplace(address, name);
+      auto [it, inserted] = names_.try_emplace(address, name);
+      // Identical code folding can give a project function and a library
+      // helper the same address. Keep the project function in that case.
+      if (!inserted && it->second.utility) {
+        Symbol alternative(name);
+        if (!alternative.utility)
+          it->second = std::move(alternative);
+      }
     }
+#ifndef OPENBUS_TRACE_DETAILED
+    // A byte-addressed bitset gives constant-time filtering without symbol
+    // lookups, allocation or clock reads in the hooks. Bound malformed maps.
+    Address first = ~Address{0}, last = 0;
+    for (const auto &[address, symbol] : names_)
+      if (symbol.utility) {
+        first = std::min(first, address);
+        last = std::max(last, address);
+      }
+    if (anchor_ && first <= last && last - first < 512 * 1024 * 1024) {
+      ignored_base_ = first;
+      ignored_.resize((last - first) / 8 + 1);
+      for (const auto &[address, symbol] : names_)
+        if (symbol.utility) {
+          const auto bit = address - first;
+          ignored_[bit / 8] |= static_cast<unsigned char>(1u << (bit % 8));
+        }
+    }
+#endif
+  }
+
+  bool ignored(Address function) const noexcept {
+    const auto bit = function -
+                     reinterpret_cast<Address>(&__cyg_profile_func_enter) +
+                     anchor_ - ignored_base_;
+    return bit / 8 < ignored_.size() && (ignored_[bit / 8] & (1u << (bit % 8)));
   }
 
   const Symbol &name(Address function) {
@@ -316,6 +392,7 @@ class Writer {
   std::FILE *spool_ = nullptr;
   bool first_ = true;
   Symbols *symbols_ = nullptr;
+  const Symbols *utility_filter_ = nullptr;
   const unsigned long pid_ = process_id();
 
 public:
@@ -355,7 +432,24 @@ public:
       std::setvbuf(spool_, nullptr, _IOFBF, 256 * 1024);
     std::setvbuf(file_, nullptr, _IOFBF, 256 * 1024);
     std::fputs("{\"traceEvents\":[\n", file_);
+#ifndef OPENBUS_TRACE_DETAILED
+    // The immutable filter must be available before timing any utility call.
+    try {
+      symbols_ = new Symbols;
+      utility_filter_ = symbols_;
+    } catch (...) {
+      std::fprintf(stderr, "OpenBus: cannot initialize trace symbol filter\n");
+    }
+#endif
     enabled.store(true, std::memory_order_relaxed);
+  }
+
+  bool ignored(Address function) const noexcept {
+#ifdef OPENBUS_TRACE_DETAILED
+    return false;
+#else
+    return utility_filter_ && utility_filter_->ignored(function);
+#endif
   }
 
   void write_json(unsigned thread, const Event *events, std::size_t count) {
@@ -429,8 +523,11 @@ public:
     if (std::fclose(file_) != 0 || failed)
       std::fprintf(stderr, "OpenBus: function trace write failed\n");
     file_ = nullptr;
-    delete symbols_;
-    symbols_ = nullptr;
+    // Like the writer, the focused symbol filter survives late thread exits.
+    if (!utility_filter_) {
+      delete symbols_;
+      symbols_ = nullptr;
+    }
   }
 };
 
@@ -626,7 +723,7 @@ void enter(Address function, Address call_frame) noexcept {
   if (state.busy)
     return;
   state.busy = true;
-  if (ready(state)) {
+  if (ready(state) && !state.writer->ignored(function)) {
     if constexpr (recover_unwinding) {
       // Linux and Windows stacks grow downward. A sibling or ancestor's
       // frame indicates that any deeper entries have already unwound.
@@ -665,6 +762,10 @@ void leave(Address function, Address call_frame) noexcept {
     state.overflow = 0;
   }
   state.busy = true;
+  if (state.writer->ignored(function)) {
+    state.busy = false;
+    return;
+  }
   const auto end = now_ns();
   // Recover if a compiler omits an exit hook during exception unwinding.
   auto depth = state.depth;

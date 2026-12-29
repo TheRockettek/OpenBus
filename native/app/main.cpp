@@ -97,7 +97,7 @@ void benchmark_scene(Journey &journey) {
     ui.driver_status = ui.autodrive ? journey.driver.status() : "";
     if (bench)
       bench->simulated(sim.frame);
-    auto frame = scene.build(o.width, o.height);
+    auto &frame = scene.build_reused(o.width, o.height);
     if (bench)
       bench->built();
     if (menu)
@@ -249,7 +249,8 @@ int main(int argc, char **argv) try {
     if (args.size() != 3)
       throw std::invalid_argument(
           "--compare-frames requires exactly two CSV files");
-    return openbus::app::Benchmark::compare(args[1], args[2]);
+    return openbus::app::Benchmark::compare(openbus::platform::path(args[1]),
+                                            openbus::platform::path(args[2]));
   }
   return openbus::app::run(openbus::app::Options::parse(args));
 } catch (const std::exception &ex) {

@@ -43,6 +43,22 @@ with tempfile.TemporaryDirectory() as directory:
     require(len({event['pid'] for event in events}) == 1, 'Incorrect process IDs')
     require(any(event['name'] == 'trace_excluded_leaf' for event in events) == detailed,
             'Leaf instrumentation does not match the build detail level')
+    require(any(event['name'] == 'Concurrency::trace_utility' for event in events) == detailed,
+            'Outlined utility timing does not match the build detail level')
+    if not detailed:
+        require(not any(event['name'].startswith(('std::', 'Concurrency::', 'Diligent::'))
+                        for event in events), 'Library implementation leaked into focused trace')
+    parent = [
+        event for event in events if event['name'] == 'trace_utility_parent']
+    child = calls('trace_utility_child')
+    require(len(parent) == len(child) == 1 and
+            parent[0]['ts'] <= child[0]['ts'] and
+            child[0]['ts'] + child[0]['dur'] <= parent[0]['ts'] + parent[0]['dur'] + 0.001,
+            'Excluding a library frame lost its recorded project child')
+    require(any(event['name'] == 'trace_labels::trace_decltype<...>' for event in events),
+            'Deduced return type obscured the function name')
+    require(any(event['name'] == 'trace_labels::operator<<<...>' for event in events),
+            'Templated shift operator lost its qualified name')
     require(any(event['name'] == 'trace_label_scope::Local::operator()'
                 for event in events), 'Local call operator lost its enclosing scope')
     for event in events:

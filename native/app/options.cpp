@@ -72,7 +72,8 @@ View parse_view(std::string_view value) {
 } // namespace
 
 fs::path discover_game() {
-  if (const auto path = platform::environment_path("OPENBUS_DIR"); !path.empty())
+  if (const auto path = platform::environment_path("OPENBUS_DIR");
+      !path.empty())
     return path;
   auto roots = platform::steam_roots();
   if (!roots.empty()) {
@@ -249,7 +250,7 @@ Options Options::parse(std::span<const std::string_view> args) {
     if (k == "--help" || k == "-h")
       o.help = true;
     else if (k == "--game-dir")
-      o.root = next();
+      o.root = platform::path(next());
     else if (k == "--map")
       o.map = next();
     else if (k == "--tutorial")
@@ -263,7 +264,7 @@ Options Options::parse(std::span<const std::string_view> args) {
     else if (k == "--lesson")
       o.lesson = count(1000000);
     else if (k == "--situation")
-      o.situation = next();
+      o.situation = platform::path(next());
     else if (k == "--weather")
       o.weather_file = next();
     else if (k == "--user-weather")
@@ -658,17 +659,17 @@ Options Options::parse(std::span<const std::string_view> args) {
     else if (k == "--benchmark-step")
       o.benchmark.steps = parse_number(k, next(), 0, 100);
     else if (k == "--benchmark-csv")
-      o.benchmark.csv = next();
+      o.benchmark.csv = platform::path(next());
     else if (k == "--benchmark-report")
-      o.benchmark.report = next();
+      o.benchmark.report = platform::path(next());
     else if (k == "--list-layers")
       o.list_layers = true;
     else if (k == "--hide")
       o.hidden_layers |= render::parse_layers(next());
     else if (k == "--scene-report")
-      o.scene_report = next();
+      o.scene_report = platform::path(next());
     else if (k == "--capture")
-      o.capture = next();
+      o.capture = platform::path(next());
     else if (k == "--trace")
       o.trace = next();
     else if (k == "--drive")
@@ -962,18 +963,18 @@ Options Options::parse(std::span<const std::string_view> args) {
 }
 
 fs::path map_folder(const Content &content, const std::string &map) {
-  auto folder = content.find(fs::path("maps") / map);
+  auto folder = content.find(fs::path("maps") / platform::path(map));
   if (folder.empty())
-    folder = content.require(map);
+    folder = content.require(platform::path(map));
   if (fs::is_regular_file(folder))
     folder = folder.parent_path();
   content.require(folder, "global.cfg");
   return folder;
 }
 fs::path bus_file(const Content &content, const std::string &name) {
-  if (auto file = content.find(name); !file.empty())
+  if (auto file = content.find(platform::path(name)); !file.empty())
     return file;
-  return content.require(fs::path("Vehicles") / name);
+  return content.require(fs::path("Vehicles") / platform::path(name));
 }
 
 void load_project(const Content &content, Options &o, bool infer_map) {

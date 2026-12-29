@@ -52,11 +52,11 @@ std::string decode_name(std::string_view name) {
 namespace {
 fs::path find_texture(const Content &content, fs::path directory,
                       const fs::path &name) {
-  auto text = name.string();
+  auto text = platform::utf8(name);
   std::replace(text.begin(), text.end(), '\\', '/');
   if (text.empty() || text.find('\0') != std::string::npos)
     return {};
-  fs::path file(text);
+  auto file = platform::path(text);
   // An exporter can retain the author's absolute project path. Search for
   // that basename inside this installation only.
   if (file.is_absolute() || text.find(':') != std::string::npos)
@@ -202,7 +202,7 @@ Geometry Cache::mesh(const fs::path &path) {
       material.texture = texture(path, authored);
       if (!material.texture.empty() && material.diffuse[3] != 0)
         continue;
-      const auto name = authored.string();
+      const auto name = platform::utf8(authored);
       const auto slash = name.find_last_of("/\\");
       const auto control =
           key(slash == std::string::npos ? name : name.substr(slash + 1)) ==

@@ -9,13 +9,15 @@
 #include <stdexcept>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 
 namespace openbus::render {
 namespace {
 constexpr float primary_refine_radius = 20.f;
 // Light clip space spans [-1,1] on all axes. Leave a texel of margin
 // for projection rounding and the shadow map's depth bias.
-bool shadow_visible(Point3 center, Point3 half, const Mat4 &light) {
+OPENBUS_TRACE_LEAF bool shadow_visible(Point3 center, Point3 half,
+                                       const Mat4 &light) {
   const auto p = light.point(center);
   const auto x = light.vector({half.x, 0, 0});
   const auto y = light.vector({0, half.y, 0});
@@ -171,9 +173,7 @@ struct Planner::Worker {
             if (stopping)
               return;
             try {
-              const auto &mirror = frame->mirrors[index];
-              owner.view(*frame, mirror.camera, *plan, true, mirror.height,
-                         scratch, owner.batches[index + 1]);
+              owner.mirror_view(*frame, index, *plan, scratch);
             } catch (...) {
               failure = std::current_exception();
             }
@@ -192,7 +192,7 @@ struct Planner::Worker {
     failure = {};
     request.release();
   }
-  std::exception_ptr finish() {
+  OPENBUS_TRACE_BOUNDARY std::exception_ptr wait_for_view() {
     complete.acquire();
     return failure;
   }
@@ -206,30 +206,37 @@ void Planner::reset() {
   result = {};
   batches.clear();
   world.clear();
+  prepared_prefix.reset();
+  prefix_mirrors = prefix_shadows = false;
   scratch = {};
   for (auto &worker : workers)
     worker.reset();
 }
 
 // Resolve geometry and transform its bounds once, then reuse those entries
-// for the primary view and every due mirror. The returned plan borrows f.
-const Plan &Planner::prepare(const Frame &f,
-                             std::span<const std::uint8_t> mirror_updates) {
-  require(mirror_updates.empty() || mirror_updates.size() == f.mirrors.size(),
-          "invalid mirror update mask");
-  const bool prepare_mirrors =
-      !f.mirrors.empty() &&
-      (mirror_updates.empty() ||
-       std::any_of(mirror_updates.begin(), mirror_updates.end(),
-                   [](auto update) { return update != 0; }));
-  validate_frame(f);
+// for the primary view and every due mirror.
+void Planner::prepare_draws(const Frame &f, bool prepare_mirrors) {
   // Pointer reuse is legal between frames. Discard expired owners before
   // using raw pointers as lookup keys.
   std::erase_if(cache,
                 [](const auto &item) { return item.second.owner.expired(); });
-  world.clear();
+  // The presentation-owned prefix keeps both transforms and mesh ownership
+  // stable. A new prefix, independent frame or newly needed primitive bounds
+  // must go through full validation and preparation again.
+  auto prefix = f.static_prefix;
+  if (prefix && (prefix->owner != &f || prefix->data != f.draws.data() ||
+                 prefix->count > f.draws.size()))
+    prefix.reset();
+  const auto previous = std::exchange(prepared_prefix, {});
+  const bool reuse = prefix && prefix == previous &&
+                     (!prepare_mirrors || prefix_mirrors) &&
+                     (!f.environment.shadows || prefix_shadows);
+  if (reuse)
+    world.resize(prefix->count);
+  else
+    world.clear();
   world.reserve(f.draws.size());
-  for (const auto &draw : f.draws) {
+  for (const auto &draw : std::span(f.draws).subspan(world.size())) {
     require(bool(draw.mesh), "missing draw geometry");
     require(!draw.model_origin || finite(*draw.model_origin),
             "nonfinite model origin");
@@ -295,6 +302,22 @@ const Plan &Planner::prepare(const Frame &f,
     }
     world.push_back({b, &it->second});
   }
+  prepared_prefix = std::move(prefix);
+  prefix_mirrors = prepare_mirrors || (reuse && prefix_mirrors);
+  prefix_shadows = f.environment.shadows || (reuse && prefix_shadows);
+}
+
+const Plan &Planner::prepare(const Frame &f,
+                             std::span<const std::uint8_t> mirror_updates) {
+  require(mirror_updates.empty() || mirror_updates.size() == f.mirrors.size(),
+          "invalid mirror update mask");
+  const bool prepare_mirrors =
+      !f.mirrors.empty() &&
+      (mirror_updates.empty() ||
+       std::any_of(mirror_updates.begin(), mirror_updates.end(),
+                   [](auto update) { return update != 0; }));
+  validate_frame(f);
+  prepare_draws(f, prepare_mirrors);
   result.casters.clear();
   result.mirrors.resize(f.mirrors.size());
   batches.resize(f.mirrors.size() + 1);
@@ -322,8 +345,7 @@ const Plan &Planner::prepare(const Frame &f,
             continue;
           }
         }
-        view(f, f.mirrors[i].camera, mirror, true, f.mirrors[i].height, scratch,
-             batches[i + 1]);
+        mirror_view(f, i, mirror, scratch);
       } else {
         mirror.opaque.clear();
         mirror.transparent.clear();
@@ -333,12 +355,12 @@ const Plan &Planner::prepare(const Frame &f,
         mirror.updated = false;
       }
     }
-    view(f, f.camera, result.main, false, f.height, scratch, batches[0]);
+    primary_view(f);
   } catch (...) {
     failure = std::current_exception();
   }
   for (std::size_t i = 0; i < running; ++i) {
-    const auto error = workers[i]->finish();
+    const auto error = workers[i]->wait_for_view();
     if (!failure)
       failure = error;
   }
@@ -347,11 +369,22 @@ const Plan &Planner::prepare(const Frame &f,
   return result;
 }
 
+void Planner::primary_view(const Frame &f) {
+  view(f, f.camera, result.main, false, f.height, scratch, batches[0]);
+}
+
+void Planner::mirror_view(const Frame &f, std::size_t i, ViewPlan &plan,
+                          Scratch &work) {
+  const auto &mirror = f.mirrors[i];
+  view(f, mirror.camera, plan, true, mirror.height, work, batches[i + 1]);
+}
+
 // Cull whole draws first, then refine secondary views by primitive bounds.
 // Primary-view shadow casters may lie outside the visible frustum.
-void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
-                   bool secondary, int view_height, Scratch &work,
-                   std::vector<Primitive> &ranges) {
+OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
+                                      ViewPlan &plan, bool secondary,
+                                      int view_height, Scratch &work,
+                                      std::vector<Primitive> &ranges) {
   auto &submissions = work.submissions;
   auto &groups = work.groups;
   groups.clear();
@@ -490,6 +523,13 @@ void Planner::view(const Frame &f, const Camera &camera, ViewPlan &plan,
       plan.triangles += part.index_count / 3;
     }
   }
+  order_packets(plan, work, ranges);
+}
+
+void Planner::order_packets(ViewPlan &plan, Scratch &work,
+                            std::vector<Primitive> &ranges) {
+  const auto &submissions = work.submissions;
+  auto &groups = work.groups;
   // Complete each map priority before beginning the next, including its
   // blended materials. A late coverage mask can overwrite a nearer opaque
   // [matl_noZwrite] panel even with a perfectly functioning depth test.

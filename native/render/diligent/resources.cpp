@@ -5,6 +5,7 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <new>
 #include <stdexcept>
 #include <thread>
 
@@ -179,9 +180,51 @@ ITextureView *Texture::view(const Samplers &samplers, Sampling mode) {
   return srv;
 }
 
-Images::Images(const Context &context, ImageLoader loader)
-    : gpu(context), samplers(gpu), load(std::move(loader)) {
+Images::Images(const Context &context, ImageLoader loader, std::size_t budget)
+    : gpu(context), samplers(gpu), load(std::move(loader)),
+      decode_budget(budget) {
   white.upload(gpu, {1, 1, {255, 255, 255, 255}}, false, false);
+}
+
+std::shared_ptr<const Image>
+Images::cached_decode(const std::filesystem::path &path) {
+  const auto found = decoded_index.find(path);
+  if (found == decoded_index.end())
+    return {};
+  recent.splice(recent.begin(), recent, found->second);
+  return found->second->pixels;
+}
+
+void Images::remember_decode(const std::filesystem::path &path,
+                             const std::shared_ptr<const Image> &pixels) {
+  const auto bytes = pixels->rgba.size();
+  if (bytes > decode_budget || decoded_index.contains(path))
+    return;
+  // Cache allocation failure must not turn a successful GPU upload into a
+  // missing texture. Publish the index and list node together.
+  try {
+    recent.push_front({path, pixels});
+    try {
+      decoded_index.emplace(path, recent.begin());
+    } catch (...) {
+      recent.pop_front();
+      throw;
+    }
+  } catch (const std::bad_alloc &) {
+    return;
+  }
+  while (decoded_bytes > decode_budget - bytes) {
+    const auto &old = recent.back();
+    decoded_bytes -= old.pixels->rgba.size();
+    decoded_index.erase(old.path);
+    recent.pop_back();
+  }
+  decoded_bytes += bytes;
+}
+
+std::shared_ptr<const Image>
+Images::decode_file(const std::filesystem::path &path) const {
+  return load ? load(path) : nullptr;
 }
 // Resolve generated images by owner identity and installed images by their
 // path and color space. Missing files use the same white fallback per mode.
@@ -207,10 +250,13 @@ Texture &Images::get(const Frame &f, const std::filesystem::path &path,
 void Images::load_file(Texture &t, const std::filesystem::path &path,
                        bool linear) {
   try {
-    const auto img = load ? load(path) : nullptr;
+    auto img = cached_decode(path);
+    if (!img)
+      img = decode_file(path);
     if (!img)
       throw std::runtime_error("image unavailable");
     t.upload(gpu, *img, linear, mipmaps);
+    remember_decode(path, img);
   } catch (const std::exception &ex) {
     if (++errors <= 12)
       std::cerr << "Texture " << path << ": " << ex.what() << '\n';
@@ -314,17 +360,24 @@ void Images::prefetch(const Frame &f, const Plan &plan) {
       const auto i = next.fetch_add(1, std::memory_order_relaxed);
       if (i >= count)
         return;
+      if (decoded[i].image)
+        continue;
       try {
-        decoded[i].image = load(requests[first + i].path);
+        decoded[i].image = decode_file(requests[first + i].path);
       } catch (...) {
         decoded[i].failure = std::current_exception();
       }
     }
   };
-  // Keep the same workers through all batches and hold no more than four
-  // decoded images at once. The two barriers publish the next batch and
-  // its finished images without polling or concurrent GPU operations.
-  const auto workers = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+  // Keep the same workers through all batches and hold up to four in-flight
+  // decoded images beyond the cache. The two barriers publish the next batch
+  // and its finished images without polling or concurrent GPU operations.
+  const bool all_cached =
+      std::all_of(requests.begin(), requests.end(), [&](const auto &request) {
+        return decoded_index.contains(request.path);
+      });
+  const auto workers =
+      all_cached ? 1u : std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
   std::barrier rendezvous(static_cast<std::ptrdiff_t>(workers));
   const auto work = [&] {
     for (;;) {
@@ -352,6 +405,8 @@ void Images::prefetch(const Frame &f, const Plan &plan) {
   try {
     for (first = 0; first < requests.size(); first += batch_size) {
       count = std::min(batch_size, requests.size() - first);
+      for (std::size_t i = 0; i < count; ++i)
+        decoded[i].image = cached_decode(requests[first + i].path);
       next.store(0, std::memory_order_relaxed);
       rendezvous.arrive_and_wait();
       decode();
@@ -370,6 +425,7 @@ void Images::prefetch(const Frame &f, const Plan &plan) {
             if (!decoded[i].image)
               throw std::runtime_error("image unavailable");
             texture.upload(gpu, *decoded[i].image, mode != 0, mipmaps);
+            remember_decode(request.path, decoded[i].image);
           } catch (const std::exception &ex) {
             if (++errors <= 12)
               std::cerr << "Texture " << request.path << ": " << ex.what()
@@ -403,6 +459,9 @@ void Images::clear() {
   errors = 0;
   cold_loads = 0;
   prefetch_next = true;
+  decoded_index.clear();
+  recent.clear();
+  decoded_bytes = 0;
 }
 void Images::sweep() {
   ++frame;

@@ -192,7 +192,7 @@ void ModelData::prepare(Part &part) {
                     !r.binding.texture_variable.empty());
           });
       if (!dynamic) {
-        part.missing_textures.emplace_back(materials[index].name);
+        part.missing_textures.push_back(platform::path(materials[index].name));
         cache->warn(path.parent_path().string() + ": missing texture " +
                     materials[index].name);
       }

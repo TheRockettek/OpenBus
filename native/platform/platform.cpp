@@ -76,10 +76,10 @@ fs::path canonical(const fs::path &file, std::error_code &error) {
 #ifdef _WIN32
   // MinGW's filesystem canonicalization can retain a symbolic link's
   // original name. Resolve the opened object before checking containment.
-  const HANDLE handle = CreateFileW(
-      file.c_str(), FILE_READ_ATTRIBUTES,
-      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  const HANDLE handle =
+      CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                  nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
   if (handle == INVALID_HANDLE_VALUE) {
     error = {static_cast<int>(GetLastError()), std::system_category()};
     return {};
@@ -98,8 +98,9 @@ fs::path canonical(const fs::path &file, std::error_code &error) {
   const DWORD written =
       GetFinalPathNameByHandleW(handle, result.data(), size, flags);
   if (!written || written >= size) {
-    error = {static_cast<int>(written ? ERROR_INSUFFICIENT_BUFFER : GetLastError()),
-             std::system_category()};
+    error = {
+        static_cast<int>(written ? ERROR_INSUFFICIENT_BUFFER : GetLastError()),
+        std::system_category()};
     return {};
   }
   result.resize(written);

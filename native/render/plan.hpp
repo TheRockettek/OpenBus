@@ -14,13 +14,13 @@ struct Packet {
     const Draw* draw;
     const Primitive* part;
     float distance;
-    const Material& material() const {return draw->material(part->material);}
-    const MaterialBinding& layers() const;
-    SamplerKey sampler() const {return sampler_key(layers());}
+    OPENBUS_TRACE_LEAF const Material& material() const {return draw->material(part->material);}
+    OPENBUS_TRACE_LEAF const MaterialBinding& layers() const;
+    OPENBUS_TRACE_LEAF SamplerKey sampler() const {return sampler_key(layers());}
     bool night_enabled(const Environment&) const;
     // TMaterialMan.LoadMaterial treats noZwrite independently of alpha
     // for authored meshes. Generated overlays use non-writing transparency.
-    bool depth_write(bool blend) const {
+    OPENBUS_TRACE_LEAF bool depth_write(bool blend) const {
         return layers().depth_write && (!blend || draw->model_origin.has_value());
     }
 };
@@ -83,6 +83,8 @@ class Planner {
     std::unordered_map<const Mesh*,Entry> cache;
     Plan result;
     std::vector<WorldDraw> world;
+    std::shared_ptr<const Frame::StaticPrefix> prepared_prefix;
+    bool prefix_mirrors=false, prefix_shadows=false;
     // One vector per view, including serial mirrors that reuse scratch.
     std::vector<std::vector<Primitive>> batches;
     Scratch scratch;
@@ -94,8 +96,12 @@ public:
     const Plan& prepare(Frame&&)=delete;
     void reset();
 private:
+    OPENBUS_TRACE_BOUNDARY void prepare_draws(const Frame&,bool prepare_mirrors);
+    OPENBUS_TRACE_BOUNDARY void primary_view(const Frame&);
+    OPENBUS_TRACE_BOUNDARY void mirror_view(const Frame&,std::size_t,ViewPlan&,Scratch&);
     void view(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height,Scratch&,
               std::vector<Primitive>&);
+    OPENBUS_TRACE_BOUNDARY void order_packets(ViewPlan&,Scratch&,std::vector<Primitive>&);
 };
 
 // Mirror timing belongs to a consuming renderer, separate from simulation ticks.

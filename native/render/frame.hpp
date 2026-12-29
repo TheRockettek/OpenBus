@@ -156,7 +156,7 @@ struct Draw {
             shared_materials.reset();
         }
     }
-    const Material& material(std::size_t i) const {
+    OPENBUS_TRACE_LEAF const Material& material(std::size_t i) const {
         const auto& values = material_overrides();
         return values.empty()?mesh->materials.at(i):values.at(i);
     }
@@ -240,6 +240,14 @@ struct Frame {
     Camera camera;
     Environment environment;
     std::vector<Draw> draws;
+    // Only the producer of a reused frame may publish this immutable prefix.
+    // A copied frame or reallocated draw vector cannot borrow its bounds.
+    struct StaticPrefix {
+        const Frame* owner;
+        const Draw* data;
+        std::size_t count;
+    };
+    std::shared_ptr<const StaticPrefix> static_prefix;
     std::vector<Mirror> mirrors;
     MirrorSettings mirror_settings;
     bool mipmaps=true;

@@ -61,6 +61,19 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(maps), len(cases))
         self.assertTrue(all(c["purpose"] and c["frames"] > 0 for c in cases))
 
+    def test_saved_situation_directory_is_recorded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            archived = root / "old_Situations"
+            archived.mkdir()
+            (archived / "Linie 5.osn").touch()
+            args = argparse.Namespace(case=["^berlin-saved-cab$"], game_dir=root,
+                                      situation_dir=Path("old_Situations"))
+            case = run.selected(args, "visual")[0]
+            self.assertIn("old_Situations/Linie 5.osn", case["args"])
+            args.situation_dir = None
+            self.assertIn("Linie 5.osn", run.selected(args, "visual")[0]["args"])
+
     def test_wrong_data_cannot_pass(self):
         fake = subprocess.CompletedProcess([], 0, "number=0\nelevation_m=0\nnormal=0 1 0\n", "")
         with patch.object(run, "execute", return_value=fake):
@@ -147,6 +160,7 @@ class RunnerTests(unittest.TestCase):
             source=root/"native/fixture.cpp"
             source.write_text("original")
             (root/"CMakeLists.txt").write_text("")
+            run.write_json(root/"CMakePresets.json", {"version": 2})
             manifest=[{"domain":"fixture","targets":["fixture-test"],"tests":["fixture"],
                        "mutations":[["kill","native/fixture.cpp","original","changed"],
                                     ["compile-error","native/fixture.cpp","original","broken"]]}]
@@ -160,9 +174,13 @@ class RunnerTests(unittest.TestCase):
                     return 0,'{"tests":[{"name":"fixture"}]}'
                 if argv[0]=="ctest":
                     return (8,"  1 - fixture (Failed)") if text=="changed" else (0,"100% tests passed")
+                self.assertIn("--preset", argv)
+                self.assertEqual(argv[argv.index("--preset") + 1], "windows-clang-headless")
+                self.assertIn("-DFIXTURE=ON", argv)
+                self.assertEqual(run.read_json(cwd/"CMakePresets.json"), {"version": 2})
                 return 0,"configured"
             args=argparse.Namespace(suite="systems",case=None,list=False,output=output,jobs=1,
-                                    build_timeout=30,test_timeout=30)
+                                    build_timeout=30,test_timeout=30,preset="windows-clang-headless",cmake_arg=["-DFIXTURE=ON"])
             with patch.object(mutation_runner,"command",side_effect=fake):
                 with self.assertRaisesRegex(RuntimeError,"invalid mutations"):
                     mutation_runner.run_mutations(args,root)

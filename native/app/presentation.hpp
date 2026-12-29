@@ -62,6 +62,8 @@ class Presentation {
     std::vector<render::Frustum> view_frusta;
     std::size_t previous_draw_count{};
     std::vector<render::Draw> player_draws;
+    render::Frame reusable_frame;
+    Landscape::StaticDraws static_draws;
     std::map<fs::path,MirrorScale> mirror_scales;
     bool visible_in_views(Point3,float) const;
     std::optional<render::LayerCounts> original_layers;
@@ -71,12 +73,16 @@ class Presentation {
     std::vector<world::Agent> interpolated_traffic;
     void agents(render::Frame&,float dt,float fraction);
     void rail(render::Frame&,float dt);
-    void scenery(render::Frame&);
+    void scenery(render::Frame&, Landscape::StaticDraws*);
     void player(render::Frame&,float dt,float fraction);
+    render::Frame build_frame(int w,int h,float fraction,bool reuse);
 public:
     Cameras cameras;
     explicit Presentation(Session&);
     render::Frame build(int w,int h,float fraction=1);
+    // Borrowed until the next reused build. Consumers may append UI, but the
+    // draw prefix must remain intact for reuse. build() returns an owned frame.
+    render::Frame& build_reused(int w,int h,float fraction=1);
     render::LayerCounts source_counts(const render::Frame& f) const {
         return original_layers?*original_layers:render::count_layers(f);
     }

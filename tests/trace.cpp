@@ -48,6 +48,32 @@ using namespace std::chrono_literals;
     std::atomic_signal_fence(std::memory_order_seq_cst);
 }
 
+[[gnu::noinline]] void trace_utility_child() {
+  std::this_thread::sleep_for(1ms);
+}
+
+// Stand in for outlined library code even on compilers that omit std headers.
+namespace Concurrency {
+[[gnu::noinline]] void trace_utility() { trace_utility_child(); }
+}
+
+namespace trace_labels {
+template<class T> [[gnu::noinline]] decltype(auto) trace_decltype(T value) {
+  std::this_thread::sleep_for(1ms);
+  return value;
+}
+struct Value {};
+template<class T> [[gnu::noinline]] int operator<<(Value, T value) {
+  std::this_thread::sleep_for(1ms);
+  return value;
+}
+}
+
+[[gnu::noinline]] int trace_utility_parent() {
+  Concurrency::trace_utility();
+  return trace_labels::trace_decltype(3) + (trace_labels::Value{} << 4);
+}
+
 [[gnu::noinline]] void trace_label_scope() {
   struct Local {
     [[gnu::noinline]] void operator()() const {
@@ -122,6 +148,8 @@ int main(int argc, char **argv) {
     return 0;
   }
   trace_excluded_leaf();
+  if (trace_utility_parent() != 7)
+    return 2;
   trace_label_scope();
   std::thread first(trace_worker);
   std::thread second(trace_worker);

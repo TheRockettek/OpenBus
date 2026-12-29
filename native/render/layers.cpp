@@ -59,6 +59,7 @@ LayerCounts count_layers(const Frame &f) {
 void filter(Frame &f, LayerMask mask) {
   if (mask.none())
     return;
+  f.static_prefix.reset();
   auto hidden = [&](Layer layer) { return mask.test(index(layer)); };
   auto removed = [&](const auto &item) {
     const auto &s = item.source;

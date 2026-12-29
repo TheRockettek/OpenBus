@@ -110,6 +110,23 @@ def selected(args, key):
         cases = [case for case in cases if case["id"] in names]
     if not cases:
         raise ValueError("No scenarios matched")
+    situation_dir = getattr(args, "situation_dir", None)
+    if situation_dir is not None:
+        root = args.game_dir.resolve()
+        folder = (root / situation_dir).resolve()
+        check(folder.is_dir() and folder.is_relative_to(root),
+              "Situation directory must exist inside the game root")
+        # Record the actual relative filename in the selected scenario so
+        # comparisons require the same saved situation as the reference.
+        for case in cases:
+            flags = case["args"]
+            if "--situation" in flags:
+                index = flags.index("--situation") + 1
+                name = Path(flags[index])
+                if name.name == flags[index]:
+                    file = folder / name
+                    check(file.is_file(), f"Missing saved situation: {file}")
+                    flags[index] = file.relative_to(root).as_posix()
     return cases
 
 
@@ -298,7 +315,7 @@ def run_cases(args, cases, output, benchmark=False):
         try:
             result = execute(command, env=env, timeout=args.timeout)
             log = result.stdout + "\n" + result.stderr
-            (output / (name + ".log")).write_text(log)
+            (output / (name + ".log")).write_text(log, encoding="utf-8")
             artifact = output / (name + (".csv" if benchmark else ".png"))
             if result.returncode or not artifact.is_file():
                 raise RuntimeError(f"exit {result.returncode}, artifact exists={artifact.is_file()}")
@@ -371,7 +388,7 @@ def compare(args, cases):
         if "workload" not in row:
             # Older references already contain the command log. Recover its
             # diagnostics in memory without writing to the reference.
-            logged = graphics_details((baseline / (name + ".log")).read_text())
+            logged = graphics_details((baseline / (name + ".log")).read_text(encoding="utf-8"))
             row.setdefault("device", logged["device"])
             row["workload"] = logged["workload"]
         if "scene_sha256" in row:
@@ -413,7 +430,12 @@ def compare(args, cases):
         passed = passed and details["scene_counts_match"]
         results.append({"id": name, "pass": passed, "changed_fraction": changed, "mean_delta": mean, **details})
         # Embed relative paths to local baseline and candidate images.
-        reference = html.escape(os.path.relpath(baseline / (name+".png"), actual))
+        image = baseline / (name + ".png")
+        try:
+            reference = Path(os.path.relpath(image, actual)).as_posix()
+        except ValueError:  # Windows references may live on a different drive.
+            reference = image.as_uri()
+        reference = html.escape(reference)
         cards.append(f'<section><h2>{name} — {"PASS" if passed else "FAIL"}</h2>'
                      f'<p>{changed:.4%} changed pixels, mean delta {mean:.4f} {html.escape(str(details))}</p>'
                      f'<div><figure><img src="{reference}"><figcaption>Baseline</figcaption></figure>'
@@ -422,7 +444,7 @@ def compare(args, cases):
     write_json(actual / "comparison.json", results)
     (actual / "report.html").write_text('<!doctype html><meta charset="utf-8"><title>OpenBus visual comparison</title>'
         '<style>body{font:16px system-ui;margin:24px;color:#222}section{border-top:1px solid #ddd}section div{display:flex;gap:12px}figure{margin:0;flex:1}img{width:100%}</style>'
-        '<h1>OpenBus visual comparison</h1>' + "".join(cards))
+        '<h1>OpenBus visual comparison</h1>' + "".join(cards), encoding="utf-8")
     if not all(row["pass"] for row in results):
         raise RuntimeError(f"Visual regressions: {actual / 'report.html'}")
 
@@ -463,7 +485,7 @@ def benchmark_compare(args):
             if digest(directory / (name + ".csv")) != row["sha256"]:
                 raise ValueError(f"Benchmark CSV changed: {name}")
             if "throughput_fps" not in row:
-                row.update(throughput((directory / (name + ".log")).read_text()))
+                row.update(throughput((directory / (name + ".log")).read_text(encoding="utf-8")))
         # Native count comparison uses all sampled frames, including tick and draw counts.
         counts = execute([args.binary.resolve(), "--compare-frames",
                           before / (name + ".csv"), after / (name + ".csv")])
@@ -498,6 +520,9 @@ def main():
     mut = sub.add_parser("mutation")
     mut.add_argument("--output", type=Path)
     mut.add_argument("--jobs", type=int, default=4)
+    mut.add_argument("--preset", help="Configure the isolated build with a CMake toolchain preset")
+    mut.add_argument("--cmake-arg", action="append", default=[],
+                     help="Extra CMake configure argument, e.g. --cmake-arg=-DNAME=VALUE")
     mut.add_argument("--suite", choices=("core", "render", "systems", "desktop", "all"), default="core")
     mut.add_argument("--case", action="append", help="Select mutation IDs or domains by regex")
     mut.add_argument("--list", action="store_true", help="List selected mutations without building")
@@ -515,6 +540,8 @@ def main():
         p.add_argument("--game-dir", type=Path, required=True)
         p.add_argument("--output", type=Path, required=True)
         p.add_argument("--case", action="append")
+        p.add_argument("--situation-dir", type=Path,
+                       help="Use saved situations from this directory inside the game root")
         if mode != "benchmark":
             p.add_argument("--suite", choices=("visual", "extended", "views", "maps"), default="visual")
         p.add_argument("--size", default="640x360")

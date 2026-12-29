@@ -3,6 +3,7 @@
 #include "canvas.hpp"
 #include "input.hpp"
 #include "journey.hpp"
+#include "platform/platform.hpp"
 #include "platform/trace_frame.hpp"
 #include "render/backend.hpp"
 #include "render/capture.hpp"
@@ -530,6 +531,7 @@ struct Ride {
     const bool reuse = cache && frozen_frame && frozen_frame->width == w &&
                        frozen_frame->height == h;
     render::Frame fresh;
+    auto *active = &fresh;
     if (!reuse) {
       frozen_frame.reset();
       if (chooser && chooser->home() && !final && !bench &&
@@ -538,12 +540,14 @@ struct Ride {
         fresh.height = h;
         fresh.environment.shadows = fresh.environment.sky_enabled = false;
         fresh.mipmaps = sim.options.mipmaps;
-      } else
+      } else if (cache)
         fresh = scene.build(w, h, fraction);
+      else
+        active = &scene.build_reused(w, h, fraction);
       if (cache)
         frozen_frame.emplace(std::move(fresh));
     }
-    auto &frame = cache ? *frozen_frame : fresh;
+    auto &frame = cache ? *frozen_frame : *active;
     if (reuse)
       frame.ui.items.clear();
     if (bench)
@@ -657,8 +661,8 @@ struct Ride {
     if (final && !sim.options.capture.empty()) {
       verify_output(sim.content, sim.options.capture);
       render::write_png(sim.options.capture, device.capture());
-      std::cout << "Captured " << sim.options.capture << " (" << w << " x " << h
-                << ")\n";
+      std::cout << "Captured " << platform::utf8(sim.options.capture) << " ("
+                << w << " x " << h << ")\n";
     }
     device.present();
   }
@@ -1312,6 +1316,8 @@ int desktop(Options options) {
     }
   }
   ride->report();
+  // Publish finite-run diagnostics before destroying the graphics device.
+  std::cout << std::flush;
   return 0;
 }
 } // namespace openbus::app

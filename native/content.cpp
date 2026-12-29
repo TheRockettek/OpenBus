@@ -150,8 +150,8 @@ fs::path Content::require(const Path &name) const {
 fs::path Content::require(const Path &base, const Path &name) const {
   auto out = find(base, name);
   if (out.empty())
-    throw std::runtime_error("cannot resolve '" + name.string() + "' under " +
-                             base.string());
+    throw std::runtime_error("cannot resolve '" + platform::utf8(name) +
+                             "' under " + platform::utf8(base));
   return out;
 }
 } // namespace openbus

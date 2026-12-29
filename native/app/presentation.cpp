@@ -647,9 +647,9 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
   }
 }
 
-void Presentation::scenery(render::Frame &f) {
+void Presentation::scenery(render::Frame &f, Landscape::StaticDraws *reuse) {
   f.scenery_revision = sim.landscape.revision;
-  sim.landscape.render_static(f);
+  sim.landscape.render_static(f, reuse);
   // Signal channels are constant within a frame. Keep maps with different
   // optional clock/season channels separate: missing variables can affect
   // authored material selection even when their default numeric value is zero.
@@ -1081,10 +1081,46 @@ void Presentation::player(render::Frame &f, float dt, float fraction) {
 // Assemble the scene once per rendered frame. The simulation clock determines
 // animation and particle advancement, while camera visibility is per view.
 render::Frame Presentation::build(int w, int h, float fraction) {
+  return build_frame(w, h, fraction, false);
+}
+
+render::Frame &Presentation::build_reused(int w, int h, float fraction) {
+  try {
+    reusable_frame = build_frame(w, h, fraction, true);
+  } catch (...) {
+    static_draws = {};
+    throw;
+  }
+  if (static_draws.count) {
+    auto &prefix = static_draws.prefix;
+    if (!prefix || prefix->data != reusable_frame.draws.data())
+      prefix = std::make_shared<const render::Frame::StaticPrefix>(
+          &reusable_frame, reusable_frame.draws.data(), static_draws.count);
+    reusable_frame.static_prefix = prefix;
+  }
+  return reusable_frame;
+}
+
+render::Frame Presentation::build_frame(int w, int h, float fraction,
+                                        bool reuse) {
   const float dt = static_cast<float>(sim.frame - last_frame) * tick;
   last_frame = sim.frame;
   const auto &state = sim.state();
   render::Frame f;
+  Landscape::StaticDraws *retained = nullptr;
+  if (reuse) {
+    if (static_draws.prefix &&
+        reusable_frame.static_prefix != static_draws.prefix)
+      static_draws = {};
+    f.draws = std::move(reusable_frame.draws);
+    if (sim.options.hidden_layers.any()) {
+      // Layer filtering edits the snapshot, so a filtered prefix cannot be
+      // reused when the next frame restores its original layers.
+      static_draws = {};
+      f.draws.clear();
+    } else
+      retained = &static_draws;
+  }
   f.width = w;
   f.height = h;
   const float aspect = static_cast<float>(w) / static_cast<float>(h);
@@ -1162,7 +1198,7 @@ render::Frame Presentation::build(int w, int h, float fraction) {
   f.draws.reserve(previous_draw_count);
   for (const auto &mirror : f.mirrors)
     view_frusta.emplace_back(mirror.camera);
-  scenery(f);
+  scenery(f, retained);
   agents(f, dt, fraction);
   // Preserve existing submission order for equal-depth authored geometry.
   f.draws.insert(f.draws.end(), std::make_move_iterator(player_draws.begin()),

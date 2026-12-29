@@ -159,7 +159,7 @@ struct Config {
     if (!(low > 0 && high > 0 && narrow > 0 && wide > 0 && low < 10000 &&
           high < 10000 && narrow < 100 && wide < 100))
       throw std::runtime_error("bad tree dimensions");
-    const auto texture = data.cache->texture(path, name);
+    const auto texture = data.cache->texture(path, platform::path(name));
     data.info.tree = true;
     data.info.tree_range =
         ModelInfo::TreeRange{std::min(low, high), std::max(low, high),
@@ -167,7 +167,7 @@ struct Config {
     add_mesh();
     part->attempted = true;
     if (texture.empty()) {
-      part->missing_textures.push_back(name);
+      part->missing_textures.push_back(platform::path(name));
       data.cache->warn(path.string() + ": missing tree texture " + name);
       ++data.failed;
       return;
@@ -204,7 +204,7 @@ struct Config {
     change.owner = folder;
     if (key(change.owner.filename().string()) == "model")
       change.owner = change.owner.parent_path();
-    change.folder = arg();
+    change.folder = platform::path(arg());
     change.mode = integer();
   }
 
@@ -401,10 +401,10 @@ struct Config {
         std::string text;
         if (next(text)) {
           const auto name = trim(text);
-          const auto ext = key(fs::path(name).extension().string());
+          const auto ext = key(platform::path(name).extension().string());
           if (ext == ".bmp" || ext == ".dds" || ext == ".tga" ||
               ext == ".png" || ext == ".jpg")
-            lamp.texture = data.cache->texture(path, name);
+            lamp.texture = data.cache->texture(path, platform::path(name));
           else {
             input.clear();
             input.seekg(saved);
@@ -505,9 +505,9 @@ struct Config {
       bind.border = color;
       bind.clamp = false;
     } else if (tag == "[matl_nightmap]")
-      bind.night_map = arg();
+      bind.night_map = platform::path(arg());
     else if (tag == "[matl_lightmap]") {
-      auto map = arg();
+      auto map = platform::path(arg());
       auto variable = has_arg() ? key(arg()) : std::string{};
       if (bind.light_map.empty()) {
         bind.light_map = std::move(map);
@@ -524,12 +524,12 @@ struct Config {
         incomplete(tag);
       else {
         bind.reflection = real();
-        bind.environment = name;
+        bind.environment = platform::path(name);
       }
     } else if (tag == "[matl_envmap_mask]")
-      bind.environment_mask = arg();
+      bind.environment_mask = platform::path(arg());
     else if (tag == "[matl_bumpmap]") {
-      bind.bump_map = arg();
+      bind.bump_map = platform::path(arg());
       bind.bump = real();
     } else if (tag == "[matl_transmap]") {
       const auto name = arg();
@@ -540,7 +540,7 @@ struct Config {
         if (ec != std::errc{} || p != end || bind.script_alpha_index < 0)
           throw std::runtime_error("invalid script alpha index");
       } else
-        bind.transparency = name;
+        bind.transparency = platform::path(name);
     } else if (tag == "[matl_freetex]") {
       arg();
       bind.texture_variable = key(arg());
@@ -724,8 +724,8 @@ struct Config {
         data.info.script_textures.emplace_back(width, height);
       } else if (tag == "[model]" && (ext == ".bus" || ext == ".ovh" ||
                                       ext == ".hum" || ext == ".sco")) {
-        const auto file =
-            data.cache->content.require(path.parent_path(), arg());
+        const auto file = data.cache->content.require(path.parent_path(),
+                                                      platform::path(arg()));
         if (key(file.extension().string()) != ".cfg")
           throw std::runtime_error("expected model CFG");
         if (linked)
@@ -749,7 +749,7 @@ struct Config {
         part->folder = folder;
         if (ext == ".sco")
           part->folder /= "Model";
-        part->filename = arg();
+        part->filename = platform::path(arg());
       } else if (part)
         read_part(tag);
     }

@@ -7,3 +7,10 @@
 #else
 #define OPENBUS_TRACE_LEAF
 #endif
+
+// Preserve a meaningful timing boundary even in optimized tracing builds.
+#if defined(OPENBUS_TRACE_BOUNDARIES)
+#define OPENBUS_TRACE_BOUNDARY [[gnu::noinline]]
+#else
+#define OPENBUS_TRACE_BOUNDARY
+#endif

@@ -117,10 +117,11 @@ private:
   void shadow_map(const Frame &, const Plan &);
   void background(const Frame &, const Camera &, int w, int h);
   void draw_world(const Frame &, const Camera &, const ViewPlan &);
+  OPENBUS_TRACE_BOUNDARY std::size_t submit_world();
   void effects(const Frame &, const Camera &, const ViewPlan &);
   void interface(const Frame &);
-  void render_mirrors(const Frame &, const Plan &);
-  void render_primary(const Frame &, const ViewPlan &);
+  OPENBUS_TRACE_BOUNDARY void render_mirrors(const Frame &, const Plan &);
+  OPENBUS_TRACE_BOUNDARY void render_primary(const Frame &, const ViewPlan &);
   Stats render_scene(const Frame &, bool cache);
 
   OPENBUS_TRACE_LEAF ITextureView *
@@ -422,13 +423,17 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
                    !m.double_sided});
     }
   }
-  const auto calls = surface.draw(
-      [this](const Packet &packet, Uint32 count) { submit(packet, count); });
+  const auto calls = submit_world();
   static const bool report = std::getenv("OPENBUS_VULKAN_STATS") != nullptr;
   if (report)
     std::fprintf(stderr, "Vulkan %s packets=%zu indexed_draws=%zu\n",
                  &camera == &f.camera ? "main" : "mirror",
                  view.opaque.size() + view.transparent.size(), calls);
+}
+
+std::size_t Renderer::submit_world() {
+  return surface.draw(
+      [this](const Packet &packet, Uint32 count) { submit(packet, count); });
 }
 
 void Renderer::effects(const Frame &f, const Camera &camera,

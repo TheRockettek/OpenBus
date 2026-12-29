@@ -8,9 +8,9 @@ Owns tests/ and its unlisted descendants.
 
 ## Local Contracts
 
-Keep default CTest offline with synthetic fixtures. Verify resolved symbolic links that leave and stay within a data directory when link creation is supported. Gate installation tests on explicit local content. Use temporary output directories. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
+Keep default CTest offline with synthetic fixtures. Verify resolved symbolic links that leave and stay within a data directory when link creation is supported. Gate installation tests on explicit local content. Use temporary output directories. Construct Unicode filesystem test paths with UTF-8 literals or platform::path. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
-- `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf instrumentation, qualified local/lambda labels, output naming, runtime capture suppression, frame sampling across threads, repeated-span limits, slow-span retention and unlimited capture. Exercise file-stream initialization before shutdown and validate full demangled signatures for both C++ ABIs.
+- `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf and utility instrumentation, project children inside excluded library frames, qualified local/lambda labels, deduced return types and templated operators, output naming, runtime capture suppression, frame sampling across threads, repeated-span limits, slow-span retention and unlimited capture. Exercise file-stream initialization before shutdown and validate full demangled signatures for both C++ ABIs.
 
 - Check static index batching across gaps, blend and material changes, independent mirror and shadow visibility, and single-part road bounds. Compare instanced scenery against separate draws across a tint change and a full transform array.
 - Renderer and host regressions cover per-view primitive culling, mirror cadence and cap, stagger scheduling, dynamic sizing and cache reuse, GPU vertex/index storage and live mipmap settings.
@@ -25,6 +25,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - `assets-jpeg` exercises a synthetic JPEG decode when TurboJPEG is available, including dimensions and RGBA channels.
 
 - Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows, identical serial and busy parallel view packet order, and skipped mirror worker reuse. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
+- The Diligent display regression checks bounded decoded file reuse across GPU eviction and color spaces, least-recently-used replacement, scene reset and cached batch publication.
 
 - Traffic regressions compare serial, worker-prepared and session-worker solver outcomes at high population, including replenishment and articulated footprints at both update intervals, ten-second cyclic wait recovery with a surviving vehicle that resumes driving and separated retirements for simultaneous deadlocks, and check half-rate motion, interpolation across replenishment, reset behavior, continuous spline seams, closed branches and crossing clearance with separated segments and grazing opposing turns.
 
@@ -32,6 +33,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 - Check projected mirror visibility, independent primary and reflected size culling, passenger doorway completion, and automatic focus-loss behavior in the respective host, planner, passenger and desktop fixtures.
 - Installed desktop controls verify scenery-before-player draw order and retained player geometry across subsequent frame construction. Planner checks cover cached primitive radii under changing world scale.
+- The host streaming fixture compares reused static draw prefixes against independent frames across unchanged frames, camera region selection, complexity changes, dynamic suffix removal and streaming revisions. The planner fixture checks retained world bounds across camera and dynamic motion, newly enabled mirror and shadow work, copied frames, replacement stamps, layer filtering and planner reset.
 
 - Verify cold-start and minimap preference defaults and serialization, rotated markers, perspective building faces, arrival timing labels, and removal requests in the host and desktop control fixtures.
 - Verify top-down minimap rejection of distant paths and retention of both strokes for paths crossing the entire map viewport.
@@ -50,6 +52,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 ## Verification
 
 - `ctest --preset desktop --output-on-failure`
+- `ctest --preset windows-clang-desktop --output-on-failure` and `ctest --preset windows-clang-headless --output-on-failure`
 - `ctest --test-dir build/trace-desktop -R function-trace --output-on-failure` when configured with `OPENBUS_ENABLE_TRACING=ON`
 
 ## Child DOX Index

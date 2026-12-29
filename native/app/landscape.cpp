@@ -859,12 +859,28 @@ std::optional<Surface> Landscape::sample(float x, float z) const {
     return road;
   return ground;
 }
-void Landscape::render_static(render::Frame &f) const {
+void Landscape::render_static(render::Frame &f, StaticDraws *reuse) const {
+  std::vector<std::size_t> selected;
   for (auto &[i, region] : loaded) {
     if (distance_xz(f.camera.position, region.origin, region.width) >
         options.range + 160)
       continue;
     f.images.insert(region.painted_masks.begin(), region.painted_masks.end());
+    selected.push_back(i);
+  }
+  if (reuse) {
+    if (reuse->revision == revision &&
+        reuse->complexity == options.max_complexity &&
+        reuse->regions == selected && f.draws.size() >= reuse->count) {
+      // Dynamic draws are regenerated each frame. Static draws keep their
+      // ownership and original submission order until this selection changes.
+      f.draws.resize(reuse->count);
+      return;
+    }
+    f.draws.clear();
+  }
+  for (auto i : selected) {
+    const auto &region = loaded.at(i);
     if (options.max_complexity == 5)
       f.draws.insert(f.draws.end(), region.geometry.begin(),
                      region.geometry.end());
@@ -873,5 +889,11 @@ void Landscape::render_static(render::Frame &f) const {
         if (draw.complexity <= options.max_complexity)
           f.draws.push_back(draw);
   }
+  if (reuse)
+    *reuse = {std::move(selected),
+              revision,
+              f.draws.size(),
+              options.max_complexity,
+              {}};
 }
 } // namespace openbus::app

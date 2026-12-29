@@ -24,6 +24,8 @@ Bound input sizes. Report missing and substituted resources separately. Keep ima
 
 ## Work Guidance
 
+- Convert decoded UTF-8 asset references to native paths through platform::path before lookup. Use platform::utf8 when converting path names back to asset text.
+
 ## Verification
 
 - `ctest --preset desktop -R assets`
