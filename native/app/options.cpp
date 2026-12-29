@@ -194,13 +194,34 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--ui-scale",
         "--supersampling",
         "--no-supersampling",
-        "--smaa", "--no-smaa", "--smaa-threshold", "--smaa-steps",
-        "--taa", "--ao", "--ao-radius", "--screen-wetness", "--reflection-range",
-        "--gi", "--gi-radius", "--auto-exposure", "--exposure-speed",
-        "--cascades", "--no-cascades", "--cascade-extent",
-        "--hdr", "--no-hdr", "--exposure", "--bloom", "--bloom-threshold",
-        "--bloom-radius", "--surface-wetness", "--scattering", "--height-fog", "--fog-height",
-        "--snow-effect", "--snow-size",
+        "--smaa",
+        "--no-smaa",
+        "--smaa-threshold",
+        "--smaa-steps",
+        "--taa",
+        "--ao",
+        "--ao-radius",
+        "--screen-wetness",
+        "--reflection-range",
+        "--gi",
+        "--gi-radius",
+        "--auto-exposure",
+        "--exposure-speed",
+        "--cascades",
+        "--no-cascades",
+        "--cascade-extent",
+        "--hdr",
+        "--no-hdr",
+        "--exposure",
+        "--bloom",
+        "--bloom-threshold",
+        "--bloom-radius",
+        "--surface-wetness",
+        "--scattering",
+        "--height-fog",
+        "--fog-height",
+        "--snow-effect",
+        "--snow-size",
         "--edge-aa",
         "--no-edge-aa",
         "--fsr1",
@@ -605,29 +626,29 @@ Options Options::parse(std::span<const std::string_view> args) {
     else if (k == "--supersampling" || k == "--no-supersampling")
       o.supersampling = k == "--supersampling";
     else if (k == "--smaa" || k == "--no-smaa")
-      o.smaa = k=="--smaa";
+      o.smaa = k == "--smaa";
     else if (k == "--smaa-threshold")
-      o.smaa_threshold = scalar(.05f,.25f);
+      o.smaa_threshold = scalar(.05f, .25f);
     else if (k == "--smaa-steps")
-      o.smaa_steps = parse_number(k,next(),4,32);
+      o.smaa_steps = parse_number(k, next(), 4, 32);
     else if (k == "--taa")
-      o.taa = scalar(0,.95f);
+      o.taa = scalar(0, .95f);
     else if (k == "--ao")
       o.ao = scalar();
     else if (k == "--ao-radius")
-      o.ao_radius = scalar(.25f,5);
+      o.ao_radius = scalar(.25f, 5);
     else if (k == "--screen-wetness")
       o.screen_wetness = scalar();
     else if (k == "--reflection-range")
-      o.reflection_range = scalar(4,40);
+      o.reflection_range = scalar(4, 40);
     else if (k == "--gi")
       o.gi = scalar();
     else if (k == "--gi-radius")
-      o.gi_radius = scalar(.5f,8);
+      o.gi_radius = scalar(.5f, 8);
     else if (k == "--auto-exposure")
       o.auto_exposure = scalar();
     else if (k == "--exposure-speed")
-      o.exposure_speed = scalar(.25f,4);
+      o.exposure_speed = scalar(.25f, 4);
     else if (k == "--cascades" || k == "--no-cascades")
       o.cascades = k == "--cascades";
     else if (k == "--cascade-extent")
@@ -664,7 +685,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.temporal_upscaler = k == "--xess" ? 3 : 0;
     else if (k == "--frame-generation" || k == "--no-frame-generation")
       o.frame_generation = k == "--frame-generation" ? 1 : 0;
-    else if (k == "--dlss-frame-generation" || k == "--no-dlss-frame-generation")
+    else if (k == "--dlss-frame-generation" ||
+             k == "--no-dlss-frame-generation")
       o.frame_generation = k == "--dlss-frame-generation" ? 2 : 0;
     else if (k == "--motion-vectors" || k == "--no-motion-vectors")
       o.motion_vectors = k == "--motion-vectors";
@@ -756,15 +778,17 @@ Options Options::parse(std::span<const std::string_view> args) {
         o.sheet = Sheet::Weather;
       else if (sheet == "settings" || sheet == "settings-general" ||
                sheet == "settings-mirrors" || sheet == "settings-sound" ||
-               sheet == "settings-traffic" || sheet == "settings-effects" || sheet == "settings-post-effects") {
+               sheet == "settings-traffic" || sheet == "settings-effects" ||
+               sheet == "settings-post-effects") {
         o.sheet = Sheet::Settings;
         o.settings_tab = sheet == "settings-general"   ? SettingsTab::General
                          : sheet == "settings-mirrors" ? SettingsTab::Mirrors
                          : sheet == "settings-sound"   ? SettingsTab::Sound
                          : sheet == "settings-traffic" ? SettingsTab::Traffic
                          : sheet == "settings-effects" ? SettingsTab::Effects
-                         : sheet == "settings-post-effects" ? SettingsTab::PostEffects
-                                                       : SettingsTab::Graphics;
+                         : sheet == "settings-post-effects"
+                             ? SettingsTab::PostEffects
+                             : SettingsTab::Graphics;
       } else if (sheet == "inspector")
         o.sheet = Sheet::Inspector;
       else if (sheet == "duties")
@@ -781,7 +805,8 @@ Options Options::parse(std::span<const std::string_view> args) {
         throw std::invalid_argument(
             "choose --sheet timetable, destination, report, equipment, doors, "
             "climate, weather, maintenance, settings, settings-general, "
-            "settings-mirrors, settings-sound, settings-traffic, settings-effects, settings-post-effects, save, load, "
+            "settings-mirrors, settings-sound, settings-traffic, "
+            "settings-effects, settings-post-effects, save, load, "
             "drivers, "
             "duties, inspector, actions, labels or pause");
     } else if (k == "--size") {

@@ -317,10 +317,15 @@ void Preference::set(Options &o, double value) const {
       member);
 }
 bool Preference::explicit_value(const Options &o) const {
-  if (name == "frame-generation" && (o.specified.contains("--dlss-frame-generation") || o.specified.contains("--no-dlss-frame-generation"))) return true;
+  if (name == "frame-generation" &&
+      (o.specified.contains("--dlss-frame-generation") ||
+       o.specified.contains("--no-dlss-frame-generation")))
+    return true;
   if (name == "temporal-upscaler")
-    return o.specified.contains("--dlss") || o.specified.contains("--no-dlss") ||
-           o.specified.contains("--fsr3") || o.specified.contains("--no-fsr3") ||
+    return o.specified.contains("--dlss") ||
+           o.specified.contains("--no-dlss") ||
+           o.specified.contains("--fsr3") ||
+           o.specified.contains("--no-fsr3") ||
            o.specified.contains("--xess") || o.specified.contains("--no-xess");
   if (o.specified.contains("--no-traffic") &&
       (name == "cars" || name == "walkers" || name == "buses" ||
@@ -355,7 +360,8 @@ std::string Preference::display(const Options &o) const {
     return names.at(static_cast<std::size_t>(o.frame_generation));
   }
   if (name == "temporal-upscaler") {
-    constexpr std::array names{"Vanilla", "NVIDIA DLSS", "AMD FSR 3", "Intel XeSS"};
+    constexpr std::array names{"Vanilla", "NVIDIA DLSS", "AMD FSR 3",
+                               "Intel XeSS"};
     return names.at(static_cast<std::size_t>(o.temporal_upscaler));
   }
   if (name == "fsr1")

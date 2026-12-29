@@ -601,7 +601,8 @@ struct Ride {
                     [[maybe_unused]] std::uint64_t start_ns = 0) {
     set_interface_scale(sim.options.ui_scale);
     device.set_vsync(sim.options.vsync && !sim.options.frames &&
-                     !sim.options.benchmark.samples && !sim.options.benchmark.sweep_seconds);
+                     !sim.options.benchmark.samples &&
+                     !sim.options.benchmark.sweep_seconds);
     int w = 0, h = 0;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w < 1 || h < 1)
       throw std::runtime_error("drawable size unavailable");
