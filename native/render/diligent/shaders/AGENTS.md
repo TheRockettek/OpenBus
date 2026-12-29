@@ -14,6 +14,7 @@ Owns GLSL vertex and fragment stages and their shared definitions.
 - Overlay instances preserve item order and top-left pixel coordinates. The minimap tile uses a rotated normalized UV basis and linear filtering. Keep glyphs and generated images independent of world texture mipmaps.
 - Indexed UI uses a normalized RGBA8 vertex tint. Sample the font atlas in display space and convert linear mirror previews to display space exactly once.
 - Match alpha testing, UV addressing and coverage between the surface and shadow passes.
+- Motion stages use unjittered current and previous transforms and a previous vertex stream where topology is stable, rasterized with current jitter into top-left rows. Pack current-to-previous pixel displacement, device depth and validity; the temporal input stage flips primary color once, marks effects reactive and emits the separate NGX invalid-motion sentinel.
 
 ## Work Guidance
 

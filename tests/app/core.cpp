@@ -270,6 +270,12 @@ void startup_menu() {
     check(chooser.home(),"failed service selection retains start screen");
     DrivingReport report;
     report.preview(content,options);
+    const auto temporal=Options::parse(std::array<std::string_view,4>{"--dlss","--fsr3","--xess","--frame-generation"});
+    check(temporal.temporal_upscaler==3 && temporal.frame_generation==1,"temporal vendor choices are exclusive and frame generation is independent");
+    const auto dlss_generation=Options::parse(std::array<std::string_view,3>{"--fsr3","--dlss-frame-generation","--motion-vectors"});
+    check(dlss_generation.temporal_upscaler==2 && dlss_generation.frame_generation==2 && dlss_generation.motion_vectors,"DLSS frame generation and diagnostic preference parse");
+    const Options vanilla;
+    check(!vanilla.temporal_upscaler && !vanilla.frame_generation && !vanilla.motion_vectors,"temporal graphics are opt-in");
     auto graphics=Options::parse(std::array<std::string_view,7>{"--anisotropy","16","--render-scale","75","--ui-scale","125","--supersampling"});
     check(graphics.anisotropy==16 && graphics.render_scale==75 && graphics.ui_scale==125 && graphics.supersampling,
           "graphics option parsing");
@@ -288,19 +294,21 @@ void startup_menu() {
     settings.show(context);
     const auto before=options.max_fps;
     settings.action(context,SettingsPanel::Key::Right);
+    settings.action(context,SettingsPanel::Key::Down);
+    settings.action(context,SettingsPanel::Key::Right);
     for(int row=0;row<4;++row) settings.action(context,SettingsPanel::Key::Down);
     settings.action(context,SettingsPanel::Key::Right);
     settings.action(context,SettingsPanel::Key::Accept);
-    check(!settings.open() && options.max_fps!=before && options.range==1050,
+    check(!settings.open() && options.max_fps!=before && options.range==1050 && !options.vsync,
           "startup live and deferred preferences apply without a journey");
     Options restarted;
     check(!resolve_preferences(content,restarted) && restarted.max_fps==options.max_fps &&
-          restarted.range==options.range,"accepted settings restore on subsequent interactive launch");
-    auto overridden=Options::parse(std::array<std::string_view,2>{"--max-fps","120"});
+          restarted.range==options.range && !restarted.vsync,"accepted settings restore on subsequent interactive launch");
+    auto overridden=Options::parse(std::array<std::string_view,3>{"--max-fps","120","--vsync"});
     check(!resolve_preferences(content,overridden) && overridden.max_fps==120 &&
-          overridden.range==options.range,"explicit CLI wins over saved profile");
+          overridden.range==options.range && overridden.vsync,"explicit CLI wins over saved profile");
     auto finite=Options::parse(std::array<std::string_view,2>{"--frames","1"});
-    check(!resolve_preferences(content,finite) && finite.max_fps==before && finite.range==1000,
+    check(!resolve_preferences(content,finite) && finite.max_fps==before && finite.range==1000 && finite.vsync,
           "finite workloads retain reproducible defaults");
     settings.show(context);
     settings.action(context,SettingsPanel::Key::Right);
@@ -327,6 +335,7 @@ void startup_menu() {
             draw();
         };
         draw();
+        click("VSync");
         click("Top-down roads");
         locate(f,"Baked");
         click("Scenery occlusion");
@@ -734,9 +743,51 @@ void test_daytime() {
     }
 }
 
+void launcher_menu() {
+    // Keep the batch launcher explicit about the menu and let the saved
+    // preferences control presentation.
+    std::ifstream launcher(fs::path(__FILE__).parent_path().parent_path().parent_path()/"build.bat");
+    check(bool(launcher),"Windows build launcher is readable");
+    bool opens_menu=false;
+    for(std::string line;std::getline(launcher,line);) {
+        const auto executable=line.find("omsi-native.exe\"");
+        if(executable==std::string::npos) continue;
+        std::istringstream flags(line.substr(executable+std::string_view("omsi-native.exe\"").size()));
+        std::vector<std::string> storage;
+        for(std::string arg;flags>>arg;) storage.push_back(std::move(arg));
+        const std::vector<std::string_view> args(storage.begin(),storage.end());
+        const auto launch=Options::parse(args);
+        opens_menu=launch.menu && launch.start_screen && !launch.specified.contains("--vsync") &&
+                   !launch.specified.contains("--no-vsync");
+    }
+    check(opens_menu,"Windows build launcher opens the main menu and respects saved VSync");
+    const auto parse=[](std::initializer_list<std::string_view> args) {
+        return Options::parse({args.begin(),args.size()});
+    };
+    auto enabled=parse({"--vsync"});
+    auto disabled=parse({"--no-vsync"});
+    auto benchmark=parse({"--vsync","--benchmark","5"});
+    check(enabled.vsync && !disabled.vsync && !benchmark.vsync,"VSync switches and uncapped benchmark");
+    // Serialize both states and preserve explicit CLI choices after loading.
+    Workspace w;
+    const auto profile=w.root/"vsync.omsp";
+    std::ofstream(profile)<<Preferences::current(disabled).encode();
+    const auto saved=Preferences::read(profile);
+    auto interactive=parse({"--menu"});
+    saved.apply(interactive);
+    saved.apply(enabled);
+    check(!interactive.vsync && enabled.vsync,"saved VSync restored and explicit enable honored");
+    std::ofstream(profile)<<Preferences::current(enabled).encode();
+    const auto defaults=Preferences::read(profile);
+    defaults.apply(disabled);
+    defaults.apply(benchmark);
+    check(!disabled.vsync && !benchmark.vsync,"explicit disable and benchmark override saved VSync");
+}
+
 void parsing() {
     lighting();
     mouse_driving();
+    launcher_menu();
     auto parse=[](std::initializer_list<std::string_view> args) {
         return Options::parse({args.begin(),args.size()});
     };
@@ -1795,6 +1846,11 @@ void body_geometry() {
 }
 
 int main(int argc, char** argv) try {
+    if (argc == 2 && std::string_view(argv[1]) == "--launcher-menu") {
+        launcher_menu();
+        std::cout<<"Windows launcher main menu passed\n";
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--route-preview") {
         automatic_contacts();
         std::cout<<"Route preview and host contact fixture passed\n";

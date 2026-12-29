@@ -42,7 +42,7 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/shaders/fsr1/LICENSE.txt"
     "${CMAKE_BINARY_DIR}/fsr-licenses/LICENSE.txt" COPYONLY)
 install(DIRECTORY "${CMAKE_BINARY_DIR}/fsr-licenses" DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 
-add_library(omsi_graphics device.cpp resources.cpp pipelines.cpp context.cpp indirect.cpp dlss.cpp
+add_library(omsi_graphics device.cpp resources.cpp pipelines.cpp context.cpp indirect.cpp dlss.cpp fsr3.cpp xess.cpp
     ../../platform/diligent_desktop.cpp ${shader_headers})
 target_compile_definitions(omsi_graphics PRIVATE OPENBUS_TEXTURE_SLOTS=${openbus_texture_slots}
     OPENBUS_PACKET_BITS=${openbus_packet_bits})
@@ -67,5 +67,28 @@ if(OPENBUS_DLSS_SDK)
     target_include_directories(omsi_graphics SYSTEM PRIVATE "${OPENBUS_DLSS_SDK}/include")
     target_link_libraries(omsi_graphics PRIVATE "${OPENBUS_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
     configure_file("${OPENBUS_DLSS_SDK}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "${CMAKE_BINARY_DIR}/nvngx_dlss.dll" COPYONLY)
+    configure_file("${OPENBUS_DLSS_SDK}/lib/Windows_x86_64/rel/nvngx_dlssg.dll" "${CMAKE_BINARY_DIR}/nvngx_dlssg.dll" COPYONLY)
     configure_file("${OPENBUS_DLSS_SDK}/LICENSE.txt" "${CMAKE_BINARY_DIR}/dlss-licenses/LICENSE.txt" COPYONLY)
+endif()
+
+set(OPENBUS_FSR3_SDK "" CACHE PATH "Optional local AMD FidelityFX SDK 1.1.4 root (Windows x64)")
+if(OPENBUS_FSR3_SDK)
+    if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "The provided FSR 3 SDK integration targets Windows x64")
+    endif()
+    target_compile_definitions(omsi_graphics PRIVATE OPENBUS_FSR3=1)
+    target_include_directories(omsi_graphics SYSTEM PRIVATE "${OPENBUS_FSR3_SDK}/ffx-api/include")
+    configure_file("${OPENBUS_FSR3_SDK}/PrebuiltSignedDLL/amd_fidelityfx_vk.dll" "${CMAKE_BINARY_DIR}/amd_fidelityfx_vk.dll" COPYONLY)
+    configure_file("${OPENBUS_FSR3_SDK}/LICENSE.txt" "${CMAKE_BINARY_DIR}/fsr3-licenses/LICENSE.txt" COPYONLY)
+endif()
+
+set(OPENBUS_XESS_SDK "" CACHE PATH "Optional local Intel XeSS SDK 3.0.2 root (Windows x64)")
+if(OPENBUS_XESS_SDK)
+    if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "The provided XeSS SDK integration targets Windows x64")
+    endif()
+    target_compile_definitions(omsi_graphics PRIVATE OPENBUS_XESS=1)
+    target_include_directories(omsi_graphics SYSTEM PRIVATE "${OPENBUS_XESS_SDK}/inc")
+    configure_file("${OPENBUS_XESS_SDK}/bin/libxess.dll" "${CMAKE_BINARY_DIR}/libxess.dll" COPYONLY)
+    configure_file("${OPENBUS_XESS_SDK}/LICENSE.txt" "${CMAKE_BINARY_DIR}/xess-licenses/LICENSE.txt" COPYONLY)
 endif()

@@ -15,8 +15,6 @@ namespace {
 #include "indirect_surface.frag.h"
 #include "indirect_surface.vert.h"
 #include "motion.frag.h"
-#include "temporal_inputs.vert.h"
-#include "temporal_inputs.frag.h"
 #include "motion.vert.h"
 #include "overlay.frag.h"
 #include "overlay.vert.h"
@@ -30,6 +28,8 @@ namespace {
 #include "stars.vert.h"
 #include "surface.frag.h"
 #include "surface.vert.h"
+#include "temporal_inputs.frag.h"
+#include "temporal_inputs.vert.h"
 #include "ui_mesh.frag.h"
 #include "ui_mesh.vert.h"
 #include "weather.frag.h"
@@ -95,6 +95,10 @@ InputLayoutDesc layout(Pass pass) {
       {1, 0, 3, VT_FLOAT32, false, offsetof(Vertex, normal), sizeof(Vertex)},
       {2, 0, 2, VT_FLOAT32, false, offsetof(Vertex, u), sizeof(Vertex)}};
   static constexpr LayoutElement shadow[] = {surface[0], surface[2]};
+  static constexpr LayoutElement motion[] = {
+      surface[0],
+      surface[2],
+      {1, 1, 3, VT_FLOAT32, false, offsetof(Vertex, position), sizeof(Vertex)}};
   constexpr auto instance = INPUT_ELEMENT_FREQUENCY_PER_INSTANCE;
   static constexpr LayoutElement stars[] = {
       {0, 0, 3, VT_FLOAT32, false, offsetof(Star, direction), sizeof(Star),
@@ -138,8 +142,9 @@ InputLayoutDesc layout(Pass pass) {
     return {surface, std::size(surface)};
   case Pass::IndirectShadow:
   case Pass::Shadow:
-  case Pass::Motion:
     return {shadow, std::size(shadow)};
+  case Pass::Motion:
+    return {motion, std::size(motion)};
   case Pass::Stars:
     return {stars, std::size(stars)};
   case Pass::Particle:
@@ -232,12 +237,13 @@ Handle<IPipelineState> Program::create_pipeline(RasterState raster) {
       pipeline.RasterizerDesc.FrontCounterClockwise = false;
   }
   if (pass == Pass::TemporalInputs) {
-    pipeline.NumRenderTargets=4;
-    pipeline.RTVFormats[0]=TEX_FORMAT_RGBA16_FLOAT;
-    pipeline.RTVFormats[1]=TEX_FORMAT_RG16_FLOAT;
-    pipeline.RTVFormats[2]=TEX_FORMAT_R32_FLOAT;
-    pipeline.RTVFormats[3]=TEX_FORMAT_R8_UNORM;
-    pipeline.DSVFormat=TEX_FORMAT_UNKNOWN;
+    pipeline.NumRenderTargets = 5;
+    pipeline.RTVFormats[0] = TEX_FORMAT_RGBA16_FLOAT;
+    pipeline.RTVFormats[1] = TEX_FORMAT_RG16_FLOAT;
+    pipeline.RTVFormats[2] = TEX_FORMAT_R32_FLOAT;
+    pipeline.RTVFormats[3] = TEX_FORMAT_R8_UNORM;
+    pipeline.RTVFormats[4] = TEX_FORMAT_RG16_FLOAT;
+    pipeline.DSVFormat = TEX_FORMAT_UNKNOWN;
   }
   if (raster.blend) {
     auto &target = pipeline.BlendDesc.RenderTargets[0];

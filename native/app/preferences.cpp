@@ -20,6 +20,8 @@ constexpr Preference fields[] = {
      "Limit interactive drawing. Zero leaves pacing to the display and "
      "renderer.",
      display, &O::max_fps, 0, 500, 5},
+    {"vsync", "VSync", "Synchronize presentation with the display refresh. Applies immediately.",
+     display, &O::vsync, 0, 1, 1},
     {"mirrors", "Live mirrors",
      "Render the vehicle's mirror cameras when looking through the cab.",
      display, &O::mirrors, 0, 1, 1},
@@ -169,9 +171,12 @@ constexpr Preference fields[] = {
      "Apply a screen-space edge filter to the world before composing native "
      "UI.",
      display, &O::edge_aa, 0, 1, 1},
-    {"dlss", "NVIDIA DLSS super resolution",
-     "Optional NVIDIA Vulkan SDK; quality follows render scale. Falls back when unavailable.",
-     display, &O::dlss, 0, 1, 1},
+    {"temporal-upscaler", "Temporal upscaler",
+     "Optional Vulkan SDKs; quality follows render scale. Falls back when unavailable.",
+     display, &O::temporal_upscaler, 0, 3, 1},
+    {"frame-generation", "Frame generation",
+     "Optional vendor frame interpolation with native UI composition; requires supported SDK and device.",
+     display, &O::frame_generation, 0, 2, 1},
     {"motion-vectors", "Motion vector debug",
      "Visualize previous-frame pixel displacement and invalid history.",
      display, &O::motion_vectors, 0, 1, 1},
@@ -244,6 +249,11 @@ void Preference::set(Options &o, double value) const {
       member);
 }
 bool Preference::explicit_value(const Options &o) const {
+  if (name == "frame-generation" && (o.specified.contains("--dlss-frame-generation") || o.specified.contains("--no-dlss-frame-generation"))) return true;
+  if (name == "temporal-upscaler")
+    return o.specified.contains("--dlss") || o.specified.contains("--no-dlss") ||
+           o.specified.contains("--fsr3") || o.specified.contains("--no-fsr3") ||
+           o.specified.contains("--xess") || o.specified.contains("--no-xess");
   if (o.specified.contains("--no-traffic") &&
       (name == "cars" || name == "walkers" || name == "buses" ||
        name == "trains"))
@@ -272,6 +282,14 @@ void Preference::change(Options &o, int direction) const {
 std::string Preference::display(const Options &o) const {
   if (name == "supersampling")
     return o.supersampling ? "2x SSAA" : "Vanilla";
+  if (name == "frame-generation") {
+    constexpr std::array names{"Off", "AMD FSR 3", "NVIDIA DLSS"};
+    return names.at(static_cast<std::size_t>(o.frame_generation));
+  }
+  if (name == "temporal-upscaler") {
+    constexpr std::array names{"Vanilla", "NVIDIA DLSS", "AMD FSR 3", "Intel XeSS"};
+    return names.at(static_cast<std::size_t>(o.temporal_upscaler));
+  }
   if (name == "fsr1")
     return o.fsr1 ? "AMD FSR 1" : "Linear / Vanilla";
   if (name == "baked-minimap")

@@ -49,6 +49,25 @@ A separate isolated Release build added the pinned FSR 1 EASU and RCAS pipeline 
 
 The FSR1 captures show the expected spatial sharpening and preserved native-resolution overlay. The 125% UI captures enlarge the anchored route header, gauges and minimap without changing the world. Other workspace build processes ran during portions of this short comparison, so use the timings as a feature smoke check with synchronized GPU data. Repeat with an otherwise idle host and longer representative travel before making throughput claims.
 
+## Vulkan temporal SDK smoke comparison
+
+Windows Clang-cl Release on the Ryzen 9 7900X3D and GeForce RTX 3080 Ti, 1280 x 720 output, used the same Kowloon and Grundorf driving workloads as the spatial comparison. Each of ten cases used 20 warmup and 120 measured real frames, four fixed simulation ticks per frame, the native driving HUD, per-frame mirrors and uncapped presentation. The spatial reference used 100% scale; the three native SDKs used the 67% render-scale selection. All rows match the per-frame ticks, primary and mirrored geometry counts, lights, particles and overlays. Generation cases used visible swapchain presentation; the other cases used offscreen targets.
+
+| Map / option | Host p50 / p95 / p99 (ms) | GPU p50 / p95 / p99 (ms) |
+| --- | ---: | ---: |
+| Kowloon native | 1.607 / 7.793 / 13.832 | 0.685 / 0.919 / 1.060 |
+| Kowloon DLSS | 3.691 / 6.122 / 10.056 | 1.325 / 1.538 / 1.760 |
+| Kowloon FSR 3 | 3.852 / 6.574 / 10.954 | 1.039 / 1.234 / 1.426 |
+| Kowloon XeSS | 3.796 / 6.030 / 10.877 | 1.310 / 1.560 / 1.734 |
+| Kowloon XeSS + FSR 3 FG (visible) | 10.016 / 13.024 / 16.005 | 1.716 / 1.978 / 2.138 |
+| Grundorf native | 0.959 / 1.218 / 1.363 | 0.329 / 0.354 / 0.415 |
+| Grundorf DLSS | 1.304 / 1.650 / 1.794 | 0.841 / 0.870 / 0.926 |
+| Grundorf FSR 3 | 1.360 / 1.634 / 1.874 | 0.539 / 0.566 / 0.623 |
+| Grundorf XeSS | 1.313 / 1.722 / 2.000 | 0.824 / 0.862 / 0.908 |
+| Grundorf XeSS + FSR 3 FG (visible) | 3.374 / 3.904 / 4.255 | 1.311 / 1.604 / 1.721 |
+
+The SDK log confirms genuine evaluation of all three upscalers; each visible generation run presented 139 generated frames in addition to the 140 real frames, including warmup. The first frame resets history. DLSS-G reported unavailable on this adapter while DLSS SR continued. Reviewed eight real-frame images for orientation, visible scenery, mirrors and native HUD alignment. Retain `build/temporal-sdk/final-validation/manifest.json`, the ten paired CSVs, SDK logs and PNGs. These short cases demonstrate SDK execution and matching simulation workloads. Generation pacing adds host presentation delay and the visible-versus-hidden comparison includes compositor and swapchain work. Longer drives, motion-artifact evaluation, latency measurement and DLSS-G-capable hardware remain necessary for performance conclusions.
+
 ## What to measure next
 
 1. **Porto primary submission.** A separate 1 km diagnostic view contained about 18,000 packets, 16,845 static packets and 380 depth-state changes. The planner could retain the sorted static order, yet the main thread still rebuilt many [indirect commands](../native/render/diligent/indirect.cpp). Measure argument assembly, descriptor changes, buffer uploads and driver calls separately. Try reusing larger spans across compatible passes. Verify first-instance indices, depth writes, glass order, day/night switches and texture-table rollover against the direct Vulkan path. A separate list of weak mesh owners gave no consistent improvement across four maps.
@@ -56,7 +75,7 @@ The FSR1 captures show the expected spatial sharpening and preserved native-reso
 3. **Travel and late frames.** Separate frames advancing the 50 Hz simulation from interpolated frames. Cross those groups with the number of mirrors updated. Inspect the slowest rows in the local Perfetto Trace Processor for traffic synchronization, vehicle scripts, approaching trains, tile publication, audio preparation and texture uploads. Repeat the same bridge, junction and tile transition warm and cold. Record p99, worst row, consecutive misses and final GPU drain. Compare input-to-present latency as well as throughput before considering another frame in flight.
 4. **Navigation and HUD.** In matched 2,130-frame drives with baked roads, route bounds reduced median UI preparation from 55 to 29 µs in Berlin and 28 to 18 µs in Kowloon. Porto stayed at 22 µs. Check tile boundaries, same-map service changes, sharp turns, perspective buildings, mirror clearance and high-DPI labels. Keep route, traffic and player markers live. Compare captured pixels before accepting any change to the default roads.
 5. **Adaptive traffic.** Compare Vanilla and Adaptive with the same seeds, schedules and spawn targets. Measure queue discharge, headway distributions, hard braking, blocked junction time, pedestrian conflicts and bus punctuality alongside CPU cost. Prioritize merging, gap acceptance and yielding near stops. Run each model twice at both supported traffic cadences and compare [trajectory signatures](../tests/quality/traffic.cpp) within each configuration. Keep collision and signal decisions on completed simulation ticks.
-6. **Graphics after the CPU target.** Check sustained timings with audio, the driving UI, actual mirror cadence and a moving camera on more than one machine. The Vulkan sampler has a selectable maximum anisotropy of 1 through 16, default 8. Measure texture shimmer and bandwidth across its settings. For temporal upscaling and frame generation, first validate previous transforms for scenery, articulated buses, traffic and wheels, disocclusion, camera cuts and mirror history. Composite the HUD at output resolution. Evaluate DLSS, temporal AMD FidelityFX Super Resolution, XeSS and MetalFX against available devices and backends. Report real rendered frames, generated frames and latency separately. These integrations remain future work.
+6. **Graphics after the CPU target.** Check sustained timings with audio, the driving UI, actual mirror cadence and a moving camera on more than one machine. The Vulkan sampler has a selectable maximum anisotropy of 1 through 16, default 8. Measure texture shimmer and bandwidth across its settings. For temporal upscaling and frame generation, first validate previous transforms for scenery, articulated buses, traffic and wheels, disocclusion, camera cuts and mirror history. Composite the HUD at output resolution. Evaluate DLSS, temporal AMD FidelityFX Super Resolution, XeSS and MetalFX against available devices and backends. Report real rendered frames, generated frames and latency separately. The temporal SDK paths now require longer visual and latency comparisons, including hardware that supports DLSS-G. XeFG and MetalFX require additional presentation providers.
 
 ## Reproduce the comparison
 

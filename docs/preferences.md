@@ -35,7 +35,7 @@ Options has five tabs. The footer describes the selected control and shows when 
 | Tab | Controls |
 |---|---|
 | General | Profiles, cold or service-ready starts, ticket sales, wear and collisions |
-| Graphics | Frame rate, world resolution, anti-aliasing, anisotropic filtering, interface size, main view detail, scenery rendering, lighting, particles and the navigation map |
+| Graphics | Frame rate, VSync, world resolution, anti-aliasing, anisotropic filtering, interface size, main view detail, scenery rendering, lighting, particles and the navigation map |
 | Mirrors | Reflected distance, size, detail, update rate and staggering |
 | Sound | Volume, ambient sources, script rates and near ranges |
 | Traffic | Car following, seamless car spawning, civilian update interval, vehicle and pedestrian counts, parking and boarding |
@@ -62,6 +62,7 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | Switch | Accepted values | Native behavior |
 |---|---|---|
 | `--max-fps N` | 0 or 5–500. Default 0 | Interactive frame cap. Zero permits the display and backend to set the pace. Vsync can impose a lower rate. Hidden captures and fixed-length CLI runs have no added wait |
+| `--vsync`, `--no-vsync` | Enabled by default | **Graphics → VSync** synchronizes presentation with the display refresh. Changes apply when accepted and are saved with the graphics preferences. Bounded runs and benchmarks remain uncapped |
 | `--mirrors`, `--no-mirrors` | Enabled by default | Live, non-recursive cab cameras where supported. Disabling removes their scheduled secondary views |
 | `--min-object-size R` | 0–0.2, default 0 | Main view minimum bound diameter-to-distance ratio |
 | `--min-mirror-object-size R` | 0–0.2, default 0 | Independent reflected object ratio |
@@ -78,6 +79,9 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--supersampling`, `--no-supersampling` | Off by default | Doubles the selected world scale up to 200%, resolving to output pixels for spatial anti-aliasing |
 | `--edge-aa`, `--no-edge-aa` | Off by default | Optional spatial edge smoothing blends high-contrast edges along their local tangent before UI. Can be combined with render scale and supersampling |
 | `--fsr1`, `--no-fsr1` | Linear/Vanilla by default | **Graphics → Spatial upscaler → AMD FSR 1** runs the official edge-adaptive upscale and sharpening passes when effective world resolution is below native. This replaces the linear and edge-smoothing resolve |
+| `--dlss`, `--fsr3`, `--xess` | Vanilla by default | **Graphics / Temporal upscaler** selects one of the optional vendor Vulkan SDKs. Render scale selects the SDK input quality or dimensions. The matching `--no-dlss`, `--no-fsr3`, `--no-xess` flags select Vanilla |
+| `--frame-generation`, `--dlss-frame-generation` | Off by default | **Graphics / Frame generation** selects FSR 3 or DLSS. Requires a compatible SDK/device. The matching `--no-` flag disables it. FSR 3 can run with any of the temporal upscalers |
+| `--motion-vectors`, `--no-motion-vectors` | Off by default | Display current-to-previous pixel motion (red and green channels), with purple marking invalid history. Suspends temporal upscaling and generation |
 | `--ui-scale N` | 75–150%, default 100 | Adjusts modal size within drawable bounds, and scales the anchored driving-aids header, speed gauge and minimap. Fixed canvas layouts can shrink to fit |
 | `--mipmaps`, `--no-mipmaps` | Enabled by default | Generate and sample mipmaps for ordinary textures. Live changes update resident texture and sampler state |
 | `--baked-minimap`, `--no-baked-minimap` | Vanilla by default | **Graphics → Top-down roads → Baked** draws a cached road tile behind live stops, routes and vehicles. Road edges may appear softer. Perspective mode uses its own projection |

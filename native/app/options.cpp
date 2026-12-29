@@ -200,6 +200,14 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--no-fsr1",
         "--dlss",
         "--no-dlss",
+        "--fsr3",
+        "--no-fsr3",
+        "--xess",
+        "--no-xess",
+        "--frame-generation",
+        "--no-frame-generation",
+        "--dlss-frame-generation",
+        "--no-dlss-frame-generation",
         "--motion-vectors",
         "--no-motion-vectors",
         "--log-file",
@@ -240,6 +248,7 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--driving-aids",
         "--baked-minimap",
         "--no-baked-minimap",
+        "--vsync",
         "--no-vsync",
         "--no-shadows",
         "--no-mirrors",
@@ -591,7 +600,15 @@ Options Options::parse(std::span<const std::string_view> args) {
     else if (k == "--edge-aa" || k == "--no-edge-aa")
       o.edge_aa = k == "--edge-aa";
     else if (k == "--dlss" || k == "--no-dlss")
-      o.dlss = k == "--dlss";
+      o.temporal_upscaler = k == "--dlss" ? 1 : 0;
+    else if (k == "--fsr3" || k == "--no-fsr3")
+      o.temporal_upscaler = k == "--fsr3" ? 2 : 0;
+    else if (k == "--xess" || k == "--no-xess")
+      o.temporal_upscaler = k == "--xess" ? 3 : 0;
+    else if (k == "--frame-generation" || k == "--no-frame-generation")
+      o.frame_generation = k == "--frame-generation" ? 1 : 0;
+    else if (k == "--dlss-frame-generation" || k == "--no-dlss-frame-generation")
+      o.frame_generation = k == "--dlss-frame-generation" ? 2 : 0;
     else if (k == "--motion-vectors" || k == "--no-motion-vectors")
       o.motion_vectors = k == "--motion-vectors";
     else if (k == "--fsr1" || k == "--no-fsr1")
@@ -768,8 +785,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.autodrive = true;
     else if (k == "--verify-trip")
       o.verify_trip = o.autodrive = o.headless = true;
-    else if (k == "--no-vsync")
-      o.vsync = false;
+    else if (k == "--vsync" || k == "--no-vsync")
+      o.vsync = k == "--vsync";
     else if (k == "--no-audio")
       o.audio = false;
     else if (k == "--no-shadows")
@@ -1046,6 +1063,7 @@ Options Options::parse(std::span<const std::string_view> args) {
   }
   if (o.benchmark.sweep_seconds || o.benchmark.samples) {
     o.vsync = false;
+    o.specified.insert("--vsync");
     o.max_fps = 0;
     o.specified.insert("--max-fps");
   }
@@ -1422,6 +1440,12 @@ Presentation
   --render-scale 50..200    World resolution percentage (default 100)
   --supersampling / --no-supersampling  2x supersampling (default off)
   --edge-aa / --no-edge-aa   Spatial edge smoothing (default off)
+  --frame-generation / --no-frame-generation
+                             AMD FSR 3 frame generation, optional SDK (default off)
+  --dlss-frame-generation / --no-dlss-frame-generation
+                             NVIDIA DLSS frame generation on compatible hardware
+  --xess / --no-xess          Intel XeSS super resolution, optional SDK (default off)
+  --fsr3 / --no-fsr3         AMD FSR 3 temporal upscaling, optional SDK (default off)
   --dlss / --no-dlss         NVIDIA DLSS super resolution, optional SDK (default off)
   --motion-vectors / --no-motion-vectors  Visualize temporal pixel motion (default off)
   --fsr1 / --no-fsr1         AMD FSR 1 spatial upscale below 100% (default off)
@@ -1442,7 +1466,8 @@ Presentation
   --driving-aids             Show speed and navigation at startup (F8, off except sweeps)
   --minimap-3d --minimap-buildings  Perspective driving map and building blocks
   --baked-minimap            Sample cached top-down road tiles (default Vanilla)
-  --cold --menu --fullscreen --no-vsync --no-audio --no-ui --no-shadows --no-mirrors
+  --vsync / --no-vsync      Synchronize presentation with the display (default on)
+  --cold --menu --fullscreen --no-audio --no-ui --no-shadows --no-mirrors
   --no-standins              Disable substitute vehicle bodies and scenery
 
 Testing

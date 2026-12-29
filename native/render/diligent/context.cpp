@@ -1,5 +1,8 @@
 #include "context.hpp"
 #include "dlss.hpp"
+#include "log.hpp"
+#include "xess.hpp"
+#include <thread>
 
 #include <volk.h>
 
@@ -18,13 +21,14 @@ void DILIGENT_CALL_TYPE log_message(DEBUG_MESSAGE_SEVERITY severity,
                                     const char *, int) {
   if (severity == DEBUG_MESSAGE_SEVERITY_INFO &&
       std::strstr(message, "usage stats:") &&
-      SDL_getenv("OPENBUS_VULKAN_STATS")) {
+      SDL_getenv("OPENBUS_VULKAN_STATS"))
     std::fprintf(stderr, "Diligent: %s\n", message);
-  } else if (severity >= DEBUG_MESSAGE_SEVERITY_WARNING)
-    std::fprintf(stderr, "Diligent %s: %s\n",
-                 severity == DEBUG_MESSAGE_SEVERITY_WARNING ? "warning"
-                                                            : "error",
-                 message);
+  else if (severity >= DEBUG_MESSAGE_SEVERITY_WARNING)
+    log::write(severity == DEBUG_MESSAGE_SEVERITY_WARNING ? log::Level::Warn
+                                                          : log::Level::Error,
+               "Diligent", message);
+  else if (severity == DEBUG_MESSAGE_SEVERITY_INFO)
+    log::write(log::Level::Debug, "Diligent", message);
 }
 
 // A requested software run must not silently select the first discrete GPU.
@@ -103,20 +107,34 @@ Context::Context(SDL_Window *window, bool sync) : vsync(sync) {
   if (const char *software = SDL_getenv("OPENBUS_VULKAN_SOFTWARE");
       software && std::string_view(software) == "1")
     info.AdapterId = software_adapter(*factory);
-#ifdef OPENBUS_DLSS
-  Uint32 count=0; factory->EnumerateAdapters({},count,nullptr);
+#if defined(OPENBUS_DLSS) || defined(OPENBUS_XESS)
+  Uint32 count = 0;
+  factory->EnumerateAdapters({}, count, nullptr);
   std::vector<GraphicsAdapterInfo> adapters(count);
-  factory->EnumerateAdapters({},count,adapters.data());
-  const auto adapter=info.AdapterId==DEFAULT_ADAPTER_ID?0u:info.AdapterId;
-  if(adapter<count && adapters[adapter].Vendor==ADAPTER_VENDOR_NVIDIA)
-    dlss_extensions=Dlss::extensions(info);
+  factory->EnumerateAdapters({}, count, adapters.data());
+  const auto adapter =
+      info.AdapterId == DEFAULT_ADAPTER_ID ? 0u : info.AdapterId;
+  DlssRequirements dlss_requirements;
+  if (adapter < count && adapters[adapter].Vendor == ADAPTER_VENDOR_NVIDIA) {
+    dlss_extensions =
+        Dlss::extensions(info, adapters[adapter], dlss_requirements);
+    dlss_generation_extensions = dlss_requirements.frame_generation;
+  }
+  XessRequirements xess_requirements;
+  if (adapter < count)
+    xess_extensions =
+        Xess::requirements(info, adapters[adapter], xess_requirements);
 #endif
   factory->CreateDeviceAndContextsVk(info, &device, &commands);
-  if ((!device || !commands) && dlss_extensions) {
-    device.Release(); commands.Release(); dlss_extensions=false;
-    info.InstanceExtensionCount=info.DeviceExtensionCount=0;
-    info.ppInstanceExtensionNames=info.ppDeviceExtensionNames=nullptr;
-    factory->CreateDeviceAndContextsVk(info,&device,&commands);
+  if ((!device || !commands) && (dlss_extensions || xess_extensions)) {
+    device.Release();
+    commands.Release();
+    dlss_extensions = dlss_generation_extensions = xess_extensions = false;
+    info.InstanceExtensionCount = info.DeviceExtensionCount = 0;
+    info.ppInstanceExtensionNames = info.ppDeviceExtensionNames = nullptr;
+    info.pDeviceExtensionFeatures = nullptr;
+    info.Features.ShaderInt8 = DEVICE_FEATURE_STATE_DISABLED;
+    factory->CreateDeviceAndContextsVk(info, &device, &commands);
   }
   if (!device || !commands)
     throw std::runtime_error("Diligent Vulkan device unavailable. Check the "
@@ -156,7 +174,13 @@ Context::Context(SDL_Window *window, bool sync) : vsync(sync) {
   }
 }
 
-Context::~Context() { commands->WaitForIdle(); }
+Context::~Context() {
+  commands->WaitForIdle();
+  if (generated_presentations)
+    log::write(log::Level::Info, "frame generation",
+               "Presented " + std::to_string(generated_presentations) +
+                   " generated frames");
+}
 
 bool Context::supports_indirect() const {
   const auto required = DRAW_COMMAND_CAP_FLAG_BASE_VERTEX |
@@ -284,7 +308,7 @@ void Context::bind_output_image(ITextureView *view) const {
   commands->SetRenderTargets(1, &view, current_depth(), transition);
 }
 
-void Context::bind_world(ISampler *sampler, int width, int height) {
+void Context::bind_world(ISampler *sampler, int width, int height, bool clear) {
   if (!world || world->GetDesc().Width != static_cast<Uint32>(width) ||
       world->GetDesc().Height != static_cast<Uint32>(height)) {
     world = attachment("World background", width, height, color_format,
@@ -301,10 +325,13 @@ void Context::bind_world(ISampler *sampler, int width, int height) {
            world_depth->GetDesc().Height != static_cast<Uint32>(height))
     world_depth = attachment("Scaled world depth", width, height, depth_format,
                              BIND_DEPTH_STENCIL);
-  bind_and_clear(world->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET),
-                 native
-                     ? current_depth()
-                     : world_depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL));
+  auto *target = world->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  auto *z = native ? current_depth()
+                   : world_depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+  if (clear)
+    bind_and_clear(target, z);
+  else
+    commands->SetRenderTargets(1, &target, z, transition);
 }
 
 ITextureView *Context::world_view() const {
@@ -362,9 +389,17 @@ void Context::loading_heartbeat() const {
   }
 }
 
+void Context::set_vsync(bool enabled) {
+  if (vsync != enabled) {
+    vsync = enabled;
+    last_real_present = {};
+  }
+}
+
 void Context::present() {
   if (swap) {
     swap->Present(vsync ? 1 : 0);
+    last_real_present = std::chrono::steady_clock::now();
   } else {
     // A real swap chain bounds work in flight at image acquisition. Keep at
     // most two pending submissions here too, even during long hidden runs.
@@ -375,5 +410,29 @@ void Context::present() {
       completed->Wait(submitted - 2);
     device->ReleaseStaleResources();
   }
+}
+void Context::present_pair(ITexture *generated, ITexture *real) {
+  if (!swap) {
+    present();
+    return;
+  }
+  // Save the real, UI-composited frame before writing the generated one to
+  // the acquired image. Both presentations use the same authoritative tick.
+  commands->SetRenderTargets(0, nullptr, nullptr,
+                             RESOURCE_STATE_TRANSITION_MODE_NONE);
+  copy(current_color()->GetTexture(), real);
+  copy(generated, current_color()->GetTexture());
+  const auto previous = last_real_present;
+  const auto now = std::chrono::steady_clock::now();
+  swap->Present(vsync ? 1 : 0);
+  ++generated_presentations;
+  if (!vsync && previous != std::chrono::steady_clock::time_point{}) {
+    const auto interval =
+        std::chrono::duration<float, std::milli>(now - previous).count();
+    std::this_thread::sleep_for(std::chrono::duration<float, std::milli>(
+        std::clamp(interval * .5f, 0.f, 12.f)));
+  }
+  copy(real, current_color()->GetTexture());
+  present();
 }
 } // namespace openbus::render::diligent

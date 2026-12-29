@@ -57,8 +57,28 @@ void temporal_motion(Device &device) {
     draw.source.id=124;
     device.render(f);
     check(pixel(device.capture(),240,150,0)<80,"new actor does not borrow previous pose");
-    f.motion_vectors=false;
+    draw.source={Layer::Pedestrians,125};
+    draw.world=Mat4{}; f.camera.position={};
+    draw.mesh=rectangle("");
     device.render(f);
+    auto deformed=std::make_shared<Mesh>(*draw.mesh);
+    for(auto &vertex:deformed->vertices) vertex.position.x+=.3f;
+    draw.mesh=deformed;
+    device.render(f);
+    check(pixel(device.capture(),240,150,0)<100 && pixel(device.capture(),240,150,2)>100,"deformed actor supplies previous vertex positions");
+    f.width=500; f.camera.aspect=500.f/300.f;
+    device.render(f);
+    check(pixel(device.capture(),250,150,0)<80,"resize invalidates temporal history");
+    f.motion_vectors=false;
+    f.width=640; f.height=480; f.camera.aspect=640.f/480.f;
+    f.render_scale=67;
+    f.ui.box(8,8,30,30,rgb(0xff00ff));
+    for (int upscaler=0;upscaler<=3;++upscaler) {
+        f.temporal_upscaler=upscaler;
+        device.render(f);
+        auto frame=device.capture();
+        check(pixel(frame,12,12,0)==255 && pixel(frame,12,12,1)==0 && pixel(frame,12,12,2)==255,"temporal resolve and fallback preserve native UI pixels");
+    }
     device.reset_cache();
 }
 
@@ -1905,6 +1925,8 @@ int main(int argc,char** argv) try {
     // resize, and query reuse across submissions.
     auto timer=dev->timer();
     for(int width:{391,513,480}) {
+        // Exercise both swap intervals, including returning to the old mode.
+        dev->set_vsync(width==513);
         if(visible) {
             check(SDL_SetWindowSize(window.get(),width,300),SDL_GetError());
             check(SDL_SyncWindow(window.get()),SDL_GetError());

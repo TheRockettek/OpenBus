@@ -41,6 +41,23 @@ fc-match sans-serif
 
 The desktop packages used in the local build reported SDL 3.4.22, SDL3_ttf 3.2.2, libpng 1.6.59 and Fontconfig 2.18.4. These are tested versions. A distributor may package the headers and pkg-config files separately. SDL2 headers and `SDL2_ttf` cannot satisfy the SDL3 APIs. For private installations set `PKG_CONFIG_PATH` and `CMAKE_PREFIX_PATH` in the configuring shell.
 
+## Optional temporal graphics SDKs
+
+Windows x64 Vulkan builds can use locally supplied official SDKs. The CMake paths default empty, so ordinary desktop and headless builds retain their existing dependencies. Use the following pinned SDK layouts.
+
+- `OPENBUS_DLSS_SDK`: [NVIDIA DLSS v310.9.16](https://github.com/NVIDIA/DLSS/tree/9981c6350dc58c0ce21f024fd65e31e851c31689), containing `include` and `lib/Windows_x86_64`.
+- `OPENBUS_FSR3_SDK`: [AMD FidelityFX SDK v1.1.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v1.1.4), containing `ffx-api/include` and `PrebuiltSignedDLL`.
+- `OPENBUS_XESS_SDK`: [Intel XeSS v3.0.2](https://github.com/intel/xess/tree/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0), containing `inc` and `bin`.
+
+Configure an isolated desktop build from the Clang-cl environment.
+
+```powershell
+cmake --preset windows-clang-desktop -B build/temporal-desktop -DOPENBUS_DLSS_SDK=C:/path/to/DLSS -DOPENBUS_FSR3_SDK=C:/path/to/FidelityFX-SDK -DOPENBUS_XESS_SDK=C:/path/to/XeSS
+cmake --build build/temporal-desktop --parallel
+```
+
+Pass only the SDK paths you wish to enable. The build stages the corresponding DLLs and notices beside the local output. Keep SDK files and generated output outside source control and follow vendor redistribution terms for any distribution. Select the desired features in the Graphics menu once the device is running. Missing SDKs or unsupported devices fall back to ordinary rendering and log a warning. See [rendering compatibility](rendering.md#world-resolution-and-temporal-reconstruction).
+
 ## DiligentCore and shader builds
 
 The built-in desktop provider uses [DiligentCore API256021](https://github.com/DiligentGraphics/DiligentCore/tree/3a8e287ec364f6899b1b4210319cb81040d32def). The [dependency configuration](../native/render/diligent/engine.cmake) pins the commit and selects the Vulkan engine and SPIR-V reflection components. On the first configure, CMake downloads those sources, five submodules and the upstream Abseil dependency into the build tree. Neither the headless preset nor an alternate provider fetches them.

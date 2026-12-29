@@ -600,6 +600,8 @@ struct Ride {
                     Benchmark *bench = nullptr, float fraction = 1,
                     [[maybe_unused]] std::uint64_t start_ns = 0) {
     set_interface_scale(sim.options.ui_scale);
+    device.set_vsync(sim.options.vsync && !sim.options.frames &&
+                     !sim.options.benchmark.samples && !sim.options.benchmark.sweep_seconds);
     int w = 0, h = 0;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w < 1 || h < 1)
       throw std::runtime_error("drawable size unavailable");
@@ -636,7 +638,8 @@ struct Ride {
         fresh.edge_aa = sim.options.edge_aa;
         fresh.fsr1 = sim.options.fsr1;
         fresh.motion_vectors = sim.options.motion_vectors;
-        fresh.dlss = sim.options.dlss;
+        fresh.temporal_upscaler = sim.options.temporal_upscaler;
+        fresh.frame_generation = sim.options.frame_generation;
       } else if (cache)
         fresh = scene.build(w, h, fraction);
       else
@@ -652,7 +655,8 @@ struct Ride {
     frame.edge_aa = sim.options.edge_aa;
     frame.fsr1 = sim.options.fsr1;
     frame.motion_vectors = sim.options.motion_vectors;
-    frame.dlss = sim.options.dlss;
+    frame.temporal_upscaler = sim.options.temporal_upscaler;
+    frame.frame_generation = sim.options.frame_generation;
     frame.ui.mesh.reset();
     if (reuse)
       frame.ui.items.clear();
@@ -944,6 +948,7 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
   while (!quit) {
     set_interface_scale(options.ui_scale);
     if (dirty && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+      device.set_vsync(options.vsync);
       [[maybe_unused]] trace::FrameScope trace_frame;
       render::Frame frame;
       if (SDL_GetWindowSizeInPixels(window, &frame.width, &frame.height) &&
@@ -956,7 +961,8 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
         frame.edge_aa = options.edge_aa;
         frame.fsr1 = options.fsr1;
         frame.motion_vectors = options.motion_vectors;
-        frame.dlss = options.dlss;
+        frame.temporal_upscaler = options.temporal_upscaler;
+        frame.frame_generation = options.frame_generation;
         chooser.draw(frame);
         MenuContext context(content, options, report);
         if (drivers.open())

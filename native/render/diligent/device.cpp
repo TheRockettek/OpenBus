@@ -1,8 +1,10 @@
-#include "indirect.hpp"
-#include "motion.hpp"
 #include "dlss.hpp"
+#include "fsr3.hpp"
+#include "indirect.hpp"
 #include "log.hpp"
+#include "motion.hpp"
 #include "platform/frame_thread.hpp"
+#include "xess.hpp"
 
 #include <atomic>
 #include <bit>
@@ -275,15 +277,22 @@ class Renderer final : public Device {
   MotionHistory motion_history;
   std::unique_ptr<PacketTechnique<MotionParams, 3>> motion;
   TextureHandle motion_field, motion_depth;
-  bool frozen_motion = false, frozen_dlss = false;
+  bool frozen_motion = false;
+  int frozen_generation{}, selected_generation{}, frozen_temporal{},
+      selected_temporal{};
   std::unique_ptr<Dlss> dlss;
-  std::unique_ptr<Technique<std::array<int,4>,2>> temporal_inputs;
-  std::array<TextureHandle,4> temporal_textures;
-  TextureHandle temporal_output;
+  std::unique_ptr<Fsr3> fsr3, frame_generator;
+  TextureHandle generation_hudless, generation_output, generation_composite,
+      real_composite;
+  bool generation_active{}, generation_pending{}, generation_warning{};
+  std::unique_ptr<Xess> xess;
+  std::unique_ptr<Technique<std::array<int, 4>, 3>> temporal_inputs;
+  std::array<TextureHandle, 5> temporal_textures;
+  TextureHandle temporal_output, pre_effects_color;
   Float2 jitter{}, jitter_ndc{};
   std::uint32_t jitter_index{};
   bool temporal_active{}, temporal_ready{}, temporal_reset{};
-  bool dlss_warning{};
+  bool temporal_warning{};
   // Debug windows are optional. Defer their shader modules and streams
   // until the first frame with indexed UI geometry.
   struct UiResources {
@@ -320,7 +329,14 @@ public:
       throw std::logic_error("render a frame before capturing");
     return gpu.capture();
   }
-  void present() override { gpu.present(); }
+  void set_vsync(bool enabled) override { gpu.set_vsync(enabled); }
+  void present() override {
+    if (generation_pending)
+      gpu.present_pair(generation_composite, real_composite);
+    else
+      gpu.present();
+    generation_pending = false;
+  }
   std::string adapter() const override { return gpu.adapter(); }
   bool wait_idle() override {
     gpu.commands->WaitForIdle();
@@ -367,10 +383,14 @@ private:
   void draw_world(const Frame &, const Camera &, const ViewPlan &);
   OPENBUS_TRACE_BOUNDARY std::size_t submit_world();
   void effects(const Frame &, const Camera &, const ViewPlan &);
-  OPENBUS_TRACE_BOUNDARY void interface(const Frame &);
-  void upscale_world();
+  OPENBUS_TRACE_BOUNDARY void
+  interface(const Frame &, ITextureView *target = nullptr,
+            ITextureView *background_override = nullptr,
+            bool include_ui = true);
+  void generate_frame(const Frame &);
+  void upscale_world(ITextureView *target = nullptr);
   void render_motion(const Frame &, const ViewPlan &, int w, int h);
-  void resolve_dlss(int w,int h);
+  void resolve_temporal(int w, int h, const Camera &camera);
   void indexed_ui(const Frame &);
   OPENBUS_TRACE_BOUNDARY void render_mirrors(const Frame &,
                                              std::span<const ViewPlan>);
@@ -442,10 +462,23 @@ void Renderer::reset_cache() {
   fsr_intermediate.Release();
   motion_history.reset();
   dlss.reset();
+  fsr3.reset();
+  xess.reset();
+  frame_generator.reset();
+  generation_hudless.Release();
+  generation_output.Release();
+  generation_composite.Release();
+  real_composite.Release();
+  generation_active = generation_pending = generation_warning = false;
+  selected_generation = 0;
+  selected_temporal = 0;
+  temporal_warning = false;
   temporal_inputs.reset();
-  temporal_textures={};
+  temporal_textures = {};
   temporal_output.Release();
-  temporal_active=temporal_ready=false; jitter_index=0;
+  pre_effects_color.Release();
+  temporal_active = temporal_ready = false;
+  jitter_index = 0;
   motion.reset();
   motion_field.Release();
   motion_depth.Release();
@@ -619,8 +652,9 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
   ++material_view_id;
   const auto count = view.opaque.size() + view.transparent.size();
   auto lights = lighting(f, camera, light_vp);
-  if (&camera==&f.camera && temporal_active)
-    lights.vp=Mat4::translation({jitter_ndc[0],jitter_ndc[1],0})*lights.vp;
+  if (&camera == &f.camera && temporal_active)
+    lights.vp =
+        Mat4::translation({jitter_ndc[0], jitter_ndc[1], 0}) * lights.vp;
   active_mesh = nullptr;
   const auto &e = f.environment;
   Surface::Textures defaults;
@@ -1011,7 +1045,7 @@ void Renderer::indexed_ui(const Frame &f) {
   }
 }
 
-void Renderer::upscale_world() {
+void Renderer::upscale_world(ITextureView *target) {
   if (!fsr)
     fsr = std::make_unique<Technique<std::array<int, 4>, 1>>(
         gpu, Pass::Fsr, std::array<const char *, 1>{"image"});
@@ -1029,26 +1063,34 @@ void Renderer::upscale_world() {
       fsr_intermediate->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
   fsr->apply({width, height, 0, 0}, {gpu.world_view()});
   gpu.commands->Draw({4, DRAW_FLAG_VERIFY_ALL});
-  gpu.bind_primary(false);
+  if (target)
+    gpu.bind_output_image(target);
+  else
+    gpu.bind_primary(false);
   fsr->begin();
   fsr->apply({width, height, 1, 0},
              {fsr_intermediate->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)});
   gpu.commands->Draw({4, DRAW_FLAG_VERIFY_ALL});
 }
 
-void Renderer::interface(const Frame &f) {
+void Renderer::interface(const Frame &f, ITextureView *target,
+                         ITextureView *background_override, bool include_ui) {
   bool spatial_upscale = false;
-  if (has_background && f.fsr1 && !f.motion_vectors && !temporal_ready) {
+  if (has_background && f.fsr1 && !f.motion_vectors && !temporal_ready &&
+      !background_override) {
     const auto &world = gpu.world_view()->GetTexture()->GetDesc();
     spatial_upscale = world.Width < static_cast<Uint32>(width) &&
                       world.Height < static_cast<Uint32>(height);
   }
   if (spatial_upscale)
-    upscale_world();
+    upscale_world(target);
   else {
     fsr.reset();
     fsr_intermediate.Release();
-    gpu.bind_primary(!has_background);
+    if (target)
+      gpu.bind_output_image(target);
+    else
+      gpu.bind_primary(!has_background);
   }
   overlay.begin();
   overlay_runs.clear();
@@ -1082,101 +1124,108 @@ void Renderer::interface(const Frame &f) {
     const bool native = world.Width == static_cast<Uint32>(width) &&
                         world.Height == static_cast<Uint32>(height);
     params.mode = f.edge_aa ? 6 : native ? 3 : 5;
-    if (f.motion_vectors && motion_field) {
+    if (background_override) {
+      params.mode = 8;
+      append(params, background_override, 4, false);
+    } else if (f.motion_vectors && motion_field) {
       params.mode = 7;
       append(params, motion_field->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
              4, false);
-    } else if (temporal_ready && f.dlss) {
-      params.mode=8;
-      append(params,temporal_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),4,false);
+    } else if (temporal_ready && f.temporal_upscaler) {
+      params.mode = 8;
+      append(params,
+             temporal_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE), 4,
+             false);
     } else
       append(params, gpu.world_view(), 4, false);
   }
   using Kind = Overlay::Kind;
   auto *white = images.white.view(images.samplers);
-  for (const auto &item : f.ui.items) {
-    auto *image = white;
-    int mode = 0;
-    float x = item.x, y = item.y, ux = item.w, uy = 0, vx = 0, vy = item.h;
-    float radius = 0;
-    switch (item.kind) {
-    case Kind::Box:
-      radius =
-          std::clamp(item.weight, 0.f, std::max(0.f, std::min(ux, vy) * .5f));
-      break;
-    case Kind::Line: {
-      ux = item.w - x;
-      uy = item.h - y;
-      float l = std::hypot(ux, uy);
-      if (l < .001f)
-        continue;
-      vx = -uy * item.weight / l;
-      vy = ux * item.weight / l;
-      x -= vx * .5f;
-      y -= vy * .5f;
-      break;
-    }
-    case Kind::Text: {
-      if (item.text.empty())
-        continue;
-      auto &bitmap = fonts.get(item.text, item.h);
-      mode = 1;
-      image = bitmap.view(images.samplers, Sampling::Edge);
-      ux = static_cast<float>(bitmap.image->GetDesc().Width);
-      vy = static_cast<float>(bitmap.image->GetDesc().Height);
-      if (item.w > 0 && ux > item.w) {
-        const auto scale = item.w / ux;
-        ux = item.w;
-        y += vy * (1 - scale) * .5f;
-        vy *= scale;
+  if (include_ui)
+    for (const auto &item : f.ui.items) {
+      auto *image = white;
+      int mode = 0;
+      float x = item.x, y = item.y, ux = item.w, uy = 0, vx = 0, vy = item.h;
+      float radius = 0;
+      switch (item.kind) {
+      case Kind::Box:
+        radius =
+            std::clamp(item.weight, 0.f, std::max(0.f, std::min(ux, vy) * .5f));
+        break;
+      case Kind::Line: {
+        ux = item.w - x;
+        uy = item.h - y;
+        float l = std::hypot(ux, uy);
+        if (l < .001f)
+          continue;
+        vx = -uy * item.weight / l;
+        vy = ux * item.weight / l;
+        x -= vx * .5f;
+        y -= vy * .5f;
+        break;
       }
-      if (item.w > 0) {
-        if (item.align == Overlay::Align::Center)
-          x = std::floor(x + (item.w - ux) * .5f);
-        if (item.align == Overlay::Align::Right)
-          x += item.w - ux;
+      case Kind::Text: {
+        if (item.text.empty())
+          continue;
+        auto &bitmap = fonts.get(item.text, item.h);
+        mode = 1;
+        image = bitmap.view(images.samplers, Sampling::Edge);
+        ux = static_cast<float>(bitmap.image->GetDesc().Width);
+        vy = static_cast<float>(bitmap.image->GetDesc().Height);
+        if (item.w > 0 && ux > item.w) {
+          const auto scale = item.w / ux;
+          ux = item.w;
+          y += vy * (1 - scale) * .5f;
+          vy *= scale;
+        }
+        if (item.w > 0) {
+          if (item.align == Overlay::Align::Center)
+            x = std::floor(x + (item.w - ux) * .5f);
+          if (item.align == Overlay::Align::Right)
+            x += item.w - ux;
+        }
+        x = std::round(x);
+        y = std::round(y);
+        if (item.rotation != 0) {
+          const float cosine = std::cos(item.rotation),
+                      sine = std::sin(item.rotation);
+          uy = ux * sine;
+          vx = -vy * sine;
+          ux *= cosine;
+          const float old_height = vy;
+          vy *= cosine;
+          // Keep the aligned glyph centre fixed while rotating its basis.
+          const float old_width = std::hypot(ux, uy);
+          x += (old_width - ux - vx) * .5f;
+          y += (old_height - uy - vy) * .5f;
+        }
+        break;
       }
-      x = std::round(x);
-      y = std::round(y);
-      if (item.rotation != 0) {
-        const float cosine = std::cos(item.rotation),
-                    sine = std::sin(item.rotation);
-        uy = ux * sine;
-        vx = -vy * sine;
-        ux *= cosine;
-        const float old_height = vy;
-        vy *= cosine;
-        // Keep the aligned glyph centre fixed while rotating its basis.
-        const float old_width = std::hypot(ux, uy);
-        x += (old_width - ux - vx) * .5f;
-        y += (old_height - uy - vy) * .5f;
+      case Kind::Triangle:
+        ux = item.w - x;
+        uy = item.h - y;
+        vx = item.third.x - x;
+        vy = item.third.z - y;
+        break;
+      case Kind::Picture:
+        mode = item.tile_uv[2] != 0 || item.tile_uv[3] != 0 ? 4 : 2;
+        // The map is painted in display-space UI colors, like the unbaked
+        // roads.
+        image = mode == 4 ? images.view(f, item.texture, Sampling::Edge, true)
+                          : images.view(f, item.texture);
+        break;
       }
-      break;
+      // An untinted tile uses the four tint channels for its UV transform.
+      append({{x, y},
+              {ux, uy},
+              {vx, vy},
+              viewport,
+              mode == 4 ? item.tile_uv : item.color,
+              {ux, vy},
+              radius,
+              mode},
+             image, item.kind == Kind::Triangle ? 3u : 4u, true);
     }
-    case Kind::Triangle:
-      ux = item.w - x;
-      uy = item.h - y;
-      vx = item.third.x - x;
-      vy = item.third.z - y;
-      break;
-    case Kind::Picture:
-      mode = item.tile_uv[2] != 0 || item.tile_uv[3] != 0 ? 4 : 2;
-      // The map is painted in display-space UI colors, like the unbaked roads.
-      image = mode == 4 ? images.view(f, item.texture, Sampling::Edge, true)
-                        : images.view(f, item.texture);
-      break;
-    }
-    // An untinted tile uses the four tint channels for its UV transform.
-    append({{x, y},
-            {ux, uy},
-            {vx, vy},
-            viewport,
-            mode == 4 ? item.tile_uv : item.color,
-            {ux, vy},
-            radius,
-            mode},
-           image, item.kind == Kind::Triangle ? 3u : 4u, true);
-  }
   if (!overlay_instances.empty()) {
     const auto bytes = overlay_instances.size() * sizeof(OverlayParams);
     if (!overlay_buffer || overlay_buffer->GetDesc().Size < bytes)
@@ -1190,7 +1239,7 @@ void Renderer::interface(const Frame &f) {
           {run.vertices, DRAW_FLAG_VERIFY_ALL, run.count, 0, run.first});
     }
   }
-  if (f.ui.mesh)
+  if (include_ui && f.ui.mesh)
     indexed_ui(f);
 }
 
@@ -1215,7 +1264,7 @@ void Renderer::render_mirrors(const Frame &f, std::span<const ViewPlan> views) {
 void Renderer::render_motion(const Frame &f, const ViewPlan &view, int w,
                              int h) {
   motion_history.begin(f, w, h);
-  temporal_reset=!motion_history.has_history();
+  temporal_reset = !motion_history.has_history();
   if (!motion)
     motion = std::make_unique<PacketTechnique<MotionParams, 3>>(
         gpu, Pass::Motion,
@@ -1251,6 +1300,7 @@ void Renderer::render_motion(const Frame &f, const ViewPlan &view, int w,
   };
   auto *white = images.white.view(images.samplers);
   begin_textures();
+  std::unordered_map<const Draw *, std::optional<MotionHistory::Entry>> samples;
   for (const auto &pass : view.passes)
     for (const auto &packet : view.packets(pass)) {
       const auto &draw = *packet.draw;
@@ -1260,10 +1310,13 @@ void Renderer::render_motion(const Frame &f, const ViewPlan &view, int w,
       p.current_vp = current_vp;
       p.previous_vp = previous_vp;
       p.current_world = relative(draw.world, f.camera);
-      const auto pose = motion_history.pose(draw);
-      p.previous_world = relative(pose.value_or(draw.world), prior);
+      const auto [sample, fresh] = samples.try_emplace(&draw);
+      if (fresh)
+        sample->second = motion_history.pose(draw);
+      const auto &pose = sample->second;
+      p.previous_world = relative(pose ? pose->world : draw.world, prior);
       p.extent = {static_cast<float>(w), static_cast<float>(h)};
-      p.jitter=temporal_active?jitter_ndc:Float2{};
+      p.jitter = temporal_active ? jitter_ndc : Float2{};
       p.valid = pose.has_value() &&
                 !m.texture.generic_string().starts_with(":mirror/");
       p.transparent =
@@ -1289,34 +1342,96 @@ void Renderer::render_motion(const Frame &f, const ViewPlan &view, int w,
                   {false, b.depth_test, packet.depth_write(pass.blend),
                    !m.double_sided});
     }
-  motion->draw(
-      [this](const Packet &packet, Uint32 count) { submit(packet, count); });
+  const Mesh *active_previous = nullptr;
+  motion->draw([&](const Packet &packet, Uint32 count) {
+    const auto &mesh = packet.draw->mesh;
+    const auto &pose = samples.at(packet.draw);
+    const auto &previous = pose ? pose->mesh : mesh;
+    if (mesh.get() != active_mesh || previous.get() != active_previous) {
+      const auto [current_entry, current_fresh] =
+          geometry.try_emplace(mesh.get(), gpu, mesh);
+      // Save handles before inserting another entry, which may rehash.
+      auto current_vertices = current_entry->second.vertices;
+      auto current_indices = current_entry->second.indices;
+      const auto [previous_entry, previous_fresh] =
+          geometry.try_emplace(previous.get(), gpu, previous);
+      if (current_fresh || previous_fresh)
+        gpu.loading_heartbeat();
+      IBuffer *streams[] = {current_vertices, previous_entry->second.vertices};
+      constexpr Uint64 offsets[] = {0, 0};
+      gpu.commands->SetVertexBuffers(0, 2, streams, offsets, transition,
+                                     SET_VERTEX_BUFFERS_FLAG_RESET);
+      gpu.commands->SetIndexBuffer(current_indices, 0, transition);
+      active_mesh = mesh.get();
+      active_previous = previous.get();
+    }
+    gpu.commands->DrawIndexed({packet.part->index_count, VT_UINT32,
+                               DRAW_FLAG_VERIFY_ALL, count,
+                               packet.part->first_index});
+  });
+  active_mesh = nullptr;
   motion_history.commit(f.camera, w, h);
 }
 
-void Renderer::resolve_dlss(int w,int h) {
+void Renderer::resolve_temporal(int w, int h, const Camera &camera) {
   if (!temporal_inputs)
-    temporal_inputs=std::make_unique<Technique<std::array<int,4>,2>>(gpu,Pass::TemporalInputs,
-        std::array<const char*,2>{"worldImage","motionImage"});
-  if (!temporal_textures[0] || temporal_textures[0]->GetDesc().Width!=static_cast<Uint32>(w) ||
-      temporal_textures[0]->GetDesc().Height!=static_cast<Uint32>(h)) {
-    constexpr std::array formats{TEX_FORMAT_RGBA16_FLOAT,TEX_FORMAT_RG16_FLOAT,TEX_FORMAT_R32_FLOAT,TEX_FORMAT_R8_UNORM};
-    constexpr std::array names{"Temporal colour","Temporal velocity","Temporal depth","Temporal bias"};
-    for (std::size_t i=0;i<formats.size();++i)
-      temporal_textures[i]=gpu.attachment(names[i],w,h,formats[i],BIND_RENDER_TARGET|BIND_SHADER_RESOURCE);
+    temporal_inputs = std::make_unique<Technique<std::array<int, 4>, 3>>(
+        gpu, Pass::TemporalInputs,
+        std::array<const char *, 3>{"worldImage", "motionImage",
+                                    "beforeEffects"});
+  if (!temporal_textures[0] ||
+      temporal_textures[0]->GetDesc().Width != static_cast<Uint32>(w) ||
+      temporal_textures[0]->GetDesc().Height != static_cast<Uint32>(h)) {
+    constexpr std::array formats{TEX_FORMAT_RGBA16_FLOAT, TEX_FORMAT_RG16_FLOAT,
+                                 TEX_FORMAT_R32_FLOAT, TEX_FORMAT_R8_UNORM,
+                                 TEX_FORMAT_RG16_FLOAT};
+    constexpr std::array names{"Temporal colour", "Temporal velocity",
+                               "Temporal depth", "Temporal bias",
+                               "DLSS generation velocity"};
+    for (std::size_t i = 0; i < formats.size(); ++i)
+      temporal_textures[i] =
+          gpu.attachment(names[i], w, h, formats[i],
+                         BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
   }
-  if (!temporal_output || temporal_output->GetDesc().Width!=static_cast<Uint32>(width) ||
-      temporal_output->GetDesc().Height!=static_cast<Uint32>(height)) {
-    temporal_output=gpu.attachment("DLSS output",width,height,TEX_FORMAT_RGBA16_FLOAT,BIND_UNORDERED_ACCESS|BIND_SHADER_RESOURCE);
-    temporal_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)->SetSampler(images.samplers.get(Sampling::Edge,false));
-  }
-  std::array<ITextureView*,4> targets{};
-  for (std::size_t i=0;i<targets.size();++i) targets[i]=temporal_textures[i]->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
-  gpu.commands->SetRenderTargets(static_cast<Uint32>(targets.size()),targets.data(),nullptr,transition);
+  std::array<ITextureView *, 5> targets{};
+  for (std::size_t i = 0; i < targets.size(); ++i)
+    targets[i] =
+        temporal_textures[i]->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  gpu.commands->SetRenderTargets(static_cast<Uint32>(targets.size()),
+                                 targets.data(), nullptr, transition);
   temporal_inputs->sweep();
-  temporal_inputs->apply({w,h,0,0},{gpu.world_view(),motion_field->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)});
-  gpu.commands->Draw({4,DRAW_FLAG_VERIFY_ALL});
-  temporal_ready=dlss->evaluate(temporal_textures[0],temporal_textures[1],temporal_textures[2],temporal_textures[3],temporal_output,jitter[0],jitter[1],temporal_reset);
+  temporal_inputs->apply(
+      {w, h, 0, 0},
+      {gpu.world_view(),
+       motion_field->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
+       pre_effects_color->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)});
+  gpu.commands->Draw({4, DRAW_FLAG_VERIFY_ALL});
+  if (!temporal_active)
+    return;
+  if (!temporal_output ||
+      temporal_output->GetDesc().Width != static_cast<Uint32>(width) ||
+      temporal_output->GetDesc().Height != static_cast<Uint32>(height)) {
+    temporal_output = gpu.attachment(
+        "Temporal output", width, height, TEX_FORMAT_RGBA16_FLOAT,
+        BIND_UNORDERED_ACCESS | BIND_SHADER_RESOURCE);
+    temporal_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)
+        ->SetSampler(images.samplers.get(Sampling::Edge, false));
+  }
+  if (selected_temporal == 1)
+    temporal_ready =
+        dlss->evaluate(temporal_textures[0], temporal_textures[1],
+                       temporal_textures[2], temporal_textures[3],
+                       temporal_output, jitter[0], jitter[1], temporal_reset);
+  else if (selected_temporal == 2)
+    temporal_ready = fsr3->evaluate(temporal_textures[0], temporal_textures[1],
+                                    temporal_textures[2], temporal_textures[3],
+                                    temporal_output, jitter[0], jitter[1],
+                                    temporal_reset, camera);
+  else if (selected_temporal == 3)
+    temporal_ready =
+        xess->evaluate(temporal_textures[0], temporal_textures[1],
+                       temporal_textures[2], temporal_textures[3],
+                       temporal_output, jitter[0], jitter[1], temporal_reset);
 }
 
 void Renderer::render_primary(const Frame &f, const ViewPlan &view) {
@@ -1324,37 +1439,121 @@ void Renderer::render_primary(const Frame &f, const ViewPlan &view) {
       gpu.device->GetAdapterInfo().Texture.MaxTexture2DDimension);
   const int scale = std::clamp(f.render_scale, 50, 200);
   const int samples = f.supersampling ? std::min(200, scale * 2) : scale;
-  int w = std::clamp(width * samples / 100, 1, limit);
-  int h = std::clamp(height * samples / 100, 1, limit);
-  const bool was_active=temporal_active;
-  temporal_active=temporal_ready=false;
-  jitter={}; jitter_ndc={};
-  if (f.dlss && !f.motion_vectors) {
-    if (!dlss) dlss=std::make_unique<Dlss>(gpu);
-    temporal_active=dlss->size(width,height,scale,w,h);
-    if (!temporal_active && !dlss_warning) {
-      log::write(log::Level::Warn,"DLSS","Unavailable; using selected spatial resolve");
-      dlss_warning=true;
-    }
+  const int spatial_w = std::clamp(width * samples / 100, 1, limit);
+  const int spatial_h = std::clamp(height * samples / 100, 1, limit);
+  int w = spatial_w, h = spatial_h;
+  const bool was_active = temporal_active;
+  temporal_active = temporal_ready = false;
+  jitter = {};
+  jitter_ndc = {};
+  const int requested = f.motion_vectors ? 0 : f.temporal_upscaler;
+  if (requested != selected_temporal) {
+    if (requested != 1 && selected_generation != 2)
+      dlss.reset();
+    fsr3.reset();
+    xess.reset();
+    temporal_inputs.reset();
+    temporal_textures = {};
+    temporal_output.Release();
+    motion_history.reset();
+    jitter_index = 0;
+    temporal_warning = false;
+    selected_temporal = requested;
   }
-  if (temporal_active!=was_active) { motion_history.reset(); jitter_index=0; }
+  if (selected_temporal == 1) {
+    if (!dlss)
+      dlss = std::make_unique<Dlss>(gpu);
+    temporal_active = dlss->size(width, height, scale, w, h);
+  } else if (selected_temporal == 2) {
+    if (!fsr3)
+      fsr3 = std::make_unique<Fsr3>(gpu);
+    temporal_active = fsr3->size(width, height, scale, w, h);
+  } else if (selected_temporal == 3) {
+    if (!xess)
+      xess = std::make_unique<Xess>(gpu);
+    temporal_active = xess->size(width, height, scale, w, h);
+  }
+  if (!temporal_active) {
+    w = spatial_w;
+    h = spatial_h;
+  }
+  if (selected_temporal && !temporal_active && !temporal_warning) {
+    log::write(log::Level::Warn, "temporal upscaler",
+               "Unavailable; using selected spatial resolve");
+    temporal_warning = true;
+  }
+  if (temporal_active != was_active) {
+    motion_history.reset();
+    jitter_index = 0;
+  }
   if (temporal_active) {
-    const auto halton=[](unsigned index,unsigned base) {
-      float value=0, factor=1;
-      for(;index;index/=base) {factor/=static_cast<float>(base); value+=factor*static_cast<float>(index%base);}
+    const auto halton = [](unsigned index, unsigned base) {
+      float value = 0, factor = 1;
+      for (; index; index /= base) {
+        factor /= static_cast<float>(base);
+        value += factor * static_cast<float>(index % base);
+      }
       return value;
     };
-    const auto index=++jitter_index;
-    jitter={halton(index%32+1,2)-.5f,halton(index%32+1,3)-.5f};
-    jitter_ndc={2*jitter[0]/static_cast<float>(w),-2*jitter[1]/static_cast<float>(h)};
-  } else if (!f.dlss && dlss) {
-    dlss.reset(); temporal_inputs.reset(); temporal_textures={}; temporal_output.Release(); dlss_warning=false;
+    const auto index = ++jitter_index;
+    jitter = {halton(index % 32 + 1, 2) - .5f, halton(index % 32 + 1, 3) - .5f};
+    jitter_ndc = {2 * jitter[0] / static_cast<float>(w),
+                  -2 * jitter[1] / static_cast<float>(h)};
+  }
+  generation_active = false;
+  generation_pending = false;
+  const int requested_generation = f.motion_vectors ? 0 : f.frame_generation;
+  if (requested_generation != selected_generation) {
+    frame_generator.reset();
+    if (dlss)
+      dlss->reset_generation();
+    generation_hudless.Release();
+    generation_output.Release();
+    generation_composite.Release();
+    real_composite.Release();
+    generation_warning = false;
+    motion_history.reset();
+    selected_generation = requested_generation;
+  }
+  if (selected_generation == 1) {
+    if (!frame_generator)
+      frame_generator = std::make_unique<Fsr3>(gpu);
+    generation_active = gpu.color_format == TEX_FORMAT_RGBA8_UNORM &&
+                        frame_generator->generation_size(width, height, w, h);
+  } else if (selected_generation == 2) {
+    if (!dlss)
+      dlss = std::make_unique<Dlss>(gpu);
+    generation_active = gpu.color_format == TEX_FORMAT_RGBA8_UNORM &&
+                        dlss->generation_size(width, height, w, h);
+  } else if (selected_temporal != 1)
+    dlss.reset();
+  if (selected_generation && !generation_active && !generation_warning) {
+    log::write(log::Level::Warn, "frame generation",
+               selected_generation == 1
+                   ? "AMD FSR 3 unavailable"
+                   : "NVIDIA DLSS frame generation unavailable on this device");
+    generation_warning = true;
   }
   gpu.bind_world(images.samplers.get(Sampling::Edge, false), w, h);
   background(f, f.camera, w, h);
   draw_world(f, f.camera, view);
+  if (temporal_active || generation_active) {
+    if (!pre_effects_color ||
+        pre_effects_color->GetDesc().Width != static_cast<Uint32>(w) ||
+        pre_effects_color->GetDesc().Height != static_cast<Uint32>(h)) {
+      pre_effects_color = gpu.attachment(
+          "World before effects", w, h, gpu.color_format, BIND_SHADER_RESOURCE);
+      pre_effects_color->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)
+          ->SetSampler(images.samplers.get(Sampling::Edge, false));
+    }
+    gpu.commands->SetRenderTargets(0, nullptr, nullptr,
+                                   RESOURCE_STATE_TRANSITION_MODE_NONE);
+    gpu.copy(gpu.world_view()->GetTexture(), pre_effects_color);
+    gpu.bind_world(images.samplers.get(Sampling::Edge, false), w, h, false);
+  } else
+    pre_effects_color.Release();
   effects(f, f.camera, view);
-  if (f.motion_vectors || temporal_active)
+  if (f.motion_vectors || temporal_active || generation_active)
     render_motion(f, view, w, h);
   else if (motion) {
     motion_history.reset();
@@ -1362,11 +1561,55 @@ void Renderer::render_primary(const Frame &f, const ViewPlan &view) {
     motion_field.Release();
     motion_depth.Release();
   }
-  if (temporal_active) resolve_dlss(w,h);
+  if (temporal_active || generation_active)
+    resolve_temporal(w, h, f.camera);
+  else {
+    temporal_inputs.reset();
+    temporal_textures = {};
+    temporal_output.Release();
+  }
+}
+
+void Renderer::generate_frame(const Frame &f) {
+  if (!generation_active)
+    return;
+  if (!generation_hudless ||
+      generation_hudless->GetDesc().Width != static_cast<Uint32>(width) ||
+      generation_hudless->GetDesc().Height != static_cast<Uint32>(height)) {
+    generation_hudless = gpu.attachment(
+        "Frame generation HUDless", width, height, TEX_FORMAT_RGBA8_UNORM,
+        BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+    generation_output =
+        gpu.attachment("Generated world", width, height, TEX_FORMAT_RGBA8_UNORM,
+                       BIND_UNORDERED_ACCESS | BIND_SHADER_RESOURCE);
+    generation_composite =
+        gpu.attachment("Generated frame with UI", width, height,
+                       gpu.color_format, BIND_RENDER_TARGET);
+    real_composite = gpu.attachment("Real frame with UI", width, height,
+                                    gpu.color_format, BIND_RENDER_TARGET);
+    generation_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)
+        ->SetSampler(images.samplers.get(Sampling::Edge, false));
+  }
+  interface(f, generation_hudless->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET),
+            nullptr, false);
+  if (selected_generation == 1)
+    generation_pending = frame_generator->generate(
+        generation_hudless, temporal_textures[1], temporal_textures[2],
+        generation_output, jitter[0], jitter[1], temporal_reset, f.camera);
+  else if (selected_generation == 2)
+    generation_pending =
+        dlss->generate(generation_hudless, temporal_textures[4],
+                       temporal_textures[2], generation_output, jitter_ndc[0],
+                       jitter_ndc[1], temporal_reset, f.camera);
+  if (generation_pending)
+    interface(f,
+              generation_composite->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET),
+              generation_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
 }
 
 Stats Renderer::render_scene(const Frame &f, bool cache) {
   frozen_valid = false;
+  generation_pending = false;
   const Plan *ready = nullptr;
   if (worker && worker->frame) {
     if (worker->frame != &f)
@@ -1404,7 +1647,14 @@ Stats Renderer::render_scene(const Frame &f, bool cache) {
       f.environment.rain <= .001f && f.draws.empty() && f.mirrors.empty() &&
       f.flares.empty() && f.particles.empty();
   has_background = !overlay_only;
-  if (overlay_only) { temporal_ready=false; motion_history.reset(); }
+  if (overlay_only) {
+    temporal_ready = false;
+    motion_history.reset();
+    frame_generator.reset();
+    if (dlss)
+      dlss->reset_generation();
+    generation_active = false;
+  }
   if (has_background) {
     if (!sun_depth) {
       sun_depth = gpu.attachment("Sun depth", shadow_extent, shadow_extent,
@@ -1458,6 +1708,14 @@ Stats Renderer::render_scene(const Frame &f, bool cache) {
     render_primary(f, plan.main);
   }
   images.finish_world();
+  if (!cache)
+    generate_frame(f);
+  else {
+    frame_generator.reset();
+    if (dlss)
+      dlss->reset_generation();
+    generation_active = false;
+  }
   interface(f);
   frozen_valid = cache;
   frozen_scale = f.render_scale;
@@ -1465,7 +1723,8 @@ Stats Renderer::render_scene(const Frame &f, bool cache) {
   frozen_supersampling = f.supersampling;
   frozen_mipmaps = f.mipmaps;
   frozen_motion = f.motion_vectors;
-  frozen_dlss = f.dlss;
+  frozen_generation = f.frame_generation;
+  frozen_temporal = f.temporal_upscaler;
   stats.resident_meshes = indirect ? arena.size() : geometry.size();
   stats.textures = images.size();
   stats.missing_textures = images.errors;
@@ -1476,11 +1735,14 @@ Stats Renderer::render_frozen(const Frame &f, bool reuse) {
   if (!reuse || !frozen_valid || width != f.width || height != f.height ||
       frozen_scale != f.render_scale || frozen_anisotropy != f.anisotropy ||
       frozen_supersampling != f.supersampling || frozen_mipmaps != f.mipmaps ||
-      frozen_motion != f.motion_vectors || frozen_dlss != f.dlss) {
+      frozen_motion != f.motion_vectors ||
+      frozen_generation != f.frame_generation ||
+      frozen_temporal != f.temporal_upscaler) {
     frozen_stats = render_scene(f, true);
   } else {
     fonts.sweep();
     overlay.sweep();
+    generation_pending = false;
     interface(f);
   }
   return frozen_stats;

@@ -301,7 +301,8 @@ struct Frame {
     MirrorSettings mirror_settings;
     bool mipmaps=true;
     int anisotropy=8, render_scale=100;
-    bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false, dlss=false;
+    bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false;
+    int temporal_upscaler=0, frame_generation=0;
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
     float min_object_size=0, min_mirror_object_size=0;
@@ -372,6 +373,9 @@ public:
     virtual Stats render_frozen(const Frame& frame, bool) {return render(frame);}
     virtual Image capture() const = 0;
     virtual void present() = 0;
+    // Apply the current display preference before presentation. Providers
+    // without live swap control can retain their creation-time setting.
+    virtual void set_vsync(bool) {}
     virtual std::string adapter() const = 0;
     virtual void reset_cache() = 0;
     // Opt in only when the supplied image loader supports concurrent calls.

@@ -392,7 +392,7 @@ Press **Esc** to pause. The five buttons return to the drive, start a new game, 
 | `--benchmark-csv F.csv`, `--benchmark-report F.svg` | Export per-draw times and counts or a standalone chart. Use `--compare-frames A.csv B.csv` alone to check paired runs. |
 | `--no-shadows`, `--no-mirrors` | Omit the shadow pass or the additional mirror views. |
 | `--no-standins` | Disable generated replacements and optional fallback visuals. Protected or missing models can disappear. Lane-based junction reconstruction is separate. |
-| `--fullscreen`, `--no-vsync` | Initial desktop window and swap settings. A bounded run uses an uncapped swap interval. |
+| `--fullscreen`, `--vsync`, `--no-vsync` | Desktop window and swap settings. VSync can also be changed live in Graphics preferences. A bounded run uses an uncapped swap interval. |
 
 A scheduled bus displayed at a distance may use a substitute model if its assigned roster is unavailable or articulated. The counters `service_models` and `service_substitutes` describe render submissions. The counter `scheduled_buses` tracks active simulation entries. Parked cars do not drive and cannot receive passengers.
 

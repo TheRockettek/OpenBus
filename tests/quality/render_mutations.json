@@ -254,7 +254,7 @@
   [
     "disable-fsr-resolve",
     "native/render/diligent/device.cpp",
-    "if (has_background && f.fsr1)",
+    "if (has_background && f.fsr1 && !f.motion_vectors && !temporal_ready &&\n      !background_override)",
     "if (false)"
   ],
   [

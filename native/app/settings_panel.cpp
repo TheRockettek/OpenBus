@@ -16,7 +16,7 @@ constexpr Rect ok{772, 528, 168, 38}, cancel{644, 528, 118, 38},
     defaults{20, 528, 145, 38};
 constexpr Rect preset{20, 329, 448, 36}, load_saved{492, 329, 219, 36},
     save_profile{721, 329, 219, 36};
-constexpr std::size_t per_column = 10;
+constexpr std::size_t per_column = 11;
 constexpr float arrow_width = 32;
 
 SettingsTab tab_for(const Preference &field) {
@@ -45,7 +45,7 @@ Rect tab(std::size_t index) {
 }
 Rect row_bounds(std::size_t index) {
   return {index >= per_column ? 492.f : 20.f,
-          60 + 40 * static_cast<float>(index % per_column), 448, 38};
+          60 + 37 * static_cast<float>(index % per_column), 448, 36};
 }
 Rect value_bounds(Rect row) { return {row.x + 224, row.y + 2, 222, row.h - 4}; }
 void arrows(const dialog::Form &form, Rect r, std::string label,

@@ -62,7 +62,8 @@ struct Options {
     int mirror_range=0;
     bool dynamic_mirrors=true,stagger_mirrors=true,mipmaps=true;
     int anisotropy=8, render_scale=100, ui_scale=100;
-    bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false, dlss=false;
+    bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false;
+    int temporal_upscaler=0, frame_generation=0;
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
     bool scenery_audio=true,traffic_audio=true;

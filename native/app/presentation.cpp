@@ -1574,7 +1574,8 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
   f.edge_aa = sim.options.edge_aa;
   f.fsr1 = sim.options.fsr1;
   f.motion_vectors = sim.options.motion_vectors;
-  f.dlss = sim.options.dlss;
+  f.temporal_upscaler = sim.options.temporal_upscaler;
+  f.frame_generation = sim.options.frame_generation;
   f.batch_opaque_scenery = sim.options.batch_opaque_scenery;
   f.static_occlusion = sim.options.static_occlusion;
   f.min_object_size = sim.options.min_object_size;
