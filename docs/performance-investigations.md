@@ -101,6 +101,19 @@ Windows Clang-cl Release on the Ryzen 9 7900X3D and GeForce RTX 3080 Ti, 1280 x 
 
 The SDK log confirms genuine evaluation of all three upscalers; each visible generation run presented 139 generated frames in addition to the 140 real frames, including warmup. The first frame resets history. DLSS-G reported unavailable on this adapter while DLSS SR continued. Reviewed eight real-frame images for orientation, visible scenery, mirrors and native HUD alignment. Retain `build/temporal-sdk/final-validation/manifest.json`, the ten paired CSVs, SDK logs and PNGs. These short cases demonstrate SDK execution and matching simulation workloads. Generation pacing adds host presentation delay and the visible-versus-hidden comparison includes compositor and swapchain work. Longer drives, motion-artifact evaluation, latency measurement and DLSS-G-capable hardware remain necessary for performance conclusions.
 
+## Panini widescreen projection
+
+Windows Clang-cl Release, Diligent Vulkan, Ryzen 9 7900X3D and RTX 3080 Ti. The 2560 x 1080 hidden drives used 500 m scenery, 30 cars, 30 walkers, five scheduled buses, driving aids, audio off, one simulation tick per frame, 15 warmup frames and 90 measured frames. Panini used 75% strength and 50% vertical squeeze. All measured frames had GPU timings. Match primary and reflected workloads by tick and packet counts before comparing. Grundorf had six mismatched mirror workloads under the default wall-clock mirror FPS cap, so its comparison uses the 84 matching rows. All 90 Kowloon rows matched.
+
+| Map and projection | Paired samples | Host median / p95 / p99 (ms) | GPU median / p95 / p99 (ms) |
+|---|---:|---:|---:|
+| Grundorf Vanilla | 84 | 0.707 / 0.904 / 0.998 | 0.539 / 0.585 / 0.644 |
+| Grundorf Panini | 84 | 0.705 / 0.916 / 1.161 | 0.540 / 0.585 / 0.644 |
+| Kowloon Vanilla | 90 | 1.043 / 1.401 / 8.764 | 1.040 / 1.161 / 2.017 |
+| Kowloon Panini | 90 | 1.043 / 1.389 / 8.895 | 1.045 / 1.164 / 2.017 |
+
+The short paired runs show similar GPU cost. The Grundorf host tail increased, with no matching GPU tail change. The two-frame installed cab captures preserve the scene reports byte-for-byte, with mirrors and native UI visible. Retain the images, commands, logs and per-frame CSVs under the ignored `build/quality/panini-review/` directory. The screenshots were reviewed for framing; the optional vendor temporal SDK paths remain unverified on compatible hardware.
+
 ## What to measure next
 
 1. **Porto primary submission.** A separate 1 km diagnostic view contained about 18,000 packets, 16,845 static packets and 380 depth-state changes. The planner could retain the sorted static order, yet the main thread still rebuilt many [indirect commands](../native/render/diligent/indirect.cpp). Measure argument assembly, descriptor changes, buffer uploads and driver calls separately. Try reusing larger spans across compatible passes. Verify first-instance indices, depth writes, glass order, day/night switches and texture-table rollover against the direct Vulkan path. A separate list of weak mesh owners gave no consistent improvement across four maps.

@@ -16,6 +16,7 @@ struct GraphicsEffects {
   bool smaa = false;
   float smaa_threshold = .1f;
   int smaa_steps = 16;
+  float panini = 0, panini_squeeze = .5f;
   bool screen_space() const {
     return taa > 0 || ao > 0 || screen_wetness > 0 || gi > 0;
   }

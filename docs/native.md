@@ -335,6 +335,8 @@ The [sky and lighting guide](sky.md) describes local time, map coordinates, the 
 
 Press **F8** for the line, destination, next platform and approximate distance. With an active timetable the route panel shows how early or late you are relative to the next scheduled arrival. The clock panel includes temperature, map, passenger count and automatic driver status. Both panels move inward to keep cab mirrors visible where space permits. They return to the corners when you look away. The speed panel reports absolute speed in km/h, gear or parking state, engine speed and door or camera status.
 
+Use **Aids** in the Left Alt command grid or `--route-markers` to display the map's authored directional route arrows and their labels within the scenery range. This can be enabled independently of the F8 display.
+
 The minimap follows the bus heading. Warmer, wider roads indicate higher speed tiers. A blue line marks the route. Bus markers show direction, route number and an estimated paint color. The top-down map includes a 100 m scale. For cached roads, choose **Graphics → Top-down roads → Baked**. Stops, the route and vehicles still update live. The game prepares the next tile near a boundary. If a steep vehicle angle needs a wider map area, it draws the roads directly. For a horizon view, enable **Perspective minimap** and optionally **Minimap buildings**. **F5** opens a separate 3D view above the bus.
 
 The HUD displays the current speed limit and the next matched signal with its distance when the road information is available. Amber speed text indicates a warning. When a kneeling request or retarder is active an additional strip reports the current selection. Compare the selection with measured braking and suspension on **F1**, **Tab**.

@@ -34,6 +34,20 @@ struct Camera {
     bool visible(Point3 center, float radius) const;
 };
 
+// Panini remaps a rectilinear world resolve in normalized device coordinates.
+// Fit both axes by the horizontal edge scale to preserve horizontal FOV,
+// straight vertical lines and a filled viewport without changing the frusta.
+// Vertical squeeze blends toward the original vertical framing.
+struct PaniniProjection {
+    float distance=0, horizontal=1, fit=1, squeeze=.5f;
+    PaniniProjection() = default;
+    PaniniProjection(const Camera&, float strength, float vertical_squeeze=.5f);
+    float scale_at(float perspective_x) const;
+    float vertical_scale_at(float perspective_x) const;
+    std::array<float,2> project(float x,float y) const;
+    std::array<float,2> inverse(float x,float y) const;
+};
+
 // Precompute camera-space transforms and normalized side-plane distances once
 // per view, rather than rebuilding them for every scene bound.
 class Frustum {

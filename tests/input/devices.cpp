@@ -40,6 +40,11 @@ button 9 gear2
 hat 0 up next
 hat 0 left left
 key B request
+key "Keypad 8" throttle 0
+key "Keypad 8" trigger:IBIS_8 2
+key F1 cab 0
+key "Left Alt" auto-reverse 0
+key "Left Shift" auto-drive 1
 )");
     devices.configure(profile);
     check(devices.claimed(id) && !devices.claimed(second) && devices.mapping(first),"selector and ordinal");
@@ -75,7 +80,25 @@ key B request
     SDL_Event key{};
     key.type=SDL_EVENT_KEY_DOWN;key.key.scancode=SDL_SCANCODE_B;key.key.down=true;
     check(devices.handle(key,signal) && has("request+"),"keyboard override");
+    key.key.scancode=SDL_SCANCODE_KP_8;
+    check(devices.handle(key,signal) && devices.values().throttle==1.f,
+          "imported continuous key overrides the analog pedal");
+    key.type=SDL_EVENT_KEY_UP; key.key.down=false; key.key.mod=SDL_KMOD_CTRL;
+    check(devices.handle(key,signal) && has("throttle-"),
+          "release retains the originally pressed action despite modifier change");
+    key.type=SDL_EVENT_KEY_DOWN; key.key.down=true;
+    check(devices.handle(key,signal) && has("trigger:IBIS_8+") &&
+          devices.values().throttle<1.f,"Ctrl keypad key selects the distinct OMSI action");
+    key.key.scancode=SDL_SCANCODE_F1;
+    check(!devices.handle(key,signal),"Ctrl+F1 remains a host shortcut");
+    key.key.mod=SDL_KMOD_NONE;
+    check(devices.handle(key,signal) && has("cab+"),"bare F1 selects OMSI cab camera");
+    key.key.scancode=SDL_SCANCODE_LALT; key.key.mod=SDL_KMOD_LALT;
+    check(devices.handle(key,signal) && has("auto-reverse+"),"bare modifier can be an OMSI gear key");
+    key.key.scancode=SDL_SCANCODE_LSHIFT; key.key.mod=SDL_KMOD_LSHIFT;
+    check(devices.handle(key,signal) && has("auto-drive+"),"explicit self-modifier chord");
     devices.release(signal);
+    check(has("trigger:IBIS_8-") && has("cab-"),"modifier chords release on focus loss");
     check(has("request-") && has("horn-") && has("gear2-") && has("left-"),"release on focus loss");
     profile.keys.push_back({"Escape","horn"});
     bool failed=false;

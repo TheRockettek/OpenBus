@@ -9,10 +9,11 @@ layout(location=4) in vec4 tint;
 layout(location=5) in vec2 extent;
 layout(location=6) in float radius;
 layout(location=7) in int mode;
+layout(location=8) in vec4 panini;
 layout(location=0) out vec2 uv;
 layout(location=1) flat out OverlayStyle style;
 void main(){
-    style=OverlayStyle(tint,extent,radius,mode);
+    style=OverlayStyle(tint,extent,radius,mode,panini);
     uv=vec2(gl_VertexIndex & 1,gl_VertexIndex >> 1);
     vec2 p=origin+uv.x*u+uv.y*v;
     if(mode==4){

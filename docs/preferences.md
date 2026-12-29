@@ -35,7 +35,7 @@ Options has seven tabs. The footer describes the selected control and shows when
 | Tab | Controls |
 |---|---|
 | General | Profiles, cold or service-ready starts, ticket sales, wear and collisions |
-| Graphics | Frame rate, VSync, world resolution, anti-aliasing, anisotropic filtering, interface size, main view detail, scenery rendering, lighting, particles and the navigation map |
+| Graphics | Frame rate, VSync, world resolution, Panini widescreen projection, anti-aliasing, anisotropic filtering, interface size, main view detail, scenery rendering, lighting, particles and the navigation map |
 | Mirrors | Reflected distance, size, detail, update rate and staggering |
 | Sound | Volume, ambient sources, script rates and near ranges |
 | Traffic | Car following, seamless car spawning, civilian update interval, vehicle and pedestrian counts, parking and boarding |
@@ -78,6 +78,8 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--stagger-mirrors`, `--no-stagger-mirrors` | Enabled by default | Alternate eligible updates across frames at any frame rate with a multi-frame interval. First use always renders the target |
 | `--anisotropy N` | 1–16, default 8 | Sets maximum anisotropic filtering for mipmapped world textures, capped by the adapter. 1 selects trilinear filtering |
 | `--render-scale N` | 50–200%, default 100 | Changes primary world resolution and uses linear scaling when it differs from output. Mirror targets and UI retain their own dimensions |
+| `--panini N` | 0-1, default 0 | **Graphics: Panini projection** compresses perspective stretching towards the screen edges while retaining the horizontal field of view. Zero selects Vanilla perspective |
+| `--panini-squeeze N` | 0-1, default 0.5 | **Graphics: Panini vertical squeeze** reduces vertical cropping and curved horizontal lines. 1 preserves the original vertical framing |
 | `--supersampling`, `--no-supersampling` | Off by default | Doubles the selected world scale up to 200%, resolving to output pixels for spatial anti-aliasing |
 | `--edge-aa`, `--no-edge-aa` | Off by default | Optional spatial edge smoothing blends high-contrast edges along their local tangent before UI. Can be combined with render scale and supersampling |
 | `--fsr1`, `--no-fsr1` | Linear/Vanilla by default | **Graphics → Spatial upscaler → AMD FSR 1** runs the official edge-adaptive upscale and sharpening passes when effective world resolution is below native. This replaces the linear and edge-smoothing resolve |

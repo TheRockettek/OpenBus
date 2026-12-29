@@ -173,7 +173,22 @@ int mirror_resolution(const render::Frame &frame, const render::Draw &draw,
     const auto screen = [](float v) {
       return std::clamp(.5f * (1 + v), 0.f, 1.f);
     };
+    // The lens warp is monotonic horizontally; bound its vertical stretch
+    // over the full rectilinear glass interval, including the optical axis.
     *panel = {screen(left), screen(-top), screen(right), screen(-bottom)};
+    if (frame.effects.panini > 0 && !frame.motion_vectors) {
+      const render::PaniniProjection panini(frame.camera, frame.effects.panini,
+                                             frame.effects.panini_squeeze);
+      const float l = std::clamp(left, -1.f, 1.f);
+      const float r = std::clamp(right, -1.f, 1.f);
+      const float closest = std::clamp(0.f, l, r);
+      const float largest = panini.vertical_scale_at(closest);
+      const float smallest = std::min(panini.vertical_scale_at(l), panini.vertical_scale_at(r));
+      const float projected_top = std::max(top * largest, top * smallest);
+      const float projected_bottom = std::min(bottom * largest, bottom * smallest);
+      *panel = {screen(panini.project(l, 0)[0]), screen(-projected_top),
+                screen(panini.project(r, 0)[0]), screen(-projected_bottom)};
+    }
   }
   if (behind || u1 - u0 < .01f || v1 - v0 < .01f)
     return maximum;

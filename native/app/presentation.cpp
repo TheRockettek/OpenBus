@@ -1107,6 +1107,33 @@ void Presentation::scenery(render::Frame &f, Landscape::StaticDraws *reuse) {
       }
     }
   }
+  // Help arrows are optional visual guidance, independent of simulated scenery.
+  if (sim.options.route_markers) {
+    for (const auto &[tile, region] : sim.landscape.loaded) {
+      for (const auto &marker : region.route_markers) {
+        if (length(marker.transform.point({}) - f.camera.position) >
+            sim.options.range)
+          continue;
+        const auto &info = marker.model->info();
+        std::unordered_map<std::string, Text> values;
+        for (std::size_t i = 0;
+             i < info.text_textures.size() && i < marker.labels.size(); ++i)
+          values[key(info.text_textures[i].variable)] = from_utf8(marker.labels[i]);
+        for (auto &part : marker.model->route_marker_instances()) {
+          auto draw = draw_instance(marker.transform, std::move(part));
+          draw.source = {render::Layer::Scenery, marker.id};
+          draw.placement = marker.id;
+          draw.stage = info.render_stage;
+          draw.casts_shadow = draw.receives_headlights = draw.receives_map_light = false;
+          if (!values.empty())
+            scenery_displays.apply(f, draw, info,
+                                   "route-marker" + std::to_string(tile) + "/" +
+                                       std::to_string(marker.id), values);
+          publish(std::move(draw));
+        }
+      }
+    }
+  }
   f.draws.resize(next);
   if (reuse)
     reuse->animated_count = next - reuse->count;
@@ -1573,6 +1600,9 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
   f.supersampling = sim.options.supersampling;
   f.edge_aa = sim.options.edge_aa;
   f.effects = sim.options.graphics_effects();
+  last_projection = render::PaniniProjection(
+      f.camera, sim.options.motion_vectors ? 0.f : f.effects.panini,
+      f.effects.panini_squeeze);
   f.fsr1 = sim.options.fsr1;
   f.motion_vectors = sim.options.motion_vectors;
   f.temporal_upscaler = sim.options.temporal_upscaler;
@@ -1782,7 +1812,8 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
 }
 
 std::string Presentation::pick(float x, float y) const {
-  return cameras.inside() ? intersect(last_camera, clickable, x, y)
+  const auto source = last_projection.inverse(x, y);
+  return cameras.inside() ? intersect(last_camera, clickable, source[0], source[1])
                           : std::string{};
 }
 } // namespace openbus::app

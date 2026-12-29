@@ -142,7 +142,16 @@ int run(Options options) {
     return 0;
   }
   if (!options.help && !options.check_controls.empty()) {
-    std::cout << input::Profile::load(options.check_controls).encode();
+    if (options.check_controls == "omsi") {
+      const Content content(options.root.empty() ? discover_game() : options.root);
+      auto imported = input::load_omsi_keyboard(content.find("Inputs/keyboard.cfg"));
+      auto profile = input::Profile::defaults();
+      profile.keys = std::move(imported.keys);
+      std::cout << profile.encode();
+      for (const auto &entry : imported.skipped)
+        std::cerr << "OMSI keyboard skipped: " << entry << '\n';
+    } else
+      std::cout << input::Profile::load(options.check_controls).encode();
     return 0;
   }
   if (!options.help && (options.list_inputs || options.monitor_inputs)) {
@@ -151,6 +160,13 @@ int run(Options options) {
       auto path = default_config_file("controls.conf");
       if (fs::is_regular_file(path))
         options.controls = path;
+    }
+    if (options.controls == "omsi") {
+      const Content content(options.root.empty() ? discover_game() : options.root);
+      auto profile = input::Profile::defaults();
+      profile.keys = input::desktop_omsi_keyboard(content.find("Inputs/keyboard.cfg")).keys;
+      return input::list_devices(std::move(profile), options.monitor_inputs ?
+          (options.explicit_frames ? options.frames : 500) : 0);
     }
     return input::list_devices(
         options.controls, options.monitor_inputs

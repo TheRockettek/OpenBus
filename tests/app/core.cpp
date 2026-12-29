@@ -475,13 +475,13 @@ void setting_profiles() {
     check(!vanilla_effects.hdr && !vanilla_effects.cascades && !vanilla_effects.smaa &&
           !vanilla_effects.screen_space() && vanilla_effects.auto_exposure==0 && vanilla_effects.bloom==0 &&
           vanilla_effects.wetness==0 && vanilla_effects.scattering==0 &&
-          vanilla_effects.height_fog==0 && vanilla_effects.snow==0,
+          vanilla_effects.height_fog==0 && vanilla_effects.snow==0 && vanilla_effects.panini==0,
           "world enhancements default off");
     const auto enhanced=Options::parse(std::to_array<std::string_view>({
         "--hdr","--exposure","1.25","--bloom",".4","--surface-wetness",".5",
         "--scattering",".7","--height-fog",".2","--snow-effect",".8",
         "--smaa","--smaa-steps","24","--cascades","--taa",".85","--ao",".5",
-        "--screen-wetness",".6","--gi",".3","--auto-exposure",".8"}));
+        "--screen-wetness",".6","--gi",".3","--auto-exposure",".8","--panini",".7","--panini-squeeze",".8"}));
     Preferences::current(enhanced).save(content,saved);
     check(Preferences::read(saved).values.graphics_effects()==enhanced.graphics_effects(),
           "world enhancements preference round trip");
@@ -1094,6 +1094,28 @@ Mesh triangle() {
 }
 
 void frame_math() {
+    for(float aspect:{16.f/9,21.f/9,32.f/9}) {
+        render::Camera camera;
+        camera.aspect=aspect;
+        for(float strength:{0.f,.5f,1.f}) {
+            for(float squeeze:{0.f,.5f,1.f}) {
+                const render::PaniniProjection projection(camera,strength,squeeze);
+                for(float x:{-1.f,-.75f,-.25f,0.f,.25f,.75f,1.f}) {
+                    const auto source=projection.inverse(x,.8f);
+                    const auto output=projection.project(source[0],source[1]);
+                    check(close(output[0],x) && close(output[1],.8f) &&
+                          std::abs(source[0])<=1.0001f && std::abs(source[1])<=.8001f,
+                          "Panini inverse matches projection and fills viewport");
+                }
+                check(close(projection.project(1,0)[0],1) &&
+                      (strength==0 || projection.project(.5f,0)[0]>.5f),
+                      "Panini retains horizontal FOV and compresses edge stretching");
+                if(squeeze==1)
+                    check(close(projection.project(.5f,.8f)[1],.8f),
+                          "full Panini squeeze preserves vertical framing");
+            }
+        }
+    }
     const auto right=Mat4::rotation({0,1,0},std::numbers::pi_v<float>/2);
     const auto pose=Mat4::translation({3,4,5})*right;
     check(close(pose.vector({0,0,1}),{1,0,0}),"right turn");
@@ -1362,6 +1384,65 @@ void automatic_contacts() {
     options.headless=options.collisions=true;
     options.cars=options.walkers=options.buses=options.trains=0;
     options.range=80;
+    {
+        const auto scenery=w.root/"Scenery/Guidance";
+        fs::create_directories(scenery/"model");
+        std::ofstream(scenery/"arrow.sco")
+            <<"[onlyeditor]\n[helparrow]\n[nocollision]\n"
+              "[texttexture]\n0\ntest\n32\n32\n0\n255\n255\n255\n"
+              "[mesh]\narrow.x\n[matl]\nlabel.bmp\n0\n[useTextTexture]\n0\n[matl_alpha]\n1\n";
+        std::ofstream(scenery/"editor.sco")
+            <<"[onlyeditor]\n[mesh]\narrow.x\n";
+        std::ofstream(scenery/"model/arrow.x")<<R"(xof 0302txt 0032
+            Mesh arrow {
+                3;0;0;0;,1;0;0;,0;1;0;;1;3;0,1,2;;
+                MeshTextureCoords {3;0;0;,1;0;,0;1;;}
+                MeshMaterialList {1;1;0;;
+                    Material {1;1;1;1;;8;0;0;0;;0;0;0;;TextureFilename {"label.bmp";}}
+                }
+            }
+        )";
+        std::ofstream objects(map/"tile.map",std::ios::app);
+        objects<<"[object]\n0\nScenery/Guidance/arrow.sco\n501\n100\n110\n2\n90\n0\n0\n1\n8A\n"
+               <<"[object]\n0\nScenery/Guidance/editor.sco\n502\n100\n112\n2\n0\n0\n0\n0\n";
+    }
+    {
+        auto visual=options;
+        visual.inspect_frame=true;
+        Session guidance(visual);
+        Presentation presentation(guidance);
+        const auto marker=[](const render::Frame& frame) {
+            return std::ranges::find_if(frame.draws,[](const auto& draw) {
+                return draw.source.layer==render::Layer::Scenery && draw.source.id==501;
+            });
+        };
+        const auto& region=guidance.landscape.loaded.at(0);
+        check(region.route_markers.size()==1 && region.route_markers.front().model->instances().empty(),
+              "only help arrows are retained outside ordinary scenery");
+        check(region.route_markers.front().labels==std::vector<std::string>{"8A"},"route marker retains authored label");
+        const auto hidden=presentation.build(800,600);
+        check(marker(hidden)==hidden.draws.end(),"route markers hidden by default");
+        guidance.options.driving_aids=true;
+        const auto hud_only=presentation.build(800,600);
+        check(marker(hud_only)==hud_only.draws.end(),"F8 display does not enable route markers");
+        guidance.options.driving_aids=guidance.options.ui=false;
+        guidance.options.route_markers=true;
+        const auto shown=presentation.build(800,600);
+        const auto found=marker(shown);
+        check(found!=shown.draws.end() && !found->casts_shadow &&
+              found->world.m==region.route_markers.front().transform.m &&
+              shown.images.contains(":text/route-marker0/501/0") &&
+              std::ranges::none_of(shown.draws,[](const auto& draw) {return draw.source.id==502;}),
+              "authored arrow pose is visible without other editor helpers or shadows");
+        const auto& borrowed=presentation.build_reused(800,600);
+        check(marker(borrowed)!=borrowed.draws.end(),"borrowed frame shows route marker");
+        guidance.options.route_markers=false;
+        const auto& removed=presentation.build_reused(800,600);
+        check(marker(removed)==removed.draws.end(),"disabling route markers removes retained route marker");
+        guidance.options.route_markers=true;
+        const auto& restored=presentation.build_reused(800,600);
+        check(marker(restored)!=restored.draws.end(),"route marker restored without tile reload");
+    }
     float previous_progress=0;
     std::vector<std::string> phases;
     Session sim(options,[&](std::string_view label,float fraction){

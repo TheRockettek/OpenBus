@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 namespace openbus::input {
 namespace {
@@ -38,7 +39,10 @@ void report(const Devices &devices, std::ostream &out) {
 }
 } // namespace
 
-bool reserved(SDL_Scancode k) {
+bool reserved(SDL_Scancode k, int modifiers) {
+  // An imported bare F1 selects the driver view. Ctrl/Shift+F1 stay reserved.
+  if (k == SDL_SCANCODE_F1 && modifiers == 0)
+    return false;
   switch (k) {
   case SDL_SCANCODE_UNKNOWN:
   case SDL_SCANCODE_ESCAPE:
@@ -113,16 +117,17 @@ void Devices::scan() {
 }
 
 void Devices::configure(Profile profile) {
-  std::array<std::string, SDL_SCANCODE_COUNT> pending_keys;
+  std::array<Chords, SDL_SCANCODE_COUNT> pending_keys;
   std::vector<Slot> pending;
   std::vector<std::string> warnings;
   for (const auto &k : profile.keys) {
     const auto code = SDL_GetScancodeFromName(k.scancode.c_str());
-    if (reserved(code) || code >= SDL_SCANCODE_COUNT ||
-        !pending_keys[code].empty())
+    const int slot = k.modifiers == -1 ? 8 : k.modifiers;
+    if (reserved(code, k.modifiers) || code >= SDL_SCANCODE_COUNT ||
+        slot < 0 || slot > 8 || !pending_keys[code][static_cast<std::size_t>(slot)].empty())
       throw std::invalid_argument(
           "unknown, reserved or duplicate physical key: " + k.scancode);
-    pending_keys[code] = k.action;
+    pending_keys[code][static_cast<std::size_t>(slot)] = k.action;
   }
   for (std::size_t i = 0; i < profile.devices.size(); ++i) {
     const auto &d = profile.devices[i];
@@ -152,7 +157,7 @@ void Devices::configure(Profile profile) {
   }
   slots = std::move(pending);
   keys = std::move(pending_keys);
-  key_down.fill(false);
+  active_keys.fill(-1);
   current = std::move(profile);
   issues = std::move(warnings);
 }
@@ -183,7 +188,31 @@ std::size_t Devices::edit_device(std::size_t index, Profile &draft) const {
 }
 bool Devices::assigned(SDL_Scancode code) const {
   return code > SDL_SCANCODE_UNKNOWN && code < SDL_SCANCODE_COUNT &&
-         !keys[code].empty();
+         std::ranges::any_of(keys[code], [](const auto &action) { return !action.empty(); });
+}
+int Devices::key_slot(SDL_Scancode code, SDL_Keymod mod) const {
+  if (!assigned(code))
+    return -1;
+  const auto index = static_cast<std::size_t>(bool(mod & SDL_KMOD_SHIFT) +
+                    2 * bool(mod & SDL_KMOD_CTRL) + 4 * bool(mod & SDL_KMOD_ALT));
+  if (!keys[code][index].empty())
+    return static_cast<int>(index);
+  // SDL reports a modifier key as already active on its own press. Accept
+  // an authored bare modifier binding if no explicit self-chord exists.
+  std::size_t own = 0;
+  if (code == SDL_SCANCODE_LSHIFT || code == SDL_SCANCODE_RSHIFT)
+    own = 1;
+  else if (code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL)
+    own = 2;
+  else if (code == SDL_SCANCODE_LALT || code == SDL_SCANCODE_RALT)
+    own = 4;
+  if (own && !keys[code][index & ~own].empty())
+    return static_cast<int>(index & ~own);
+  return keys[code][8].empty() ? -1 : 8;
+}
+std::string_view Devices::keyboard_action(SDL_Scancode code, SDL_Keymod mod) const {
+  const int slot = key_slot(code, mod);
+  return slot < 0 ? std::string_view{} : keys[code][static_cast<std::size_t>(slot)];
 }
 Values Devices::values(bool with_keys) const {
   Values v;
@@ -201,9 +230,13 @@ Values Devices::values(bool with_keys) const {
   }
   if (with_keys) {
     const auto *state = SDL_GetKeyboardState(nullptr);
-    for (std::size_t i = 1; i < keys.size(); ++i)
-      if (!keys[i].empty() && state[i])
-        v.hold(keys[i]);
+    for (std::size_t i = 1; i < keys.size(); ++i) {
+      const auto slot = active_keys[i];
+      if (slot >= 0)
+        v.hold(keys[i][static_cast<std::size_t>(slot)]);
+      else if (state[i] && !keys[i][8].empty())
+        v.hold(keys[i][8]);
+    }
   }
   return v;
 }
@@ -212,9 +245,22 @@ bool Devices::handle(const SDL_Event &e, const Signal &signal) {
     const auto code = e.key.scancode;
     if (!assigned(code))
       return false;
-    if (!e.key.repeat && key_down[code] != e.key.down) {
-      key_down[code] = e.key.down;
-      signal(keys[code], e.key.down);
+    auto &active = active_keys[code];
+    if (!e.key.down) {
+      if (active < 0)
+        return false;
+      const auto slot = std::exchange(active, -1);
+      signal(keys[code][static_cast<std::size_t>(slot)], false);
+      return true;
+    }
+    const int slot = key_slot(code, e.key.mod);
+    if (active >= 0)
+      return true;
+    if (slot < 0)
+      return false;
+    if (!e.key.repeat) {
+      active = slot;
+      signal(keys[code][static_cast<std::size_t>(slot)], true);
     }
     return true;
   }
@@ -245,9 +291,9 @@ bool Devices::handle(const SDL_Event &e, const Signal &signal) {
 }
 void Devices::release(const Signal &signal) {
   for (std::size_t i = 0; i < keys.size(); ++i)
-    if (key_down[i]) {
-      key_down[i] = false;
-      signal(keys[i], false);
+    if (active_keys[i] >= 0) {
+      const auto slot = std::exchange(active_keys[i], -1);
+      signal(keys[i][static_cast<std::size_t>(slot)], false);
     }
   for (auto &slot : slots)
     for (std::size_t i = 0; i < slot.down.size(); ++i)
@@ -257,15 +303,32 @@ void Devices::release(const Signal &signal) {
       }
 }
 
+KeyboardImport desktop_omsi_keyboard(const std::filesystem::path &file) {
+  auto result = load_omsi_keyboard(file);
+  std::erase_if(result.keys, [&](const auto &k) {
+    const auto code = SDL_GetScancodeFromName(k.scancode.c_str());
+    if (reserved(code, k.modifiers) || code >= SDL_SCANCODE_COUNT) {
+      result.skipped.push_back(k.action + " (" + k.scancode + ")");
+      return true;
+    }
+    return false;
+  });
+  if (result.keys.empty())
+    throw std::invalid_argument("no supported OMSI keyboard keys");
+  return result;
+}
+
 int list_devices(const std::filesystem::path &file, int frames) {
+  return list_devices(file.empty() ? Profile::defaults()
+                      : file == "none" ? Profile{} : Profile::load(file), frames);
+}
+
+int list_devices(Profile profile, int frames) {
   if (!SDL_Init(SDL_INIT_GAMEPAD))
     throw std::runtime_error(SDL_GetError());
   struct Quit {
     ~Quit() { SDL_Quit(); }
   } quit;
-  auto profile = file.empty()     ? Profile::defaults()
-                 : file == "none" ? Profile{}
-                                  : Profile::load(file);
   Devices devices(std::move(profile));
   report(devices, std::cout);
   for (int tick = 0; tick < frames; ++tick) {

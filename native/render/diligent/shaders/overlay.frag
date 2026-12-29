@@ -66,6 +66,22 @@ vec4 resolveEffects(vec2 position) {
     return vec4(pow(max(light,vec3(0.)),vec3(1./2.2)),1.);
 }
 #endif
+// Inverse Panini sampling in top-left normalized coordinates. The CPU
+// provides the same edge-fit and horizontal tangent used by cab picking.
+vec2 worldPosition() {
+    vec2 position=gl_FragCoord.xy/style.extent;
+    float d=style.panini.x;
+    if(d>0.) {
+        vec2 ndc=position*2.-1.;
+        float q=ndc.x*style.panini.z*style.panini.y/(1.+d);
+        float q2=q*q;
+        float cosine=(sqrt(1.+(1.-d*d)*q2)-d*q2)/(1.+q2);
+        float scale=style.panini.z*(d+cosine)/((1.+d)*cosine);
+        vec2 inverseScale=vec2(scale,scale/mix(1.,scale,style.panini.w));
+        position=clamp(ndc*inverseScale*.5+.5,vec2(0.),vec2(1.));
+    }
+    return position;
+}
 void main(){
     int mode=style.mode;
     if(mode==3) {
@@ -75,7 +91,7 @@ void main(){
         return;
     }
     if(mode==8) {
-        outputColor=texelFetch(image,ivec2(gl_FragCoord.xy),0);
+        outputColor=style.panini.x>0. ? texture(image,worldPosition()) : texelFetch(image,ivec2(gl_FragCoord.xy),0);
         return;
     }
     if(mode==7) {
@@ -86,7 +102,7 @@ void main(){
     }
 #ifdef OPENBUS_ENHANCED
     if(mode==9 || mode==10) {
-        vec2 position=gl_FragCoord.xy/style.extent;
+        vec2 position=worldPosition();
         if(mode==9) position.y=1.-position.y;
         outputColor=style.tint.x==0. && style.tint.w==0. ?
             vec4(texture(image,position).rgb,1.):resolveEffects(position);
@@ -94,7 +110,7 @@ void main(){
     }
 #endif
     if(mode==5 || mode==6) {
-        vec2 position=gl_FragCoord.xy/style.extent;
+        vec2 position=worldPosition();
         position.y=1.-position.y;
         outputColor=mode==6 ? smoothEdge(position) : texture(image,position);
         return;

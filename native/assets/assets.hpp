@@ -237,6 +237,8 @@ public:
     std::size_t failed_mesh_count() const;
     std::vector<Instance> instances(const Numbers& vars = {}, float screen_ratio = 1,
                                     View view = View::Exterior) const;
+    // Only authored help arrows may bypass the editor-only mesh filter.
+    std::vector<Instance> route_marker_instances() const;
     // A missing result retains the caller's mesh/material set. An empty
     // vector replaces it with an empty set. Read transforms() after each call.
     std::optional<std::vector<Instance>> road_instances(InstanceLayout&,const Numbers&,

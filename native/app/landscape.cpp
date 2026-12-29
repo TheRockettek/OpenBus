@@ -503,6 +503,23 @@ std::vector<DepotSite> Landscape::sites(const world::Tile &tile,
 
 void Landscape::Assembly::place(Region &region, const world::Instance &obj,
                                 ModelSamples &samples) {
+  if (obj.help_arrow) {
+    if (options.scene && !obj.file.empty()) {
+      try {
+        auto [it, inserted] = models.try_emplace(obj.file);
+        if (inserted)
+          it->second = assets.model(obj.file);
+        if (it->second)
+          region.route_markers.push_back({
+              it->second, Mat4::translation(region.origin) * obj.transform,
+              obj.id, obj.variable_parent, obj.signal, obj.labels,
+              false, obj.complexity, {}});
+      } catch (const std::exception &ex) {
+        warn(ex.what());
+      }
+    }
+    return;
+  }
   if (obj.carpark_p && (options.scene || options.collisions)) {
     try {
       const auto marker = obj.labels.empty()

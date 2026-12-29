@@ -47,6 +47,60 @@ key H none
           "lossless profile conversion");
     check(Profile::parse(Profile::defaults().encode()).devices[0].axes.size()==1,"only default steering");
     check(Profile::parse("OMSI_NATIVE_CONTROLS 1\r\nkey F front # override\r\n").keys.size()==1,"CRLF comments");
+    const auto installed=parse_omsi_keyboard(R"(
+[game]
+[entry]
+throttle
+72
+1
+[entry]
+IBIS_8
+72
+4
+[entry]
+kw_standlicht_toggle
+38
+2
+[entry]
+view_set_driver
+59
+0
+[entry]
+cp_custom_switch
+38
+0
+[entry]
+kw_s_3
+4
+0
+[entry]
+automatic_R
+56
+0
+[entry]
+bus_duplicate
+38
+0
+[entry]
+debug_window
+1
+2
+)");
+    check(installed.keys.size()==7 && installed.skipped.size()==2 &&
+          installed.keys[0].scancode=="Keypad 8" && installed.keys[0].action=="throttle" &&
+          installed.keys[0].modifiers==0 && installed.keys[1].modifiers==2 &&
+          installed.keys[2].modifiers==1 && installed.keys[3].scancode=="F1" &&
+          installed.keys[4].action=="trigger:cp_custom_switch" &&
+          installed.keys[5].action=="select-gear3" && installed.keys[6].action=="auto-reverse",
+          "OMSI physical keys, modifiers, script events and conflict reporting");
+    Profile imported;
+    imported.keys=installed.keys;
+    check(Profile::parse(imported.encode()).encode()==imported.encode(),
+          "OMSI key chords survive native profile save");
+    bool malformed=false;
+    try { (void)parse_omsi_keyboard("[game]\n[entry]\nthrottle\n72\n"); }
+    catch(const std::invalid_argument&) { malformed=true; }
+    check(malformed,"truncated OMSI keyboard entry is rejected");
     Values v;
     v.hold("steer-left");v.hold("brake");
     v.merge(Axis::Steering,-.8f);v.merge(Axis::Steering,.4f);

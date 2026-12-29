@@ -46,6 +46,42 @@ Point3 Camera::ray(float x, float y) const {
                     cross(z, right) * (scale * y));
 }
 
+PaniniProjection::PaniniProjection(const Camera &camera, float strength,
+                                    float vertical_squeeze)
+    : distance(std::clamp(strength, 0.f, 1.f)),
+      horizontal(std::tan(camera.vertical_fov * pi / 360) * camera.aspect),
+      squeeze(std::clamp(vertical_squeeze, 0.f, 1.f)) {
+  fit = scale_at(1);
+}
+
+float PaniniProjection::scale_at(float perspective_x) const {
+  if (distance == 0)
+    return 1;
+  return (1 + distance) /
+         (1 + distance * std::hypot(1.f, horizontal * perspective_x));
+}
+
+float PaniniProjection::vertical_scale_at(float x) const {
+  return std::lerp(scale_at(x) / fit, 1.f, squeeze);
+}
+
+std::array<float, 2> PaniniProjection::project(float x, float y) const {
+  const float scale = scale_at(x) / fit;
+  return {x * scale, y * std::lerp(scale, 1.f, squeeze)};
+}
+
+std::array<float, 2> PaniniProjection::inverse(float x, float y) const {
+  if (distance == 0)
+    return {x, y};
+  // Solve sin(theta) = q * (distance + cos(theta)) for the front-facing ray.
+  const float q = x * fit * horizontal / (1 + distance);
+  const float q2 = q * q;
+  const float cosine = (std::sqrt(1 + (1 - distance * distance) * q2) -
+                        distance * q2) / (1 + q2);
+  const float scale = fit * (distance + cosine) / ((1 + distance) * cosine);
+  return {x * scale, y * scale / std::lerp(1.f, scale, squeeze)};
+}
+
 Frustum::Frustum(const Camera &camera)
     : view_(camera.view()), near_(camera.near_plane), far_(camera.far_plane),
       ty_(std::tan(camera.vertical_fov * pi / 360)), tx_(ty_ * camera.aspect),

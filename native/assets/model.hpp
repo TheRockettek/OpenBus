@@ -97,7 +97,8 @@ struct ModelData {
     std::vector<Instance> sample(const Numbers& vars, float screen_ratio, View view,
                                  std::vector<float>* history = nullptr, float dt = 0, int frame = -1,
                                  std::vector<std::size_t>* sources = nullptr,
-                                 std::vector<Mat4>* transforms_only = nullptr);
+                                 std::vector<Mat4>* transforms_only = nullptr,
+                                 bool route_marker = false);
     void prepare(Part& part);
     std::vector<Light> lights(const Numbers& vars, float ratio, View view);
 };

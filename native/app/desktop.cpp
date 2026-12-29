@@ -627,7 +627,9 @@ struct Ride {
     }
     const bool cache = static_menu() && !final && !bench && !sim.options.frames;
     const bool reuse = cache && frozen_frame && frozen_frame->width == w &&
-                       frozen_frame->height == h;
+                       frozen_frame->height == h &&
+                       frozen_frame->effects.panini == sim.options.panini &&
+                       frozen_frame->effects.panini_squeeze == sim.options.panini_squeeze;
     render::Frame fresh;
     auto *active = &fresh;
     if (!reuse) {

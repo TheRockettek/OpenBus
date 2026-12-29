@@ -36,7 +36,9 @@ struct Device {
     std::vector<Calibration> axes;
     std::vector<Binding> buttons;
 };
-struct Key {std::string scancode,action;};
+// Exact modifier bits: Shift=1, Ctrl=2, Alt=4. -1 preserves legacy
+// native bindings that accept any modifier combination.
+struct Key {std::string scancode,action; int modifiers=-1;};
 struct Profile {
     std::vector<Device> devices;
     std::vector<Key> keys;
@@ -45,6 +47,13 @@ struct Profile {
     static Profile defaults();
     std::string encode() const;
 };
+
+struct KeyboardImport {
+    std::vector<Key> keys;
+    std::vector<std::string> skipped;
+};
+KeyboardImport parse_omsi_keyboard(std::string_view);
+KeyboardImport load_omsi_keyboard(const std::filesystem::path&);
 
 // One complete set of device states at a fixed simulation tick. Steering
 // picks the largest magnitude across bindings, pedals take the maximum.

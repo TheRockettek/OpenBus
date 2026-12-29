@@ -241,9 +241,10 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
                                         View view, std::vector<float> *history,
                                         float dt, int frame,
                                         std::vector<std::size_t> *sources,
-                                        std::vector<Mat4> *transforms_only) {
+                                        std::vector<Mat4> *transforms_only,
+                                        bool route_marker) {
   const auto lod = info.lod_index(screen_ratio);
-  if (info.editor_only && !info.tree)
+  if (info.editor_only && !info.tree && !route_marker)
     return {};
   std::lock_guard lock(mutex);
   part_use.assign(parts.size(), PartUse::Hidden);
@@ -610,6 +611,13 @@ std::size_t Model::failed_mesh_count() const {
 std::vector<Instance> Model::instances(const Numbers &vars, float screen_ratio,
                                        View view) const {
   return data_->sample(vars, screen_ratio, view);
+}
+
+std::vector<Instance> Model::route_marker_instances() const {
+  if (!info().helper_arrow)
+    return {};
+  return data_->sample({}, 1, View::Exterior, nullptr, 0, -1, nullptr,
+                       nullptr, true);
 }
 
 std::optional<std::vector<Instance>>

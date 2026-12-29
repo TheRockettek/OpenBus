@@ -45,7 +45,13 @@ Left steering receives a negative sign. Right steering is positive. A pedal on t
 
 Press **Tab** for **Buttons and keyboard**. Select the action on the left. **Enter** waits for a press on the selected controller. A four-direction hat can be assigned one direction at a time. Press a cardinal direction during assignment. A diagonal during driving can activate two directions simultaneously. An active switch appears in the live device pane.
 
-Press **K** on an action instead to wait for a keyboard key. Physical positions are resolved by SDL scancode name. Escape cancels capture. Escape, F1, F7, F10, F12, Pause and keypad multiply are reserved for access to the host and device settings. Assigning an existing key changes its driving action. The keyboard defaults remain active at other positions until explicitly overridden. Assign the action `none` to suppress a default driving key.
+Press **K** on an action instead to wait for a keyboard key. Physical positions are resolved by SDL scancode name. Escape cancels capture. Escape, F1, F7, F10, F12, Pause and keypad multiply are normally reserved for access to the host and device settings. Assigning an existing key changes its driving action. The keyboard defaults remain active at other positions until explicitly overridden. Assign the action `none` to suppress a default driving key.
+
+### Reuse the OMSI keyboard
+
+OpenBus reads the installed `Inputs/keyboard.cfg` automatically for interactive drives when no native controls profile has been saved. To refresh the original game's bindings or replace only the keyboard section of an existing profile, open **Ctrl+F1** and select **Import OMSI keyboard** (I). Controller and wheel calibration remain in the draft. Select **Apply once** to use the keyboard for the current drive, or **Save profile** to store the converted bindings in the native configuration. The installed keyboard file remains read-only.
+
+Use `--controls omsi` to read the installed keyboard explicitly, even when a saved OpenBus profile exists. Use `--check-controls omsi` to print the converted native profile and inspect skipped entries. Original physical scan codes and Shift/Ctrl combinations are preserved. Driving, camera, gearbox, lighting, horn and supported vehicle script events are mapped. Editor and unsupported host commands, reserved keys and later conflicting bindings are skipped. The imported bare F1 can select the driver camera; Ctrl+F1 still opens Input devices. If the original game uses Left Alt for reverse, open the action menu with its visible arrow.
 
 A captured physical button replaces any previous use of that switch and the previous binding of that action on the selected device. Keyboard capture replaces the chosen key, allowing several keys to share an action. **Delete** clears custom bindings for the selected action on the current device and the associated keyboard overrides. On the axes page it clears the selected axis of that device. The built-in keyboard mapping becomes available again where a custom assignment was removed.
 
@@ -57,6 +63,7 @@ A captured physical button replaces any previous use of that switch and the prev
 | Home / End | First or last action on this page |
 | Enter | Start measurement or listen for a controller button. In measurement, capture the requested position |
 | K | Listen for a keyboard binding on the button page |
+| I | Import the installed OMSI keyboard into the current draft |
 | Left / Right | Decrease or increase dead zone |
 | [ / ] | Decrease or increase exponent |
 | Delete | Clear the selected assignment |
@@ -97,7 +104,7 @@ The monitor prints a device inventory, a row of raw axis values, the pressed but
 
 ## Storage and scope
 
-The default location is `$XDG_CONFIG_HOME/omsi-native/controls.conf` when the variable is an absolute path and `$HOME/.config/omsi-native/controls.conf` otherwise. An interactive desktop session loads that profile if present. A hidden run normally ignores the implicit per-user file to keep captures independent of local mappings. An explicit `--controls FILE` loads a profile at the given location. A custom file must exist for initial loading. Run `--controls none` to omit both the saved profile and automatic wheel mapping. The ordinary keyboard and standard gamepad path remain available.
+The default location is `$XDG_CONFIG_HOME/omsi-native/controls.conf` when the variable is an absolute path and `$HOME/.config/omsi-native/controls.conf` otherwise. An interactive desktop session loads that profile if present and otherwise tries the installed OMSI keyboard. A hidden run normally ignores the implicit per-user file to keep captures independent of local mappings. An explicit `--controls FILE` loads a profile at the given location. A custom file must exist for initial loading. Run `--controls none` to omit both the saved profile and automatic wheel mapping. The ordinary keyboard and standard gamepad path remain available.
 
 **Apply once** changes the in-memory device mappings until the drive is replaced. Starting another service or restoring a journal constructs a new input object. **Save profile** writes to the explicit profile if supplied, otherwise to the normal configuration path, including after `--controls none`. A saved profile is normalized and comments disappear. Keep an independent copy of a hand-edited profile if its comments are important. Editing the example in the source tree with Save profile would rewrite that example, so copy it first.
 
@@ -134,10 +141,10 @@ button 10 gearR
 | `axis throttle INDEX REST PRESSED ZONE EXPONENT` | Accelerator mapping. Substitute `brake` or `clutch` for the other pedals |
 | `button INDEX ACTION` | Digital button assignment |
 | `hat INDEX DIRECTION ACTION` | A cardinal direction, one of `up`, `right`, `down` or `left` |
-| `key "SCANCODE NAME" ACTION` | Global physical keyboard override. Quotes are required for names with spaces |
+| `key "SCANCODE NAME" ACTION [MODIFIERS]` | Global physical keyboard override. Quotes are required for names with spaces. Optional exact modifier mask uses Shift=1, Ctrl=2 and Alt=4; zero selects the unmodified key. Omission accepts any modifiers |
 | `# comment` | Standalone comment or trailing comment after whitespace |
 
-All device records after a block header use the current device until the next header. Keyboard entries are global. A file may consist of the header alone. Lines accept LF or CRLF. A line is limited to 1,024 bytes and a file to 256 KiB, with no embedded NUL. Profiles support up to 32 device selectors, 512 keyboard records and 512 digital bindings per device. The parser rejects duplicate device selectors with the same ordinal, duplicate keyboard names, repeated output axes within a single device and repeated button or hat-direction slots. Overlapping selectors for the same physical device prefer the first binding block. A warning identifies a later conflicting block.
+All device records after a block header use the current device until the next header. Keyboard entries are global. A file may consist of the header alone. Lines accept LF or CRLF. A line is limited to 1,024 bytes and a file to 256 KiB, with no embedded NUL. Profiles support up to 32 device selectors, 512 keyboard records and 512 digital bindings per device. The parser rejects duplicate device selectors with the same ordinal, duplicate keyboard chords, repeated output axes within a single device and repeated button or hat-direction slots. Overlapping selectors for the same physical device prefer the first binding block. A warning identifies a later conflicting block.
 
 Axis indices are 0–255. Button indices are 0–511 and hat indices 0–31. Actual usable indices depend on the enumerated controller. Each endpoint must be in −32768 to 32767, with at least 512 units of usable travel. Dead zone ranges from 0 to 0.8 and exponent from 0.25 to 4. Decimal points use a period independently of desktop locale.
 

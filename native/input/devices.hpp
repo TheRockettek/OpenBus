@@ -25,8 +25,11 @@ class Devices {
     };
     std::vector<Port> connected;
     std::vector<Slot> slots;
-    std::array<std::string,SDL_SCANCODE_COUNT> keys;
-    std::array<bool,SDL_SCANCODE_COUNT> key_down{};
+    // Modifier slot 8 is the historical any-modifier binding.
+    using Chords = std::array<std::string,9>;
+    std::array<Chords,SDL_SCANCODE_COUNT> keys;
+    std::array<int,SDL_SCANCODE_COUNT> active_keys{};
+    int key_slot(SDL_Scancode,SDL_Keymod) const;
     Profile current;
     std::vector<std::string> issues;
 public:
@@ -42,10 +45,13 @@ public:
     std::size_t edit_device(std::size_t port,Profile& draft) const;
     Values values(bool with_keys=true) const;
     bool assigned(SDL_Scancode code) const;
+    std::string_view keyboard_action(SDL_Scancode,SDL_Keymod) const;
     bool handle(const SDL_Event& e,const Signal&);
     void release(const Signal&);
 };
 
-bool reserved(SDL_Scancode);
+bool reserved(SDL_Scancode, int modifiers=-1);
+KeyboardImport desktop_omsi_keyboard(const std::filesystem::path&);
+int list_devices(Profile profile,int frames);
 int list_devices(const std::filesystem::path& profile,int frames);
 } // namespace openbus::input

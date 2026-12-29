@@ -164,6 +164,12 @@ constexpr Preference fields[] = {
      "Scale world resolution. Above 100% provides supersampling; UI stays "
      "native.",
      display, &O::render_scale, 50, 200, 10},
+    {"panini", "Panini projection",
+     "Compress wide-angle edge stretching. Preserves horizontal field of view. Vanilla at 0%.",
+     display, &O::panini, 0, 1, .1},
+    {"panini-squeeze", "Panini vertical squeeze",
+     "Reduce vertical cropping of the dashboard and curved horizontal lines. 100% retains original vertical framing.",
+     display, &O::panini_squeeze, 0, 1, .1},
     {"supersampling", "Anti-aliasing",
      "Render with twice the selected world resolution (up to 200%) and resolve "
      "to native pixels.",
@@ -353,6 +359,10 @@ void Preference::change(Options &o, int direction) const {
   set(o, std::clamp(next, minimum, maximum));
 }
 std::string Preference::display(const Options &o) const {
+  if (name == "panini")
+    return o.panini == 0 ? "Vanilla" : std::to_string(std::lround(o.panini * 100)) + " %";
+  if (name == "panini-squeeze")
+    return std::to_string(std::lround(o.panini_squeeze * 100)) + " %";
   if (name == "supersampling")
     return o.supersampling ? "2x SSAA" : "Vanilla";
   if (name == "frame-generation") {

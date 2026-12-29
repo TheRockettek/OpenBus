@@ -92,6 +92,8 @@ constexpr Item items[]{
      "Toggle scene shadows where the renderer supports them."},
     {4, A::Mirrors, "Live mirrors", "",
      "Enable or disable the cab reflection cameras."},
+    {4, A::RouteMarkers, "Route markers", "",
+     "Show or hide the map's directional arrows and labels."},
     {4, A::Hud, "Driving information", "F8",
      "Show or hide the driving gauges and mini map."},
     {5, A::Settings, "Preferences", "Shift + F2",
@@ -156,6 +158,8 @@ std::string status(A a, const Session &s, const Interface &ui) {
     return s.options.shadows ? "On" : "Off";
   case A::Mirrors:
     return s.options.mirrors ? "On" : "Off";
+  case A::RouteMarkers:
+    return s.options.route_markers ? "On" : "Off";
   case A::Hud:
     return ui.aids && s.options.ui ? "On" : "Off";
   case A::Performance:

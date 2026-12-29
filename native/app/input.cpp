@@ -14,20 +14,35 @@ float deadzone(float raw) {
   const auto value = std::clamp((std::abs(raw) - .1f) / .9f, 0.f, 1.f);
   return std::copysign(value, raw);
 }
-input::Profile load_profile(const Options &options) {
+input::Profile load_profile(const Content &content, const Options &options) {
   if (options.controls == "none")
     return {};
-  if (!options.controls.empty())
+  if (!options.controls.empty() && options.controls != "omsi")
     return input::Profile::load(options.controls);
   auto path = default_config_file("controls.conf");
-  if (!options.hidden && !path.empty() && fs::is_regular_file(path))
+  if (options.controls.empty() && !options.hidden && !path.empty() && fs::is_regular_file(path))
     return input::Profile::load(path);
-  return input::Profile::defaults();
+  auto profile = input::Profile::defaults();
+  if (options.controls == "omsi" || (!options.hidden && !options.frames &&
+                                      !options.benchmark.samples && !options.benchmark.sweep_seconds)) {
+    const auto file = content.find("Inputs/keyboard.cfg");
+    try {
+      auto imported = input::desktop_omsi_keyboard(file);
+      profile.keys = std::move(imported.keys);
+      std::cerr << "Controls: imported " << profile.keys.size() << " OMSI keyboard bindings; "
+                << imported.skipped.size() << " unsupported or conflicting entries skipped\n";
+    } catch (const std::exception &ex) {
+      if (options.controls == "omsi")
+        throw;
+      std::cerr << "Controls: OMSI keyboard unavailable: " << ex.what() << '\n';
+    }
+  }
+  return profile;
 }
 } // namespace
 
 Input::Input(Session &s, Presentation &p, Interface &h, SDL_Window *w)
-    : sim(s), scene(p), ui(h), window(w), devices(load_profile(s.options)) {
+    : sim(s), scene(p), ui(h), window(w), devices(load_profile(s.content, s.options)) {
   match_gamepad();
   if (ui.commands.open())
     SDL_StartTextInput(window);
@@ -125,6 +140,41 @@ void Input::mapped(std::string_view action, bool down) {
     return;
   if (action.starts_with("range") && sim.state().manual)
     return;
+  if (action.starts_with("select-gear")) {
+    if (sim.state().manual)
+      shift(action.back() == 'R' ? -1 : action.back() - '0');
+    return;
+  }
+  if (action == "auto-drive" || action == "auto-neutral" || action == "auto-reverse") {
+    if (!sim.state().manual)
+      gear(action == "auto-drive" ? Gear::Drive :
+           action == "auto-neutral" ? Gear::Neutral : Gear::Reverse);
+    return;
+  }
+  if (action == "aids") {
+    key(SDL_SCANCODE_F8, true);
+    return;
+  }
+  if (action == "fare-issue" || action == "fare-complete") {
+    ui.fare_control(sim, action == "fare-issue" ? 0 : 2);
+    return;
+  }
+  if (action == "steer-center") {
+    steer = 0;
+    return;
+  }
+  if (action == "pause") {
+    key(SDL_SCANCODE_PAUSE, true);
+    return;
+  }
+  if (action == "camera-next" || action == "camera-previous") {
+    scene.cameras.cycle(action == "camera-next" ? 1 : -1, sim);
+    return;
+  }
+  if (action == "free-camera") {
+    key(SDL_SCANCODE_F6, true);
+    return;
+  }
   if (action == "mouse-drive") {
     toggle_mouse();
     return;
@@ -1223,7 +1273,10 @@ void Input::event(const SDL_Event &e) {
     });
     if (handled)
       return;
-  } else if ((!ui.frozen() && !ui.live_panel()) || type == SDL_EVENT_KEY_UP ||
+  } else if ((!ui.frozen() && !ui.live_panel()) ||
+             (type == SDL_EVENT_KEY_DOWN && ui.paused && !ui.live_panel() &&
+              !ui.modal() && devices.keyboard_action(e.key.scancode, e.key.mod) == "pause") ||
+             type == SDL_EVENT_KEY_UP ||
              type == SDL_EVENT_JOYSTICK_BUTTON_UP) {
     if (devices.handle(e,
                        [&](auto action, bool down) { mapped(action, down); }))

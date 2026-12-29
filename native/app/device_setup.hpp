@@ -11,6 +11,8 @@ class DeviceSetup {
     Session& sim;
     input::Devices& devices;
     input::Profile draft;
+    std::vector<std::string> action_choices;
+    void refresh_actions();
     Step step=Step::Choose;
     std::size_t port=0,item=0;
     bool buttons=false,modified=false;
@@ -33,6 +35,7 @@ class DeviceSetup {
     void clear();
     void adjust(bool curve,int direction);
     bool apply(bool save);
+    void import_keyboard();
     bool key(SDL_Scancode);
     bool click(float x,float y);
 public:

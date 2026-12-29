@@ -172,6 +172,7 @@ struct alignas(16) OverlayParams {
   Float2 extent;
   float radius;
   Flag mode;
+  std::array<float, 4> panini{};
 };
-static_assert(sizeof(OverlayParams) == 64);
+static_assert(sizeof(OverlayParams) == 80);
 } // namespace openbus::render::diligent

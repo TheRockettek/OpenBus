@@ -183,6 +183,8 @@ InputLayoutDesc layout(Pass pass) {
       {6, 0, 1, VT_FLOAT32, false, offsetof(OverlayParams, radius),
        sizeof(OverlayParams), instance},
       {7, 0, 1, VT_INT32, false, offsetof(OverlayParams, mode),
+       sizeof(OverlayParams), instance},
+      {8, 0, 4, VT_FLOAT32, false, offsetof(OverlayParams, panini),
        sizeof(OverlayParams), instance}};
   switch (pass) {
   case Pass::IndirectSurface:

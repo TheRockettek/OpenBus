@@ -276,7 +276,7 @@ class Renderer final : public Device {
   std::vector<OverlayParams> overlay_instances;
   BufferHandle overlay_buffer;
   std::unique_ptr<Technique<std::array<int, 4>, 1>> fsr;
-  TextureHandle fsr_intermediate;
+  TextureHandle fsr_intermediate, panini_fsr_output;
   MotionHistory motion_history;
   std::unique_ptr<PacketTechnique<MotionParams, 3>> motion;
   TextureHandle motion_field, motion_depth;
@@ -480,6 +480,7 @@ void Renderer::reset_cache() {
   enhanced_overlay.reset();
   fsr.reset();
   fsr_intermediate.Release();
+  panini_fsr_output.Release();
   motion_history.reset();
   post.reset();
   meter.reset();
@@ -1130,6 +1131,8 @@ void Renderer::upscale_world(ITextureView *target) {
 
 void Renderer::interface(const Frame &f, ITextureView *target,
                          ITextureView *background_override, bool include_ui) {
+  const PaniniProjection panini(f.camera, include_ui && !f.motion_vectors ? f.effects.panini : 0.f,
+                                f.effects.panini_squeeze);
   bool spatial_upscale = false;
   if (has_background && f.fsr1 && !hdr_world && !native_post && !smaa_active &&
       f.effects.bloom <= 0 && !f.motion_vectors && !temporal_ready &&
@@ -1138,11 +1141,30 @@ void Renderer::interface(const Frame &f, ITextureView *target,
     spatial_upscale = world.Width < static_cast<Uint32>(width) &&
                       world.Height < static_cast<Uint32>(height);
   }
-  if (spatial_upscale)
-    upscale_world(target);
-  else {
-    fsr.reset();
-    fsr_intermediate.Release();
+  if (spatial_upscale && panini.distance > 0) {
+    // FSR's sharpened native image is rectilinear and top-left. Warp it only
+    // after the scaler, leaving both the native UI and SDK motion untouched.
+    if (!panini_fsr_output ||
+        panini_fsr_output->GetDesc().Width != static_cast<Uint32>(width) ||
+        panini_fsr_output->GetDesc().Height != static_cast<Uint32>(height)) {
+      panini_fsr_output = gpu.attachment(
+          "Panini FSR output", width, height, gpu.color_format,
+          BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+      panini_fsr_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)
+          ->SetSampler(images.samplers.get(Sampling::Edge, false));
+    }
+    upscale_world(panini_fsr_output->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
+    background_override = panini_fsr_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+  } else {
+    panini_fsr_output.Release();
+    if (spatial_upscale)
+      upscale_world(target);
+    else {
+      fsr.reset();
+      fsr_intermediate.Release();
+    }
+  }
+  if (!spatial_upscale || background_override) {
     if (target)
       gpu.bind_output_image(target);
     else
@@ -1181,7 +1203,7 @@ void Renderer::interface(const Frame &f, ITextureView *target,
     overlay_instances.push_back(params);
   };
   const Float2 viewport{static_cast<float>(width), static_cast<float>(height)};
-  if (has_background && !spatial_upscale) {
+  if (has_background && (!spatial_upscale || background_override)) {
     // Rasterize world views with upward row coordinates so thin paint and
     // coplanar edges interpolate as in the reference. Resolve the rows once,
     // before UI, without filtering or a second display-space conversion.
@@ -1192,7 +1214,10 @@ void Renderer::interface(const Frame &f, ITextureView *target,
     const auto &world = gpu.world_view()->GetTexture()->GetDesc();
     const bool native = world.Width == static_cast<Uint32>(width) &&
                         world.Height == static_cast<Uint32>(height);
+    params.panini = {panini.distance, panini.horizontal, panini.fit, panini.squeeze};
     params.mode = f.edge_aa ? 6 : native ? 3 : 5;
+    if (params.mode == 3 && panini.distance > 0)
+      params.mode = 5;
     if (background_override) {
       params.mode = 8;
       append(params, background_override, 4, false);

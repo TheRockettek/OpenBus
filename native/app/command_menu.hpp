@@ -14,7 +14,7 @@ enum class MenuAction {
     Timetable,Destination,Terminal,Sales,Report,Autodrive,Lesson,
     Doors,Climate,Workshop,Equipment,Coupling,Mouse,
     Cab,Passenger,Exterior,Map,Free,PrevView,NextView,Recenter,
-    Daytime,Weather,Labels,Places,Shadows,Mirrors,Hud,
+    Daytime,Weather,Labels,Places,Shadows,Mirrors,RouteMarkers,Hud,
     Settings,Inputs,Help,Fullscreen,Performance,Chart,Inspector,
     FindObject,Place
 };

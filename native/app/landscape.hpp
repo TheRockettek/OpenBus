@@ -43,6 +43,7 @@ struct Region {
     std::vector<render::Draw> geometry;
     std::map<fs::path,std::shared_ptr<const Image>> painted_masks;
     std::vector<Placement> animated;
+    std::vector<Placement> route_markers;
     std::vector<std::pair<fs::path,bool>> animated_images;
     struct Building { Mat4 pose; Point3 minimum, maximum; };
     std::vector<Building> buildings;

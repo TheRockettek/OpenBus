@@ -32,6 +32,50 @@ std::uint8_t pixel(const Image& image,int x,int y,int channel) {
     return image.rgba.at((std::size_t(y)*image.width+x)*4+channel);
 }
 
+void wide_panini(Device &device) {
+    Frame f;
+    f.width=960; f.height=300; f.camera.aspect=3.2f;
+    f.environment=Environment::outdoor(43200,.35f,0);
+    f.environment.sky_enabled=false;
+    f.environment.shadows=false;
+    f.images["panini-marker"]=solid(30,230,40);
+    auto marker=rectangle("panini-marker");
+    constexpr float x=.65f,y=.35f,z=4.f;
+    const float vertical=std::tan(f.camera.vertical_fov*std::numbers::pi_v<float>/360);
+    for(auto &v:marker->vertices) {
+        v.position.x=v.position.x*.12f+x*z*vertical*f.camera.aspect;
+        v.position.y=v.position.y*.12f+y*z*vertical;
+    }
+    f.draws.emplace_back().mesh=marker;
+    f.ui.box(10,10,30,25,rgb(0xff00ff));
+    const auto screen=[&](std::array<float,2> ndc) {
+        return std::pair{static_cast<int>((ndc[0]+1)*.5f*static_cast<float>(f.width)),
+                         static_cast<int>((1-ndc[1])*.5f*static_cast<float>(f.height))};
+    };
+    const auto [vanilla_x,vanilla_y]=screen({x,y});
+    device.render(f);
+    const auto vanilla=device.capture();
+    check(pixel(vanilla,vanilla_x,vanilla_y,1)>130,"wide rectilinear marker");
+    f.effects.panini=1;
+    const auto [warped_x,warped_y]=screen(PaniniProjection(f.camera,1).project(x,y));
+    device.render(f);
+    const auto warped=device.capture();
+    check(warped_x>vanilla_x+20 && warped_y<vanilla_y &&
+          pixel(warped,warped_x,warped_y,1)>130 &&
+          pixel(warped,vanilla_x,vanilla_y,1)<100 &&
+          pixel(warped,20,20,0)==255 && pixel(warped,20,20,2)==255,
+          "wide Panini marker matches CPU projection and native UI stays fixed");
+    f.effects.panini_squeeze=1;
+    device.render(f);
+    const auto squeezed=device.capture();
+    check(pixel(squeezed,warped_x,vanilla_y,1)>130 &&
+          pixel(squeezed,20,20,2)==255,
+          "full Panini vertical squeeze preserves dashboard framing");
+    f.effects.panini=0;
+    device.render(f);
+    check(device.capture().rgba==vanilla.rgba,"wide Panini restores original pixels");
+}
+
 void temporal_motion(Device &device) {
     Frame f;
     f.width=480; f.height=300; f.camera.aspect=1.6f;
@@ -1765,6 +1809,16 @@ int main(int argc,char** argv) try {
     check(smoothed.rgba!=first.rgba && pixel(smoothed,240,150,1)>130 &&
           pixel(smoothed,400,40,1)==pixel(first,400,40,1), "edge filter smooths world and preserves native UI");
     f.edge_aa=false;
+    f.effects.panini=1;
+    dev->render_frozen(f,false);
+    const auto panini=dev->capture();
+    check(panini.rgba!=first.rgba && pixel(panini,400,40,1)==pixel(first,400,40,1),
+          "Panini changes world projection and leaves native UI aligned");
+    dev->render_frozen(f,true);
+    check(dev->capture().rgba==panini.rgba,"Panini frozen resolve is deterministic");
+    f.effects.panini=0;
+    dev->render_frozen(f,true);
+    check(dev->capture().rgba==first.rgba,"disabled Panini restores Vanilla pixels");
     f.effects.hdr=true;
     f.effects.exposure=-1;
     dev->render_frozen(f,false);
@@ -1838,6 +1892,12 @@ int main(int argc,char** argv) try {
           pixel(fsr,400,40,1)==pixel(first,400,40,1), "FSR 1 upscales and sharpens world before native UI");
     dev->render_frozen(f,true);
     check(dev->capture().rgba==fsr.rgba, "FSR frozen background is deterministic");
+    f.effects.panini=.8f;
+    dev->render_frozen(f,true);
+    const auto projected_fsr=dev->capture();
+    check(projected_fsr.rgba!=fsr.rgba && pixel(projected_fsr,400,40,1)==pixel(first,400,40,1),
+          "Panini follows the FSR resolve and preserves native UI");
+    f.effects.panini=0;
     f.fsr1=false;
     f.render_scale=100;
     dev->render_frozen(f,false);
@@ -2035,6 +2095,7 @@ int main(int argc,char** argv) try {
         }
     }
     temporal_motion(*dev);
+    wide_panini(*dev);
     std::cout<<"Diligent rendering test passed\n";
     return 0;
 } catch(const std::exception& ex) {

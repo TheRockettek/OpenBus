@@ -88,6 +88,7 @@ class Presentation {
     std::size_t displayed_cars=0,substitute_cars=0;
     void fare_pieces(render::Frame&,const Mat4&);
     render::Camera last_camera;
+    render::PaniniProjection last_projection;
     std::vector<render::Frustum> view_frusta;
     std::size_t previous_draw_count{};
     std::size_t next_road_image{};

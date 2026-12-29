@@ -123,6 +123,9 @@ void Input::command(MenuAction action) {
   case A::Mirrors:
     sim.options.mirrors = !sim.options.mirrors;
     break;
+  case A::RouteMarkers:
+    sim.options.route_markers = !sim.options.route_markers;
+    break;
   case A::Hud:
     shortcut(SDL_SCANCODE_F8);
     break;

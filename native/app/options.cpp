@@ -191,6 +191,8 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--no-stagger-mirrors",
         "--anisotropy",
         "--render-scale",
+        "--panini",
+        "--panini-squeeze",
         "--ui-scale",
         "--supersampling",
         "--no-supersampling",
@@ -274,6 +276,7 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--no-audio",
         "--no-ui",
         "--driving-aids",
+        "--route-markers",
         "--baked-minimap",
         "--no-baked-minimap",
         "--vsync",
@@ -621,6 +624,10 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.anisotropy = parse_number(k, next(), 1, 16);
     else if (k == "--render-scale")
       o.render_scale = parse_number(k, next(), 50, 200);
+    else if (k == "--panini")
+      o.panini = scalar();
+    else if (k == "--panini-squeeze")
+      o.panini_squeeze = scalar();
     else if (k == "--ui-scale")
       o.ui_scale = parse_number(k, next(), 75, 150);
     else if (k == "--supersampling" || k == "--no-supersampling")
@@ -881,6 +888,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.ui = false;
     else if (k == "--driving-aids")
       o.driving_aids = true;
+    else if (k == "--route-markers")
+      o.route_markers = true;
     else if (k == "--no-standins")
       o.standins = false;
     else if (k == "--no-traffic")
@@ -1479,8 +1488,8 @@ Presentation
   --terminal                 Show the live IBIS or EFAD console and printer
   --list-inputs              Enumerate SDL devices without opening a map
   --monitor-inputs           Print raw axes, buttons and hats for --frames ticks (default 500)
-  --controls FILE            Keyboard and raw hardware profile. Use none to skip profiles
-  --check-controls FILE      Validate the profile and print its normalized form without SDL
+  --controls FILE            Keyboard and raw hardware profile; omsi imports Inputs/keyboard.cfg, none skips profiles
+  --check-controls FILE      Print normalized native profile; omsi checks installed keyboard without SDL
   --input-setup              Start in wheel, pedal and button configuration
   --wheel-feedback INDEX     Opt in to the mapped steering wheel at --list-inputs index (0-based)
   --wheel-gain 0..1          Spring and friction gain (0.25), requires --wheel-feedback
@@ -1522,6 +1531,8 @@ Presentation
   --stagger-mirrors / --no-stagger-mirrors  Alternate eligible mirror updates (default on)
   --anisotropy 1..16        Maximum texture anisotropy (default 8)
   --render-scale 50..200    World resolution percentage (default 100)
+  --panini 0..1             Panini widescreen projection strength (default 0)
+  --panini-squeeze 0..1     Vertical framing preservation (default 0.5)
   --supersampling / --no-supersampling  2x supersampling (default off)
   --smaa / --no-smaa          SMAA 1x (default off)
   --smaa-threshold 0.05..0.25 --smaa-steps 4..32
@@ -1565,6 +1576,7 @@ Presentation
   --volume N                 Master volume in [0,1]
   --auto-start-bus            Start new menu-selected buses with driver light
   --driving-aids             Show speed and navigation at startup (F8, off except sweeps)
+  --route-markers            Show authored directional arrows in the world
   --minimap-3d --minimap-buildings  Perspective driving map and building blocks
   --baked-minimap            Sample cached top-down road tiles (default Vanilla)
   --vsync / --no-vsync      Synchronize presentation with the display (default on)

@@ -76,11 +76,12 @@ struct Options {
     bool smaa=false;
     float smaa_threshold=.1f;
     int smaa_steps=16;
+    float panini=0, panini_squeeze=.5f;
     render::GraphicsEffects graphics_effects() const {
         return {hdr, exposure, bloom, bloom_threshold, bloom_radius,
                 wetness, scattering, height_fog, fog_height, snow_effect, snow_size, cascades, cascade_extent,
                 taa, ao, ao_radius, screen_wetness, reflection_range,
-                gi, gi_radius, auto_exposure, exposure_speed, smaa, smaa_threshold, smaa_steps};
+                gi, gi_radius, auto_exposure, exposure_speed, smaa, smaa_threshold, smaa_steps, panini, panini_squeeze};
     }
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
@@ -153,7 +154,7 @@ struct Options {
     std::size_t coupling=0;
     BenchmarkOptions benchmark;
     bool headless=false,hidden=false,vsync=true,audio=true,shadows=true,mirrors=true,ui=true,fullscreen=false;
-    bool mouse_drive=false,start_screen=false,driving_aids=false;
+    bool mouse_drive=false,start_screen=false,driving_aids=false,route_markers=false;
     bool demo=false,autodrive=false,list=false,list_liveries=false,help=false,cold=false,menu=false,diagnostics=false,frame_chart=false,verbose=false,standins=true;
     bool list_maps=false,list_buses=false,list_lines=false,match_trip=false;
     bool explicit_time=false,explicit_trip=false,explicit_frames=false,verify_trip=false;

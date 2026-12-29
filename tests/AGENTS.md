@@ -12,6 +12,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 - Asset opacity tests cover reflective body paint with an empty transparency map, distant paint with an environment mask, and explicit blend overrides.
 - Host contact regression exercises manual impact, AUTO passage through the same wall, and manual takeover with a second impact. Check surface sampling, contact counters, script triggers and retained collision preference.
+- Check authored help-arrow visibility independently of F8 and overlay visibility, quick Aids action toggling, editor-helper exclusion, placement transforms, shadow exclusion and toggling on a reused frame without streaming again.
 
 - `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf and utility instrumentation, project children inside excluded library frames, qualified local/lambda labels, deduced return types and templated operators, output naming, runtime capture suppression, frame sampling across threads, repeated-span limits, slow-span retention and unlimited capture. Exercise file-stream initialization before shutdown and validate full demangled signatures for both C++ ABIs.
 
@@ -64,6 +65,8 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Asset and host regressions cover scenery bounds across hidden meshes, offset origins, unknown animation envelopes, reflected visibility, retained shadows and UK LED signal phase channels, map light influence, ICU400 script opacity and blind selection. Navigation regressions cover the lateral berth target for a long vehicle on a late lane change, short station links, and distinct terminal transfer geometry.
 
 - Verify rear-only exit availability, accepted-transfer exit selection, Kowloon fare-point approach and middle-door alighting, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states. The optional installed Kowloon journey verifies all five 8P calls with a 250 m scenery range.
+- Verify Panini strength and squeeze preference round trips, forward/inverse mapping at 16:9, 21:9 and 32:9, frozen and FSR world resolve, native UI placement and exact Vanilla restoration.
+
 - Verify independent 10 Hz audio script defaults, elapsed time integration, same-tick redraw suppression, optional near and signal transition promotion, player 25/60 Hz execution with 50 Hz native time and retained passenger requests, cadence preference serialization.
 - Check both civilian models for worker determinism and saved journey continuity. Verify distant cruising-speed car spawns with longitudinal clearance, journal previews through version 13, installed manual/demo and AUTO seamless replay, and diagnostic severity and file filtering. Check scaled world captures, spatial edge smoothing, FSR 1 EASU and RCAS output, native UI placement, immutable anisotropic views, UI layout fit and anchored HUD growth. Cover adaptive following around bends, moving brake lights, reaction delays, signal queues and blocked exits at crossings. Exercise long waits behind external player bodies and at red signals in both models without retiring waiting cars.
 
@@ -72,6 +75,8 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Compare approaching audio profiles with direct registration, including exact PCM output, aliases, missing scripts, policy separation, shared files and early demand. Verify rail read-ahead before train publication and compare retained rolling stock against fresh poses, materials, signs and live controls.
 
 - Map asset audit regression covers monotonic phase and unique-reference progress, deduplicated paths, legacy and modern AI lists, human and driver lists, missing mesh, texture and terrain files, Chrono replacements, invalid OSC keywords and the standalone button layout. The host startup-menu fixture checks full-width wrapping and preservation of long missing paths. Run the isolated case with `ctest -R map-asset-audit`. Use `host-test --map-audit GAME_ROOT MAP_NAME` for read-only installed-map reports.
+
+- Control-profile and devices fixtures verify OMSI DirectInput key conversion, modifier chords, duplicate reporting, native persistence, malformed entries and held-action release after modifier changes.
 
 ## Work Guidance
 

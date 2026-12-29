@@ -25,7 +25,7 @@ constexpr std::array<Shortcut, 15> shortcuts{
      {A::None, "Accident", "Clear accident (unavailable)"},
      {A::Workshop, "Repair", "Vehicle maintenance"},
      {A::Workshop, "Fuel", "Wash and refuel"},
-     {A::Hud, "Aids", "Driving information"},
+     {A::RouteMarkers, "Aids", "Route markers"},
      {A::Daytime, "Time", "Day and time"},
      {A::Weather, "Weather", "Weather"},
      {A::Inputs, "Controls", "Input devices"},
@@ -128,7 +128,7 @@ void CommandMenu::draw_grid(render::Frame &frame, const Session &s,
     const bool blocked =
         item.command == A::None || !enabled(item.command, s, ui);
     const bool on = (item.command == A::Autodrive && ui.autodrive) ||
-                    (item.command == A::Hud && ui.aids);
+                    (item.command == A::RouteMarkers && s.options.route_markers);
     const auto state = blocked                 ? MenuIcons::Disabled
                        : focus && pressed == i ? MenuIcons::Active
                        : focus                 ? MenuIcons::Hover

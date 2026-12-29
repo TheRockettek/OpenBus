@@ -148,7 +148,7 @@ Session::Session(Options o, Progress progress)
       landscape(content, selection, options, library) {
   validate_duty(content, options, selection, landscape);
   std::set<fs::path> outputs;
-  const auto controls = options.controls.empty() || options.controls == "none"
+  const auto controls = options.controls.empty() || options.controls == "none" || options.controls == "omsi"
                             ? default_config_file("controls.conf")
                             : options.controls;
   for (const auto &file :
