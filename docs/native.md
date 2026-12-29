@@ -31,7 +31,7 @@ For a guided demonstration press **O** or start with `--autodrive`. The driver o
 
 To change the route itself, use the [native timetable workbench](timetable.md). Open a saved line with `./omsi-linux --timetable-project "$HOME/omsi-plans/training.omt" --match-trip`. The manifest supplies the map and the default line. Use `--tour`, `--trip` and `--trip-count` to select part of that service. Keep the project and its `.omt.data` directory together for future runs, including resume.
 
-Paths containing spaces or shell metacharacters need quoting. `OMSI_DIR` points at the directory containing both `maps` and `Vehicles`. It may be a standalone data tree. The native launcher does not start the Steam client. `--game-dir` has priority over the environment. [Content discovery](build.md#pointing-the-program-at-the-content) explains the default library search.
+Paths containing spaces or shell metacharacters need quoting. `OPENBUS_DIR` points at the directory containing both `maps` and `Vehicles`. It may be a standalone data tree. The native launcher does not start the Steam client. `--game-dir` has priority over the environment. [Content discovery](build.md#pointing-the-program-at-the-content) explains the default library search.
 
 ```sh
 ./omsi-linux --list-maps

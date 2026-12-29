@@ -10,6 +10,8 @@ Owns native/assets/ and its unlisted descendants.
 
 Bound input sizes. Report missing and substituted resources separately. Keep image-format decoding, mesh section reads and procedural image generation visible in focused traces. Aggregate byte, vertex, pixel and compressed-block helpers under those operations.
 
+- Discover optional TurboJPEG through its CMake package or pkg-config, including vcpkg shared and static targets. Enable JPEG decoding and its regression when available; retain display-free builds without the library.
+
 - Decode keyed O3D vertex data using the file header key and option bits before normalizing normals; accept both unencrypted key sentinels.
 
 - Decode little-endian words with a single bounds check using unaligned-safe copies. Keep decoded installed images weakly cached. Decode outside the cache mutex and publish under the lock. Reuse model animation/visibility scratch storage under the model mutex, and preserve independent caller-owned pose history for hidden and visible parts.

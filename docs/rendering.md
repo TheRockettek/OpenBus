@@ -4,7 +4,7 @@ The desktop renderer uses Diligent Engine’s Vulkan backend on Linux and Window
 
 ## Start with a repeatable scene
 
-Run these from the project root after following [the build guide](build.md). The first two work with `OMSI_BUILD_DESKTOP=OFF`. The last command needs the default desktop backend. On a machine without a visible display, use the [offscreen environment](build.md#display-and-audio-checks).
+Run these from the project root after following [the build guide](build.md). The first two work with `OPENBUS_BUILD_DESKTOP=OFF`. The last command needs the default desktop backend. On a machine without a visible display, use the [offscreen environment](build.md#display-and-audio-checks).
 
 ```sh
 ./build/omsi-native --inspect-frame --camera cab --size 800x480
@@ -70,7 +70,7 @@ The example renders on the CPU. It rasterizes opaque world-space face normals, i
 
 ```sh
 cmake -S . -B build/normals -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DOMSI_BACKEND_DIR="$PWD/examples/normals"
+  -DOPENBUS_BACKEND_DIR="$PWD/examples/normals"
 cmake --build build/normals --parallel 4
 ctest --test-dir build/normals --output-on-failure
 env SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy \
@@ -88,7 +88,7 @@ target_link_libraries(omsi_graphics PUBLIC omsi_render PkgConfig::SDL3)
 
 The provider defines exactly one `openbus::render::desktop_backend()` returning a `Backend`. It is called after SDL video initialization, before the SDL window exists. Configure any mandatory platform attributes at that point. Return a persistent name, the additional required window flags and a factory accepting `SDL_Window*`, `ImageLoader` and the requested vertical sync flag. The host adds resizable, high-density, hidden or fullscreen flags where appropriate. It owns the window. Take exclusive ownership of the graphics context, device and swap chain in your provider. Destroy them before SDL closes the window.
 
-With `OMSI_BACKEND_DIR` set, the host does not configure the built-in Diligent provider or its glslang, Fontconfig and SDL_ttf dependencies. PNG capture and the native SDL audio/input path remain available. Use distinct build directories for providers. Leaving the path cached while rebuilding the same directory will continue selecting that provider. Use `-DOMSI_BACKEND_DIR=` to return to the reference renderer.
+With `OPENBUS_BACKEND_DIR` set, the host does not configure the built-in Diligent provider or its glslang, Fontconfig and SDL_ttf dependencies. PNG capture and the native SDL audio/input path remain available. Use distinct build directories for providers. Leaving the path cached while rebuilding the same directory will continue selecting that provider. Use `-DOPENBUS_BACKEND_DIR=` to return to the reference renderer.
 
 Only select a directory you trust. Its CMake code runs as part of configuration. The installation and the contents of the asset tree have no role in selecting a graphics plugin.
 
@@ -365,7 +365,7 @@ The mean vertical speeds match the [windshield calculation](vehicle.md#rain-and-
 
 ### Overlay and capture
 
-Overlay coordinates are drawable pixels with the origin at top left. `app::Canvas` performs UI scaling in the producer. Respect array order. A `Box` uses `x,y,w,h` and a corner radius in `weight`. A `Line` repurposes `w,h` for the absolute endpoint and uses `weight` for thickness. A `Text` stores UTF-8, size in `h` and an optional maximum width in `w`. A `Picture` refers to a texture name and tinted rectangle. The reference provider rasterizes UI strings with SDL_ttf and a Fontconfig-selected font. `OMSI_UI_FONT` can name a local font explicitly. In-world OFT text is already an image by the time it reaches the renderer.
+Overlay coordinates are drawable pixels with the origin at top left. `app::Canvas` performs UI scaling in the producer. Respect array order. A `Box` uses `x,y,w,h` and a corner radius in `weight`. A `Line` repurposes `w,h` for the absolute endpoint and uses `weight` for thickness. A `Text` stores UTF-8, size in `h` and an optional maximum width in `w`. A `Picture` refers to a texture name and tinted rectangle. The reference provider rasterizes UI strings with SDL_ttf and a Fontconfig-selected font. `OPENBUS_UI_FONT` can name a local font explicitly. In-world OFT text is already an image by the time it reaches the renderer.
 
 Disable depth testing for the overlay and use straight-alpha blending. Capture copies the active color attachment to a CPU-readable staging texture and waits for completion. The rows already run top to bottom. Readback respects the mapped stride and swaps red and blue for BGRA swap chains. The output is tightly packed RGBA8. `render::write_png` validates the image and writes it through libpng after the application checks the destination.
 

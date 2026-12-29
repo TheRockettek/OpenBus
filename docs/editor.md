@@ -6,13 +6,13 @@ The installation remains the source of the scenery, textures, roads and base ele
 
 ## Build and start
 
-The interactive editor uses the same SDL3 host boundary and graphics provider as the simulator. The command-line editor also builds with `OMSI_BUILD_DESKTOP=OFF`. [Build options and packages](../README.md) cover the shared dependencies. From the repository root, a desktop build can be started with the following commands.
+The interactive editor uses the same SDL3 host boundary and graphics provider as the simulator. The command-line editor also builds with `OPENBUS_BUILD_DESKTOP=OFF`. [Build options and packages](../README.md) cover the shared dependencies. From the repository root, a desktop build can be started with the following commands.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build --target omsi-editor omsi-native editor-test --parallel
 ctest --test-dir build -R '^editor' --output-on-failure
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 mkdir -p "$HOME/OMSI-projects"
 cd "$HOME/OMSI-projects"
 ```
@@ -41,7 +41,7 @@ To work without a window system, build the same executable in a separate directo
 
 ```sh
 cmake -S /absolute/path/to/source -B build-headless \
-  -DOMSI_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+  -DOPENBUS_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build-headless --target omsi-editor editor-test --parallel
 build-headless/omsi-editor --headless --map Grundorf --command spawns
 ```
@@ -553,7 +553,7 @@ The [synthetic tests](../tests/editor/workspace.cpp) create a private miniature 
 The optional [installation test](../tests/editor/installed.py) checks the Grundorf example, saves and resumes an edited journey, rejects missing or different journals and verifies that the source map's size and modification-time inventory remains unchanged. It also creates the new tile in the Brookfield example, checks the host metadata and tile listing, starts on the virtual ground and resumes a checkpoint there. The optional desktop pass also checks a PNG capture through the actual graphics provider and compares a paint-only scene to its unedited version. It uses a temporary directory outside the installation.
 
 ```sh
-python3 tests/editor/installed.py --game-dir "$OMSI_DIR" --build build --desktop
+python3 tests/editor/installed.py --game-dir "$OPENBUS_DIR" --build build --desktop
 ```
 
 To capture a view independently, pass `--capture FILE.png`, optionally `--size WIDTHxHEIGHT`, `--hidden`, `--frames N` or `--no-ui` to the desktop editor. Capture and hidden mode default to one frame. A fixed-frame window exits after that many presentations. Use `--save` explicitly if the session should persist initial command edits.

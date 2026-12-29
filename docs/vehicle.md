@@ -251,7 +251,7 @@ The generic interface `trigger("horn")` accepts a case-insensitive trigger ident
 A headless build only needs the native script dependencies and C++23. Run these commands from the project root.
 
 ```sh
-cmake -S . -B build/vehicle-check -DOMSI_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/vehicle-check -DOPENBUS_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/vehicle-check --target vehicle-test vehicle-drive
 ctest --test-dir build/vehicle-check --output-on-failure -R '^vehicle$'
 ```
@@ -493,7 +493,7 @@ Steering has finite slew and centre-return rates. For curvature `κ`, longitudin
 The [wheel input guide](controls.md) covers axes, pedals, calibration and profiles. Force effects are **off by default**. To inspect a calculated signal without actuating any hardware, use a headless run. On a desktop build, list devices first and identify the desired **index** in the leftmost column. The configuration pages number devices from one, whereas `--list-inputs` starts at zero.
 
 ```sh
-build/omsi-native --game-dir "$OMSI_DIR" --headless --frames 5 --wheel-feedback 0
+build/omsi-native --game-dir "$OPENBUS_DIR" --headless --frames 5 --wheel-feedback 0
 build/omsi-native --list-inputs
 ```
 
@@ -502,7 +502,7 @@ The headless example prints one `wheel_signal_port=0` line at the end, even in a
 For an interactive drive, substitute the verified index for `0` and start with small gains.
 
 ```sh
-build/omsi-native --game-dir "$OMSI_DIR" --wheel-feedback 0 \
+build/omsi-native --game-dir "$OPENBUS_DIR" --wheel-feedback 0 \
   --wheel-gain 0.10 --wheel-vibration 0.05
 ```
 
@@ -548,7 +548,7 @@ A Diligent host can keep `omsi_vehicle` independent of its renderer. Poll `feedb
 ```sh
 cmake --build build --target vehicle-test vehicle-wheel-test vehicle-feedback
 ctest --test-dir build -R '^vehicle(-wheel)?$' --output-on-failure
-build/native/vehicle/vehicle-feedback "$OMSI_DIR" < fleet.tsv > feedback.tsv
+build/native/vehicle/vehicle-feedback "$OPENBUS_DIR" < fleet.tsv > feedback.tsv
 ```
 
 The desktop-only `vehicle-wheel-test` attaches two virtual SDL wheels and routes commands to a test double. It verifies reversed calibration, neutral position, finite refresh, effect ID zero, muted channels, unsupported effects, limited slot replacement, pause, focus, disconnection, playback failure, profile removal and destruction without commanding a physical wheel. The portable `vehicle-test` covers forward and reverse falloff, surface coefficients, invalid channels, period scaling, an oblique impact and missing terrain. The optional fleet probe uses the [vehicle-fleet inventory](compatibility.md), with one second of warm idle, one second selecting Drive on the brake and six seconds of throttle. It records measured pedal and parking predicates, peak drag, spring, vibration, periods and speed. A zero vibration sample in this short test does not establish that a bus lacks effects at other speeds or over rough surfaces.
@@ -913,13 +913,13 @@ On the local EN92, line 76 toward Krankenhaus lit 1,480 pixels on the 128 × 32 
 
 ### Saved cab verification
 
-The [installed-data test](../tests/vehicle/cab_parity.py) uses the SD84 in `Situations/Linie 5.osn`, Berlin-Spandau on 29 September 1986 at 15:10. Point `OMSI_DIR` at the read-only game directory. The first invocation needs only Python and the native host. The second also needs Pillow, a Vulkan driver and the matching local Windows capture. Both isolate preferences and saved journeys in a temporary directory. Choose a new output filename to keep earlier captures.
+The [installed-data test](../tests/vehicle/cab_parity.py) uses the SD84 in `Situations/Linie 5.osn`, Berlin-Spandau on 29 September 1986 at 15:10. Point `OPENBUS_DIR` at the read-only game directory. The first invocation needs only Python and the native host. The second also needs Pillow, a Vulkan driver and the matching local Windows capture. Both isolate preferences and saved journeys in a temporary directory. Choose a new output filename to keep earlier captures.
 
 ```sh
 host=build/vehicle-dev/cmake/omsi-native
-python3 tests/vehicle/cab_parity.py "$host" "$OMSI_DIR"
+python3 tests/vehicle/cab_parity.py "$host" "$OPENBUS_DIR"
 SDL_VIDEO_DRIVER=offscreen OPENBUS_VULKAN_SOFTWARE=1 \
-  python3 tests/vehicle/cab_parity.py "$host" "$OMSI_DIR" \
+  python3 tests/vehicle/cab_parity.py "$host" "$OPENBUS_DIR" \
   --reference build/lab/gl-cab/cab.png \
   --capture build/vehicle-dev/cab-views/cab-parity.png
 ```

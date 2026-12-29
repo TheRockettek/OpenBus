@@ -7,10 +7,10 @@
 ./build/omsi-core run examples/counter.osc --list
 ./build/omsi-core run examples/counter.osc --frames 4 --at 2:double --events --strict --get count
 </code></pre>
-<p>Set OMSI_DIR to the installed content folder with maps and Vehicles. Then:</p>
-<pre><code class="language-sh">./build/omsi-core map &quot;$OMSI_DIR/maps/Grundorf/global.cfg&quot; --check-terrain
-./build/omsi-core run &quot;$OMSI_DIR/Vehicles/MAN_SD202/MAN_D92.bus&quot; --list
-./build/omsi-core timetable &quot;$OMSI_DIR/maps/Grundorf/TTData/76.ttl&quot; --tour 0 --trip 0
+<p>Set OPENBUS_DIR to the installed content folder with maps and Vehicles. Then:</p>
+<pre><code class="language-sh">./build/omsi-core map &quot;$OPENBUS_DIR/maps/Grundorf/global.cfg&quot; --check-terrain
+./build/omsi-core run &quot;$OPENBUS_DIR/Vehicles/MAN_SD202/MAN_D92.bus&quot; --list
+./build/omsi-core timetable &quot;$OPENBUS_DIR/maps/Grundorf/TTData/76.ttl&quot; --tour 0 --trip 0
 ./omsi-linux --map Grundorf --headless --frames 60 --verbose
 ./omsi-linux --verify-trip --match-trip
 </code></pre>

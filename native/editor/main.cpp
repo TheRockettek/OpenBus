@@ -15,7 +15,7 @@ std::string_view help() {
 Usage: omsi-editor [--game-dir DIR] [--map NAME] [--new FILE | --project FILE]
                    [--headless] [--batch FILE] [--command TEXT] [--save]
 
-  --game-dir DIR     Installed content directory, otherwise OMSI_DIR or Steam
+  --game-dir DIR     Installed content directory, otherwise OPENBUS_DIR or Steam
   --map NAME         Installed map name, defaults to Grundorf for a new session
   --new FILE         New external project. Existing destinations are refused
   --project FILE     Open a native edit journal and its installed map
@@ -115,10 +115,10 @@ int run(int argc, char **argv) {
         "capture, hidden and frame limits need the desktop");
   if ((!options.capture.empty() || options.hidden) && !options.frames)
     options.frames = 1;
-#ifndef OMSI_EDITOR_DESKTOP
+#ifndef OPENBUS_EDITOR_DESKTOP
   if (!headless)
     throw std::runtime_error("this build needs --headless, enable "
-                             "OMSI_BUILD_DESKTOP for the SDL editor");
+                             "OPENBUS_BUILD_DESKTOP for the SDL editor");
 #endif
   const Content content(root.empty() ? app::discover_game() : root);
   options.save_path = file.empty() ? create : file;
@@ -172,7 +172,7 @@ int run(int argc, char **argv) {
       std::cout << "preview only, no journal written\n";
     return 0;
   }
-#ifdef OMSI_EDITOR_DESKTOP
+#ifdef OPENBUS_EDITOR_DESKTOP
   return desktop(controller, options);
 #else
   return 1;

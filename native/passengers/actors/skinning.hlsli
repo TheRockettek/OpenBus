@@ -1,5 +1,5 @@
-#ifndef OMSI_HUMAN_SKINNING
-#define OMSI_HUMAN_SKINNING
+#ifndef OPENBUS_HUMAN_SKINNING
+#define OPENBUS_HUMAN_SKINNING
 
 // Bind one buffer per posed actor. The host supplies Palette::data() in
 // column-major order, with the inverse bind already included. Positions

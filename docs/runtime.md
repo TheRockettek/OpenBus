@@ -44,13 +44,13 @@ The example executable and its CTest entries are built when `BUILD_TESTING` is e
 
 ### Inspect an installed bus and map
 
-Here `OMSI_DIR` is a content directory as in [the build guide](build.md#pointing-the-program-at-the-content). The core commands take filesystem paths directly. They do not search Steam libraries or infer an installation from the current working directory.
+Here `OPENBUS_DIR` is a content directory as in [the build guide](build.md#pointing-the-program-at-the-content). The core commands take filesystem paths directly. They do not search Steam libraries or infer an installation from the current working directory.
 
 ```sh
-BUS="$OMSI_DIR/Vehicles/MAN_SD202/MAN_D92.bus"
-MAP="$OMSI_DIR/maps/Grundorf"
+BUS="$OPENBUS_DIR/Vehicles/MAN_SD202/MAN_D92.bus"
+MAP="$OPENBUS_DIR/maps/Grundorf"
 LINE="$MAP/TTData/76.ttl"
-DEPOT="$OMSI_DIR/Vehicles/MAN_SD202/Grundorf.hof"
+DEPOT="$OPENBUS_DIR/Vehicles/MAN_SD202/Grundorf.hof"
 
 ./build/omsi-core run "$BUS" --list
 ./build/omsi-core map "$MAP/global.cfg"
@@ -277,7 +277,7 @@ The driving host separates a read-only content root from writable captures, trac
 The standalone `omsi-core map` checker rejects duplicate coordinates by default. Add `--first-tile` for the same selection rule used by the application. `--check-terrain` validates each referenced grid that is present and counts missing files separately. Missing terrain is an error when explicitly sampling that tile.
 
 ```sh
-./build/omsi-core map "$OMSI_DIR/maps/Yorkshire/global.cfg" --first-tile --check-terrain
+./build/omsi-core map "$OPENBUS_DIR/maps/Yorkshire/global.cfg" --first-tile --check-terrain
 ./build/omsi-core map "$MAP/global.cfg" --tile 0 0 --point 100 100
 ```
 

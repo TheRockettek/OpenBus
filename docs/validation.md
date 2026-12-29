@@ -8,11 +8,11 @@ For the fixed-camera report, original frame comparisons and the two reported scr
 
 ## Prepare the environment
 
-From the checkout root, point `OMSI_DIR` at the local data root. Keep all outputs in a separate build directory. Use a separate directory per compiler and configuration. The executable prints errors on standard error and a compact report on standard output.
+From the checkout root, point `OPENBUS_DIR` at the local data root. Keep all outputs in a separate build directory. Use a separate directory per compiler and configuration. The executable prints errors on standard error and a compact report on standard output.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
-test -d "$OMSI_DIR/maps" && test -d "$OMSI_DIR/Vehicles"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+test -d "$OPENBUS_DIR/maps" && test -d "$OPENBUS_DIR/Vehicles"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 4
 mkdir -p build/validation
@@ -50,7 +50,7 @@ Use `ctest --test-dir build -N` for the configured inventory. For a failed case 
 
 ```sh
 cmake --build build --target omsi-native controls-verify --parallel 4
-python3 -u tests/app/installed.py --game-dir "$OMSI_DIR" --build build --desktop --berlin
+python3 -u tests/app/installed.py --game-dir "$OPENBUS_DIR" --build build --desktop --berlin
 ```
 
 [The driver](../tests/app/installed.py) runs binaries from a temporary working directory. It supplies the installation path explicitly, checks the ELF header and direct dependencies, captures stdout and stderr, applies timeouts and discards its own temporary files on completion. `--desktop` includes software Vulkan captures on Linux and [SDL input checks](../tests/app/controls.cpp). `--berlin` opts into the long city test and dated timetable checks. A CPU-only run omits `--desktop` and the `controls-verify` build target. The specific stock tests expect the named Grundorf, MAN and, when requested, Berlin files.
@@ -59,12 +59,12 @@ For recurring local development integrate the host checks into an ordinary CTest
 
 ```sh
 cmake -S . -B build/installed -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DOMSI_TEST_GAME_DIR="$OMSI_DIR" -DOMSI_TEST_BERLIN=ON
+  -DOPENBUS_TEST_GAME_DIR="$OPENBUS_DIR" -DOPENBUS_TEST_BERLIN=ON
 cmake --build build/installed --parallel 4
 ctest --test-dir build/installed -L installed --output-on-failure
 ```
 
-An empty `OMSI_TEST_GAME_DIR` removes the installed suite at the next configure. The default desktop provider adds graphics tests to this integration. The example normals provider is a diagnostic renderer, so the stock screenshot assertions are omitted for an external provider.
+An empty `OPENBUS_TEST_GAME_DIR` removes the installed suite at the next configure. The default desktop provider adds graphics tests to this integration. The example normals provider is a diagnostic renderer, so the stock screenshot assertions are omitted for an external provider.
 
 ### What a verified service proves
 
@@ -179,7 +179,7 @@ The integration suite is intentionally small enough for repeated development. Ru
 ### Original situations and cameras
 
 ```sh
-python3 tests/app/situations.py --game-dir "$OMSI_DIR" --build build \
+python3 tests/app/situations.py --game-dir "$OPENBUS_DIR" --build build \
   --frames 40 --resume --all-views --require-all >build/validation/situations.tsv
 ```
 
@@ -189,10 +189,10 @@ python3 tests/app/situations.py --game-dir "$OMSI_DIR" --build build \
 
 ```sh
 cmake --build build --target vehicle-fleet --parallel 4
-build/native/vehicle/vehicle-fleet "$OMSI_DIR" >build/validation/fleet.tsv
-python3 tests/app/scenes.py --game-dir "$OMSI_DIR" --build build \
+build/native/vehicle/vehicle-fleet "$OPENBUS_DIR" >build/validation/fleet.tsv
+python3 tests/app/scenes.py --game-dir "$OPENBUS_DIR" --build build \
   --maps --render --require-all >build/validation/map-views.tsv
-python3 tests/app/scenes.py --game-dir "$OMSI_DIR" --build build \
+python3 tests/app/scenes.py --game-dir "$OPENBUS_DIR" --build build \
   --fleet build/validation/fleet.tsv --views cab exterior --render \
   --require-all >build/validation/bus-views.tsv
 ```
@@ -212,21 +212,21 @@ See [physical controls](controls.md) for the virtual device and real-hardware pr
 Use the same build root throughout. Some installed checks are excluded from the normal build and need an explicit target. Specific arguments and optional assets are documented alongside each module.
 
 ```sh
-python3 tests/installed.py --game-dir "$OMSI_DIR" --exe build/omsi-core --all-lines
+python3 tests/installed.py --game-dir "$OPENBUS_DIR" --exe build/omsi-core --all-lines
 cmake --build build --parallel 4 --target assets-installed situation-installed \
   vehicle-drive vehicle-fleet ticketing-installed passengers-installed \
   world-verify collision-verify navigation-verify scheduled-verify
-build/native/assets/assets-installed "$OMSI_DIR"
-build/native/situation/situation-installed "$OMSI_DIR"
-build/native/vehicle/vehicle-drive "$OMSI_DIR"
-build/native/passengers/passengers-installed "$OMSI_DIR"
-build/native/ticketing/ticketing-installed "$OMSI_DIR"
-build/native/world/world-verify "$OMSI_DIR" Grundorf Berlin-Spandau
-build/native/world/collision-verify "$OMSI_DIR" Grundorf Berlin-Spandau
-build/native/navigation/navigation-verify "$OMSI_DIR" --berlin --collisions
-build/native/navigation/navigation-verify "$OMSI_DIR" --chrono --collisions
-build/native/navigation/navigation-verify "$OMSI_DIR" --tours
-build/native/navigation/scheduled-verify "$OMSI_DIR" --sweep
+build/native/assets/assets-installed "$OPENBUS_DIR"
+build/native/situation/situation-installed "$OPENBUS_DIR"
+build/native/vehicle/vehicle-drive "$OPENBUS_DIR"
+build/native/passengers/passengers-installed "$OPENBUS_DIR"
+build/native/ticketing/ticketing-installed "$OPENBUS_DIR"
+build/native/world/world-verify "$OPENBUS_DIR" Grundorf Berlin-Spandau
+build/native/world/collision-verify "$OPENBUS_DIR" Grundorf Berlin-Spandau
+build/native/navigation/navigation-verify "$OPENBUS_DIR" --berlin --collisions
+build/native/navigation/navigation-verify "$OPENBUS_DIR" --chrono --collisions
+build/native/navigation/navigation-verify "$OPENBUS_DIR" --tours
+build/native/navigation/scheduled-verify "$OPENBUS_DIR" --sweep
 ```
 
 The [runtime reference](runtime.md) describes the script checks. [Assets](assets.md) includes model and font audits and the optional synthetic GLB fixture. [Navigation](navigation.md), [scheduled traffic](scheduled-traffic.md) and [contacts](collision.md) explain the geometric tolerances. [Vehicle compatibility](compatibility.md) lists the exact fleet criteria and remaining failures. [Passenger](passengers.md), [ticketing](ticketing.md) and [audio](audio.md) include additional installed probes.
@@ -234,9 +234,9 @@ The [runtime reference](runtime.md) describes the script checks. [Assets](assets
 ## Read-only installation audit
 
 ```sh
-python3 tests/source_audit.py record "$OMSI_DIR" build/validation/before.json
+python3 tests/source_audit.py record "$OPENBUS_DIR" build/validation/before.json
 ./omsi-linux --verify-trip --match-trip
-python3 tests/source_audit.py compare "$OMSI_DIR" build/validation/before.json
+python3 tests/source_audit.py compare "$OPENBUS_DIR" build/validation/before.json
 ```
 
 The record command creates a new file exclusively. Use a fresh path to record a new baseline. The [audit script](../tests/source_audit.py) records relative names, inode numbers, sizes, modes, modification times and metadata-change times of files and subdirectories. It additionally hashes the regular files `Omsi.exe`, `options.cfg` and `logfile.txt` and the `.osn` and `.owt` files. Access times are omitted because reading can change them. The check compares the union of paths so additions and removals are visible.

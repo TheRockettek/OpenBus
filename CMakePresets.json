@@ -14,7 +14,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "BUILD_TESTING": "ON",
-        "OMSI_BUILD_DESKTOP": "ON"
+        "OPENBUS_BUILD_DESKTOP": "ON"
       }
     },
     {
@@ -23,7 +23,7 @@
       "inherits": "desktop",
       "binaryDir": "${sourceDir}/build/dev-headless",
       "cacheVariables": {
-        "OMSI_BUILD_DESKTOP": "OFF"
+        "OPENBUS_BUILD_DESKTOP": "OFF"
       }
     },
     {
@@ -64,7 +64,7 @@
       "name": "windows-clang-headless",
       "inherits": "windows-clang-desktop",
       "binaryDir": "${sourceDir}/build/windows-clang-headless",
-      "cacheVariables": { "OMSI_BUILD_DESKTOP": "OFF" }
+      "cacheVariables": { "OPENBUS_BUILD_DESKTOP": "OFF" }
     },
     {
       "name": "windows-headless",
@@ -72,7 +72,7 @@
       "inherits": "windows-desktop",
       "binaryDir": "${sourceDir}/build/windows-headless",
       "cacheVariables": {
-        "OMSI_BUILD_DESKTOP": "OFF"
+        "OPENBUS_BUILD_DESKTOP": "OFF"
       }
     }
   ],

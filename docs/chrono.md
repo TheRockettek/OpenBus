@@ -9,9 +9,9 @@ A base map remains usable without any Chrono content. All parsing is read-only. 
 The commands below use a Linux build with the desktop backend disabled. Replace the installation root when necessary.
 
 ```sh
-cmake -S . -B build/calendar -DOMSI_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/calendar -DOPENBUS_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/calendar --target omsi-native chrono-test situation-test --parallel
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 RUN=build/calendar/omsi-native
 
 "$RUN" --map Berlin-Spandau --chrono --date 1986-09-29 --list-lines
@@ -131,7 +131,7 @@ The timetable resolver uses one effective record per directed station pair. It d
 
 ```sh
 ctest --test-dir build/calendar -R '^(chrono|situation)$' --output-on-failure
-build/calendar/native/world/chrono-test "$OMSI_DIR"
+build/calendar/native/world/chrono-test "$OPENBUS_DIR"
 ```
 
 Without a game root, [chrono-test](../tests/world/chrono.cpp) uses generated files and a temporary terrain grid. It checks both date boundaries, a layer with only an end, out-of-order directory creation, type and label replacement, a deleted parent and spline, attachment remapping, group-specific rule removal, changes targeting earlier additions, unknown selectors and an invalid type. The [situation test](../tests/situation/situation.cpp) independently verifies deactivation and reintroduction, mixed-layer distances, missing dependencies, inheritance and rejected stale selections.

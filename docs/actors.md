@@ -9,15 +9,15 @@ The [passenger simulation](passengers.md) decides where a rider is and what the 
 Use the existing project build directory or configure a separate one. The desktop build uses the project's selected `omsi_graphics` backend. The CPU build needs the normal non-desktop project dependencies.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 cmake -S . -B build/actors -DCMAKE_BUILD_TYPE=Release \
-  -DOMSI_BUILD_DESKTOP=ON -DBUILD_TESTING=ON -DOMSI_TEST_GAME_DIR="$OMSI_DIR"
+  -DOPENBUS_BUILD_DESKTOP=ON -DBUILD_TESTING=ON -DOPENBUS_TEST_GAME_DIR="$OPENBUS_DIR"
 cmake --build build/actors --target omsi-human actors-test actors-installed actors-live -j2
 build/actors/omsi-human --list
 build/actors/omsi-human --human aXYZ/man01.hum --activity walk --play
 ```
 
-For a CPU-only machine use `-DOMSI_BUILD_DESKTOP=OFF` at configure time. The executable is still called `omsi-human` and installs in the same binary directory. On a desktop build use `--headless` to evaluate one pose without opening a window.
+For a CPU-only machine use `-DOPENBUS_BUILD_DESKTOP=OFF` at configure time. The executable is still called `omsi-human` and installs in the same binary directory. On a desktop build use `--headless` to evaluate one pose without opening a window.
 
 ```sh
 build/actors/omsi-human --controls
@@ -26,7 +26,7 @@ build/actors/omsi-human --headless --activity walk --phase .35 --play --frames 8
   --right --reach --look --target .17 1.27 .33 --palette
 ```
 
-`--game-dir DIR` overrides `OMSI_DIR`. If neither is set the default Steam path above is used. `--controls` needs no installation. `--list` enumerates regular, non-symlink `.hum` files under `Humans` in path order. `--human` accepts a listed file, the corresponding path under `Humans` or its resolved path. The default actor is `aXYZ/man01.hum` if present, otherwise the first listed definition. Choosing an unavailable actor directly returns an error. The previous/next controls can skip unavailable actors and show the last skipped filename.
+`--game-dir DIR` overrides `OPENBUS_DIR`. If neither is set the default Steam path above is used. `--controls` needs no installation. `--list` enumerates regular, non-symlink `.hum` files under `Humans` in path order. `--human` accepts a listed file, the corresponding path under `Humans` or its resolved path. The default actor is `aXYZ/man01.hum` if present, otherwise the first listed definition. Choosing an unavailable actor directly returns an error. The previous/next controls can skip unavailable actors and show the last skipped filename.
 
 ### Desktop controls
 

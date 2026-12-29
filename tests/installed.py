@@ -170,7 +170,7 @@ def test(game, exe, all_lines):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--game-dir", type=Path, default=os.getenv("OMSI_DIR"))
+    parser.add_argument("--game-dir", type=Path, default=os.getenv("OPENBUS_DIR"))
     parser.add_argument("--exe", type=Path, default=BASE / "build/omsi-core")
     parser.add_argument("--all-lines", action="store_true", help="open every stock scheduled departure")
     options = parser.parse_args()

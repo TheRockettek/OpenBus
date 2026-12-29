@@ -124,7 +124,7 @@ The optional [fleet probe](../tests/vehicle/fleet.cpp) uses an installed-content
 
 ```sh
 GAME="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
-cmake -S . -B build/native -DOMSI_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/native -DOPENBUS_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/native --target vehicle-fleet vehicle-compat script-test
 ctest --test-dir build/native -R '^(script|vehicle-compat)$' --output-on-failure
 build/native/native/vehicle/vehicle-fleet "$GAME" > build/native/fleet.tsv
@@ -383,7 +383,7 @@ The two classifications overlap. A bus can have both, one or neither interface. 
 Build the desktop audio library and use the installed-policy TSV from the driving check as input. The second probe selects the `controlled` and `single-door` rows. It can also consume a filtered file. The output records the relative path, request accepted, stop lamp state, distinct forward stops, accepted interior PA events, HOF replacements and whether the cumulative count stayed aligned after every stand. The last field is false for a silent vehicle. Each row is tab-separated.
 
 ```sh
-cmake -S . -B build/native-audio -DOMSI_BUILD_DESKTOP=ON -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/native-audio -DOPENBUS_BUILD_DESKTOP=ON -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/native-audio --target audio-drive audio-test
 ctest --test-dir build/native-audio -R '^audio$' --output-on-failure
 build/native-audio/native/audio/audio-drive "$GAME" --fleet < build/native/fleet.tsv > build/native/pa.tsv

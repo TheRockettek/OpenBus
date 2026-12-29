@@ -53,11 +53,11 @@ template <class T> T number(std::string_view arg, T lo, T hi) {
 }
 
 fs::path default_root() {
-  if (const auto *env = std::getenv("OMSI_DIR"); env && *env)
+  if (const auto *env = std::getenv("OPENBUS_DIR"); env && *env)
     return env;
   if (const auto *home = std::getenv("HOME"))
     return fs::path(home) / ".local/share/Steam/steamapps/common/OMSI 2";
-  throw std::runtime_error("supply --game-dir DIR or OMSI_DIR");
+  throw std::runtime_error("supply --game-dir DIR or OPENBUS_DIR");
 }
 
 Pose load_pose(const fs::path &file) {
@@ -235,7 +235,7 @@ int main(int argc, char **argv) try {
     options.file = candidate.empty() ? view.files.front() : candidate;
   }
   view.load(options.file, options.ratio, options.livery);
-#ifdef OMSI_ACTOR_DESKTOP
+#ifdef OPENBUS_ACTOR_DESKTOP
   if (!options.headless)
     desktop(view, options);
   else

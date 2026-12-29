@@ -81,12 +81,12 @@ The following inventory uses the base placements, without a date overlay. A matc
 London contains 801 raw stop records. Object 126384 in `tile_-1_10.map` references spline index −1. The loader reports the missing parent and omits that placement. Guessing a location would put a stop on an unrelated road. The remaining unmatched records need an original view or an identified service before making a claim about visibility there.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 cmake --build build --target world-test passengers-test waiting-verify
 ctest --test-dir build -R '^(world|passengers)$' --output-on-failure
 for map in London Grundorf Berlin-Spandau
 do
-  build/native/world/waiting-verify "$OMSI_DIR" "$map" > "build/waiting-$map.tsv"
+  build/native/world/waiting-verify "$OPENBUS_DIR" "$map" > "build/waiting-$map.tsv"
 done
 ```
 

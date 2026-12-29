@@ -78,7 +78,9 @@ Default section order:
 ## User Preferences
 
 - Keep the root README focused on OpenBus, its capabilities, setup, usage and developer documentation. Maintain agent workflow instructions in AGENTS.md.
+- Use OpenBus names for project-owned variables, functions and comments; retain OMSI when referring to the original game or its formats. Do not use or document legacy project variable names.
 - Prefer the newest supported C++ language mode. Use portable standard-library features, clear function names, and concise function and inline comments explaining contracts, invariants and non-obvious algorithms. Preserve measured behavior and benchmark performance changes.
+- Suppress Clang C++98 compatibility warnings in project and dependency builds while retaining other diagnostics.
 
 - Preserve visual parity for performance changes. Expose substantial visual trade-offs as an optional named implementation alongside Vanilla. Prepare assets concurrently when safe and retain deterministic publication and initial terrain availability.
 

@@ -32,7 +32,7 @@ def export_layouts(meta, rtti):
         "// OMSI local reference layouts from Delphi RTTI. Little-endian storage only.",
         "// An address is an opaque 32-bit value. No native pointers or game code are present.",
         "// Copy bytes into a value before inspecting it. Do not cast unaligned file data.",
-        "#ifndef OMSI_LOCAL_LAYOUTS_HPP", "#define OMSI_LOCAL_LAYOUTS_HPP",
+        "#ifndef OPENBUS_LOCAL_LAYOUTS_HPP", "#define OPENBUS_LOCAL_LAYOUTS_HPP",
         "#include <cstddef>", "#include <cstdint>", "",
         "namespace openbus::abi32 {", "#pragma pack(push, 1)",
         "struct Address { std::uint32_t value; };",

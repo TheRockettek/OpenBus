@@ -17,7 +17,7 @@ Keep Windows and Linux semantics aligned for root containment, temporary files, 
 
 - `trace_detail.hpp` marks high-frequency implementation boundaries that omit compiler instrumentation in focused builds. `OPENBUS_TRACE_DETAILED=ON` restores those hooks. Keep cold operations and meaningful parent timings visible.
 
-- `diligent_desktop.cpp` translates SDL window properties into borrowed Win32, X11 or Wayland handles for the built-in desktop provider. It also selects the native UI font, honoring `OMSI_UI_FONT` before looking up a system font. Compile this bridge only into that provider. SDL owns the window and display connection.
+- `diligent_desktop.cpp` translates SDL window properties into borrowed Win32, X11 or Wayland handles for the built-in desktop provider. It selects the native UI font using `OPENBUS_UI_FONT` before looking up a system font. Compile this bridge only into that provider. SDL owns the window and display connection.
 
 - `steam.cpp` initializes an optional desktop Steam session as OMSI 2 (252530), keeps it alive until the desktop exits, and continues when Steam is unavailable. `OPENBUS_STEAM_API_PATH` selects a redistributable library. Prefer the flat Steamworks initializer for detailed failure diagnostics, with the legacy safe initializer as a fallback.
 

@@ -7,7 +7,7 @@ Scheduled buses are local, timetable-driven actors on the same roads as the play
 These examples assume a normal local installation and a build made with CMake from the repository root.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 cmake -S . -B build-service -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build-service --target omsi-native scheduled-verify duty-verify catalog-test traffic-test -j 3
 
@@ -18,10 +18,10 @@ build-service/omsi-native --headless --map Berlin-Spandau --spawn 36 \
     --schedule none --date 1992-06-01 --time 12:10:00 --buses 8 \
     --frames 9000 --verbose
 
-build-service/native/navigation/scheduled-verify "$OMSI_DIR" --sweep --chrono
+build-service/native/navigation/scheduled-verify "$OPENBUS_DIR" --sweep --chrono
 ```
 
-Entry 36 on this installation is near U Rathaus Spandau. The headless command observes three simulated minutes. The first command needs desktop support. For simulation only, add `-DOMSI_BUILD_DESKTOP=OFF` to the configure command. Set `--schedule none` to observe network service without claiming a player departure. Set `--buses 0` to remove only scheduled buses. [Scheduled rail traffic](rail.md) has a separate `--trains` cap. Use `--no-traffic` to suppress buses, trains, cars and walkers together. A target of eight is a cap. A quiet timetable, a distant observer, occupied lanes or an empty service day can produce fewer actors.
+Entry 36 on this installation is near U Rathaus Spandau. The headless command observes three simulated minutes. The first command needs desktop support. For simulation only, add `-DOPENBUS_BUILD_DESKTOP=OFF` to the configure command. Set `--schedule none` to observe network service without claiming a player departure. Set `--buses 0` to remove only scheduled buses. [Scheduled rail traffic](rail.md) has a separate `--trains` cap. Use `--no-traffic` to suppress buses, trains, cars and walkers together. A target of eight is a cap. A quiet timetable, a distant observer, occupied lanes or an empty service day can produce fewer actors.
 
 ## Ownership and integration
 
@@ -159,9 +159,9 @@ For example, `--time 04:08:10 --take-duty 1 --estimate-load --no-map-demand --ve
 
 ```sh
 ctest --test-dir build-service -R '^catalog$' --output-on-failure
-build-service/native/navigation/duty-verify "$OMSI_DIR" --search --berlin
-build-service/native/navigation/duty-verify "$OMSI_DIR" --berlin
-build-service/native/navigation/duty-verify "$OMSI_DIR" --articulated
+build-service/native/navigation/duty-verify "$OPENBUS_DIR" --search --berlin
+build-service/native/navigation/duty-verify "$OPENBUS_DIR" --berlin
+build-service/native/navigation/duty-verify "$OPENBUS_DIR" --articulated
 ```
 
 The synthetic catalog test covers a profile selected by a line, explicit hours after 24, a Friday to Saturday label reset, holiday exclusions, clock wrap, malformed snapshots, moved poses, a changed profile, an invalid continuation and manual relief. The installed verifier checks both list and live actor transfers. Its Grundorf runs drive the remaining six passenger calls in one trip and twelve over two trips. The additional Berlin mode checks daytime and previous-day starts in two Chrono eras. The `--articulated` option requires the installed GN92, AG280 and VHA32598. It checks each trailer footprint against other road users every tick, initially moving at 04∶08∶10. The test repeats each model with the ordinary empty handover and with `--estimate-load --no-map-demand`. The earlier boarding history changes the passenger count and door timings. At Elsterplatz the same vehicle can now meet a different queue at the left turn. The checks require service completion, balanced passenger totals and zero contacts on every drive. The measured candidate counts are map-wide and independent of the separate local sweep below.

@@ -53,7 +53,7 @@ The [cash counter test](../tests/ticketing/installed.cpp) uses the Berlin 1 pack
 
 None skips the extra random draws for product and payment. Later validator outcomes can consequently differ from the other two runs despite the same seed. Easy and Advanced choose the same products and payments in this test. Printer controls change how each purchase is fulfilled.
 
-For the integrated comparison, run these commands with `OMSI_DIR` pointing at the installation. They use the default Grundorf line 76, first trip, starting vehicle and clock.
+For the integrated comparison, run these commands with `OPENBUS_DIR` pointing at the installation. They use the default Grundorf line 76, first trip, starting vehicle and clock.
 
 ```sh
 build/native/omsi-native --verify-trip --ticket-mode 0

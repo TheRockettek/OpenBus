@@ -7,8 +7,8 @@ The player route, timetable catalog and automatic driver are CPU-side C++23 comp
 A local installation supplies the vehicle, map, depot, fonts, schedule, scripts and tickets. The following commands build the simulation-only executable from the repository root. A desktop build can run the same controls in a window by enabling the desktop target and omitting `--headless`.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
-cmake -S . -B build-service -DCMAKE_BUILD_TYPE=Release -DOMSI_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+cmake -S . -B build-service -DCMAKE_BUILD_TYPE=Release -DOPENBUS_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON
 cmake --build build-service --target omsi-native navigation-verify -j 3
 
 build-service/omsi-native --headless --autodrive --map Grundorf \
@@ -17,7 +17,7 @@ build-service/omsi-native --headless --autodrive --map Grundorf \
 build-service/omsi-native --headless --autodrive --map Grundorf \
     --schedule 76.ttl --tour 0 --trip 1 --spawn 3 --frames 22500
 
-build-service/native/navigation/navigation-verify "$OMSI_DIR"
+build-service/native/navigation/navigation-verify "$OPENBUS_DIR"
 ```
 
 Trip 0 runs from Bauernhof to Krankenhaus. Trip 1 uses the opposite direction, with a different starting entry point. The first two scheduled markers on each service share a stop name. They represent separate places on the turning loop. Keep their object IDs when matching stations. The application indexes tours, trips and spawns from zero.
@@ -282,7 +282,7 @@ The route samples the clock at start and on each tick. It freezes the admitted c
 
 ### Validating handovers
 
-`navigation-verify "$OMSI_DIR" --handovers` checks the installed catalog independently of driving a complete trip. It looks at every adjacent available pair on a user line with at least two rows on each side. It counts pairs sharing a stop ID and separately reports differing stands. For each distinct pair of trip names sharing the same terminal it loads the two profiles, assembles the schedule, decodes the transfer's road paths and checks that exactly one shared row remains. The ordinary loader also rejects a missing stand, overlapping service times, a request past the end of the tour or a different terminal ID.
+`navigation-verify "$OPENBUS_DIR" --handovers` checks the installed catalog independently of driving a complete trip. It looks at every adjacent available pair on a user line with at least two rows on each side. It counts pairs sharing a stop ID and separately reports differing stands. For each distinct pair of trip names sharing the same terminal it loads the two profiles, assembles the schedule, decodes the transfer's road paths and checks that exactly one shared row remains. The ordinary loader also rejects a missing stand, overlapping service times, a request past the end of the tour or a different terminal ID.
 
 | Reference map | Same-ID adjacencies | Distinct pairs joined | Different stands |
 | --- | ---: | ---: | ---: |
@@ -438,11 +438,11 @@ The optional `navigation-verify` executable uses the local installation. Its nor
 ```sh
 cmake --build build-service --target catalog-test world-test traffic-test navigation-verify -j 3
 ctest --test-dir build-service -R '^(catalog|world|traffic)$' --output-on-failure
-build-service/native/navigation/navigation-verify "$OMSI_DIR" --berlin
-build-service/native/navigation/navigation-verify "$OMSI_DIR" --chrono --platform --collisions
-build-service/native/navigation/navigation-verify "$OMSI_DIR" --tours --manual --collisions
-build-service/native/navigation/navigation-verify "$OMSI_DIR" --night --collisions
-build-service/native/navigation/navigation-verify "$OMSI_DIR" --handovers
+build-service/native/navigation/navigation-verify "$OPENBUS_DIR" --berlin
+build-service/native/navigation/navigation-verify "$OPENBUS_DIR" --chrono --platform --collisions
+build-service/native/navigation/navigation-verify "$OPENBUS_DIR" --tours --manual --collisions
+build-service/native/navigation/navigation-verify "$OPENBUS_DIR" --night --collisions
+build-service/native/navigation/navigation-verify "$OPENBUS_DIR" --handovers
 ```
 
 For each run the verifier checks marker identities, catalog arrival, heading-compatible entry, every resolved path reference, ordered start and end distances, and agreement between both clipped line endpoints and the guide samples within a millimetre. Joins must remain below 0.10 m on Grundorf and 0.50 m on Berlin. Every tick checks bounded controls, road contact and bus displacement under 0.75 m. Every passenger call requires a stationary bus in platform range, an open front door and a distance below 10 m from the marker. A waypoint must advance exactly one row, keep both door groups below one tenth travel and preserve onboard count. Except for an origin or a designated halt, its crossing speed must exceed 0.1 m/s. Road report checks require an available guide reading on over half the ticks, at least one recorded signal crossing and consistent flags, aspect availability and counters. A red entry or a speed warning fails the test at the first affected tick. For red entries the exception identifies the signal owner and slot from the preceding approach reading. The verifier also requires at least one stationary signal wait, balanced final passenger counts, no resets or unhandled script callbacks, plausible driven distance and a final state in Neutral with closed doors and parking brake applied.
@@ -547,7 +547,7 @@ All trip numbers in the table are inclusive and zero-based. The start time refer
 
 The 13N depot movement includes eight pass points before the public leg toward Stadtgrenze. The 5 depot departure is also a regression for a [graded approach through a junction](world.md#fitting-a-junction-to-a-sloping-approach). The overnight 5 and 130 examples leave Nervenklinik, reach Rathaus Spandau and return. The later 5 pair and the 92E example continue to a depot after the last passenger platform. Passengers alight at the final public call and the driver completes the remaining points with the doors closed. The dated 137 depot pair continues to Falkensee, while its 130 counterpart continues from Nervenklinik to U Ruhleben.
 
-Run `navigation-verify "$OMSI_DIR" --night` to repeat all nine checks on the installation. Adding `--collisions` includes scene and dynamic contact checks. The verifier requires the expected number of rows and waypoints, an open door at every passenger call and a transfer to the next trip of the selected tour. The nine reference runs with collision queries covered about 116.8 km, passed 276 measured signals and reported zero contacts, red entries or speed warnings.
+Run `navigation-verify "$OPENBUS_DIR" --night` to repeat all nine checks on the installation. Adding `--collisions` includes scene and dynamic contact checks. The verifier requires the expected number of rows and waypoints, an open door at every passenger call and a transfer to the next trip of the selected tour. The nine reference runs with collision queries covered about 116.8 km, passed 276 measured signals and reported zero contacts, red entries or speed warnings.
 
 ### Through-run and manual checks
 
@@ -572,10 +572,10 @@ The manual verifier requires zero throttle and a measured clutch position above 
 
 ```sh
 cmake --build build-service --target optional-verify -j 3
-build-service/native/navigation/optional-verify "$OMSI_DIR"
-build-service/native/navigation/optional-verify "$OMSI_DIR" --verbose 'Berlin 300'
-build-service/native/navigation/optional-verify "$OMSI_DIR" --drive 'London' 'DBC_Map'
-build-service/native/navigation/optional-verify "$OMSI_DIR" --drive
+build-service/native/navigation/optional-verify "$OPENBUS_DIR"
+build-service/native/navigation/optional-verify "$OPENBUS_DIR" --verbose 'Berlin 300'
+build-service/native/navigation/optional-verify "$OPENBUS_DIR" --drive 'London' 'DBC_Map'
+build-service/native/navigation/optional-verify "$OPENBUS_DIR" --drive
 
 build-service/omsi-native --headless --verify-trip --match-trip \
   --map 'London' --schedule 12.ttl --tour 0 --trip 1

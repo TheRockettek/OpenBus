@@ -50,8 +50,12 @@ class Profile(unittest.TestCase):
             f.write_bytes(b"original")
         self.mesh = Path("Sceneryobjects/Sign/test.X")
         (self.game / self.mesh).write_bytes(X)
-        with patch.dict(os.environ, {"OMSI_DIR": ""}):
+        with patch.dict(os.environ, {"OPENBUS_DIR": ""}):
             self.install = find_install(self.steam)
+
+    def test_content_environment(self):
+        with patch.dict(os.environ, {"OPENBUS_DIR": str(self.game)}):
+            self.assertEqual(find_install(self.steam).game, self.game)
 
     def test_material_conversion(self):
         self.assertEqual(material_floats(X), ADAPTED)

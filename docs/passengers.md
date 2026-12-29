@@ -9,12 +9,12 @@ The timetable or service layer decides how many people board and alight. The cab
 The first check uses a small original test cabin with two seats, a standing place and a one-way aisle. It requires no installed content or graphics device.
 
 ```sh
-cmake -S . -B build/vehicle-passengers -DOMSI_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/vehicle-passengers -DOPENBUS_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/vehicle-passengers --target passengers-test
 ctest --test-dir build/vehicle-passengers --output-on-failure -R '^passengers$'
 ```
 
-Build the installed-data test explicitly or supply `-DOMSI_TEST_GAME_DIR=...` at configuration to include it in `ctest -R '^installed-passengers It opens the local SD202, SD200 and NL/NG vehicle definitions and walks every passenger position through a full boarding and alighting cycle. The original data remains in its installation.`. It opens the local SD202, SD200 and NL/NG vehicle definitions and walks every passenger position through a full boarding and alighting cycle. The original data remains in its installation.
+Build the installed-data test explicitly or supply `-DOPENBUS_TEST_GAME_DIR=...` at configuration to include it in `ctest -R '^installed-passengers It opens the local SD202, SD200 and NL/NG vehicle definitions and walks every passenger position through a full boarding and alighting cycle. The original data remains in its installation.`. It opens the local SD202, SD200 and NL/NG vehicle definitions and walks every passenger position through a full boarding and alighting cycle. The original data remains in its installation.
 
 ```sh
 cmake --build build/vehicle-passengers --target passengers-installed
@@ -187,7 +187,7 @@ The [synthetic tests](../tests/passengers/passengers.cpp) verify the platform in
 
 ### Integrated demand comparison
 
-With `OMSI_DIR` set, run `build/native/omsi-native --verify-trip --time 07:00 --passenger-factor 50`. Change the percentage and start time or add `--no-map-demand` to reproduce the following Grundorf line 76 observations. All runs used Easy mode and the standard D92. Each served eight stops, reached the parking state, had no outstanding fares and recorded equal boarding and alighting counts.
+With `OPENBUS_DIR` set, run `build/native/omsi-native --verify-trip --time 07:00 --passenger-factor 50`. Change the percentage and start time or add `--no-map-demand` to reproduce the following Grundorf line 76 observations. All runs used Easy mode and the standard D92. Each served eight stops, reached the parking state, had no outstanding fares and recorded equal boarding and alighting counts.
 
 | Initial clock | User percentage | Map factor | Boarded | Sold | Stamped | Passes |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |

@@ -9,9 +9,9 @@ For a snapshot of the native simulation itself, see the native application's `--
 Use a build of `omsi-native` with the local content installed. These examples use a headless build and the conventional Linux Steam library path. Replace the path for a different library.
 
 ```sh
-cmake -S . -B build/situations -DOMSI_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/situations -DOPENBUS_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/situations --target omsi-native --parallel
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 RUN=build/situations/omsi-native
 
 "$RUN" --list-situations
@@ -209,7 +209,7 @@ A missing or malformed companion is a warning on the situation. A direct request
 ```sh
 cmake --build build/situations --target situation-test situation-installed --parallel
 ctest --test-dir build/situations -R '^situation$' --output-on-failure
-build/situations/native/situation/situation-installed "$OMSI_DIR"
+build/situations/native/situation/situation-installed "$OPENBUS_DIR"
 ```
 
 The [synthetic test](../tests/situation/situation.cpp) creates a temporary map, Unicode OSN, translated descriptions, weather profiles, vehicle and schedule. It checks leap dates, fractional times, padding, trailer isolation, counted arrays, a renamed depot, active-day service changes, index errors, stale map relocation, invalid paths, missing optional data and truncated input. It does not require game content.

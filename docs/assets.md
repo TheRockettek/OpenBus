@@ -9,7 +9,7 @@ The library runs in a Linux process. It uses the C++ standard library, the share
 Configure a headless build from the repository root with a C++23 compiler, CMake 3.20 or newer and Iconv. The optional image libraries are libpng with the simplified read API and libjpeg-turbo with the TurboJPEG API. The latter is discovered through the `libturbojpeg` pkg-config module. A build without either library retains the native DDS, BMP and TGA decoders. A request for a missing codec raises a descriptive exception.
 
 ```sh
-cmake -S . -B build/assets-local -DOMSI_BUILD_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake -S . -B build/assets-local -DOPENBUS_BUILD_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build/assets-local --target assets-test assets-rail-test assets-installed --parallel
 ctest --test-dir build/assets-local -R '^assets(-rail)?$' --output-on-failure
 ```

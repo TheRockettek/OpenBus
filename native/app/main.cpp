@@ -1,12 +1,12 @@
 #include "benchmark.hpp"
 #include "input/profile.hpp"
 #include "platform/platform.hpp"
-#ifdef OMSI_DESKTOP
+#ifdef OPENBUS_DESKTOP
 #include "platform/steam.hpp"
 #endif
 #include "session.hpp"
 #include "user_files.hpp"
-#ifdef OMSI_DESKTOP
+#ifdef OPENBUS_DESKTOP
 #include "input/devices.hpp"
 #endif
 #include "driver_cards.hpp"
@@ -142,7 +142,7 @@ int run(Options options) {
     return 0;
   }
   if (!options.help && (options.list_inputs || options.monitor_inputs)) {
-#ifdef OMSI_DESKTOP
+#ifdef OPENBUS_DESKTOP
     if (options.controls.empty()) {
       auto path = default_config_file("controls.conf");
       if (fs::is_regular_file(path))
@@ -154,7 +154,7 @@ int run(Options options) {
                               : 0);
 #else
     throw std::runtime_error(
-        "input enumeration requires OMSI_BUILD_DESKTOP=ON");
+        "input enumeration requires OPENBUS_BUILD_DESKTOP=ON");
 #endif
   }
   if (!options.help && resolve_cards(options))
@@ -166,12 +166,12 @@ int run(Options options) {
   else if (inspect_or_prepare(options))
     return 0;
   if (!options.headless) {
-#ifdef OMSI_DESKTOP
+#ifdef OPENBUS_DESKTOP
     platform::SteamSession steam;
     return desktop(std::move(options));
 #else
     throw std::runtime_error("this build is simulation-only, use --headless or "
-                             "rebuild with OMSI_BUILD_DESKTOP=ON");
+                             "rebuild with OPENBUS_BUILD_DESKTOP=ON");
 #endif
   }
   Journey journey(std::move(options));
@@ -241,7 +241,7 @@ int run(Options options) {
 int main(int argc, char **argv) try {
   openbus::platform::Arguments arguments(argc, argv);
   std::vector<std::string_view> args(argv + 1, argv + argc);
-#ifdef OMSI_DESKTOP
+#ifdef OPENBUS_DESKTOP
   if (args.empty())
     args.emplace_back("--menu");
 #endif

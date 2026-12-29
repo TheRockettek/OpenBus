@@ -281,7 +281,10 @@ void optional_images(const Fixture& f) {
     tjFree(jpeg);
     tjDestroy(h);
     const auto decoded = library.image("pixel.jpg");
-    check(std::abs(int(decoded->rgba[2]) - 70) < 3 && decoded->rgba[3] == 255, "JPEG RGB");
+    check(decoded->width == 1 && decoded->height == 1 &&
+          std::abs(int(decoded->rgba[0]) - 10) < 3 &&
+          std::abs(int(decoded->rgba[1]) - 20) < 3 &&
+          std::abs(int(decoded->rgba[2]) - 70) < 3 && decoded->rgba[3] == 255, "JPEG RGBA");
 #endif
 }
 
@@ -1737,8 +1740,12 @@ void instruments() {
 
 } // namespace
 
-int main() try {
+int main(int argc, char** argv) try {
     Fixture f;
+    if (argc == 2 && std::string_view(argv[1]) == "--jpeg-only") {
+        optional_images(f);
+        return 0;
+    }
     images(f);
     instruments();
     optional_images(f);

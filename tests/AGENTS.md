@@ -22,6 +22,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Installed cab regressions check projected mirror counts in normal and wide views with explicit every-frame uncapped mirror settings. Use a map view for complete rail formations. Exercise detached trailers with their local physical door numbers.
 
 - Asset regressions verify keyed O3D vertex decoding and plain-file sentinels, shared texture identity and animation history across hidden parts. The Diligent display tests check linear and color variants independently alongside material and view state transitions.
+- `assets-jpeg` exercises a synthetic JPEG decode when TurboJPEG is available, including dimensions and RGBA channels.
 
 - Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows, identical serial and busy parallel view packet order, and skipped mirror worker reuse. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
 

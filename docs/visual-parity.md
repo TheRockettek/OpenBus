@@ -109,19 +109,19 @@ Recheck the number, type badge, vents, handles and all four lower lamp housings 
 
 ## Running the visual report
 
-Use the normal desktop build, Python 3 and Pillow. Set `OMSI_DIR` to the existing data root as in [validation](validation.md). The script starts the native executable with offscreen software Vulkan and isolated home and state directories. It reads local content and saves its comparisons outside the installation. The Grundorf and Berlin-Spandau views use the supplied base content. The London cases run when `maps/London/TTData/201.ttl` is present.
+Use the normal desktop build, Python 3 and Pillow. Set `OPENBUS_DIR` to the existing data root as in [validation](validation.md). The script starts the native executable with offscreen software Vulkan and isolated home and state directories. It reads local content and saves its comparisons outside the installation. The Grundorf and Berlin-Spandau views use the supplied base content. The London cases run when `maps/London/TTData/201.ttl` is present.
 
 ```sh
-python3 tests/app/visual.py --game-dir "$OMSI_DIR" --build build \
+python3 tests/app/visual.py --game-dir "$OPENBUS_DIR" --build build \
   --output build/parity/review
 ```
 
 The result is a local `index.html` and `visual.json` beside the PNGs. The report links to any supplied original images by relative path. Keep those directories in place. When the private captures described above and earlier Linux snapshots are present, include them in the same run.
 
 ```sh
-python3 tests/app/visual.py --game-dir "$OMSI_DIR" --build build \
+python3 tests/app/visual.py --game-dir "$OPENBUS_DIR" --build build \
   --output build/parity/review --reference build/lab --before build/parity/previous
-python3 tests/vehicle/cab_parity.py build/omsi-native "$OMSI_DIR" \
+python3 tests/vehicle/cab_parity.py build/omsi-native "$OPENBUS_DIR" \
   --reference build/lab/gl-cab/cab.png
 ```
 

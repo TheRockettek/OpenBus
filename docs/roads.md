@@ -9,19 +9,19 @@ The checks below cover three distinct boundaries. A **mouth** is the cross-secti
 Run from the project root. The first command group needs the C++ toolchain and the [ordinary build dependencies](../README.md). The synthetic tests use temporary fixtures. Only the last command in this group reads installed map data. The verifier reads map and configuration files without starting the simulator, opening any model mesh or creating a save.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
-cmake -S . -B build-roads -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DOMSI_BUILD_DESKTOP=OFF
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+cmake -S . -B build-roads -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DOPENBUS_BUILD_DESKTOP=OFF
 cmake --build build-roads -j 2 --target world-test world-verify
 ctest --test-dir build-roads -R '^world$' --output-on-failure
-build-roads/native/world/world-verify "$OMSI_DIR" Grundorf Berlin-Spandau
+build-roads/native/world/world-verify "$OPENBUS_DIR" Grundorf Berlin-Spandau
 ```
 
 The optional picture checks need the desktop build, Python 3 with Pillow, the offscreen SDL driver and a software Vulkan driver. They also need both maps and the supplied `Linie 5.osn` situation. Use an output folder outside the game. Separate build directories keep a headless binary from being mistaken for a desktop host.
 
 ```sh
-cmake -S . -B build-views -DCMAKE_BUILD_TYPE=Release -DOMSI_BUILD_DESKTOP=ON
+cmake -S . -B build-views -DCMAKE_BUILD_TYPE=Release -DOPENBUS_BUILD_DESKTOP=ON
 cmake --build build-views -j 2 --target omsi-native
-python3 tests/world/road_views.py --game-dir "$OMSI_DIR" --build build-views \
+python3 tests/world/road_views.py --game-dir "$OPENBUS_DIR" --build build-views \
     --output build-views/road-checks
 ```
 
@@ -54,7 +54,7 @@ To inspect the close-up independently, use the same pose as the test. The spawn 
 ```sh
 export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
 export OPENBUS_VULKAN_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
-build-views/omsi-native --game-dir "$OMSI_DIR" --map Grundorf --spawn 3 \
+build-views/omsi-native --game-dir "$OPENBUS_DIR" --map Grundorf --spawn 3 \
     --range 350 --frames 1 --no-ui --no-traffic --no-audio --hidden --size 1260x448 \
     --look-at tile 0 -1 248.3 2.4 97.2 249.59 0.1 91.8 34 \
     --capture build-views/grundorf-4176.png
@@ -96,12 +96,12 @@ The installed test generates each visible road strip separately via [the spline 
 Representative views include the asphalt to cobble transition between 25 and 26, the uphill link between 27 and 29 across a tile boundary, and the concrete bend from 4181 to 4182. These commands use the offscreen environment above.
 
 ```sh
-build-views/omsi-native --game-dir "$OMSI_DIR" --map Grundorf --time 12:00 \
+build-views/omsi-native --game-dir "$OPENBUS_DIR" --map Grundorf --time 12:00 \
     --place 1 1 190.32324 254.00436 17.08844 --range 220 \
     --look-at tile 1 1 189.693 3.7 245.82862 190.99234 0.12 253.79867 42 \
     --hidden --frames 1 --no-ui --no-traffic --no-audio --hide player,contacts \
     --size 760x430 --capture build-views/curve-25-26.png
-build-views/omsi-native --game-dir "$OMSI_DIR" --map Grundorf --time 12:00 \
+build-views/omsi-native --game-dir "$OPENBUS_DIR" --map Grundorf --time 12:00 \
     --place 1 2 194.68536 13.56409 359.89972 --range 220 \
     --look-at tile 1 2 196.49936 5.2 5.56725 195.38536 1.62 13.56531 42 \
     --hidden --frames 1 --no-ui --no-traffic --no-audio --hide player,contacts \
@@ -121,7 +121,7 @@ The stop-side pedestrian path runs near Z −10.58 m. The nominal road sweep put
 The installed test samples three lines at object-local Z −4.65, −4.20 and −3.75, every metre from X 42 through 110 inclusive. The transformed height must match the 0.10 m road level within 1 cm. Another 64 pairs at Z −8.66 and −8.83 test both sides of the kerb. Each pair must report the lane and the 0.15 m higher pavement respectively. Synthetic cases also cover a reversed path declaration, different lane heights, an existing pedestrian refuge, wider gaps and the end of the shorter path.
 
 ```sh
-build-views/omsi-native --game-dir "$OMSI_DIR" --situation 'Linie 5.osn' \
+build-views/omsi-native --game-dir "$OPENBUS_DIR" --situation 'Linie 5.osn' \
     --camera cab --range 350 --frames 1 --hidden --size 946x672 \
     --no-audio --no-traffic --no-ui --hide terrain,player \
     --capture build-views/berlin-linie5-road.png
@@ -142,8 +142,8 @@ The final measurement follows the top of the right kerb at seven rows. The refer
 The overview is useful for checking the curved approach and terrain boundaries at a greater distance. This view uses the supplied Grundorf weather file and the default entry. Keep the same client area as the rainy driver view.
 
 ```sh
-build-views/omsi-native --game-dir "$OMSI_DIR" --map Grundorf \
-    --date 1992-03-16 --time 21:33 --user-weather "$OMSI_DIR/maps/Grundorf/laststn.osn.owt" \
+build-views/omsi-native --game-dir "$OPENBUS_DIR" --map Grundorf \
+    --date 1992-03-16 --time 21:33 --user-weather "$OPENBUS_DIR/maps/Grundorf/laststn.osn.owt" \
     --range 350 --hidden --frames 1 --size 946x672 --no-ui --no-traffic --no-audio \
     --hide player,contacts --look-at tile 1 2 174.792030 21.851536 195.536571 \
     192.624335 9.000002 149.425743 45 --capture build-views/grundorf-night.png

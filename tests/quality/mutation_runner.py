@@ -210,7 +210,7 @@ def run_mutations(args, root):
         tests = sorted({test for entry in valid for test in entry["tests"]})
         desktop = any(entry["desktop"] for entry in valid)
         configure = ["cmake", "-S", tree, "-B", build, "-G", "Ninja", "-DBUILD_TESTING=ON",
-                     "-DOMSI_BUILD_DESKTOP=" + ("ON" if desktop else "OFF")]
+                     "-DOPENBUS_BUILD_DESKTOP=" + ("ON" if desktop else "OFF")]
         if desktop:
             configure += ["-DOPENBUS_TEST_GRAPHICS=ON"]
         print(f"Configuring and building {len(targets)} baseline targets", flush=True)

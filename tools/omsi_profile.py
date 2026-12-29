@@ -185,7 +185,7 @@ def find_install(steam=None, game=None, proton=None, runtime=None):
                     if directory:
                         name = directory[1]
                         break
-    install = Install(steam, locate(game or os.getenv('OMSI_DIR'), 'OMSI 2'),
+    install = Install(steam, locate(game or os.getenv('OPENBUS_DIR'), 'OMSI 2'),
                       proton_path, locate(runtime, name))
     install.check()
     return install

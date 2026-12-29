@@ -45,9 +45,11 @@ The launchers request the MangoHud Vulkan layer on X11 if installed. It is opt-i
 On Linux, the desktop executable is created at `build/dev-desktop/omsi-native`. Set the content location if your installation is outside the default Steam library.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 ./build/dev-desktop/omsi-native --menu
 ```
+
+`OPENBUS_DIR` selects the content directory. `OPENBUS_UI_FONT` optionally selects the UI font. Project CMake settings use the `OPENBUS_` prefix.
 
 Desktop sessions attempt to connect to Steam as OMSI 2 (App ID 252530), so Steam can track play time when the client is running and the account owns OMSI 2. On Linux, OpenBus looks for the Steamworks redistributable in the system library path or `~/OpenBusTest/third_party/steamworks/redistributable_bin`; on Windows, place `steam_api64.dll` beside the executable. Set `OPENBUS_STEAM_API_PATH` to select a specific library. OpenBus continues normally if Steam is unavailable. Steam controls whether time is credited.
 
@@ -57,7 +59,7 @@ The content directory should contain the `maps` and `Vehicles` folders. You can 
 
 Use the MSYS2 UCRT64 toolchain and the Windows preset. Install the dependencies listed in the build guide first.
 
-The Windows batch launchers have experimental Clang-cl and vcpkg support. Install LLVM, Visual Studio C++ build tools, the Windows SDK, Ninja and vcpkg, then install `sdl3`, `sdl3-ttf`, `fontconfig`, `libpng` and `glslang[tools]` for `x64-windows`. `windows_clang_env.bat` discovers the tools and defaults to `C:\vcpkg`; set `OPENBUS_VCPKG_ROOT` for another installation. Run `build.bat` to build and launch, `build-trace.bat` for tracing, or `build-benchmark.bat` for the traced Kowloon drive. These launchers and Clang-cl tracing have not yet been verified end to end. They default to 75% of logical processors, rounded down to at least one job, or 12 jobs if the processor count is unavailable; set `CMAKE_BUILD_PARALLEL_LEVEL` to override this. Arguments passed to these scripts go to `cmake --build`.
+The Windows batch launchers have experimental Clang-cl and vcpkg support. Install LLVM, Visual Studio C++ build tools, the Windows SDK, Ninja and vcpkg, then install `sdl3[vulkan]`, `sdl3-ttf`, `fontconfig`, `libpng`, `libjpeg-turbo` and `glslang[tools]` for `x64-windows`. `windows_clang_env.bat` discovers the tools and defaults to `C:\vcpkg`; set `OPENBUS_VCPKG_ROOT` for another installation. Run `build.bat` to build and launch, `build-trace.bat` for tracing, or `build-benchmark.bat` for the traced Kowloon drive. These launchers and Clang-cl tracing have not yet been verified end to end. They default to 75% of logical processors, rounded down to at least one job, or 12 jobs if the processor count is unavailable; set `CMAKE_BUILD_PARALLEL_LEVEL` to override this. Arguments passed to these scripts go to `cmake --build`.
 
 ```sh
 cmake --preset windows-desktop
@@ -155,7 +157,7 @@ To capture native function timings for Perfetto, configure a separate tracing bu
 OPENBUS_TRACE_FILE=build/session-trace.json ./build/trace-desktop/omsi-native --menu
 ```
 
-Close the program normally, then open `build/session-trace.json` in [Perfetto](https://ui.perfetto.dev/). Tracing builds record native functions lasting at least 1 µs; focused desktop traces limit repeated short spans per frame. Set `OPENBUS_TRACE_SPANS_PER_FRAME=0` to retain every qualifying call. Every ordinary build has tracing disabled by default. The default capture is `openbus-trace-<pid>.json` in the working directory. Set `OPENBUS_TRACE_FILE=off` to suppress capture in a tracing build. Set `OPENBUS_TRACE_EVERY_N_FRAMES=60` to capture every 60th desktop frame instead of a continuous trace. Keep the generated `.symbols` file alongside each executable for named events. See the [function tracing guide](docs/profiling.md#capture-native-function-timings) for coverage and overhead details.
+Close the program normally, then open `build/session-trace.json` in [Perfetto](https://ui.perfetto.dev/). Tracing builds record native functions lasting at least 1 µs; focused desktop traces limit repeated short spans per frame. Set `OPENBUS_TRACE_SPANS_PER_FRAME=0` to retain every qualifying call. Every ordinary build has tracing disabled by default. The default capture is `openbus-trace-<pid>.json` in the working directory. Set `OPENBUS_TRACE_FILE=off` to suppress capture in a tracing build. Set `OPENBUS_TRACE_EVERY_N_FRAMES=60` to capture every 60th desktop frame instead of a continuous trace. Keep the generated `.symbols` file alongside each executable for named events. Clang-cl builds currently record addresses instead of function names because their Windows executables do not expose symbols to the symbol-map generator. See the [function tracing guide](docs/profiling.md#capture-native-function-timings) for coverage and overhead details.
 
 A `sanitize` preset provides AddressSanitizer and UndefinedBehaviorSanitizer coverage. The quality suite also captures reference screenshots, measures CPU and graphics workload, and checks deterministic behavior against the preserved baseline. See the [quality testing guide](tests/quality/README.md) for commands and requirements.
 

@@ -23,7 +23,7 @@ def main():
     tool = opts.build.resolve() / ("omsi-timetable.exe" if os.name == "nt" else "omsi-timetable")
     host = opts.build.resolve() / ("omsi-native.exe" if os.name == "nt" else "omsi-native")
     game = opts.game_dir.resolve(strict=True)
-    env = dict(os.environ, OMSI_DIR=str(game), SDL_VIDEO_DRIVER="offscreen",
+    env = dict(os.environ, OPENBUS_DIR=str(game), SDL_VIDEO_DRIVER="offscreen",
                OPENBUS_VULKAN_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
     if os.name == "nt":
         env.pop("SDL_VIDEO_DRIVER", None)

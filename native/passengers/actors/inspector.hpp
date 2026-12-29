@@ -45,7 +45,7 @@ public:
     std::string notice;
 };
 
-#ifdef OMSI_ACTOR_DESKTOP
+#ifdef OPENBUS_ACTOR_DESKTOP
 void desktop(Inspector&,const Options&);
 #endif
 } // namespace openbus::actors

@@ -50,7 +50,7 @@ def png(file, width, height):
 
 def test(game, build, out, desktop, berlin):
     exe = build / ("omsi-native.exe" if os.name == "nt" else "omsi-native")
-    env = dict(os.environ, OMSI_DIR=str(game), SDL_VIDEO_DRIVER="offscreen",
+    env = dict(os.environ, OPENBUS_DIR=str(game), SDL_VIDEO_DRIVER="offscreen",
                MESA_SHADER_CACHE_DISABLE="true", OPENBUS_VULKAN_SOFTWARE="1", SDL_AUDIO_DRIVER="dummy")
     env["XDG_STATE_HOME"] = str(out / "state")
     if os.name == "nt":
@@ -720,12 +720,12 @@ def test(game, build, out, desktop, berlin):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--game-dir", type=Path, default=os.environ.get("OMSI_DIR"))
+    parser.add_argument("--game-dir", type=Path, default=os.environ.get("OPENBUS_DIR"))
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--berlin", action="store_true")
     args = parser.parse_args()
     if args.game_dir is None:
-        parser.error("supply --game-dir or set OMSI_DIR")
+        parser.error("supply --game-dir or set OPENBUS_DIR")
     with tempfile.TemporaryDirectory(prefix="omsi-native-") as temp:
         test(args.game_dir.resolve(), args.build.resolve(), Path(temp), args.desktop, args.berlin)

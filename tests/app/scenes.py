@@ -42,7 +42,7 @@ def main():
         parser.error("use --shard K/N with 1 <= K <= N <= 1024")
     root = opts.game_dir.resolve(strict=True)
     host = (opts.build/"omsi-native").resolve(strict=True)
-    env = dict(os.environ, OMSI_DIR=str(root), SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
+    env = dict(os.environ, OPENBUS_DIR=str(root), SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
                OPENBUS_VULKAN_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
     views = opts.views or (["exterior"] if opts.maps else ["cab"])
     with tempfile.TemporaryDirectory(prefix="omsi-scenes-") as tmp:

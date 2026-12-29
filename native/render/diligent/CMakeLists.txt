@@ -8,9 +8,9 @@ if(VCPKG_INSTALLED_DIR)
         list(APPEND glslang_vcpkg_hints "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/glslang")
     endif()
 endif()
-find_program(OMSI_GLSLANG_VALIDATOR NAMES glslangValidator glslang HINTS ${glslang_vcpkg_hints})
-if(NOT OMSI_GLSLANG_VALIDATOR)
-    message(FATAL_ERROR "A host glslangValidator is required to compile shaders. With vcpkg, install glslang[tools] for the host triplet, or set OMSI_GLSLANG_VALIDATOR to the executable path.")
+find_program(OPENBUS_GLSLANG_VALIDATOR NAMES glslangValidator glslang HINTS ${glslang_vcpkg_hints})
+if(NOT OPENBUS_GLSLANG_VALIDATOR)
+    message(FATAL_ERROR "A host glslangValidator is required to compile shaders. With vcpkg, install glslang[tools] for the host triplet, or set OPENBUS_GLSLANG_VALIDATOR to the executable path.")
 endif()
 set(shader_headers)
 foreach(program surface shadow sky stars particle flare weather overlay)
@@ -18,7 +18,7 @@ foreach(program surface shadow sky stars particle flare weather overlay)
         set(source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${program}.${stage}")
         set(header "${CMAKE_CURRENT_BINARY_DIR}/${program}.${stage}.h")
         add_custom_command(OUTPUT "${header}"
-            COMMAND "${OMSI_GLSLANG_VALIDATOR}" -V --vn "${program}_${stage}"
+            COMMAND "${OPENBUS_GLSLANG_VALIDATOR}" -V --vn "${program}_${stage}"
                     --depfile "${header}.d" -o "${header}" "${source}"
             DEPENDS "${source}" DEPFILE "${header}.d" VERBATIM)
         list(APPEND shader_headers "${header}")

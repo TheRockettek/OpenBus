@@ -21,7 +21,7 @@ def main():
     parser.add_argument('--profile', type=Path, help='separate folder for saves, settings and Proton')
     parser.add_argument('--situation', help='start a separate profile with an installed scenario, e.g. "Linie 5"')
     parser.add_argument('--list-situations', action='store_true', help='list installed scenario names and exit')
-    parser.add_argument('--game-dir', type=Path, help='Steam OMSI 2 folder, also read from OMSI_DIR')
+    parser.add_argument('--game-dir', type=Path, help='Steam OMSI 2 folder, also read from OPENBUS_DIR')
     parser.add_argument('--steam-root', type=Path, help='Steam client folder containing steamapps')
     parser.add_argument('--proton', type=Path, help='Proton folder (default Proton - Experimental)')
     parser.add_argument('--runtime', type=Path, help='Steam Linux Runtime folder with run')

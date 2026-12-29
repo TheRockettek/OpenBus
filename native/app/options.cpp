@@ -72,7 +72,7 @@ View parse_view(std::string_view value) {
 } // namespace
 
 fs::path discover_game() {
-  if (const auto path = platform::environment_path("OMSI_DIR"); !path.empty())
+  if (const auto path = platform::environment_path("OPENBUS_DIR"); !path.empty())
     return path;
   auto roots = platform::steam_roots();
   if (!roots.empty()) {
@@ -108,7 +108,7 @@ fs::path discover_game() {
     }
   }
   throw std::runtime_error(
-      "no content installation found, set OMSI_DIR or use --game-dir DIR");
+      "no content installation found, set OPENBUS_DIR or use --game-dir DIR");
 }
 
 Options Options::parse(std::span<const std::string_view> args) {
@@ -1162,7 +1162,7 @@ std::string_view help() {
 Usage: omsi-native [options]
 
 Content
-  --game-dir DIR             Content root, also OMSI_DIR or local Steam libraries
+  --game-dir DIR             Content root, also OPENBUS_DIR or local Steam libraries
   --map NAME                 Map directory or name (Grundorf)
   --project FILE             Apply an external native map project to its installed map
   --timetable-project FILE   Use an external .omt timetable and its map and date

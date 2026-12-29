@@ -219,7 +219,7 @@ The filename at offset zero comes from selection. The reader uses the shared tex
 ```sh
 cmake --build build --target driver-test card-test
 ctest --test-dir build -R '^driver(-cards)?$' --output-on-failure
-python3 tests/app/installed.py --game-dir "$OMSI_DIR" --desktop
+python3 tests/app/installed.py --game-dir "$OPENBUS_DIR" --desktop
 ```
 
 The standalone [driver test](../tests/driver/records.cpp) constructs a synthetic UTF-16 profile with a leap day and a decimal comma. It checks duplicate rows, invalid dates, motion thresholds in both directions, exact round trips, stale updates and two currencies. The optional installed test exercises real service exchange, held calls, continuation, explicit path selection, two concurrent writers and offscreen panels. The files in [the driver module](../native/driver/records.hpp) define the independent data types. [Host integration](../native/app/drivers.cpp) reads the route and fare desk. [The service sheet](../native/app/service_sheet.cpp) contains presentation and selection only.

@@ -1,6 +1,6 @@
 #include "commands.hpp"
 #include "platform/platform.hpp"
-#ifdef OMSI_TIMETABLE_DESKTOP
+#ifdef OPENBUS_TIMETABLE_DESKTOP
 #include "desktop.hpp"
 #endif
 
@@ -51,7 +51,7 @@ void usage() {
   --capture NEW.png        Capture the final frame of a bounded session
   --help                   Show this reference and all edit commands
 
-Set OMSI_DIR to supply the content folder without --game-dir.
+Set OPENBUS_DIR to supply the content folder without --game-dir.
 The command line applies edits in argument order before validation or export.
 
 )" << command_help();
@@ -150,7 +150,7 @@ int run(int argc, char **argv) {
        groups = false, tracks = false;
   std::optional<Id> paths, markers;
   std::string following, candidates;
-#ifdef OMSI_TIMETABLE_DESKTOP
+#ifdef OPENBUS_TIMETABLE_DESKTOP
   bool editor = false, editor_args = false;
   DesktopOptions presentation;
 #endif
@@ -224,7 +224,7 @@ int run(int argc, char **argv) {
       summary = true;
     else if (option == "--validate")
       validate = true;
-#ifdef OMSI_TIMETABLE_DESKTOP
+#ifdef OPENBUS_TIMETABLE_DESKTOP
     else if (option == "--editor")
       editor = true;
     else if (option == "--hidden") {
@@ -269,10 +269,10 @@ int run(int argc, char **argv) {
       throw std::invalid_argument("unknown option " + option);
   }
   if (root.empty())
-    if (const auto *folder = std::getenv("OMSI_DIR"))
+    if (const auto *folder = std::getenv("OPENBUS_DIR"); folder && *folder)
       root = folder;
   if (root.empty())
-    throw std::invalid_argument("provide --game-dir DIR or set OMSI_DIR");
+    throw std::invalid_argument("provide --game-dir DIR or set OPENBUS_DIR");
   const Content content(root);
   auto project =
       source.empty()
@@ -291,7 +291,7 @@ int run(int argc, char **argv) {
     timetable::apply(project, edit);
   const bool query = list || groups || station || route || tracks || markers ||
                      paths || !following.empty() || !candidates.empty();
-#ifdef OMSI_TIMETABLE_DESKTOP
+#ifdef OPENBUS_TIMETABLE_DESKTOP
   if (editor) {
     if (query || summary || validate || !diagram.empty() || !output.empty())
       throw std::invalid_argument(

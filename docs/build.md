@@ -18,7 +18,7 @@ The compiler consumes the files under `native/` and the CMake target definitions
 | glslang | Host `glslangValidator` or `glslang` with SPIR-V header and depfile support | Build only |
 | Vulkan | Linux desktop builds need X11, XCB and Wayland headers. Vulkan headers come with DiligentCore | System Vulkan loader and a working graphics driver, including for hidden rendering |
 | libpng | `libpng` for the desktop, CMake `PNG` for the optional texture decoder | Frame captures and optional PNG source textures |
-| libjpeg-turbo | Optional `libturbojpeg` via pkg-config | Some add-on JPEG textures |
+| libjpeg-turbo | Optional CMake package or `libturbojpeg` via pkg-config | Some add-on JPEG textures |
 | Python | Python 3.10+ for the test suite | Integration tests and recovery tools |
 | Local content | A readable installation of the files selected at runtime | Maps, models, audio, timetables, scripts and fonts |
 
@@ -60,7 +60,7 @@ cmake -S . -B build/offline -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build/offline --parallel 4
 ```
 
-Cross builds must run the shader compiler on the build machine. Supply its full path with `-DOMSI_GLSLANG_VALIDATOR=/path/to/glslangValidator` if it is outside the search path. CMake rebuilds the affected stages when a shared GLSL include changes. The executable contains the resulting SPIR-V. Runtime installations need neither the shader sources nor a compiler. Keep the staged `diligent-licenses/` notices with distributed binaries.
+Cross builds must run the shader compiler on the build machine. Supply its full path with `-DOPENBUS_GLSLANG_VALIDATOR=/path/to/glslangValidator` if it is outside the search path. CMake rebuilds the affected stages when a shared GLSL include changes. The executable contains the resulting SPIR-V. Runtime installations need neither the shader sources nor a compiler. Keep the staged `diligent-licenses/` notices with distributed binaries.
 
 ## Windows
 
@@ -87,7 +87,7 @@ Launch from the UCRT64 shell with `./build/windows-desktop/omsi-native.exe --men
 .\OpenBus.exe --game-dir "C:\Program Files (x86)\Steam\steamapps\common\OMSI 2" --camera cab
 ```
 
-The engine also discovers Steam through Windows installation locations and the Steam registry, and reads additional library locations from its library manifest. `OMSI_DIR` and `--game-dir` take precedence. Config and state use the current user's Local AppData under `OpenBus`, with supported XDG overrides for isolated tests.
+The engine also discovers Steam through Windows installation locations and the Steam registry, and reads additional library locations from its library manifest. `OPENBUS_DIR` and `--game-dir` take precedence. Config and state use the current user's Local AppData under `OpenBus`, with supported XDG overrides for isolated tests.
 
 A `windows-headless` preset omits the graphics and audio backends. Windows graphics tests need a Vulkan driver. CI runners without a compatible graphics driver can configure with `-DOPENBUS_TEST_GRAPHICS=OFF` and run the remaining tests. Tests exercise symbolic links when the filesystem and account support their creation. The Linux-specific Proton profile test runs only on Linux.
 
@@ -123,27 +123,27 @@ For an optimized build with symbols, configure `-DCMAKE_BUILD_TYPE=RelWithDebInf
 
 ```sh
 cmake -S . -B build/cpu -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DOMSI_BUILD_DESKTOP=OFF
+  -DOPENBUS_BUILD_DESKTOP=OFF
 cmake --build build/cpu --parallel 4
 ctest --test-dir build/cpu --output-on-failure
 ./build/cpu/omsi-native --headless --autodrive
 ```
 
-`--headless` bypasses the desktop loop at runtime. `OMSI_BUILD_DESKTOP=OFF` excludes it at link time. Both execute the same vehicle and route code. A simulation-only executable rejects requests to create a window. `--hidden` needs the desktop build since it renders to offscreen Vulkan color and depth textures.
+`--headless` bypasses the desktop loop at runtime. `OPENBUS_BUILD_DESKTOP=OFF` excludes it at link time. Both execute the same vehicle and route code. A simulation-only executable rejects requests to create a window. `--hidden` needs the desktop build since it renders to offscreen Vulkan color and depth textures.
 
 A minimal build of just the script inspection program can be requested with `cmake --build build/cpu --target omsi-core`. To configure without any test targets use `-DBUILD_TESTING=OFF`. Recovery products in `recovered/` do not enter any link line.
 
 ## Pointing the program at the content
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
-test -d "$OMSI_DIR/maps"
-test -d "$OMSI_DIR/Vehicles"
-./build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --map Grundorf --list
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+test -d "$OPENBUS_DIR/maps"
+test -d "$OPENBUS_DIR/Vehicles"
+./build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --map Grundorf --list
 ./build/dev-desktop/omsi-native --headless --frames 700 --demo
 ```
 
-The explicit argument takes precedence over `OMSI_DIR`. Without either, the resolver checks the home directory's `.local/share/Steam`, `.steam/steam` and Flatpak Steam folder, then the library paths found in their `steamapps/libraryfolders.vdf` text files. It looks for `steamapps/common/OMSI 2` with `maps` and `Vehicles` present. The client can be closed. A manually maintained content directory is equally usable if it has the same relative tree.
+The explicit argument takes precedence over `OPENBUS_DIR`. Without either, the resolver checks the home directory's `.local/share/Steam`, `.steam/steam` and Flatpak Steam folder, then the library paths found in their `steamapps/libraryfolders.vdf` text files. It looks for `steamapps/common/OMSI 2` with `maps` and `Vehicles` present. The client can be closed. A manually maintained content directory is equally usable if it has the same relative tree.
 
 For a D92 drive in Grundorf the runtime resolves the selected `.bus`, its script and constants lists, model and cabin files, mesh and texture directories, sound pack and WAVs, `Fonts`, `Grundorf.hof`, `maps/Grundorf/global.cfg`, tile and elevation files, scenery definitions, splines and timetable data. Missing or protected visual files can lead to incomplete scenes even when the simulation starts. Check `--verbose` for the exact failed reference.
 
@@ -165,7 +165,7 @@ The command selects a Vulkan software adapter, runs the usual drawing passes and
 
 Run `ctest --preset desktop -R '^display$'` for the synthetic offscreen regression. On a live X11, Wayland or Windows desktop, `build/dev-desktop/display-test --window` also exercises presentation, resize and back-buffer capture. Use the corresponding Windows executable in `build/windows-desktop`.
 
-For a visible window omit `--hidden`, `--frames`, `--capture` and the test-only environment overrides. `--no-audio` avoids opening an audio device altogether. `--no-mirrors`, `--no-shadows` and a shorter `--range` help isolate graphics costs. The private font override `OMSI_UI_FONT` accepts an absolute TTF file path. It changes the HUD, while the destination sign and instrument fonts still come from the installed content.
+For a visible window omit `--hidden`, `--frames`, `--capture` and the test-only environment overrides. `--no-audio` avoids opening an audio device altogether. `--no-mirrors`, `--no-shadows` and a shorter `--range` help isolate graphics costs. The private font override `OPENBUS_UI_FONT` accepts an absolute TTF file path. It changes the HUD, while the destination sign and instrument fonts still come from the installed content.
 
 ## Confirming the native boundary
 
@@ -207,11 +207,11 @@ Use a separate directory per build type or provider. The generated build system 
 | `OPENBUS_ENABLE_TRACING` | `OFF` | Instrument native functions and emit Perfetto JSON for qualifying calls lasting at least 1 µs. Requires GCC or Clang, the toolchain `nm` utility and static project libraries. See [function tracing](profiling.md#capture-native-function-timings) |
 | `OPENBUS_TRACE_DETAILED` | `OFF` | In a tracing build, include high-frequency leaf functions that focused traces aggregate into their callers |
 | `OPENBUS_CXX_STANDARD` | `AUTO` | Select the highest supported mode (26 or 23), or explicitly require 23 or 26 |
-| `OMSI_BUILD_DESKTOP` | `ON` | Build the SDL3 device host, real-time input and audio, PNG capture and desktop graphics. Turning it off retains CPU presentation, inspection and journal support |
-| `OMSI_BACKEND_DIR` | Empty | Use the built-in Diligent Vulkan provider when empty. An absolute directory containing a `CMakeLists.txt` can supply a replacement `omsi_graphics` target in a desktop build |
+| `OPENBUS_BUILD_DESKTOP` | `ON` | Build the SDL3 device host, real-time input and audio, PNG capture and desktop graphics. Turning it off retains CPU presentation, inspection and journal support |
+| `OPENBUS_BACKEND_DIR` | Empty | Use the built-in Diligent Vulkan provider when empty. An absolute directory containing a `CMakeLists.txt` can supply a replacement `omsi_graphics` target in a desktop build |
 | `OPENBUS_TEST_GRAPHICS` | `ON` | Build and register the built-in desktop provider’s GPU test when testing is enabled |
-| `OMSI_TEST_GAME_DIR` | Empty | Register `installed-host` with an explicit content directory and the current build directory. Needs Python 3.10+. Enabling it can exercise a large content tree |
-| `OMSI_TEST_BERLIN` | `OFF` | Add the Berlin service to that installed-content test. Select it when the relevant map and roster are available |
+| `OPENBUS_TEST_GAME_DIR` | Empty | Register `installed-host` with an explicit content directory and the current build directory. Needs Python 3.10+. Enabling it can exercise a large content tree |
+| `OPENBUS_TEST_BERLIN` | `OFF` | Add the Berlin service to that installed-content test. Select it when the relevant map and roster are available |
 | `CMAKE_INSTALL_PREFIX` | System dependent | Destination used for installation. An explicit `--prefix` on the install command is convenient for staging in the project |
 
 ### Register an installed-content check
@@ -220,20 +220,20 @@ Use the full path to a game directory containing the map folders. Quote the valu
 
 ```sh
 cmake -S . -B build/check-install -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DOMSI_TEST_GAME_DIR="$OMSI_DIR" -DOMSI_TEST_BERLIN=ON
+  -DOPENBUS_TEST_GAME_DIR="$OPENBUS_DIR" -DOPENBUS_TEST_BERLIN=ON
 cmake --build build/check-install --parallel 4
 ctest --test-dir build/check-install --output-on-failure -L installed
 ctest --test-dir build/check-install --output-on-failure -LE installed
 ```
 
-The first invocation of CTest selects the installed checks. The second selects everything else. To remove this opt-in, reconfigure with `-DOMSI_TEST_GAME_DIR=` or use a fresh directory. A nonempty CMake cache variable persists across invocations. The normal game executable still locates data at runtime. CMake does not compile the test path into the player.
+The first invocation of CTest selects the installed checks. The second selects everything else. To remove this opt-in, reconfigure with `-DOPENBUS_TEST_GAME_DIR=` or use a fresh directory. A nonempty CMake cache variable persists across invocations. The normal game executable still locates data at runtime. CMake does not compile the test path into the player.
 
 ### Stage the native binaries
 
 ```sh
 cmake --install build --prefix "$PWD/build/stage"
 build/stage/bin/omsi-core eval '6 7 *'
-build/stage/bin/omsi-native --headless --game-dir "$OMSI_DIR" --frames 50
+build/stage/bin/omsi-native --headless --game-dir "$OPENBUS_DIR" --frames 50
 find build/stage -type f -print
 ```
 
@@ -247,7 +247,7 @@ The smallest migration exercise uses the self-contained CPU normals provider in 
 
 ```sh
 cmake -S . -B build/normals -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DOMSI_BACKEND_DIR="$PWD/examples/normals"
+  -DOPENBUS_BACKEND_DIR="$PWD/examples/normals"
 cmake --build build/normals --parallel 4
 ctest --test-dir build/normals --output-on-failure
 SDL_VIDEO_DRIVER=dummy build/normals/omsi-native --hidden --frames 1 \

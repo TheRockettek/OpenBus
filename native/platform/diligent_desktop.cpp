@@ -35,7 +35,7 @@ dg::NativeWindow native_window(SDL_Window *window) {
 }
 
 std::string ui_font_file() {
-  if (auto file = platform::environment_path("OMSI_UI_FONT"); !file.empty())
+  if (auto file = platform::environment_path("OPENBUS_UI_FONT"); !file.empty())
     return platform::utf8(file);
 #ifdef _WIN32
   const auto windows = platform::environment_path("WINDIR");
@@ -66,7 +66,7 @@ std::string ui_font_file() {
   if (!match ||
       FcPatternGetString(match.get(), FC_FILE, 0, &file) != FcResultMatch)
     throw std::runtime_error(
-        "install a sans-serif font or set OMSI_UI_FONT to a TTF file");
+        "install a sans-serif font or set OPENBUS_UI_FONT to a TTF file");
   return reinterpret_cast<const char *>(file);
 }
 } // namespace openbus::render::diligent

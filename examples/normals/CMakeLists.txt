@@ -1,4 +1,4 @@
-# Passed through -DOMSI_BACKEND_DIR=.../examples/normals.
+# Passed through -DOPENBUS_BACKEND_DIR=.../examples/normals.
 # Only the public render and SDL interfaces are visible to this provider.
 add_library(omsi_graphics normals.cpp)
 target_link_libraries(omsi_graphics PUBLIC omsi_render PkgConfig::SDL3)

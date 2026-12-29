@@ -6,14 +6,14 @@ Map files, model definitions and images stay in the user's installation. This li
 
 ## Running the checks
 
-From the repository root, this configuration builds the world library and its checks without a window system. Set `OMSI_DIR` to the installation containing `maps`, `Splines`, `Sceneryobjects` and `Texture`. The CTest cases create and delete their own synthetic fixtures and work without an installation.
+From the repository root, this configuration builds the world library and its checks without a window system. Set `OPENBUS_DIR` to the installation containing `maps`, `Splines`, `Sceneryobjects` and `Texture`. The CTest cases create and delete their own synthetic fixtures and work without an installation.
 
 ```sh
-cmake -S . -B build-world -DCMAKE_BUILD_TYPE=Release -DOMSI_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON
+cmake -S . -B build-world -DCMAKE_BUILD_TYPE=Release -DOPENBUS_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON
 cmake --build build-world --target world-test traffic-test world-verify -j 3
 ctest --test-dir build-world -R '^(world|traffic)$' --output-on-failure
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
-build-world/native/world/world-verify "$OMSI_DIR" Grundorf Berlin-Spandau
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+build-world/native/world/world-verify "$OPENBUS_DIR" Grundorf Berlin-Spandau
 ```
 
 `world-verify` reads each tile with an available terrain grid. It deliberately exercises the junction fallback for every eligible surface, independent of model availability. It validates output ranges, indices, normals, UVs, coordinates, vehicle lane coverage, lamp references and ten seconds of traffic. It never opens a model file. The application chooses between usable scenery geometry and the fallback at placement time, so its live scene totals can differ. A camera or bus sees only the loaded neighbourhood.

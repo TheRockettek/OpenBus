@@ -7,11 +7,11 @@ A train is a timetable departure, a chain of directed track centre lines, a set 
 Run these from the project directory. The tests that use an installed map are separate from the synthetic test. The game directory remains read-only throughout.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 cmake -S . -B build-rail -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build-rail -j 3 --target omsi-native rail-test rail-verify
 ctest --test-dir build-rail -R '^rail$' --output-on-failure
-build-rail/native/navigation/rail-verify "$OMSI_DIR" --sweep
+build-rail/native/navigation/rail-verify "$OPENBUS_DIR" --sweep
 
 build-rail/omsi-native --headless --frames 1 --map Grundorf --spawn 6 \
     --schedule none --time 05:01:48 --trains 4 --buses 0 --cars 0 --walkers 0
@@ -19,7 +19,7 @@ build-rail/omsi-native --headless --frames 1 --map Berlin-Spandau --spawn 41 \
     --schedule none --time 04:05:55 --trains 4 --buses 0 --cars 0 --walkers 0
 ```
 
-For interactive observation, use a desktop-enabled build and remove `--headless --frames 1`. For a simulation-only build add `-DOMSI_BUILD_DESKTOP=OFF` at configuration. The examples select a nearby bus location and a station call. Visibility from a particular cab seat depends on viewing direction, buildings and elevation. The U1 runs above street level. The headless counters report actors within the simulation radius. Use `--inspect-frame` to exercise the presentation layer in a compatible build.
+For interactive observation, use a desktop-enabled build and remove `--headless --frames 1`. For a simulation-only build add `-DOPENBUS_BUILD_DESKTOP=OFF` at configuration. The examples select a nearby bus location and a station call. Visibility from a particular cab seat depends on viewing direction, buildings and elevation. The U1 runs above street level. The headless counters report actors within the simulation radius. Use `--inspect-frame` to exercise the presentation layer in a compatible build.
 
 | Map | `--spawn` | `--time` | Service and station | Cars | Open side in direction of travel |
 | --- | ---: | --- | --- | ---: | --- |
@@ -170,11 +170,11 @@ The survey also requires S5, freight and both loaded-coal and tank-wagon groups.
 
 ### Additional BR481 service checks
 
-The following checks use the installed X10 Berlin and BRT Berlin content. Either line can be examined from the Zehlendorf Rathaus spawn. The station tracks are about 250 m away. These directions assume a configured Linux build and the local game directory in `OMSI_DIR`.
+The following checks use the installed X10 Berlin and BRT Berlin content. Either line can be examined from the Zehlendorf Rathaus spawn. The station tracks are about 250 m away. These directions assume a configured Linux build and the local game directory in `OPENBUS_DIR`.
 
 ```sh
 cmake --build build --target rail-verify
-build/native/navigation/rail-verify "$OMSI_DIR" --articulated
+build/native/navigation/rail-verify "$OPENBUS_DIR" --articulated
 
 build/omsi-native --inspect-frame --map 'BRT Berlin' --spawn 37 \
   --schedule none --time 00:02:10 --cars 0 --walkers 0 --buses 0 --trains 4

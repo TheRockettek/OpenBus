@@ -28,7 +28,7 @@ Without a situation, a new profile starts on Grundorf. Its existing last state c
 | `prepare` | Creates a profile without opening a game window. |
 | `play --dry-run` | Prints the launch command without preparing or starting the game. |
 | `--profile "/path/with space"` | Selects a dedicated folder outside the original game. Use a fresh path for an independent save or a changed installation. |
-| `--game-dir PATH` or `OMSI_DIR` | Overrides the location of OMSI 2. Additional Steam libraries are detected from `libraryfolders.vdf`. |
+| `--game-dir PATH` or `OPENBUS_DIR` | Overrides the location of OMSI 2. Additional Steam libraries are detected from `libraryfolders.vdf`. |
 | `--steam-root PATH` | Selects the client directory that contains `steamapps`. |
 | `--proton PATH` and `--runtime PATH` | Override the directories containing `proton` and `run`. |
 | `--dxvk` | Uses Vulkan. It rendered during one test, but another run produced a black frame. WineD3D over OpenGL is the default. |

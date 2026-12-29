@@ -17,9 +17,9 @@ python3 tests/quality/run.py mutation --output build/quality/mutation-1
 Use the local installed content path in the following commands.
 
 ```sh
-python3 tests/quality/run.py baseline --binary local-baselines/original/omsi-native --game-dir "$OMSI_DIR" --output local-baselines/visual-v1
-python3 tests/quality/run.py compare --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --baseline local-baselines/visual-v1 --output build/quality/visual-1
-python3 tests/quality/run.py benchmark --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --output build/quality/bench-1
+python3 tests/quality/run.py baseline --binary local-baselines/original/omsi-native --game-dir "$OPENBUS_DIR" --output local-baselines/visual-v1
+python3 tests/quality/run.py compare --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --baseline local-baselines/visual-v1 --output build/quality/visual-1
+python3 tests/quality/run.py benchmark --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --output build/quality/bench-1
 ```
 
 Choose scenarios with repeatable regular expression options such as --case weather --case berlin. Linux defaults to SDL offscreen rendering and selects a Vulkan software adapter with `OPENBUS_VULKAN_SOFTWARE=1`. Install Mesa lavapipe for that mode. Use `--renderer hardware` for GPU captures and verify the selected device in each log. Choose a consistent --size, for example 1280x720, for release comparisons. Keep identical assets, Mesa or GPU driver, fonts, resolution and configuration for each comparison.
@@ -90,8 +90,8 @@ An extended suite asserts live onboard passenger, scheduled service, train and t
 `--suite maps` covers twelve installed add-on maps beyond Grundorf and Berlin-Spandau. The cases include Kowloon and Numazu cab views, central London, Hamburg in rain, Chicago at dusk, X10 at night, autumn foliage in Yorkshire and overlapping road surfaces at Massy. See [scenarios.json](scenarios.json) for the exact map names, clocks, cameras and spawn points. Choose the same subset in both runs when only some maps are installed.
 
 ```sh
-python3 tests/quality/run.py baseline --suite maps --size 1280x720 --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --output local-baselines/maps-v1
-python3 tests/quality/run.py compare --suite maps --size 1280x720 --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --baseline local-baselines/maps-v1 --output build/quality/maps-1
+python3 tests/quality/run.py baseline --suite maps --size 1280x720 --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --output local-baselines/maps-v1
+python3 tests/quality/run.py compare --suite maps --size 1280x720 --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --baseline local-baselines/maps-v1 --output build/quality/maps-1
 ```
 
 `--case 'london|kowloon|hamburg'` selects a smaller run. Keep each capture directory immutable. Review `report.html` and its amplified differences before accepting a baseline.
@@ -122,10 +122,10 @@ The `views` suite is independent of the original visual and extended baselines. 
 - The default desktop display CTest additionally uses independent analytic pixel expectations for opaque depth, alpha sorting, authored vehicle material order, alpha cutouts, and near/far/side-plane culling and re-entry. It repeats ordering checks across eight world/camera headings and four distances. It requires no game data.
 
 ```sh
-python3 tests/quality/run.py baseline --suite views --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --output local-baselines/views-v1
-python3 tests/quality/run.py compare --suite views --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --baseline local-baselines/views-v1 --output build/quality/views-1
+python3 tests/quality/run.py baseline --suite views --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --output local-baselines/views-v1
+python3 tests/quality/run.py compare --suite views --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --baseline local-baselines/views-v1 --output build/quality/views-1
 # Focus on one matrix subset; controls are selected automatically.
-python3 tests/quality/run.py compare --suite views --case '^d92-d120' --binary build/dev-desktop/omsi-native --game-dir "$OMSI_DIR" --baseline local-baselines/views-v1 --output build/quality/d92-far
+python3 tests/quality/run.py compare --suite views --case '^d92-d120' --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --baseline local-baselines/views-v1 --output build/quality/d92-far
 ```
 
 Open `views.html` in each output directory for full scenes, layer-off controls and contribution masks. Comparison also produces `report.html`, amplified differences, `comparison.json` and per-case execution logs. The runner verifies scene schema, expected body source, actual layer presence or absence, nonempty render plans and minimum visible mask area. The baseline records screenshots, masks and scene-report SHA-256 hashes, platform, machine architecture and graphics provider and adapter. Candidate render counts must match the baseline. Comparison defaults to pixel exact for `views`; explicit tolerance flags can relax global image differences after review. Mask overlap must remain at least 97% and at most 1% of subject pixels may change beyond the pixel threshold, protecting distant and small subjects from whole-image dilution. Keep the content installation and fonts immutable during comparisons. The runner fingerprints names, byte sizes and modification times across the relevant map and asset trees before and after capture, and rejects a changed inventory when comparing. It records this metadata locally, without hashing every installed asset byte or recording system font files.

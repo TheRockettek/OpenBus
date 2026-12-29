@@ -184,7 +184,7 @@ cmake --build build --target host-test controls-verify --parallel 4
 ./build/host-test
 work=$(mktemp -d)
 SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy \
-  ./build/controls-verify "$OMSI_DIR" "$work/test.omsi"
+  ./build/controls-verify "$OPENBUS_DIR" "$work/test.omsi"
 ```
 
-The last command creates disposable profiles, journals and fixtures. Supply an absolute content directory in `OMSI_DIR`. Keep the temporary directory outside the installation.
+The last command creates disposable profiles, journals and fixtures. Supply an absolute content directory in `OPENBUS_DIR`. Keep the temporary directory outside the installation.

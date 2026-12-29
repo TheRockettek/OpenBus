@@ -207,7 +207,7 @@ The callback reads only immutable clip data and the channel state. The main thre
 Enable the desktop option so that the root CMake project discovers SDL3 and supplies `PkgConfig::SDL3`. A testing build also creates a fixture test and an installed-data test.
 
 ```sh
-cmake -S . -B build/vehicle-audio -DOMSI_BUILD_DESKTOP=ON -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/vehicle-audio -DOPENBUS_BUILD_DESKTOP=ON -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/vehicle-audio --target audio-test audio-drive audio-speech audio-traffic audio-ambience
 ctest --test-dir build/vehicle-audio -R '^audio$' --output-on-failure
 game="$HOME/.local/share/Steam/steamapps/common/OMSI 2"

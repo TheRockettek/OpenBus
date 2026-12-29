@@ -30,9 +30,9 @@ Keep generated program material private and outside distributable Linux builds. 
 All eight-digit addresses in the tables are preferred virtual addresses in hexadecimal. For a relative virtual address subtract `0x00400000`. To locate bytes in the file use the PE section's virtual and physical offsets. The section alignment means an RVA alone is often an incorrect file offset. The scripts perform this translation with range checks. The native Linux code has its own addresses, types and calling conventions.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
-sha256sum -- "$OMSI_DIR/Omsi.exe"
-file -- "$OMSI_DIR/Omsi.exe"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+sha256sum -- "$OPENBUS_DIR/Omsi.exe"
+file -- "$OPENBUS_DIR/Omsi.exe"
 ```
 
 The extraction tools gate build-specific observations on this digest. A changed binary needs an independent audit and a new output directory. Do not apply these addresses, method signatures or opcode locations as facts about a different build. The recovery process does not run the Windows program. The Steam startup wrapper in `.bind`, code from imported DLLs and protected asset payloads are outside its scope.
@@ -65,9 +65,9 @@ export GHIDRA_HEADLESS_JAVA_OPTIONS="-Duser.home=$PWD/build/ghidra-home"
 mkdir -p build/ghidra-home
 test -x "$GHIDRA_HOME/support/analyzeHeadless"
 
-./tools/recover.sh "$OMSI_DIR/Omsi.exe" build/recovery-fresh \
+./tools/recover.sh "$OPENBUS_DIR/Omsi.exe" build/recovery-fresh \
   recovered/metadata/mcp-functions.json
-python3 tools/verify_recovery.py "$OMSI_DIR/Omsi.exe" build/recovery-fresh \
+python3 tools/verify_recovery.py "$OPENBUS_DIR/Omsi.exe" build/recovery-fresh \
   --mcp-dir recovered/metadata/mcp
 ```
 
@@ -76,8 +76,8 @@ The third argument is optional. Without it the script uses the output's own `met
 For an unchanged, completed local project, the following reuses the cached passes, reconstructs the human-readable indexes and audits the result. It writes generated output files. Run this against a working copy if you have manually annotated those files.
 
 ```sh
-./tools/recover.sh "$OMSI_DIR/Omsi.exe" recovered
-python3 tools/verify_recovery.py "$OMSI_DIR/Omsi.exe" recovered
+./tools/recover.sh "$OPENBUS_DIR/Omsi.exe" recovered
+python3 tools/verify_recovery.py "$OPENBUS_DIR/Omsi.exe" recovered
 python3 tests/browser_test.py recovered
 ```
 

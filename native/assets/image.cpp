@@ -1,9 +1,9 @@
 #include "image.hpp"
 
-#ifdef OMSI_ASSET_PNG
+#ifdef OPENBUS_ASSET_PNG
 #include <png.h>
 #endif
-#ifdef OMSI_ASSET_JPEG
+#ifdef OPENBUS_ASSET_JPEG
 #include <turbojpeg.h>
 #endif
 
@@ -164,7 +164,7 @@ Image read_tga(Bytes data) {
   return image;
 }
 
-#ifdef OMSI_ASSET_PNG
+#ifdef OPENBUS_ASSET_PNG
 Image read_png(Bytes data) {
   png_image png{};
   png.version = PNG_IMAGE_VERSION;
@@ -182,7 +182,7 @@ Image read_png(Bytes data) {
 }
 #endif
 
-#ifdef OMSI_ASSET_JPEG
+#ifdef OPENBUS_ASSET_JPEG
 Image read_jpeg(Bytes data) {
   const auto destroy = [](tjhandle h) { tjDestroy(h); };
   const std::unique_ptr<void, decltype(destroy)> handle(tjInitDecompress(),
@@ -216,14 +216,14 @@ Image read_image(const fs::path &path) {
   if (magic.starts_with("BM"))
     return read_bmp(data);
   if (magic == "\x89PNG") {
-#ifdef OMSI_ASSET_PNG
+#ifdef OPENBUS_ASSET_PNG
     return read_png(data);
 #else
     throw std::runtime_error("PNG support unavailable at build time");
 #endif
   }
   if (magic.starts_with("\xff\xd8\xff")) {
-#ifdef OMSI_ASSET_JPEG
+#ifdef OPENBUS_ASSET_JPEG
     return read_jpeg(data);
 #else
     throw std::runtime_error("JPEG support unavailable at build time");

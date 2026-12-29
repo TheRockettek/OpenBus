@@ -105,9 +105,9 @@ Look for other routes to the same behavior. For example, a repair need not appea
 ## Reproduce the review
 
 ```sh
-python3 tools/verify_recovery.py "$OMSI_DIR/Omsi.exe" recovered
-python3 tools/form_audit.py "$OMSI_DIR/Omsi.exe" recovered
-python3 tools/form_audit.py "$OMSI_DIR/Omsi.exe" recovered --check
+python3 tools/verify_recovery.py "$OPENBUS_DIR/Omsi.exe" recovered
+python3 tools/form_audit.py "$OPENBUS_DIR/Omsi.exe" recovered
+python3 tools/form_audit.py "$OPENBUS_DIR/Omsi.exe" recovered --check
 python3 tests/browser_test.py recovered
 ```
 

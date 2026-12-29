@@ -4,10 +4,10 @@ The native player can sweep the entire bus body between successive physics poses
 
 ## Running and observing contacts
 
-Set `OMSI_DIR` to the directory that contains the local installation's `maps`, `vehicles` and `sceneryobjects` directories. The following commands leave that installation unchanged.
+Set `OPENBUS_DIR` to the directory that contains the local installation's `maps`, `vehicles` and `sceneryobjects` directories. The following commands leave that installation unchanged.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 cmake -S . -B build-contact -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build-contact --target omsi-native collision-test collision-verify navigation-verify -j 3
 ctest --test-dir build-contact -R '^collision$' --output-on-failure
@@ -15,11 +15,11 @@ ctest --test-dir build-contact -R '^collision$' --output-on-failure
 build-contact/omsi-native --map Grundorf --collisions --verbose
 build-contact/omsi-native --verify-trip --map Grundorf --collisions --verbose
 build-contact/omsi-native --verify-trip --map Grundorf --collisions --trip 1 --match-trip
-build-contact/native/world/collision-verify "$OMSI_DIR" Grundorf Berlin-Spandau
-build-contact/native/navigation/navigation-verify "$OMSI_DIR" --collisions
+build-contact/native/world/collision-verify "$OPENBUS_DIR" Grundorf Berlin-Spandau
+build-contact/native/navigation/navigation-verify "$OPENBUS_DIR" --collisions
 ```
 
-The first application command starts the desktop version with manual control. For simulation-only builds, add `-DOMSI_BUILD_DESKTOP=OFF` during configuration and use the headless commands. The contact feature is opt-in. World loading needs the selected parked car meshes in headless mode whenever contacts are enabled. A renderer may still be absent.
+The first application command starts the desktop version with manual control. For simulation-only builds, add `-DOPENBUS_BUILD_DESKTOP=OFF` during configuration and use the headless commands. The contact feature is opt-in. World loading needs the selected parked car meshes in headless mode whenever contacts are enabled. A renderer may still be absent.
 
 The session statistics distinguish `contact_ticks`, the number of physics updates reporting a contact, from `impacts`, the count of new significant impacts. `collision_boxes` includes both solid scenery volumes and parked vehicle boxes. `collision_meshes` counts contributing scenery mesh instances, `collision_triangles` their indexed faces and `unavailable_colliders` instances for which an attempted mesh read failed. These are counts for the currently resident tiles. Moving traffic uses the current agent snapshots and contributes to none of those static totals.
 

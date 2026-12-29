@@ -6,10 +6,10 @@ A project records changes in an external `.omt` manifest and a sibling directory
 
 ## Build and open the editor
 
-From the repository root, point `OMSI_DIR` at the local installation containing `Maps` and `Vehicles`. Provide a normal writable directory outside the installation for the project.
+From the repository root, point `OPENBUS_DIR` at the local installation containing `Maps` and `Vehicles`. Provide a normal writable directory outside the installation for the project.
 
 ```sh
-export OMSI_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
+export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 mkdir -p "$HOME/omsi-plans"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target omsi-timetable omsi-native -j 4
@@ -20,7 +20,7 @@ build/omsi-timetable --map Grundorf --import-line 76 \
 
 This opens an editable copy of line 76. The references to the original trips still point to the installed definitions. Select a departure row or a service-day button, review **Checks**, then use **Save**. In the editor `--save` specifies the destination of the Save action. A command-line invocation without `--editor` writes it after successful validation.
 
-For a build intended for command-line planning and simulation, configure with `-DOMSI_BUILD_DESKTOP=OFF`. The same project, network assistant, validation and SVG export remain available. The tool accepts `--game-dir DIR` in place of the environment variable. It also accepts an explicit root when `OMSI_DIR` is already set.
+For a build intended for command-line planning and simulation, configure with `-DOPENBUS_BUILD_DESKTOP=OFF`. The same project, network assistant, validation and SVG export remain available. The tool accepts `--game-dir DIR` in place of the environment variable. It also accepts an explicit root when `OPENBUS_DIR` is already set.
 
 ## Create and drive a service from scratch
 
@@ -493,7 +493,7 @@ The recovered timetable manager documents [trip loading](../recovered/src/mc_tim
 ```sh
 cmake --build build --target timetable-test omsi-timetable omsi-native -j 4
 ctest --test-dir build -R timetable --output-on-failure
-python3 tests/timetable/installed.py --game-dir "$OMSI_DIR" --build build \
+python3 tests/timetable/installed.py --game-dir "$OPENBUS_DIR" --build build \
   --berlin --desktop
 ```
 

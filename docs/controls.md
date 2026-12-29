@@ -170,7 +170,7 @@ The [calibration tests](../tests/input/profile.cpp) cover asymmetric and inverte
 ```sh
 cmake --build build --target control-profile-test devices-test controls-verify --parallel 4
 ctest --test-dir build --output-on-failure -R '^(control-profile|devices)$'
-python3 tests/app/installed.py --game-dir "$OMSI_DIR" --build build --desktop
+python3 tests/app/installed.py --game-dir "$OPENBUS_DIR" --build build --desktop
 ```
 
 These tests do not confirm the range, button layout or hardware behavior of a particular physical controller. See [steering wheel feedback](vehicle.md#steering-wheel-feedback) for the separate opt-in effect adapter. Vendor-specific wheel range settings, mechanical end stops and driver-level calibration remain outside this module. The test host enables background joystick events only for its hidden test window. The normal interactive host relies on SDL's ordinary focus policy.
