@@ -51,7 +51,7 @@ export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 
 `OPENBUS_DIR` selects the content directory. `OPENBUS_UI_FONT` optionally selects the UI font. Project CMake settings use the `OPENBUS_` prefix.
 
-Desktop sessions attempt to connect to Steam as OMSI 2 (App ID 252530), so Steam can track play time when the client is running and the account owns OMSI 2. On Linux, OpenBus looks for the Steamworks redistributable in the system library path or `~/OpenBusTest/third_party/steamworks/redistributable_bin`; on Windows, place `steam_api64.dll` beside the executable. Set `OPENBUS_STEAM_API_PATH` to select a specific library. OpenBus continues normally if Steam is unavailable. Steam controls whether time is credited.
+Desktop sessions attempt to connect to Steam as OMSI 2 (App ID 252530), so Steam can track play time when the client is running and the account owns OMSI 2. On Linux, OpenBus looks for the Steamworks redistributable in the system library path or `~/OpenBusTest/third_party/steamworks/redistributable_bin`. On Windows, it checks for `steam_api64.dll` beside the executable, in `third_party/steamworks/redistributable_bin/win64` in the development checkout or adjacent `OpenBusTest` checkout, and through the Windows loader search. Set `OPENBUS_STEAM_API_PATH` to select a specific 64-bit library. OpenBus continues normally if Steam is unavailable. Steam controls whether time is credited.
 
 The content directory should contain the `maps` and `Vehicles` folders. You can also specify it with `--game-dir`. OpenBus uses local game content as input.
 

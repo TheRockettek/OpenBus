@@ -43,7 +43,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Verify rear-only exit availability, accepted-transfer exit selection, Kowloon fare-point approach and middle-door alighting, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states. The optional installed Kowloon journey verifies all five 8P calls with a 250 m scenery range.
 - Verify independent 10 Hz audio script defaults, elapsed time integration, same-tick redraw suppression, optional near and signal transition promotion, player 25/60 Hz execution with 50 Hz native time and retained passenger requests, cadence preference serialization and journal previews through version 11.
 
-- `steam_test.py` checks the optional Steam session app ID, shutdown lifecycle, flat initialization diagnostics and failure fallback with a synthetic library. Keep the synthetic library uninstrumented in tracing builds.
+- `steam_test.py` checks the optional Steam session app ID, shutdown lifecycle, flat initialization diagnostics and failure fallback with a synthetic library. On Windows, verify local and adjacent SDK discovery, explicit override precedence and Unicode library paths. Keep the synthetic library uninstrumented in tracing builds.
 
 ## Work Guidance
 
