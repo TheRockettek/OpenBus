@@ -196,7 +196,18 @@ void map_asset_audit() {
     write(map/"drivers.txt", "Humans/missing.hum\n");
     write(map/"Chrono/Event/tile.map", "[typ]\nSceneryobjects/chrono.sco\n");
     Content content(w.root);
-    const auto report=audit_map(content,w.root/map);
+    AuditPhase phase=AuditPhase::Map;
+    std::size_t checked=0;
+    const auto report=audit_map(content,w.root/map,[&](AuditPhase next,std::size_t total){
+        check(next>=phase && total>=checked,"audit progress never regresses");
+        phase=next;
+        checked=total;
+    });
+    std::size_t expected=0;
+    for(const auto& category:report.counts)
+        expected+=category.total;
+    check(phase==AuditPhase::Complete && checked==expected,
+          "audit progress counts all unique references and completes");
     const auto count=[&](AuditKind kind){return report.counts[static_cast<std::size_t>(kind)];};
     check(count(AuditKind::Object).total==2 && count(AuditKind::Object).missing==1 &&
           count(AuditKind::Spline).missing==1 && count(AuditKind::Vehicle).total==1 &&
@@ -219,6 +230,12 @@ void startup_menu() {
     platform::set_environment("XDG_CONFIG_HOME",config.root);
     fs::create_directories(w.root/"maps/Grundorf");
     std::ofstream(w.root/"maps/Grundorf/global.cfg")<<"[name]\nGrundorf\n";
+    const std::string missing_human =
+        "Humans/very_long_folder_name_for_a_missing_asset/"
+        "another_long_folder_name_for_a_missing_asset/"
+        "a_third_long_folder_name_for_a_missing_asset/"
+        "missing_driver_definition.hum";
+    std::ofstream(w.root/"maps/Grundorf/humans.txt")<<missing_human<<"\n";
     Content content(w.root);
     Options options;
     options.menu=options.start_screen=true;
@@ -264,6 +281,19 @@ void startup_menu() {
         check(!chooser.audit_pending(),"audit worker publishes results");
         locate(audit_frame,"Map asset check");
         locate(audit_frame,"Close");
+        const auto report=audit_map(content,w.root/"maps/Grundorf");
+        check(report.missing.size()==1,"long missing path fixture");
+        const auto first=std::ranges::find_if(audit_frame.ui.items,[](const auto& item){
+            return item.text.starts_with("Missing | ");
+        });
+        check(first!=audit_frame.ui.items.end() && first->text.size()>100,
+              "audit wraps long paths across the full report width");
+        std::string rendered;
+        for(auto row=first;row!=audit_frame.ui.items.end() && row->color==theme::warning &&
+            row->kind==render::Overlay::Kind::Text;++row)
+            rendered+=row->text;
+        check(rendered=="Missing | "+report.missing.front(),
+              "wrapped audit rows preserve the full diagnostic");
         check(chooser.leave_page() && chooser.home(),"audit returns to selected map");
     }
     fails([&]{chooser.page(1);},"service selection defers missing vehicle error");
@@ -1332,7 +1362,19 @@ void automatic_contacts() {
     options.headless=options.collisions=true;
     options.cars=options.walkers=options.buses=options.trains=0;
     options.range=80;
-    Session sim(options);
+    float previous_progress=0;
+    std::vector<std::string> phases;
+    Session sim(options,[&](std::string_view label,float fraction){
+        check(fraction>=previous_progress && fraction<=1.f,
+              "map loading progress stays within bounds and never regresses");
+        previous_progress=fraction;
+        phases.emplace_back(label);
+    });
+    check(previous_progress>.9f &&
+          std::ranges::any_of(phases,[](const auto& phase){return phase.starts_with("Loading tile 1 of ");}) &&
+          std::ranges::find(phases,"Preparing player vehicle")!=phases.end() &&
+          std::ranges::find(phases,"Preparing road traffic and scheduled services")!=phases.end(),
+          "map loading reports tile, vehicle and traffic preparation");
     {
         const auto family=vehicles/"Preview";
         fs::create_directories(family);

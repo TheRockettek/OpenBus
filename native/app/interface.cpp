@@ -446,13 +446,21 @@ render::Frame loading_screen(int w, int h, std::string_view label,
   f.environment.shadows = f.environment.sky_enabled = false;
   f.environment.cloud = 0;
   Canvas c(f);
-  const float x = c.w / 2 - 216, y = c.h / 2 - 75;
+  const float width = std::min(432.f, c.w - 32.f);
+  const float x = (c.w - width) / 2, y = c.h / 2 - 75;
   c.box(0, 0, c.w, c.h, theme::surface);
   c.text(x, y, 15, "OpenBus", theme::accent);
-  c.text(x, y + 32, 29, "Loading the route");
-  c.box(x, y + 100, 432, 5, theme::control, 2);
-  c.box(x, y + 100, 432 * std::clamp(fraction, 0.f, 1.f), 5, theme::accent, 2);
-  c.text(x, y + 123, 14, std::string(label), theme::muted, 430);
+  c.text(x, y + 32, 29, "Loading map", theme::text, width);
+  const float completed = std::clamp(fraction, 0.f, 1.f);
+  c.box(x, y + 86, width, 12, theme::control, 3);
+  c.box(x, y + 86, width * completed, 12, theme::accent, 3);
+  c.text(x, y + 112, 16, std::string(label), theme::text, width);
+  const auto ticks = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+  c.text(x, y + 138, 14,
+         "Estimated progress " + std::to_string(static_cast<int>(completed * 100)) +
+             "% " + std::string(static_cast<std::size_t>(ticks / 300 % 4), '.'),
+         theme::muted, width);
   return f;
 }
 

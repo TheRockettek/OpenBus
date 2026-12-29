@@ -337,10 +337,13 @@ PreparedRide prepare_ride(const Options &options, const Progress &progress,
   const auto prepare = [&](const Progress &loading) {
     PreparedRide result;
     result.journey = std::make_unique<Journey>(options, loading);
-    loading("Preparing vehicle", 1);
+    loading("Preparing scene", .90f);
     result.scene = std::make_unique<Presentation>(result.journey->sim);
-    if (validate)
+    if (validate) {
+      loading("Preparing initial view", .94f);
       result.scene->build(800, 600);
+    }
+    loading("Starting journey", .98f);
     return result;
   };
   if (options.hidden)
@@ -376,7 +379,9 @@ PreparedRide prepare_ride(const Options &options, const Progress &progress,
     cancelled = true;
     throw;
   }
-  return pending.get();
+  auto result = pending.get();
+  progress("Starting journey", .98f);
+  return result;
 }
 
 struct Ride {
@@ -1201,6 +1206,7 @@ int desktop(Options options) {
   device->enable_parallel_image_loading();
   std::cout << backend.name << " " << device->adapter() << std::endl;
   std::uint64_t last_load = 0;
+  std::string last_load_phase;
   const auto progress = [&](std::string_view name, float fraction) {
     if (options.hidden)
       return;
@@ -1216,9 +1222,11 @@ int desktop(Options options) {
         (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))
       return;
     auto now = SDL_GetTicks();
-    if (last_load && now - last_load < 50 && fraction < 1)
+    if (last_load && now - last_load < 50 && name == last_load_phase &&
+        fraction < 1)
       return;
     last_load = now;
+    last_load_phase = name;
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(window.get(), &w, &h);
     if (w > 0 && h > 0) {

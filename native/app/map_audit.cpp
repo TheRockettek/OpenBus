@@ -24,6 +24,15 @@ std::string trim(std::string_view value) {
 class Scanner {
   Content content;
   MapAudit result;
+  const AuditProgress &progress;
+  AuditPhase phase = AuditPhase::Map;
+  std::size_t checked = 0;
+
+  void publish(AuditPhase next) {
+    phase = next;
+    if (progress)
+      progress(phase, checked);
+  }
   std::array<std::set<std::string>, audit_labels.size()> seen;
 
   std::string label(const fs::path &path) const {
@@ -51,6 +60,9 @@ class Scanner {
     if (!seen[index].insert(identity).second)
       return;
     ++result.counts[index].total;
+    ++checked;
+    if (progress)
+      progress(phase, checked);
     if (!available) {
       ++result.counts[index].missing;
       result.missing.push_back(std::string(audit_labels[index]) + " | " +
@@ -235,8 +247,10 @@ class Scanner {
   }
 
 public:
-  explicit Scanner(const Content &root) : content(root.root()) {}
+  Scanner(const Content &root, const AuditProgress &callback)
+      : content(root.root()), progress(callback) {}
   MapAudit run(const fs::path &folder) {
+    publish(AuditPhase::Map);
     const auto global = content.find(folder, "global.cfg");
     if (global.empty())
       result.warnings.push_back("Missing map global.cfg");
@@ -276,6 +290,7 @@ public:
           }
         }
       });
+    publish(AuditPhase::Rosters);
     inspect(folder, [&] {
       for (const auto &entry : fs::directory_iterator(folder)) {
         const auto name = key(platform::utf8(entry.path().filename()));
@@ -286,6 +301,7 @@ public:
     list(content.find(folder, "ailists.cfg"), true, content.root());
     list(content.find(folder, "humans.txt"), false, content.root());
     list(content.find(folder, "drivers.txt"), false, content.root());
+    publish(AuditPhase::Chrono);
     const auto chrono = content.find(folder, "Chrono");
     if (!chrono.empty() && fs::is_directory(chrono)) {
       inspect(chrono, [&] {
@@ -306,17 +322,20 @@ public:
         }
       });
     }
+    publish(AuditPhase::Report);
     std::ranges::sort(result.missing);
     std::ranges::sort(result.warnings);
     result.warnings.erase(
         std::unique(result.warnings.begin(), result.warnings.end()),
         result.warnings.end());
+    publish(AuditPhase::Complete);
     return std::move(result);
   }
 };
 } // namespace
 
-MapAudit audit_map(const Content &content, const fs::path &folder) {
-  return Scanner(content).run(folder);
+MapAudit audit_map(const Content &content, const fs::path &folder,
+                   const AuditProgress &progress) {
+  return Scanner(content, progress).run(folder);
 }
 } // namespace openbus::app

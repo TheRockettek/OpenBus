@@ -932,7 +932,8 @@ void Landscape::stream(Point3 focus, const Progress &progress,
   for (auto [distance, i] : todo) {
     const auto &tile = map.tiles.at(i);
     if (progress)
-      progress(tile.filename,
+      progress("Loading tile " + std::to_string(done + 1) + " of " +
+                   std::to_string(todo.size()) + " - " + tile.filename,
                static_cast<float>(done) / static_cast<float>(todo.size()));
     ++done;
     try {
@@ -957,14 +958,14 @@ void Landscape::stream(Point3 focus, const Progress &progress,
       unavailable.insert(i);
     }
   }
+  if (progress)
+    progress("Connecting map tiles", 1);
   if (changed) {
     ++revision;
     if (options.needs_scene())
       refresh_ground_lights();
     traffic.connect();
   }
-  if (progress)
-    progress("Preparing vehicle", 1);
   prefetch_next(focus, season);
 }
 

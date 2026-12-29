@@ -23,6 +23,9 @@ constexpr Rect audit_button{530, 168, 438, 36};
 constexpr Rect audit_close{790, 696, 178, 44}, audit_prev{32, 696, 130, 44},
     audit_next{170, 696, 130, 44};
 constexpr Index audit_rows = 20;
+constexpr Rect audit_results{32, 302, 936, 374};
+constexpr float audit_text_width = audit_results.w - 20;
+constexpr float audit_text_size = 14;
 constexpr std::array<Rect, 3> choices{
     {{32, 440, 436, 36}, {32, 482, 436, 36}, {32, 524, 436, 36}}};
 constexpr std::array<Rect, 2> drivers{
@@ -648,9 +651,13 @@ void StartScreen::begin_audit() {
   audit_top = 0;
   audit_result.reset();
   audit_lines.clear();
-  audit_job = std::async(std::launch::async, [root = content, folder] {
+  audit_status = std::make_shared<AuditStatus>();
+  audit_job = std::async(std::launch::async, [root = content, folder, status = audit_status] {
     try {
-      return audit_map(root, folder);
+      return audit_map(root, folder, [&](AuditPhase phase, std::size_t checked) {
+        status->checked.store(checked, std::memory_order_relaxed);
+        status->phase.store(phase, std::memory_order_relaxed);
+      });
     } catch (const std::exception &e) {
       MapAudit failed;
       failed.warnings.push_back(e.what());
@@ -689,16 +696,39 @@ void StartScreen::draw_audit(render::Frame &frame) const {
                               ? static_cast<char16_t>(c)
                               : u'?');
       }
-      constexpr std::size_t columns = 62;
-      while (!chars.empty()) {
-        auto n = std::min(columns, chars.size());
-        if (n < chars.size() && chars[n - 1] >= 0xd800 &&
-            chars[n - 1] <= 0xdbff)
-          --n;
-        audit_lines.emplace_back(
-            to_utf8(std::u16string_view(chars).substr(0, n)), warning);
-        chars.erase(0, n);
+      // Estimate proportional glyph advances at the report's font size.
+      // Preserve the entire path across rows, including surrogate pairs.
+      const auto advance = [](char16_t c) {
+        if (std::u16string_view(u" ilIjtfr.!,:;|'").find(c) !=
+            std::u16string_view::npos)
+          return 4.f;
+        if (c >= 0x2e80)
+          return 14.f;
+        if (std::u16string_view(u"MW@mw").find(c) != std::u16string_view::npos)
+          return 11.f;
+        if (c >= u'A' && c <= u'Z')
+          return 9.f;
+        return 7.f;
+      };
+      std::size_t start = 0;
+      float width = 0;
+      for (std::size_t i = 0; i < chars.size();) {
+        const auto c = chars[i];
+        const std::size_t units = c >= 0xd800 && c <= 0xdbff ? 2 : 1;
+        const float next = advance(c);
+        if (width + next > audit_text_width && i > start) {
+          audit_lines.emplace_back(
+              to_utf8(std::u16string_view(chars).substr(start, i - start)),
+              warning);
+          start = i;
+          width = 0;
+        }
+        width += next;
+        i += units;
       }
+      if (start < chars.size())
+        audit_lines.emplace_back(
+            to_utf8(std::u16string_view(chars).substr(start)), warning);
     };
     for (const auto &issue : audit_result->missing)
       append("Missing | " + issue, false);
@@ -706,8 +736,29 @@ void StartScreen::draw_audit(render::Frame &frame) const {
       append("Warning | " + issue, true);
   }
   if (!audit_result) {
-    form.center({32, 100, 936, 500}, "Checking map files and dependencies...",
-                theme::text, 22);
+    const auto stage = std::min(static_cast<std::size_t>(
+        audit_status->phase.load(std::memory_order_relaxed)), std::size_t{3});
+    constexpr std::array labels{"Checking map tiles and dependencies",
+                                "Checking vehicle and human lists",
+                                "Checking Chrono layers",
+                                "Preparing asset report"};
+    form.center({180, 240, 640, 44}, labels[stage], theme::text, 24);
+    // The recursive scan discovers dependencies as it goes, so show completed
+    // phases and activity within the current phase without guessing a total.
+    constexpr float left = 180, segment = 157, gap = 4;
+    const auto ticks = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float motion = static_cast<float>(ticks % 1200) / 1200.f;
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+      const float x = left + static_cast<float>(i) * (segment + gap);
+      form.fill({x, 304, segment, 12}, i < stage ? theme::accent : theme::control);
+      if (i == stage)
+        form.fill({x + (segment - 42) * motion, 304, 42, 12}, theme::accent);
+    }
+    form.center({180, 332, 640, 38},
+                std::to_string(audit_status->checked.load(std::memory_order_relaxed)) +
+                    " unique asset references found",
+                theme::muted, 18);
     return;
   }
   const auto &report = *audit_result;
@@ -733,15 +784,17 @@ void StartScreen::draw_audit(render::Frame &frame) const {
              std::to_string(report.missing.size()) + " missing files   |   " +
                  std::to_string(report.warnings.size()) + " warnings",
              936, theme::text, 19);
-  form.fill({32, 302, 936, 374}, theme::well);
+  form.fill(audit_results, theme::well);
   if (audit_lines.empty())
-    form.center({32, 302, 936, 374}, "No missing references or warnings found",
+    form.center(audit_results, "No missing references or warnings found",
                 theme::muted, 18);
   for (Index i = audit_top;
        i < std::min(audit_top + audit_rows, audit_lines.size()); ++i)
-    form.label(42, 306 + static_cast<float>(i - audit_top) * 18,
-               audit_lines[i].first, 916,
-               audit_lines[i].second ? theme::muted : theme::warning, 14);
+    form.label(audit_results.x + 10,
+               audit_results.y + 4 + static_cast<float>(i - audit_top) * 18,
+               audit_lines[i].first, audit_text_width,
+               audit_lines[i].second ? theme::muted : theme::warning,
+               audit_text_size);
   form.button(audit_prev, "Previous", audit_prev.contains(mx, my),
               audit_top > 0);
   form.button(audit_next, "Next", audit_next.contains(mx, my),

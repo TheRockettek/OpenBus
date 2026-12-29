@@ -4,6 +4,7 @@
 #include "map_audit.hpp"
 
 #include <future>
+#include <atomic>
 #include "render/frame.hpp"
 
 namespace openbus::app {
@@ -60,6 +61,11 @@ private:
     std::size_t description_top=0,time_top=0;
     float mx=-1,my=-1;
     bool audit_visible=false;
+    struct AuditStatus {
+        std::atomic<AuditPhase> phase{AuditPhase::Map};
+        std::atomic<std::size_t> checked{0};
+    };
+    std::shared_ptr<AuditStatus> audit_status;
     mutable std::future<MapAudit> audit_job;
     mutable std::optional<MapAudit> audit_result;
     mutable std::vector<std::pair<std::string, bool>> audit_lines;

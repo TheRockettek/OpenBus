@@ -189,12 +189,18 @@ Session::Session(Options o, Progress progress)
     commands = demo;
   const auto start = landscape.spawn(landscape.start);
   stream_center = start.position;
-  landscape.stream(stream_center, progress);
+  if (progress)
+    progress("Loading nearby map tiles", .08f);
+  landscape.stream(stream_center, progress ? Progress([&](std::string_view phase, float fraction) {
+    progress(phase, .08f + .52f * fraction);
+  }) : Progress{});
   if (!landscape.tile_at(stream_center))
     throw std::runtime_error("no terrain at selected entry point");
   if (options.verify_trip && options.ticket_mode == 2)
     throw std::invalid_argument(
         "--verify-trip needs automated fares. Use --ticket-mode 1 or 0");
+  if (progress)
+    progress("Preparing player vehicle", .62f);
   auto &config = selection.vehicle;
   {
     vehicle_model = library.model(config.bus);
@@ -320,6 +326,8 @@ Session::Session(Options o, Progress progress)
       bus->machine().locals[name] = value;
     bus->machine().string_vars[key(livery->group)] = from_utf8(livery->name);
   }
+  if (progress)
+    progress("Preparing road traffic and scheduled services", .76f);
   landscape.traffic.set_update_interval(options.traffic_interval);
   landscape.traffic.set_model(options.adaptive_traffic
                                   ? world::TrafficModel::Adaptive
@@ -360,6 +368,8 @@ Session::Session(Options o, Progress progress)
   if (options.autodrive && sky.altitude(state().date, state().time) < 5 &&
       !state().headlights)
     bus->command(Action::ToggleHeadlights);
+  if (progress)
+    progress("Preparing route and passengers", .88f);
   route.passenger_factor = options.passenger_factor;
   if (options.map_demand)
     route.density = passengers::Density::load(content, selection.map);
@@ -397,6 +407,8 @@ Session::Session(Options o, Progress progress)
     else
       bus->set_passengers(initial_load);
   }
+  if (progress)
+    progress("Finalizing simulation", .98f);
   report.start(*this);
   log::write(
       log::Level::Info, "session",

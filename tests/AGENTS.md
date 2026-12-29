@@ -24,7 +24,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 - Exercise the journey setup map in the host fixture, including whole-map free drive, authored route overlay, endpoint labels, selection refitting, wheel zoom, drag and reuse of the baked image.
 
-- The host startup-menu regression uses a map fixture without vehicles or tiles, and exercises standalone preferences and driver selection. The Diligent display regression compares frozen background reuse with a fresh render, including changing overlay content after presentation.
+- The host contact regression also verifies monotonic map-loading progress across tile, vehicle and traffic preparation. The host startup-menu regression uses a map fixture without vehicles or tiles, and exercises standalone preferences and driver selection. The Diligent display regression compares frozen background reuse with a fresh render, including changing overlay content after presentation.
 - Parse the Windows build launch arguments in the host regression to verify the main menu and saved VSync preference. Exercise the VSync graphics row, preference persistence, CLI overrides and uncapped benchmarks; toggle the swap interval across the display resize regression.
 
 - Verify accepted and explicitly saved preferences across interactive launches using an isolated configuration directory, including CLI precedence and fixed-workload defaults.
@@ -71,7 +71,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 - Compare approaching audio profiles with direct registration, including exact PCM output, aliases, missing scripts, policy separation, shared files and early demand. Verify rail read-ahead before train publication and compare retained rolling stock against fresh poses, materials, signs and live controls.
 
-- Map asset audit regression covers deduplicated paths, legacy and modern AI lists, human and driver lists, missing mesh, texture and terrain files, Chrono replacements, invalid OSC keywords and the standalone button layout. Run the isolated case with `ctest -R map-asset-audit`. Use `host-test --map-audit GAME_ROOT MAP_NAME` for read-only installed-map reports.
+- Map asset audit regression covers monotonic phase and unique-reference progress, deduplicated paths, legacy and modern AI lists, human and driver lists, missing mesh, texture and terrain files, Chrono replacements, invalid OSC keywords and the standalone button layout. The host startup-menu fixture checks full-width wrapping and preservation of long missing paths. Run the isolated case with `ctest -R map-asset-audit`. Use `host-test --map-audit GAME_ROOT MAP_NAME` for read-only installed-map reports.
 
 ## Work Guidance
 
