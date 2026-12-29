@@ -189,6 +189,8 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--no-stagger-mirrors",
         "--mipmaps",
         "--no-mipmaps",
+        "--batch-opaque-scenery",
+        "--no-batch-opaque-scenery",
         "--particle-limit",
         "--traffic-audio",
         "--no-traffic-audio",
@@ -543,6 +545,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.stagger_mirrors = k == "--stagger-mirrors";
     else if (k == "--mipmaps" || k == "--no-mipmaps")
       o.mipmaps = k == "--mipmaps";
+    else if (k == "--batch-opaque-scenery" || k == "--no-batch-opaque-scenery")
+      o.batch_opaque_scenery = k == "--batch-opaque-scenery";
     else if (k == "--particle-limit")
       o.particle_limit = static_cast<int>(count(2048));
     else if (k == "--traffic-audio" || k == "--no-traffic-audio")
@@ -1020,7 +1024,7 @@ Selection select(const Content &content, const Options &o) {
   v.bus = bus_file(content, o.bus);
   if (!o.parent.empty())
     v.parent = content.require(o.parent);
-  const auto map = key(s.map.filename().string());
+  const auto map = key(platform::utf8(s.map.filename()));
   v.number = o.number;
   v.instruments = o.instruments;
   v.script_policy =
@@ -1037,8 +1041,29 @@ Selection select(const Content &content, const Options &o) {
   if (o.hof.empty()) {
     const auto file = map == "berlin-spandau"
                           ? "Berlin.hof"
-                          : s.map.filename().string() + ".hof";
-    v.depot = content.find(v.bus.parent_path(), file);
+                          : platform::utf8(s.map.filename()) + ".hof";
+    v.depot = content.find(v.bus.parent_path(), platform::path(file));
+    if (v.depot.empty()) {
+      // Depot authors sometimes omit separators from the map's folder name.
+      // Accept only a unique local match, leaving explicit HOF choices first.
+      const auto compact = [](std::string name) {
+        name = key(name);
+        std::erase_if(name,
+                      [](char c) { return c == ' ' || c == '_' || c == '-'; });
+        return name;
+      };
+      for (const auto &entry : fs::directory_iterator(v.bus.parent_path())) {
+        const auto &candidate = entry.path();
+        if (key(platform::utf8(candidate.extension())) != ".hof" ||
+            compact(platform::utf8(candidate.stem())) != compact(map))
+          continue;
+        if (!v.depot.empty()) {
+          v.depot.clear();
+          break;
+        }
+        v.depot = content.find(candidate);
+      }
+    }
   } else if (o.hof != "none") {
     v.depot = content.find(v.bus.parent_path(), o.hof);
     if (v.depot.empty())
@@ -1070,19 +1095,20 @@ Selection select(const Content &content, const Options &o) {
             }))
           name = "130 & N30.ttl";
       }
-      auto path = timetable->file(fs::path(name).filename().string());
-      if (fs::path(name).has_parent_path() &&
+      const auto requested = platform::path(name);
+      auto path = timetable->file(platform::utf8(requested.filename()));
+      if (requested.has_parent_path() &&
           (o.timetable_project.empty()
-               ? content.require(name)
-               : fs::weakly_canonical(fs::absolute(name))) != path)
+               ? content.require(requested)
+               : fs::weakly_canonical(fs::absolute(requested))) != path)
         throw std::invalid_argument(
             "timetable is not active on the selected date");
       v.schedule = path;
       v.selection.timetable = std::move(timetable);
     } else if (!name.empty()) {
-      v.schedule = content.find(s.map / "TTData", name);
+      v.schedule = content.find(s.map / "TTData", platform::path(name));
       if (v.schedule.empty() && !o.schedule.empty())
-        v.schedule = content.require(name);
+        v.schedule = content.require(platform::path(name));
     }
   }
   data::Reader data(content.require(s.map, "global.cfg"));
@@ -1288,7 +1314,7 @@ Presentation
   --size WIDTHxHEIGHT        Window in pixels (1366x768)
   --list-presets             List installed option presets and current settings
   --preset NAME              Import options.cfg ('current') or a listed OOP preset
-  --settings FILE            Import .omsp preferences ('saved' uses the local profile)
+  --settings FILE            Import .omsp preferences ('saved' uses the local profile; interactive launches load it automatically)
   --save-settings FILE       Export resolved preferences to a native .omsp file
   --inspect-settings         Print effective settings and any import limitations
   --max-fps N                Limit interactive frame rate (0 or 5 to 500)
@@ -1302,6 +1328,7 @@ Presentation
   --dynamic-mirrors / --no-dynamic-mirrors  Scale to projected glass size (default on)
   --stagger-mirrors / --no-stagger-mirrors  Alternate eligible mirror updates (default on)
   --mipmaps / --no-mipmaps   Generate and sample texture mipmaps (default on)
+  --batch-opaque-scenery / --no-batch-opaque-scenery  Group opaque scenery geometry (default Vanilla)
   --particle-limit N         Maximum rendered smoke and spray particles (0 to 2048)
   --no-traffic-audio         Mute nearby vehicle engines, brakes and train sounds
   --no-scenery-audio         Disable object sound sources in streamed regions

@@ -430,6 +430,43 @@ void sign_controller(Config config) {
     near(vars.at("powerblind_signcontroller_input"),-1);
 }
 
+void scheduled_matrix(Config config) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-scheduled-matrix-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    fs::copy_file(config.bus.parent_path()/"test.osc",root/"test.osc");
+    {
+        std::ofstream script(root/"test.osc",std::ios::app);
+        script << R"(
+{macro:matrix_setsteckschild}
+(L.L.ai_target_index) (S.L.test_board_target)
+{end}
+{trigger:ai_scheduled_settarget}
+1 (S.L.elec_busbar_main_sw)
+1 (S.L.elec_v_battery)
+(M.L.matrix_setsteckschild)
+{end}
+)";
+    }
+    auto schedule=std::make_shared<Schedule>();
+    schedule->line=u"1";
+    schedule->target=u"Town";
+    schedule->stops={{u"Park",0,0,0},{u"Town",100,20,20}};
+    config.bus=root/"test.bus";
+    config.prepared_schedule=schedule;
+    Bus bus(config);
+    auto& depot=bus.host().depot.emplace();
+    depot.termini={{7,u"Park",false,{}},{8,u"Town",false,{}}};
+    auto& vars=bus.machine().locals;
+    vars["elec_busbar_main_sw"]=0;
+    vars["elec_v_battery"]=24;
+    bus.set_service(u"1",u"Town",u"Day");
+    near(vars.at("test_board_target"),1);
+    near(vars.at("elec_busbar_main_sw"),0);
+    near(vars.at("elec_v_battery"),24);
+}
+
 void forces(Config config) {
     config.instruments.odometer_km=0;
     Bus a(config);
@@ -1435,6 +1472,7 @@ int main(int argc, char** argv) try {
     odometer(c);
     instruments(c);
     sign_controller(c);
+    scheduled_matrix(c);
     ignition(c);
     equipment();
     door_interlock(c);

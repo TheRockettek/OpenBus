@@ -10,6 +10,8 @@ Owns native/ and its unlisted descendants.
 
 Keep library code usable without a display. Preserve file layouts, units and diagnostic context. Resolve existing content and sibling-file references through platform canonical paths before validating directory containment.
 
+- Resolve the complete native content path first on both platforms, checking the canonical target against the installation root. Fall back to component-wise case matching when the native lookup misses. Keep timetable basenames and content-selection labels UTF-8 across filesystem boundaries.
+
 ## Work Guidance
 
 - Use the `openbus` C++ namespace for project APIs.

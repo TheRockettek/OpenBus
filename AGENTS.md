@@ -84,6 +84,8 @@ Default section order:
 
 - Preserve visual parity for performance changes. Expose substantial visual trade-offs as an optional named implementation alongside Vanilla. Prepare assets concurrently when safe and retain deterministic publication and initial terrain availability.
 
+- Use synchronized host-frame and GPU timings with matching primary and reflected workloads to identify the limiting stage. Prioritize reducing CPU work when it remains the graphics bottleneck.
+
 When the user requests a durable behavior change, record it here or in the relevant child AGENTS.md
 
 ## Maintenance requirements

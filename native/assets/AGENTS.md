@@ -12,6 +12,8 @@ Bound input sizes. Report missing and substituted resources separately. Keep ima
 
 - Discover optional TurboJPEG through its CMake package or pkg-config, including vcpkg shared and static targets. Enable JPEG decoding and its regression when available; retain display-free builds without the library.
 
+- Recognize DDS, BMP, PNG, JPEG and footer-identified TGA by their signatures even under arbitrary authored extensions. Decode references to absent indexed BMP palette colors as opaque black, retaining bounds checks on the supplied palette and pixel data.
+
 - Decode keyed O3D vertex data using the file header key and option bits before normalizing normals; accept both unencrypted key sentinels.
 
 - Decode little-endian words with a single bounds check using unaligned-safe copies. Keep decoded installed images weakly cached. Decode outside the cache mutex and publish under the lock. Reuse model animation/visibility scratch storage under the model mutex, and preserve independent caller-owned pose history for hidden and visible parts.

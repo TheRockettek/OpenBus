@@ -11,8 +11,11 @@
 #include "setup.hpp"
 #include "vehicle/feedback/wheel.hpp"
 
+#include <atomic>
+#include <future>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
 #include <numeric>
 #include <sstream>
 
@@ -311,10 +314,63 @@ bool menu_redraw(const SDL_Event &e) {
 
 // One independently owned journey. An invalid replacement can be discarded
 // while the current drive, audio device and camera remain available.
+struct PreparedRide {
+  std::unique_ptr<Journey> journey;
+  std::unique_ptr<Presentation> scene;
+};
+
+PreparedRide prepare_ride(const Options &options, const Progress &progress,
+                          bool validate) {
+  const auto prepare = [&](const Progress &loading) {
+    PreparedRide result;
+    result.journey = std::make_unique<Journey>(options, loading);
+    loading("Preparing vehicle", 1);
+    result.scene = std::make_unique<Presentation>(result.journey->sim);
+    if (validate)
+      result.scene->build(800, 600);
+    return result;
+  };
+  if (options.hidden)
+    return prepare(progress);
+  std::mutex mutex;
+  std::string phase = "Opening map";
+  float fraction = 0;
+  std::atomic_bool cancelled = false;
+  // Only CPU-side journey preparation runs here. SDL event handling, input,
+  // graphics and audio creation remain on the desktop thread.
+  auto pending = std::async(std::launch::async, [&] {
+    return prepare([&](std::string_view name, float value) {
+      if (cancelled)
+        throw std::runtime_error("loading cancelled");
+      std::lock_guard lock(mutex);
+      phase = name;
+      fraction = value;
+    });
+  });
+  try {
+    while (pending.wait_for(std::chrono::milliseconds(50)) !=
+           std::future_status::ready) {
+      std::string name;
+      float value;
+      {
+        std::lock_guard lock(mutex);
+        name = phase;
+        value = fraction;
+      }
+      progress(name, value);
+    }
+  } catch (...) {
+    cancelled = true;
+    throw;
+  }
+  return pending.get();
+}
+
 struct Ride {
-  Journey journey;
+  PreparedRide prepared;
+  Journey &journey;
   Session &sim;
-  Presentation scene;
+  Presentation &scene;
   Interface ui;
   Input input;
   std::unique_ptr<audio::Player> sound;
@@ -334,9 +390,11 @@ struct Ride {
            (!ui.timings.visible || chooser || ui.menu);
   }
 
-  Ride(const Options &options, const Progress &loading, SDL_Window *w)
-      : journey(options, loading), sim(journey.sim), scene(sim), ui(sim),
-        input(sim, scene, ui, w), window(w) {
+  Ride(const Options &options, const Progress &loading, SDL_Window *w,
+       bool validate = false)
+      : prepared(prepare_ride(options, loading, validate)),
+        journey(*prepared.journey), sim(journey.sim), scene(*prepared.scene),
+        ui(sim), input(sim, scene, ui, w), window(w) {
     ui.autodrive = journey.automatic;
     if (ui.autodrive)
       ui.driver_status = journey.driver.status();
@@ -811,8 +869,7 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
       auto next = std::exchange(request, std::nullopt);
       try {
         progress("Opening map", 0);
-        auto ride = std::make_unique<Ride>(*next, progress, window);
-        ride->scene.build(800, 600);
+        auto ride = std::make_unique<Ride>(*next, progress, window, true);
         options = ride->sim.options;
         device.reset_cache();
         return ride;
@@ -1074,10 +1131,14 @@ int desktop(Options options) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
       if (event.type == SDL_EVENT_QUIT ||
+          event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
           (event.type == SDL_EVENT_KEY_DOWN &&
            event.key.scancode == SDL_SCANCODE_ESCAPE))
         throw std::runtime_error("loading cancelled");
     }
+    if (SDL_GetWindowFlags(window.get()) &
+        (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))
+      return;
     auto now = SDL_GetTicks();
     if (last_load && now - last_load < 50 && fraction < 1)
       return;
@@ -1224,10 +1285,10 @@ int desktop(Options options) {
         auto next = *ride->request;
         ride->request.reset();
         try {
-          auto pending = std::make_unique<Ride>(next, progress, window.get());
           // Force script, model and pose validation before replacing the active
           // session.
-          pending->scene.build(800, 600);
+          auto pending =
+              std::make_unique<Ride>(next, progress, window.get(), true);
           ride->sim.report.commit(ride->sim);
           pending->sim.report.refresh(pending->sim);
           ride = std::move(pending);

@@ -158,6 +158,51 @@ std::vector<Segments> entries(const Schedule &schedule, const fs::path &source,
     if (i > 1 && !legacy[i - 1])
       reconcile(links[i - 1], legs[i - 1], links[i], legs[i]);
   }
+  // Legacy trips may begin after the first track entry or finish before
+  // the last. At a terminal, those authored approach and continuation
+  // paths can supply the transfer even without a separate StnLinks entry.
+  for (std::size_t j = 1; j < schedule.tracks.size(); ++j) {
+    const auto &incoming = schedule.tracks[j - 1];
+    const auto &outgoing = schedule.tracks[j];
+    const auto i = outgoing.first_stop;
+    if (!i || incoming.stations.empty() || outgoing.stations.empty() ||
+        incoming.first_stop + incoming.stations.size() != i || !legs[i].empty())
+      continue;
+    const auto &a = incoming.stations.back();
+    const auto &b = outgoing.stations.front();
+    if (a.entry >= incoming.paths.size() || b.entry >= outgoing.paths.size())
+      continue;
+    const auto same = [](const auto &x, const auto &y) {
+      return x.object == y.object && x.slot == y.slot && x.tile == y.tile;
+    };
+    const auto assign = [&](std::span<const LegacyTrack::Path> paths) {
+      if (paths.empty() || (paths.size() == 1 && b.along <= a.along))
+        return;
+      float distance = b.along - a.along;
+      for (const auto &path : paths.first(paths.size() - 1))
+        distance += path.length;
+      if (!(distance > 0))
+        return;
+      links[i] = {distance, a.lateral, b.lateral,       a.along,
+                  b.along,  0,         paths.size() - 1};
+      for (const auto &path : paths)
+        legs[i].push_back({path.object, path.slot, path.tile, path.length});
+    };
+    for (auto p = b.entry + 1; p > 0; --p) {
+      const auto first = p - 1;
+      if (same(incoming.paths[a.entry], outgoing.paths[first])) {
+        assign(std::span(outgoing.paths).subspan(first, b.entry - first + 1));
+        break;
+      }
+    }
+    if (!legs[i].empty())
+      continue;
+    for (auto last = a.entry; last < incoming.paths.size(); ++last)
+      if (same(incoming.paths[last], outgoing.paths[b.entry])) {
+        assign(std::span(incoming.paths).subspan(a.entry, last - a.entry + 1));
+        break;
+      }
+  }
   return legs;
 }
 
@@ -497,9 +542,9 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
     throw std::invalid_argument("invalid tour date");
   const bool project =
       selection.timetable && !selection.timetable->project_id.empty();
-  const auto line = project
-                        ? selection.timetable->file(file.filename().string())
-                        : content.require(file);
+  const auto line =
+      project ? selection.timetable->file(platform::utf8(file.filename()))
+              : content.require(file);
   if (project && line != fs::canonical(file))
     throw std::invalid_argument("inactive timetable line");
   auto folder = line.parent_path().parent_path();
@@ -515,6 +560,11 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
   selection.start_seconds.reset();
   auto joined = std::make_shared<Schedule>();
   std::vector<TourLeg> plan;
+  struct SharedBerth {
+    std::uint32_t from, to;
+    std::size_t from_tile, to_tile;
+  };
+  std::vector<SharedBerth> shared_berths;
   float shift = 0, rollover = 0;
   for (unsigned i = 0; i < count; ++i) {
     auto part = Schedule::load(line, selection);
@@ -537,9 +587,44 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
       rollover = 0;
     if (i && nominal + rollover < plan.back().departure - 43200)
       rollover += 86400;
-    const bool shared =
+    bool shared =
         i && part.stops.front().object_id &&
         part.stops.front().object_id == joined->stops.back().object_id;
+    // Some legacy timetables duplicate a terminal marker for different
+    // services on the same directed lane. A departure marker a few metres
+    // behind the arrival marker is an overlapping berth, not a reverse move.
+    if (i && !shared && !joined->tracks.empty() && !part.tracks.empty()) {
+      auto &incoming = joined->tracks.back();
+      const auto &outgoing = part.tracks.front();
+      if (incoming.first_stop + incoming.stations.size() ==
+              joined->stops.size() &&
+          !incoming.stations.empty() && !outgoing.stations.empty()) {
+        auto &a = incoming.stations.back();
+        const auto &b = outgoing.stations.front();
+        if (a.entry < incoming.paths.size() &&
+            b.entry < outgoing.paths.size()) {
+          const auto &x = incoming.paths[a.entry];
+          const auto &y = outgoing.paths[b.entry];
+          if (x.object == y.object && x.slot == y.slot && x.tile == y.tile &&
+              b.along <= a.along && a.along - b.along <= 3.5f &&
+              std::abs(a.lateral - b.lateral) <= 1.f) {
+            auto &terminal = joined->stops.back();
+            shared_berths.push_back({terminal.object_id,
+                                     part.stops.front().object_id, a.tile,
+                                     b.tile});
+            // Use the upcoming service's physical passenger stand at the
+            // shared call and align the incoming guide to the same offset.
+            terminal.distance += b.along - a.along;
+            terminal.object_id = part.stops.front().object_id;
+            terminal.name = part.stops.front().name;
+            a.along = b.along;
+            a.lateral = b.lateral;
+            a.tile = b.tile;
+            shared = true;
+          }
+        }
+      }
+    }
     const auto first = joined->stops.size() - (shared ? 1 : 0);
     const float offset =
         (i ? joined->stops.back().distance : 0) - part.stops.front().distance;
@@ -607,6 +692,24 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
     for (auto leg = first; leg <= k + 1; ++leg)
       for (const auto &ref : probe.legs[leg])
         load(ref.tile);
+  }
+  for (const auto &berth : shared_berths) {
+    load(berth.from_tile);
+    load(berth.to_tile);
+    const auto locate = [&](std::size_t tile,
+                            std::uint32_t id) -> std::optional<Point3> {
+      const auto region = regions.find(tile);
+      if (region != regions.end())
+        for (const auto &stop : region->second.tile.stops)
+          if (stop.id == id)
+            return region->second.origin + stop.position;
+      return {};
+    };
+    const auto from = locate(berth.from_tile, berth.from);
+    const auto to = locate(berth.to_tile, berth.to);
+    if (!from || !to || horizontal(*from, *to) > 5 ||
+        std::abs(from->y - to->y) > 1)
+      throw std::runtime_error("disconnected overlapping terminal stands");
   }
   probe.bind(regions, *joined);
   for (std::size_t i = 1; i < plan.size(); ++i) {
@@ -1076,7 +1179,16 @@ void Route::step_service(float dt, const Landscape &l, vehicle::Bus &bus,
       horizontal(stands[index - 1].position, state.position) < 10;
   const bool approaching = distance < 90 && !still_at_previous &&
                            faces_platform(*this, index, state.heading);
-  at_stop = approaching && distance <= reach && std::abs(state.speed) < .30f;
+  // A long vehicle can reach the berth with its front door while its body
+  // origin remains outside a short authored stopping radius.
+  const Point3 forward{std::sin(state.heading), 0, std::cos(state.heading)};
+  const auto entrance =
+      state.position +
+      forward * (.5f * bus.spec().size.z + bus.spec().centre.z - 1.25f);
+  const float berth_distance =
+      std::min(distance, horizontal(stand->position, entrance));
+  at_stop =
+      approaching && berth_distance <= reach && std::abs(state.speed) < .30f;
   const auto departure_wait = [&] {
     if (!service || services[service].first != index)
       return 0.f;
@@ -1088,18 +1200,15 @@ void Route::step_service(float dt, const Landscape &l, vehicle::Bus &bus,
     // A non-stopping time point still belongs to the ordered
     // timetable and its guide. Advance only when the vehicle's
     // front door reaches its station in the correct direction.
-    if (!approaching || distance > reach || guides.size() < 2)
+    if (!approaching || berth_distance > reach || guides.size() < 2)
       return;
     const auto &guide = guides.at(std::max<std::size_t>(1, index));
     const auto target = index ? guide.end : guide.start;
     if (!target)
       return;
-    const Point3 forward{std::sin(state.heading), 0, std::cos(state.heading)};
-    const auto door = state.position + forward * (.5f * bus.spec().size.z +
-                                                  bus.spec().centre.z - 1.25f);
-    const auto offset = guide.sample(*target) - door;
+    const auto offset = guide.sample(*target) - entrance;
     if (dot(offset, forward) > 1.1f ||
-        horizontal(door, guide.sample(*target)) > 9)
+        horizontal(entrance, guide.sample(*target)) > 9)
       return;
     if (waypoint_halt(index)) {
       if (!at_stop || std::abs(state.speed) > .15f)

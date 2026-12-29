@@ -106,10 +106,10 @@ fs::path Content::find(const Path &directory, const Path &name) const {
   if (!within(root(), path))
     return {};
   std::error_code ec;
-#ifndef _WIN32
+  // Most installed references already resolve through the native filesystem.
+  // Resolve the complete path once before the case-folded directory walk.
   if (auto exact = platform::canonical(path, ec); !ec)
     return within(root(), exact) ? exact : Path{};
-#endif
   Path here = root();
   auto component = path.begin();
   for (const auto &ignored : root()) {

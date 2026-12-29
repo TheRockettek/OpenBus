@@ -185,21 +185,24 @@ public:
   }
 
   OPENBUS_TRACE_LEAF void add(const Packet &packet, const Params &params,
-                              const Textures &textures, RasterState raster) {
+                              const Textures &textures, RasterState raster,
+                              bool batch_opaque_scenery = false) {
     if (used + stride > data.size())
       throw std::logic_error("Packet plan exceeds reserved constants");
     if constexpr (std::is_same_v<Params, SurfaceParams>) {
       // Keep submission order. Only adjacent opaque copies of a single
       // scenery primitive can share the resolved shader state.
+      const auto layer = packet.draw->source.layer;
+      const bool batch = batch_opaque_scenery && raster.depth_test && raster.depth_write &&
+                         (layer == Layer::Scenery || layer == Layer::Roads);
       if (!pending.empty() && !raster.blend &&
-          packet.draw->source.layer == Layer::Scenery &&
-          packet.draw->mesh->parts.size() == 1) {
+          (batch || (layer == Layer::Scenery && packet.draw->mesh->parts.size() == 1))) {
         auto &last = pending.back();
         constexpr auto prefix = offsetof(SurfaceParams, world);
         auto *base = data.data() + last.offset;
         if (last.instances < max_surface_instances &&
             last.packet->part == packet.part &&
-            last.packet->draw->source.layer == Layer::Scenery &&
+            last.packet->draw->source.layer == layer &&
             last.packet->draw->stage == packet.draw->stage &&
             last.raster.index() == raster.index() && last.views == textures &&
             std::memcmp(base, &params, prefix) == 0) {

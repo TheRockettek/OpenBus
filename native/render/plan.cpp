@@ -1,8 +1,10 @@
 #include "plan.hpp"
 #include "platform/trace_detail.hpp"
 
+#include <bit>
 #include <limits>
 #include <numbers>
+#include <ranges>
 #include <semaphore>
 #include <set>
 #include <sstream>
@@ -386,8 +388,8 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
                                       int view_height, Scratch &work,
                                       std::vector<Primitive> &ranges) {
   auto &submissions = work.submissions;
-  auto &groups = work.groups;
-  groups.clear();
+  for (auto &groups : work.groups)
+    groups.clear();
   const Frustum frustum(camera);
   const auto light =
       !secondary && f.environment.shadows ? sun_matrix(f) : Mat4{};
@@ -515,8 +517,9 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
                           : !blend ? std::numeric_limits<float>::infinity()
                           : draw.stage == RenderStage::Terrain ? 0
                                                                : distance;
-      if (groups.empty() || groups.back().stage != draw.stage ||
-          groups.back().order != order)
+      auto &groups = work.groups.at(static_cast<std::size_t>(draw.stage));
+      if (groups.empty() || groups.back().order != order ||
+          groups.back().first + groups.back().count != submissions.size())
         groups.push_back({draw.stage, order, submissions.size(), 0});
       ++groups.back().count;
       submissions.push_back({sub, blend});
@@ -524,62 +527,151 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
     }
   }
   order_packets(plan, work, ranges);
+  if (f.batch_opaque_scenery)
+    batch_scenery(plan, work);
 }
 
 void Planner::order_packets(ViewPlan &plan, Scratch &work,
                             std::vector<Primitive> &ranges) {
   const auto &submissions = work.submissions;
-  auto &groups = work.groups;
   // Complete each map priority before beginning the next, including its
   // blended materials. A late coverage mask can overwrite a nearer opaque
   // [matl_noZwrite] panel even with a perfectly functioning depth test.
   // Sort runs with equal keys instead of copying every material packet
   // through a stable sort. Original sequence is the tie-breaker, including
   // alternating opaque and blended primitives within an authored model.
-  std::sort(groups.begin(), groups.end(), [](const auto &a, const auto &b) {
-    if (a.stage != b.stage)
-      return a.stage < b.stage;
+  const auto precedes = [](const auto &a, const auto &b) {
     if (a.order != b.order)
       return a.order > b.order;
     return a.first < b.first;
-  });
+  };
   // Each new range consumes at least two submissions. Reserve before
   // publishing pointers so growth cannot invalidate earlier packets.
   ranges.clear();
   ranges.reserve(submissions.size() / 2);
-  for (const auto &group : groups)
-    for (const auto &sub :
-         std::span(submissions).subspan(group.first, group.count)) {
-      auto &list = sub.blend ? plan.transparent : plan.opaque;
-      if (plan.passes.empty() || plan.passes.back().stage != group.stage ||
-          plan.passes.back().blend != sub.blend)
-        plan.passes.push_back({group.stage, sub.blend, list.size(), 0});
-      // Merge only after per-part visibility and pass ordering. A skipped
-      // index range, material override or blend transition breaks the run.
-      const auto &next = sub.packet;
-      const auto layer = next.draw->source.layer;
-      if (!sub.blend && plan.passes.back().count &&
-          (layer == Layer::Roads || layer == Layer::Scenery) &&
-          list.back().draw == next.draw) {
-        auto &prev = list.back();
-        const auto &a = *prev.part;
-        const auto &b = *next.part;
-        if (a.first_index <= b.first_index &&
-            b.first_index - a.first_index == a.index_count &&
-            b.index_count <= 0x7fffffffu - a.index_count &&
-            (a.material == b.material || (prev.material() == next.material() &&
-                                          prev.layers() == next.layers()))) {
-          if (ranges.empty() || prev.part != &ranges.back()) {
-            ranges.push_back(a);
-            prev.part = &ranges.back();
+  // Stages have a fixed small domain. Sort only within each stage, and
+  // skip sorting when the authored sequence is already in order.
+  for (auto &groups : work.groups) {
+    if (!std::is_sorted(groups.begin(), groups.end(), precedes)) {
+      if (groups.size() < 512)
+        std::sort(groups.begin(), groups.end(), precedes);
+      else {
+        // Distances are nonnegative IEEE floats (including +infinity for
+        // opaque generated geometry). Their inverted bits sort back to
+        // front. Stable byte passes preserve the original sequence at ties.
+        static_assert(sizeof(float) == sizeof(std::uint32_t) &&
+                      std::numeric_limits<float>::is_iec559);
+        for (unsigned shift = 0; shift < 32; shift += 8) {
+          const auto digit = [shift](const Group &group) {
+            const float distance = group.order == 0 ? 0.f : group.order;
+            return (~std::bit_cast<std::uint32_t>(distance) >> shift) & 255u;
+          };
+          std::array<std::size_t, 256> positions{};
+          for (const auto &group : groups)
+            ++positions[digit(group)];
+          if (std::ranges::find(positions, groups.size()) != positions.end())
+            continue;
+          std::size_t offset = 0;
+          for (auto &position : positions) {
+            const auto count = position;
+            position = offset;
+            offset += count;
           }
-          ranges.back().index_count += b.index_count;
-          continue;
+          auto &sorted = work.sorted_groups;
+          sorted.resize(groups.size());
+          for (const auto &group : groups)
+            sorted[positions[digit(group)]++] = group;
+          groups.swap(sorted);
         }
       }
-      list.push_back(next);
-      ++plan.passes.back().count;
     }
+    for (const auto &group : groups)
+      for (const auto &sub :
+           std::span(submissions).subspan(group.first, group.count)) {
+        auto &list = sub.blend ? plan.transparent : plan.opaque;
+        if (plan.passes.empty() || plan.passes.back().stage != group.stage ||
+            plan.passes.back().blend != sub.blend)
+          plan.passes.push_back({group.stage, sub.blend, list.size(), 0});
+        // Merge only after per-part visibility and pass ordering. A skipped
+        // index range, material override or blend transition breaks the run.
+        const auto &next = sub.packet;
+        const auto layer = next.draw->source.layer;
+        if (!sub.blend && plan.passes.back().count &&
+            (layer == Layer::Roads || layer == Layer::Scenery) &&
+            list.back().draw == next.draw) {
+          auto &prev = list.back();
+          const auto &a = *prev.part;
+          const auto &b = *next.part;
+          if (a.first_index <= b.first_index &&
+              b.first_index - a.first_index == a.index_count &&
+              b.index_count <= 0x7fffffffu - a.index_count &&
+              (a.material == b.material ||
+               (prev.material() == next.material() &&
+                prev.layers() == next.layers()))) {
+            if (ranges.empty() || prev.part != &ranges.back()) {
+              ranges.push_back(a);
+              prev.part = &ranges.back();
+            }
+            ranges.back().index_count += b.index_count;
+            continue;
+          }
+        }
+        list.push_back(next);
+        ++plan.passes.back().count;
+      }
+  }
+}
+
+// Optional grouping changes only opaque, depth-writing world runs within
+// their existing stage and pass. First occurrence sets the geometry order;
+// each instance retains its original order within its geometry batch.
+void Planner::batch_scenery(ViewPlan &plan, Scratch &work) {
+  const auto eligible = [](const Packet &p) {
+    const auto layer = p.draw->source.layer;
+    return (layer == Layer::Scenery || layer == Layer::Roads) &&
+           p.layers().depth_test && p.depth_write(false);
+  };
+  for (const auto &pass : plan.passes) {
+    if (pass.blend)
+      continue;
+    auto packets = std::span(plan.opaque).subspan(pass.first, pass.count);
+    std::size_t first = 0;
+    while (first < packets.size()) {
+      if (!eligible(packets[first])) {
+        ++first;
+        continue;
+      }
+      auto last = first + 1;
+      while (last < packets.size() && eligible(packets[last]))
+        ++last;
+      auto run = packets.subspan(first, last - first);
+      first = last;
+      if (run.size() < 2)
+        continue;
+      work.batches.clear();
+      work.batch_heads.clear();
+      work.batch_next.assign(run.size(), run.size());
+      for (std::size_t i = 0; i < run.size(); ++i) {
+        auto [entry, fresh] =
+            work.batches.try_emplace(run[i].part, work.batch_heads.size());
+        if (fresh)
+          work.batch_heads.emplace_back(i, i);
+        else {
+          auto &tail = work.batch_heads[entry->second].second;
+          work.batch_next[tail] = i;
+          tail = i;
+        }
+      }
+      if (work.batch_heads.size() == run.size())
+        continue;
+      work.grouped.clear();
+      work.grouped.reserve(run.size());
+      for (const auto &batch : work.batch_heads)
+        for (auto i = batch.first; i < run.size(); i = work.batch_next[i])
+          work.grouped.push_back(run[i]);
+      std::ranges::copy(work.grouped, run.begin());
+    }
+  }
 }
 
 void MirrorScheduler::reset() {

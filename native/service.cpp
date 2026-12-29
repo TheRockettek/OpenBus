@@ -291,11 +291,11 @@ TimetableData TimetableData::build(const fs::path &map,
   result.map_folder = content.root();
   auto index = std::make_shared<Index>();
   const auto child = [&](const fs::path &owner, const std::string &name) {
-    const auto path = content.find(owner, name);
+    const auto path = content.find(owner, platform::path(name));
     if (path.empty())
       return fs::path{};
     if (path.parent_path() != owner ||
-        key(path.filename().string()) != key(name))
+        key(platform::utf8(path.filename())) != key(name))
       throw std::runtime_error("unexpected timetable directory or file alias " +
                                path.string());
     return path;
@@ -307,7 +307,7 @@ TimetableData TimetableData::build(const fs::path &map,
     result.folders.push_back(folder);
     std::set<std::string> seen;
     for (const auto &entry : fs::directory_iterator(folder)) {
-      const auto name = key(entry.path().filename().string());
+      const auto name = key(platform::utf8(entry.path().filename()));
       const bool stops = name == "busstops.cfg", links = name == "stnlinks.cfg";
       if (!stops && !links && !name.ends_with(".ttl") &&
           !name.ends_with(".ttp") && !name.ends_with(".ttr"))
@@ -394,7 +394,7 @@ TimetableData TimetableData::overlay(std::span<const fs::path> files,
   combined->files = index->files;
   std::set<std::string> seen;
   for (const auto &path : files) {
-    const auto name = filename_key(path.filename().string());
+    const auto name = filename_key(platform::utf8(path.filename()));
     if ((!name.ends_with(".ttp") && !name.ends_with(".ttl") &&
          !name.ends_with(".ttr") && name != "ailists.cfg") ||
         path.parent_path() != result.folders.front() ||
@@ -457,9 +457,8 @@ Schedule Schedule::load(const std::filesystem::path &file,
       }
     }
   }
-  if (selection.timetable &&
-      selection.timetable->file(file.filename().string()) !=
-          fs::canonical(file))
+  if (selection.timetable && selection.timetable->file(platform::utf8(
+                                 file.filename())) != fs::canonical(file))
     throw std::runtime_error("inactive timetable file " + file.string());
   if (ext == ".ttl") {
     if (selection.profile)

@@ -435,6 +435,7 @@ void Images::prefetch(const Frame &f, const Plan &plan) {
         }
         decoded[i] = {};
       }
+      gpu.loading_heartbeat();
     }
   } catch (...) {
     // Workers are waiting at the next batch boundary, even if publishing

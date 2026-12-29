@@ -81,11 +81,11 @@ void repeated_scenery(Device& device) {
     f.environment.fog_density=0;
     f.images["trees"]=solid(255,255,255);
     const auto tree=rectangle("trees");
-    for(int i=0;i<19;++i) {
+    for(int i=0;i<67;++i) {
         auto& d=f.draws.emplace_back();
         d.mesh=tree;
-        d.world=Mat4::translation({float(i-9)*.26f,0,0})*Mat4::scale({.1f,.5f,1});
-        if(i==9) d.tint={1,0,0};
+        d.world=Mat4::translation({float(i-33)*.075f,0,0})*Mat4::scale({.029f,.5f,1});
+        if(i==33) d.tint={1,0,0};
     }
     device.render(f);
     const auto reference=device.capture();
@@ -96,6 +96,12 @@ void repeated_scenery(Device& device) {
     device.render(f);
     check(device.capture().rgba==reference.rgba,
           "scenery instances preserve transforms and tint across full and partial batches");
+    const auto second=rectangle("trees");
+    for(std::size_t i=1;i<f.draws.size();i+=2) f.draws[i].mesh=second;
+    f.batch_opaque_scenery=true;
+    device.render(f);
+    check(device.capture().rgba==reference.rgba,
+          "optional geometry grouping preserves isolated instances and per-draw tint");
 }
 
 // Dashboard layers can be separated by less than a millimetre. Translating

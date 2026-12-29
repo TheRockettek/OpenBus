@@ -1139,6 +1139,7 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
   f.mirror_settings = {sim.options.mirror_interval, sim.options.mirror_fps,
                        sim.options.stagger_mirrors};
   f.mipmaps = sim.options.mipmaps;
+  f.batch_opaque_scenery = sim.options.batch_opaque_scenery;
   f.min_object_size = sim.options.min_object_size;
   f.min_mirror_object_size = sim.options.min_mirror_object_size;
   f.mirror_min_pixels = static_cast<float>(sim.options.mirror_min_pixels);

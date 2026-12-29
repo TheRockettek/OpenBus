@@ -251,6 +251,7 @@ struct Frame {
     std::vector<Mirror> mirrors;
     MirrorSettings mirror_settings;
     bool mipmaps=true;
+    bool batch_opaque_scenery=false;
     float min_object_size=0, min_mirror_object_size=0;
     float mirror_min_pixels=0;
     // Incremented by the host when the streamed static scene changes.

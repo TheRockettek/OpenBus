@@ -444,7 +444,7 @@ Catalog::Catalog(const Content &content, const fs::path &map_folder,
   auto load_line = [&](const fs::path &file) {
     Line line;
     line.file = file;
-    line.name = file.stem().string();
+    line.name = platform::utf8(file.stem());
     data::Reader in(file);
     TourClock clock;
     std::string tag;
@@ -493,8 +493,8 @@ const Trip &Catalog::at(Index line, Index tour, Index trip) const {
 std::optional<Index> Catalog::find(std::string_view line_name) const {
   std::string value(line_name);
   std::replace(value.begin(), value.end(), '\\', '/');
-  const fs::path file(value);
-  auto name = key(file.filename().string());
+  const auto file = platform::path(value);
+  auto name = key(platform::utf8(file.filename()));
   if (name.ends_with(".ttl"))
     name.resize(name.size() - 4);
   for (Index i = 0; i < lines.size(); ++i)

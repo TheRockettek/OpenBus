@@ -345,7 +345,8 @@ float cloud_alpha(const Image &image, float u, float v) {
         static_cast<std::size_t>(col < 0 ? image.width - 1 : col % image.width);
     std::size_t b = static_cast<std::size_t>(row < 0 ? image.height - 1
                                                      : row % image.height);
-    return image.rgba[4 * (b * static_cast<std::size_t>(image.width) + a) + 3] / 255.f;
+    return image.rgba[4 * (b * static_cast<std::size_t>(image.width) + a) + 3] /
+           255.f;
   };
   const auto ax = x - std::floor(x), ay = y - std::floor(y);
   return std::lerp(std::lerp(alpha(i, j), alpha(i + 1, j), ax),

@@ -274,6 +274,18 @@ Image Context::capture() const {
   return result;
 }
 
+void Context::loading_heartbeat() const {
+  if (!swap || !SDL_IsMainThread())
+    return;
+  const auto now = SDL_GetTicks();
+  if (now - last_loading_pump >= 50) {
+    // Cold assets must be uploaded on the device thread. Service native
+    // window messages without dispatching host input inside a render pass.
+    SDL_PumpEvents();
+    last_loading_pump = now;
+  }
+}
+
 void Context::present() {
   if (swap) {
     swap->Present(vsync ? 1 : 0);

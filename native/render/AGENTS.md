@@ -10,6 +10,8 @@ Owns native/render/ and its unlisted descendants.
 
 Keep frame plans free of backend handles. Compare affected layers with fixed cameras and review timing alongside draw counts. For busy frames, prepare up to two due mirror plans on persistent workers alongside the primary view, with isolated per-view scratch and immutable input. Keep original sequence as the tie-breaker when sorting equal stage and distance runs.
 
+- Bucket packet groups by the fixed render-stage domain before sorting each stage. Use stable byte passes for large nonnegative float distance groups, preserving Vanilla order and authored ties. The optional Batched opaque scenery implementation groups identical primitive identities in first-occurrence order only within opaque, depth-testing and depth-writing road or scenery runs. Retain all packets and preserve blend, stage and depth-write barriers.
+
 - Schedule mirrors per rendered frame and monotonic refresh cap. Stagger multi-frame mirror groups regardless of frame rate when enabled. Skip planning and submission for unselected views while retaining cached color targets. Use independent camera frusta and actual primitive bounds for secondary visibility. Apply independent size-to-distance thresholds; derive the mirror pixel threshold using each actual target height. Preserve near-plane geometry, ground, cab and required shadow casters.
 - Keep desktop geometry in persistent vertex/index buffers. Ordinary texture uploads and sampler filters honor the live mipmap preference. Mirror targets and glyphs use one texture level. Reuse depth storage by mirror attachment size.
 

@@ -134,6 +134,9 @@ constexpr Preference fields[] = {
     {"minimap-buildings", "Minimap buildings",
      "Show simplified blocks for classified buildings in perspective mode.",
      display, &O::minimap_buildings, 0, 1, 1},
+    {"batch-opaque-scenery", "Scenery renderer",
+     "Batch opaque geometry. Overlapping equal-depth surfaces may change.",
+     display, &O::batch_opaque_scenery, 0, 1, 1},
 };
 const Preference &field(std::string_view name) {
   for (const auto &f : fields)
@@ -218,6 +221,8 @@ void Preference::change(Options &o, int direction) const {
   set(o, std::clamp(next, minimum, maximum));
 }
 std::string Preference::display(const Options &o) const {
+  if (name == "batch-opaque-scenery")
+    return o.batch_opaque_scenery ? "Batched opaque" : "Vanilla";
   if (std::holds_alternative<bool Options::*>(member))
     return get(o) > 0 ? "On" : "Off";
   if (name == "ticket-mode") {
@@ -469,6 +474,18 @@ bool resolve_preferences(const Content &content, Options &o) {
     if (o.settings_file == "saved")
       o.settings_file = user_folder(content, true, false) / "preferences.omsp";
     preference = Preferences::read(o.settings_file);
+  } else if (!preference && !o.headless && !o.hidden && !o.frames &&
+             !o.benchmark.samples && !o.benchmark.sweep_seconds &&
+             o.resume.empty() && !o.checkpoint && o.load_slot.empty()) {
+    // Interactive launches restore the local profile. Fixed workloads and
+    // replay retain their explicit settings for reproducibility.
+    try {
+      const auto saved = user_folder(content, true, false) / "preferences.omsp";
+      if (fs::exists(saved))
+        preference = Preferences::read(saved);
+    } catch (const std::exception &e) {
+      std::cerr << "Cannot load local preferences: " << e.what() << '\n';
+    }
   }
   if (preference)
     preference->apply(o);

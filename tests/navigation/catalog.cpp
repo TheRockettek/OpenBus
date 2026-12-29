@@ -5,6 +5,7 @@
 #include "app/route.hpp"
 #include "app/scheduled_traffic.hpp"
 #include "assets/rail.hpp"
+#include "platform/platform.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -151,6 +152,11 @@ void calendar() {
 void timetable_layers() {
     using namespace std::chrono;
     Fixture fixture;
+    const auto accented=platform::path("Mar\xc3\xa9.ttl");
+    const auto trip_name=platform::path("Mar\xc3\xa9 trip.ttp");
+    fs::copy_file(fixture.tt/"Outbound.ttp",fixture.tt/trip_name);
+    write(fixture.tt/accented,"[userallowed]\n[newtour]\nTown\nTown buses\n31\n"
+          "[addtrip]\nMar\xc3\xa9 trip\n0\n600\n");
     Content content(fixture.root);
     const auto layer=fixture.map/"Chrono/1-June";
     write(layer/"Chrono.cfg","[startdate]\n19920601\n[enddate]\n19920603\n[deactivate_lines]\n1\n9\n");
@@ -158,6 +164,9 @@ void timetable_layers() {
                                "[addtrip]\nOutbound\n0\n600\n");
     write(layer/"TTData/Busstops.cfg","[busstop]\nNew West\n0\n42\n");
     navigation::Catalog active(content,fixture.map,year{1992}/June/1);
+    const auto unicode=active.find("Mar\xc3\xa9.ttl");
+    CHECK(unicode && active.at(*unicode,0,0).available &&
+          active.timetable->file("Mar\xc3\xa9 trip.ttp")==fixture.tt/trip_name);
     auto index=active.find("10");
     CHECK(index && !active.find("9") && active.timetable->folders.size()==2);
     const auto& selected=active.at(*index,0,0);
@@ -536,8 +545,37 @@ void joined_tour() {
           "[stnlink]\n40\n42\n43\n1\n1\n15\n55\n0\n0\n[stnlink_entry]\n41\n0\n0\n150\n"
           "[stnlink]\n40\n44\n45\n1\n1\n95\n135\n0\n0\n[stnlink_entry]\n41\n0\n0\n150\n");
     CHECK(rejected("[addtrip]\nLast\n0\n1450\n"));
+    // Legacy tracks contain the authored transfer lane even when there is no
+    // independent station link. Keep distinct calls and use their offsets.
+    Schedule legacy;
+    legacy.stops.resize(4);
+    for (std::size_t i=0;i<4;++i) legacy.stops[i].object_id=42+static_cast<unsigned>(i);
+    legacy.tracks={
+        LegacyTrack{0,{{41,0,0,150}},{{0,0,1,15},{0,1,1,55}}},
+        LegacyTrack{2,{{41,0,0,150}},{{0,0,1,95},{0,0,1,135}}}
+    };
+    route.prepare(legacy,file);
+    CHECK(route.legs[2].size()==1 && route.links[2].along_start==55 &&
+          route.links[2].along_end==95 && route.links[2].length==40);
     CHECK(rejected("[addtrip]\nMiddle\n0\n1437\n")); // overlapping services
     CHECK(rejected("")); // no second trip
+    const auto road=fixture.map/"road.map";
+    write(road,read_text(road)+
+          "[object]\n0\nScenery\\stop.sco\n46\n12\n53\n0\n0\n0\n0\n7\nNew East\n2\n1\n\n25\n1\nA\n");
+    write(fixture.tt/"Overlap.ttr","[track_entry]\n41\n0\n0\n99\n150\n0\n");
+    write(fixture.tt/"Arrival.ttp","[trip]\nOverlap\nEast\n9\n"
+          "[station]\n42\n0\nWest\n0\n1\n15\n15\n0\n"
+          "[station]\n43\n0\nEast\n1\n1\n55\n55\n0\n[profile]\nDay\n4\n");
+    write(fixture.tt/"Departure.ttp","[trip]\nOverlap\nHill\n10\n"
+          "[station]\n46\n0\nNew East\n0\n1\n53\n53\n0\n"
+          "[station]\n44\n0\nHill\n0\n1\n95\n95\n0\n[profile]\nDay\n4\n");
+    const auto overlap=fixture.tt/"Overlap.ttl";
+    write(overlap,"[userallowed]\n[newtour]\nA\nTown buses\n31\n"
+          "[addtrip]\nArrival\n0\n600\n[addtrip]\nDeparture\n0\n605\n");
+    joined=route.join(content,overlap,{},2,date);
+    CHECK(joined->stops.size()==3 && joined->stops[1].object_id==46 &&
+          route.services[0].last==1 && route.services[1].first==1 &&
+          joined->tracks.front().stations.back().along==53);
     write(fixture.map/"platform.map","[version]\n14\n[terrain]\n");
     CHECK(rejected("[addtrip]\nMiddle\n0\n2\n")); // no shared stand in geometry
     CHECK(!route.join(content,file,{},1,date) && route.services.empty());

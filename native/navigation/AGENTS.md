@@ -15,6 +15,8 @@ Preserve service day, direction and stop identity. Validate guide continuity and
 
 - Use authored rear-door controls when passenger departures require a rear exit. Hold the automatic service until accepted crossings finish and close both door groups before leaving.
 
+- When AUTO takes control with doors already open away from a passenger call, close the doors before releasing the parking brake. Wait for moving door leaves to finish before retrying a close command. Account for the front entrance when evaluating the authored stopping radius on a long vehicle. Follow authored lane speeds with sufficient braking preview at higher speeds and compensate uphill throttle for road pitch.
+
 - AUTO initializes the selected timetable and HOF sign when taking control. AUTO selects supported climate controls using cabin temperature and humidity and adjusts wipers for current precipitation.
 
 ## Work Guidance

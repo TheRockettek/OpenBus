@@ -415,7 +415,8 @@ public:
     wchar_t *value = nullptr;
     std::size_t size = 0;
     _wdupenv_s(&value, &size, L"OPENBUS_TRACE_FILE");
-    const std::unique_ptr<wchar_t, decltype(&std::free)> owned(value, &std::free);
+    const std::unique_ptr<wchar_t, decltype(&std::free)> owned(value,
+                                                               &std::free);
     const auto *configured = owned.get();
     if (configured && std::wstring_view(configured) == L"off")
       return;

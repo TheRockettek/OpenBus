@@ -7,7 +7,7 @@ struct Canvas {
     render::Overlay& out;
     float scale,w,h;
     static float factor(int width,int height) {
-        return std::clamp(std::min(static_cast<float>(width)/1152.f,static_cast<float>(height)/675.f),.4f,3.f);
+        return std::clamp(std::min(static_cast<float>(width)/1152.f,static_cast<float>(height)/675.f),.01f,3.f);
     }
     explicit Canvas(render::Frame& f):out(f.ui),scale(factor(f.width,f.height)) {
         w=static_cast<float>(f.width)/scale;h=static_cast<float>(f.height)/scale;

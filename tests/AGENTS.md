@@ -18,11 +18,15 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 - The host startup-menu regression uses a map fixture without vehicles or tiles, and exercises standalone preferences and driver selection. The Diligent display regression compares frozen background reuse with a fresh render, including changing overlay content after presentation.
 
+- Verify accepted and explicitly saved preferences across interactive launches using an isolated configuration directory, including CLI precedence and fixed-workload defaults.
+
 - The Diligent display regression checks depth ordering of surfaces separated by 0.2 mm as primary and mirror cameras translate and rotate far from the world origin.
 - Installed cab regressions check projected mirror counts in normal and wide views with explicit every-frame uncapped mirror settings. Use a map view for complete rail formations. Exercise detached trailers with their local physical door numbers.
 
 - Asset regressions verify keyed O3D vertex decoding and plain-file sentinels, shared texture identity and animation history across hidden parts. The Diligent display tests check linear and color variants independently alongside material and view state transitions.
 - `assets-jpeg` exercises a synthetic JPEG decode when TurboJPEG is available, including dimensions and RGBA channels.
+
+- Asset regressions cover signature-identified JPEGs with arbitrary extensions and missing BMP palette entries. Host and catalog tests cover playable vehicle filtering, compact HOF names, accented timetable and map filenames, legacy track terminal transfers and the batched renderer preference. Vehicle tests verify scheduled matrix board refresh without changing electrical controls. Render tests verify large-stage distance ties, optional geometry grouping order, barriers and per-draw constants against separate draws.
 
 - Render regressions cover shared immutable draw materials with isolated debug filtering and parallel cold image decoding, including generated images, duplicate paths, missing files, streamed scene revisions and color-space variants. Planner regressions cover large primary primitive culling with retained shadows, identical serial and busy parallel view packet order, and skipped mirror worker reuse. The host fixture exercises initial and prospective tile loading and publication at the normal demand boundary.
 - The Diligent display regression checks bounded decoded file reuse across GPU eviction and color spaces, least-recently-used replacement, scene reset and cached batch publication.

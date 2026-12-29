@@ -24,7 +24,7 @@ A preset called `current` means `options.cfg` in the active content directory. T
 
 The first line of an import report gives the number of recognized source **records** and the number skipped. One record can configure several values. Each recognized value shows how the native host interpreted it. A note identifies approximations and caps. The list under **Effective native settings** includes the command-line overrides. Use that last section to check the values that the program will actually use. No graphics device, sound device or vehicle is required for this operation.
 
-To work entirely inside the desktop program, use `./omsi-linux --sheet settings`. Preview a profile, adjust values and press **Ctrl + S**. The default native file is `$XDG_CONFIG_HOME/omsi-native/preferences.omsp`, normally `~/.config/omsi-native/preferences.omsp`. Start the next run with `./omsi-linux --settings saved`. Loading the local profile is explicit, so a new test with no arguments remains reproducible.
+To work entirely inside the desktop program, use `./omsi-linux --sheet settings`. Adjust values and press **OK** to apply and save them, or press **Ctrl + S** to save the preview. The default native file is `$XDG_CONFIG_HOME/omsi-native/preferences.omsp`, normally `~/.config/omsi-native/preferences.omsp`. Interactive launches restore the local profile automatically. Explicit command-line values and settings sources take precedence. Fixed workloads and resumed journeys use their explicit configuration; use `--settings saved` to request the local profile for a fixed workload.
 
 New interactive buses start cold by default. Enable **Start new buses** in General settings (or use `--auto-start-bus`) for service-ready startup with the driver light when supported. Conditions also allows choosing Cold start or Service ready for an individual journey. In Graphics settings, enable **Perspective minimap** and optionally **Minimap buildings** to see the horizon and classified buildings. The corresponding command-line options are `--minimap-3d` and `--minimap-buildings`.
 
@@ -41,7 +41,7 @@ The Options window has four tabs. **General** covers profiles, ticket sales, wea
 | Home | Preview native defaults on all four tabs |
 | Ctrl + L | Preview the locally saved profile |
 | Ctrl + S | Write the preview to the local profile. Esc afterwards cancels the live changes while keeping that file |
-| Enter | Apply display and sound values and retain simulation changes for F10 |
+| Enter | Save the preview, apply display and sound values, and retain simulation changes for F10 |
 | Esc | Discard unapplied changes and close |
 | Controller | D-pad to select and adjust, shoulder buttons for pages, South to apply and East to cancel |
 
@@ -65,6 +65,7 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--mirror-fps N` | 0–500. Default 60 | Absolute per-mirror update cap. Zero is unlimited. Both the frame interval and cap must allow an update |
 | `--stagger-mirrors`, `--no-stagger-mirrors` | Enabled by default | Alternate eligible updates across frames at any frame rate with a multi-frame interval. First use always renders the target |
 | `--mipmaps`, `--no-mipmaps` | Enabled by default | Generate and sample mipmaps for ordinary textures. Live changes update resident texture and sampler state |
+| `--batch-opaque-scenery`, `--no-batch-opaque-scenery` | Vanilla by default | Select Batched opaque in **Graphics → Scenery renderer** to group depth-writing road and scenery primitives within their existing render priorities. This reduces indexed draw submissions. Overlapping equal-depth surfaces can differ slightly |
 | `--shadows`, `--no-shadows` | Enabled by default | Controls the shadow pass and nearby contact patches. Map view has separate lighting rules |
 | `--particle-limit N` | 0–2,048. Default 2,048 | Submission cap for billboard particles such as exhaust. Zero hides these draws. Emission simulation, rain and snowfall have separate controls |
 | `--volume FRACTION` | 0–1. Default 0.7 | Master gain. Zero keeps the mixer running. `--no-audio` disables audio initialization |

@@ -309,6 +309,56 @@ void map_passes() {
     check(empty.main.passes.empty() && empty.mirrors.at(0).passes.empty(),"clear old packet ranges");
 }
 
+void batched_scenery() {
+    Frame f;
+    f.width=400; f.height=300; f.camera.aspect=4.f/3;
+    auto a=triangle(), b=triangle();
+    for(int i=0;i<7;++i) {
+        auto& d=f.draws.emplace_back();
+        d.mesh=i%2 ? b : a;
+        d.world=Mat4::translation({0,0,4});
+        d.stage=RenderStage::Scenery2;
+        d.source.layer=Layer::Scenery;
+    }
+    f.draws[3].bindings.emplace_back().depth_write=false;
+    Planner planner;
+    auto order=[&] {
+        std::vector<std::size_t> result;
+        for(const auto& packet:planner.prepare(f).main.opaque)
+            result.push_back(static_cast<std::size_t>(packet.draw-f.draws.data()));
+        return result;
+    };
+    check(order()==std::vector<std::size_t>{0,1,2,3,4,5,6},"Vanilla authored order");
+    f.batch_opaque_scenery=true;
+    check(order()==std::vector<std::size_t>{0,2,1,3,4,6,5},
+          "opaque grouping preserves first occurrence order and no-depth-write barriers");
+}
+
+void large_stage_order() {
+    Frame f;
+    f.width=400; f.height=300; f.camera.aspect=4.f/3;
+    auto mesh=triangle();
+    std::vector<std::size_t> expected;
+    for(std::size_t i=0;i<1300;++i) {
+        auto& draw=f.draws.emplace_back();
+        draw.mesh=mesh;
+        const float depth=3.f+static_cast<float>((i*13)%97);
+        draw.world=Mat4::translation({0,0,depth});
+        draw.model_origin=Point3{0,0,depth};
+        draw.stage=RenderStage::Scenery2;
+        expected.push_back(i);
+    }
+    std::stable_sort(expected.begin(),expected.end(),[&](auto a,auto b){
+        return f.draws[a].model_origin->z>f.draws[b].model_origin->z;
+    });
+    Planner planner;
+    const auto& plan=planner.prepare(f).main;
+    std::vector<std::size_t> actual;
+    for(const auto& packet:plan.opaque)
+        actual.push_back(static_cast<std::size_t>(packet.draw-f.draws.data()));
+    check(actual==expected,"large stage distance sorting preserves ties and authored order");
+}
+
 void busy_views() {
     Frame f;
     f.width=400; f.height=300;
@@ -510,6 +560,8 @@ int main() try {
     long_road();
     mirror_schedule();
     map_passes();
+    batched_scenery();
+    large_stage_order();
     busy_views();
     layout();
     errors();

@@ -1679,8 +1679,21 @@ struct Bus::Impl {
       const auto &terms = host.depot->termini;
       const auto it =
           std::ranges::find(terms, timetable.target, &Terminus::name);
-      if (it != terms.end())
+      if (it != terms.end()) {
         assigned = sign(to_utf8(timetable.line), it->code);
+        // The stock matrix's destination event also refreshes the physical
+        // side and plug-in route boards. The manual IBIS macros alone leave
+        // those displays stale. Preserve player electrical controls when
+        // invoking the authored scheduled-sign trigger.
+        if (assigned &&
+            uses("trigger:ai_scheduled_settarget", "matrix_setsteckschild")) {
+          const float master = vars["elec_busbar_main_sw"];
+          const float battery = vars["elec_v_battery"];
+          trigger("ai_scheduled_settarget");
+          vars["elec_busbar_main_sw"] = master;
+          vars["elec_v_battery"] = battery;
+        }
+      }
     }
     if (!assigned) {
       // An unmatched HOF entry must not retain the previous leg's

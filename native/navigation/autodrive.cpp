@@ -63,7 +63,7 @@ float corner_speed(const Guide &guide, float s) {
              c = guide.sample(s + 2);
   auto u = flat(b - a), v = flat(c - b);
   if (length(u) < 0.05f || length(v) < 0.05f)
-    return 12;
+    return 90.f / 3.6f;
   float curvature =
       2 * length(normalized(u) - normalized(v)) / (length(u) + length(v));
   return std::sqrt(1.45f / std::max(0.001f, curvature));
@@ -471,6 +471,10 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   }
   timer += dt;
   retry = std::max(0.0f, retry - dt);
+  const bool doors_closing =
+      state.door_front < previous_front || state.door_rear < previous_rear;
+  previous_front = state.door_front;
+  previous_rear = state.door_rear;
   vehicle::Controls c;
   c.brake = 0.8f;
   auto issue = [&](Action action) {
@@ -631,13 +635,25 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   }
   if (phase == Phase::closing) {
     message = "Closing doors";
-    if (state.door_front > 0.2f && issue(Action::ToggleDoorFront))
+    if (doors_closing)
+      retry = std::max(retry, .3f);
+    if (state.door_front <= .05f && state.door_rear <= .05f) {
+      phase = Phase::approach;
+      retry = 0;
+    } else if (state.door_front > .05f && issue(Action::ToggleDoorFront))
       retry = 4;
-    else if (state.door_rear > .2f && issue(Action::ToggleDoorRear))
+    else if (state.door_rear > .05f && issue(Action::ToggleDoorRear))
       retry = 4;
     return c;
   }
 
+  if (state.door_front > 0.05f || state.door_rear > 0.05f) {
+    // Taking over a bus with open doors away from a passenger call must
+    // actively close them before engaging drive and releasing the brake.
+    phase = Phase::closing;
+    message = "Closing doors";
+    return c;
+  }
   if (!state.manual && state.gear != Gear::Drive) {
     message = "Selecting drive";
     session.bus->set_gear(Gear::Drive);
@@ -654,13 +670,11 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
     issue(Action::ToggleParkingBrake);
     return c;
   }
-  if (state.door_front > 0.05f || state.door_rear > 0.05f) {
-    message = "Waiting for doors";
-    return c;
-  }
 
-  float desired = 11.5f;
-  for (float d = 0; d <= 65 && progress + d < guide.distances.back();
+  float desired = 90.f / 3.6f;
+  const float preview_distance = std::max(65.f, speed * speed / 2.5f + 25);
+  for (float d = 0;
+       d <= preview_distance && progress + d < guide.distances.back();
        d += 1.25f) {
     desired =
         std::min(desired, safe_speed(corner_speed(guide, progress + d), d - 3));
@@ -727,13 +741,15 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
     const auto &next = route.guides[stop_index + 1];
     const float start = *next.start;
     room = to_stop + next.end.value_or(next.distances.back()) - start;
-    if (to_stop < 65) {
-      for (float d = 0; d + to_stop < 65 && start + d < next.distances.back();
+    if (to_stop < preview_distance) {
+      for (float d = 0;
+           d + to_stop < preview_distance && start + d < next.distances.back();
            d += 1.25f)
         desired = std::min(desired, safe_speed(corner_speed(next, start + d),
                                                to_stop + d - 3));
       for (const auto &lane : next.lanes) {
-        if (lane.end < start || lane.begin - start + to_stop > 80)
+        if (lane.end < start ||
+            lane.begin - start + to_stop > preview_distance + 15)
           continue;
         desired = std::min(desired,
                            posted_speed(lane.speed_limit,
@@ -752,7 +768,7 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
             : target   ? "Following route"
                        : "Following loaded lanes";
   for (const auto &lane : guide.lanes) {
-    if (lane.end < progress || lane.begin > progress + 80)
+    if (lane.end < progress || lane.begin > progress + preview_distance + 15)
       continue;
     desired = std::min(
         desired, posted_speed(lane.speed_limit, lane.begin - progress - front));
@@ -1051,7 +1067,10 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   c.brake = filtered_brake;
   if (c.brake < 0.03f && error > 0) {
     c.brake = 0;
-    c.throttle = std::clamp(0.11f + 0.27f * error, 0.0f, 0.83f);
+    // Compensate for gravity on uphill sections while respecting the same
+    // speed envelope and brake controller on descents and approaches.
+    const float grade = std::max(0.f, std::sin(state.pitch));
+    c.throttle = std::clamp(0.18f + 4.f * grade + 0.35f * error, 0.0f, 1.0f);
   }
   return c;
 }

@@ -152,7 +152,7 @@ bool MenuIcons::arrow(render::Frame &frame, bool expanded, float x, float y,
 
 IconLayout::IconLayout(int width, int height) {
   const auto w = static_cast<float>(width), h = static_cast<float>(height);
-  scale = std::min({w / 455, h / 267, std::max(1.f, std::round(h / 900))});
+  scale = std::min({w / 455, h / 267, std::max(1.f, h / 900)});
   x = std::floor(w - 455 * scale);
   y = std::floor(h - 267 * scale);
 }

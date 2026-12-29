@@ -42,12 +42,14 @@ public:
   dg::ITextureView *world_view() const;
   Image capture() const;
   void present();
+  void loading_heartbeat() const;
 
 private:
   bool vsync;
   Handle<dg::ISwapChain> swap;
   Handle<dg::IFence> completed;
   dg::Uint64 submitted = 0;
+  mutable std::uint64_t last_loading_pump = 0;
   TextureHandle color, depth, world;
   dg::ITextureView *current_color() const;
   dg::ITextureView *current_depth() const;

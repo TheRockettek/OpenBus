@@ -10,10 +10,14 @@ Owns native/app/ and its unlisted descendants.
 
 Keep simulation ticks independent of render time. Document option defaults in help and preserve old journey readers.
 
+- Save accepted settings and explicitly saved previews to the local preferences profile. Restore it automatically on interactive launches, respecting explicit CLI values and preference sources. Fixed workloads and resumed journeys retain their explicit settings.
+
 - Mirror settings expose maximum resolution, projected-size adaptation, frame interval, absolute FPS cap and optional staggering. Ignore vehicle mirror visibility radii. Discover visible mirror glass before assembling scenery and traffic; include only its secondary frusta. Expose separate main/reflection minimum object ratios, mirror pixel culling and authored scenery complexity in live preferences. Stabilize smaller resolution requests before reallocating. Persist live display and mipmap settings in preferences.
 - Default new journeys to a 1,000 m scenery range, 50 Hz civilian traffic, and alternating two-frame mirror updates capped at 60 Hz per mirror. Preserve explicitly selected settings and saved journey ranges.
 
 - Interactive startup menus own content, selection and driver/preferences state before creating a Journey. Defer vehicle previews and service catalogues until selection pages require them. Keep menu controls usable without a Session. Explicit finite captures, benchmarks and resumed sessions preserve their scene diagnostics. Flush finite-run telemetry before graphics teardown so redirected quality logs retain workload counts. Decode quality CLI content and output paths as UTF-8.
+
+- Prepare visible journeys and CPU-side presentation on a worker while the desktop thread pumps events and displays loading progress. Publish only completed journeys; initialize SDL input, graphics and audio on the desktop thread. The vehicle selector excludes AI-named families and definitions, requires an authored driver camera and caches paint previews without decoding geometry. Automatically resolve a unique local HOF whose compact filename matches the map name when the exact name is absent.
 - Wait for SDL events in static menus, redraw after visible changes and release wheel feedback while frozen. Cache frozen scene backgrounds only while the drawable and scene state are valid. Skip spatial audio preparation while paused and restore normal updates on resume.
 
 - Reuse previous frame draw counts as allocation hints. `Presentation::build` returns an independently owned frame; `build_reused` borrows a presentation-owned frame until the next reused build for live desktop rendering and the CPU benchmark. Retain its static draw prefix only while the landscape revision, camera-selected regions and complexity match. Publish a new prefix stamp after selection or allocation changes for planner bound reuse. Rebuild the prefix after layer filtering, preserve authored draw order, and republish generated images each frame. Consumers may append UI to the borrowed frame. Discover mirrors using temporary player draws, then append those draws after scenery and traffic without rotating the complete scene. Reuse scenery variable maps within a frame only for matching signal phases and optional clock/season channels; preserve missing variable semantics.
@@ -39,6 +43,9 @@ Keep simulation ticks independent of render time. Document option defaults in he
 - Mark desktop frame work for optional tracing samples, including benchmark iterations and menu redraws.
 
 - Join timetable trips across shared stands or distinct terminal stands with authored connecting station links. Preserve per-trip stop indices and update the onboard service at each boundary. Complete authored spline lane changes by the stop parameter and keep station offsets aligned with the blended guide.
+
+- For distinct legacy terminal stands without a station link, use a matching authored incoming track continuation or outgoing track prefix and validate the physical connection before accepting it. Retain separate passenger calls for forward transfers. Merge overlapping same-lane terminal markers when the outgoing marker is slightly behind the arrival marker and both markers are physically adjacent, using the upcoming service's stand.
+- Graphics preferences include Vanilla and optional Batched opaque scenery. Keep dialog and icon layout scaling continuous across window sizes and use the same drawable coordinates for painting and hit testing.
 
 ## Work Guidance
 

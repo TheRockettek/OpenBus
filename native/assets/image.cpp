@@ -67,6 +67,9 @@ Image read_bmp(Bytes data) {
     r.take(14 + header - r.pos);
 
   std::array<Pixel, 256> palette{};
+  // Some indexed exporters omit unused palette entries. A reference to an
+  // omitted entry is displayed as opaque black, as in Windows DIBs.
+  palette.fill({0, 0, 0, 255});
   unsigned entries = 0;
   if (depth <= 8) {
     entries = used ? used : 1u << depth;
@@ -91,8 +94,6 @@ Image read_bmp(Bytes data) {
         const auto bit = x * depth;
         const unsigned i = (pixels.data[bit / 8] >> (8 - depth - bit % 8)) &
                            ((1u << depth) - 1);
-        if (i >= entries)
-          throw std::runtime_error("BMP palette index out of range");
         color = palette[i];
       } else if (masks)
         color = channels(packed(pixels, depth / 8));
@@ -194,12 +195,12 @@ Image read_jpeg(Bytes data) {
   if (!handle)
     throw std::runtime_error("JPEG decoder unavailable");
   int w = 0, h = 0, subsampling = 0, colorspace = 0;
-  if (tjDecompressHeader3(handle.get(), data.data(), size, &w, &h,
-                          &subsampling, &colorspace))
+  if (tjDecompressHeader3(handle.get(), data.data(), size, &w, &h, &subsampling,
+                          &colorspace))
     throw std::runtime_error(tjGetErrorStr2(handle.get()));
   auto image = make_image(static_cast<unsigned>(w), static_cast<unsigned>(h));
-  if (tjDecompress2(handle.get(), data.data(), size, image.rgba.data(),
-                    w, 0, h, TJPF_RGBA, 0))
+  if (tjDecompress2(handle.get(), data.data(), size, image.rgba.data(), w, 0, h,
+                    TJPF_RGBA, 0))
     throw std::runtime_error(tjGetErrorStr2(handle.get()));
   return image;
 }
@@ -209,9 +210,6 @@ Image read_jpeg(Bytes data) {
 
 Image read_image(const fs::path &path) {
   const auto ext = key(path.extension().string());
-  if (ext != ".dds" && ext != ".bmp" && ext != ".tga" && ext != ".png" &&
-      ext != ".jpg" && ext != ".jpeg")
-    throw std::runtime_error("unsupported texture extension");
   const auto data = bytes(path);
   Reader r{data};
   const auto magic = r.text(4);

@@ -201,6 +201,14 @@ void images(const Fixture& f) {
     mono.word(2); mono.word(1); mono.word(1); mono.word(1);
     mono.integer(0,3); mono.integer(0xffffff,3); mono.dword(0x80);
     f.put("mono.bmp",mono);
+    Data short_palette;
+    short_palette.append("BM"); short_palette.dword(62); short_palette.dword(0);
+    short_palette.dword(58); short_palette.dword(40);
+    short_palette.dword(2); short_palette.dword(1); short_palette.word(1);
+    short_palette.word(8); short_palette.dword(0); short_palette.dword(4);
+    short_palette.dword(0); short_palette.dword(0); short_palette.dword(1);
+    short_palette.dword(1); short_palette.dword(0xffffff); short_palette.dword(0xff00);
+    f.put("short-palette.bmp", short_palette);
     for (auto code : {"DXT3", "DXT5", "ATI1", "ATI2", "DX10", "A8"})
         f.put(std::string(code) + ".dds", dds(code));
     auto premultiplied = dds("DXT3");
@@ -221,6 +229,9 @@ void images(const Fixture& f) {
     const Content c(f.root);
     Library library(c);
     const auto bitmap = library.image("art/texture/grass.bmp");
+    check(library.image("short-palette.bmp")->rgba ==
+          std::vector<std::uint8_t>{255,255,255,255,0,0,0,255},
+          "missing indexed BMP palette entry is opaque black");
     check(bitmap->width == 2 && bitmap->height == 2 &&
           bitmap->rgba == std::vector<std::uint8_t>{255, 0, 0, 255, 0, 255, 0, 255,
                                                     0, 0, 255, 255, 255, 255, 255, 255}, "BMP row layout");
@@ -278,9 +289,12 @@ void optional_images(const Fixture& f) {
     unsigned long bytes = 0;
     check(h && !tjCompress2(h, rgb, 1, 0, 1, TJPF_RGB, &jpeg, &bytes, TJSAMP_444, 100, 0), "JPEG fixture");
     f.put("pixel.jpg", {reinterpret_cast<char*>(jpeg), bytes});
+    f.put("pixel.tmp", {reinterpret_cast<char*>(jpeg), bytes});
     tjFree(jpeg);
     tjDestroy(h);
     const auto decoded = library.image("pixel.jpg");
+    check(library.image("pixel.tmp")->rgba == decoded->rgba,
+          "JPEG signature overrides an arbitrary filename extension");
     check(decoded->width == 1 && decoded->height == 1 &&
           std::abs(int(decoded->rgba[0]) - 10) < 3 &&
           std::abs(int(decoded->rgba[1]) - 20) < 3 &&

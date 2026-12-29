@@ -1,6 +1,7 @@
 #include "platform.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdlib>
 #include <random>
@@ -89,21 +90,31 @@ fs::path canonical(const fs::path &file, std::error_code &error) {
     ~Close() { CloseHandle(handle); }
   } close{handle};
   constexpr DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
-  const DWORD size = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
-  if (!size) {
+  // Most installation paths fit in a small stack buffer. Resolve them with
+  // one handle query; retain the reported-size fallback for long paths.
+  std::array<wchar_t, 512> local{};
+  const auto capacity = static_cast<DWORD>(local.size());
+  const DWORD written =
+      GetFinalPathNameByHandleW(handle, local.data(), capacity, flags);
+  if (!written) {
     error = {static_cast<int>(GetLastError()), std::system_category()};
     return {};
   }
-  std::wstring result(size, L'\0');
-  const DWORD written =
-      GetFinalPathNameByHandleW(handle, result.data(), size, flags);
-  if (!written || written >= size) {
-    error = {
-        static_cast<int>(written ? ERROR_INSUFFICIENT_BUFFER : GetLastError()),
-        std::system_category()};
-    return {};
+  std::wstring result;
+  if (written < capacity)
+    result.assign(local.data(), written);
+  else {
+    result.resize(written);
+    const DWORD count =
+        GetFinalPathNameByHandleW(handle, result.data(), written, flags);
+    if (!count || count >= written) {
+      error = {
+          static_cast<int>(count ? ERROR_INSUFFICIENT_BUFFER : GetLastError()),
+          std::system_category()};
+      return {};
+    }
+    result.resize(count);
   }
-  result.resize(written);
   // Keep the ordinary drive/UNC syntax used by the rest of the engine.
   if (result.starts_with(L"\\\\?\\UNC\\"))
     result = L"\\\\" + result.substr(8);

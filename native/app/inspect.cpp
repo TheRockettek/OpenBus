@@ -1,5 +1,6 @@
 #include "assets/depot_sites.hpp"
 #include "atmosphere.hpp"
+#include "data_reader.hpp"
 #include "drivers.hpp"
 #include "editor/project.hpp"
 #include "landscape.hpp"
@@ -323,23 +324,45 @@ std::vector<std::string> map_names(const Content &content) {
   std::vector<std::string> list;
   for (auto &folder : children(content, content.require("maps"), true))
     if (!content.find(folder, "global.cfg").empty())
-      list.push_back(folder.filename().string());
+      list.push_back(platform::utf8(folder.filename()));
   return list;
 }
 
 std::vector<std::string> bus_names(const Content &content, bool drivers_only) {
   std::vector<std::string> list;
   const auto vehicles = content.require("Vehicles");
+  const auto ai_name = [](std::string_view name) {
+    return name.starts_with("ai_") || name.starts_with("ki_") ||
+           name.ends_with("_ai") || name.ends_with("_ki") ||
+           name.find("_ai_") != name.npos || name.find("_ki_") != name.npos;
+  };
   for (auto &folder : children(content, vehicles, true)) {
+    if (drivers_only && ai_name(key(platform::utf8(folder.filename()))))
+      continue;
     for (const auto &file : children(content, folder, false)) {
       if (key(file.extension().string()) != ".bus")
         continue;
-      const auto stem = key(file.stem().string());
-      if (drivers_only &&
-          (stem.starts_with("ai_") || stem.ends_with("_ki") ||
-           stem.find("_trail") != stem.npos || stem.ends_with("_ai")))
+      const auto stem = key(platform::utf8(file.stem()));
+      if (drivers_only && (ai_name(stem) || stem.find("_trail") != stem.npos))
         continue;
-      list.push_back(file.lexically_relative(vehicles).generic_string());
+      if (drivers_only) {
+        // AI and trailer definitions often use ordinary filenames. A
+        // playable OMSI bus declares at least one driver camera.
+        try {
+          data::Reader input(file);
+          bool driver_camera = false;
+          for (std::string tag; input.tag(tag);)
+            if (tag == "[add_camera_driver]") {
+              driver_camera = true;
+              break;
+            }
+          if (!driver_camera)
+            continue;
+        } catch (const std::exception &) {
+          continue;
+        }
+      }
+      list.push_back(platform::utf8(file.lexically_relative(vehicles)));
     }
   }
   return list;

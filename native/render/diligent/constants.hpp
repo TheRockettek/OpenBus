@@ -45,7 +45,7 @@ struct alignas(16) SurfaceParams {
     // Additional instances append matrices directly after this one.
     Mat4 world;
 };
-constexpr unsigned max_surface_instances = 8;
+constexpr unsigned max_surface_instances = 32;
 constexpr auto surface_tail = (max_surface_instances - 1) * sizeof(Mat4);
 static_assert(offsetof(SurfaceParams, layers) == 88 &&
               offsetof(SurfaceParams, world) == 144 && sizeof(SurfaceParams) == 208);

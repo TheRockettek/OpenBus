@@ -10,6 +10,8 @@ Owns native/platform/ and platform-specific filesystem, environment, process arg
 
 Keep Windows and Linux semantics aligned for root containment, temporary files, exclusive publication, file locks and Unicode paths. Resolve existing Windows paths through the underlying file or directory handle before containment checks, including symbolic links and junctions. Preserve the original file when validation or publication fails.
 
+- Resolve common Windows paths with a single handle-name query into a stack buffer and fall back to the required-length allocation for long paths.
+
 - `trace.cpp` owns the uninstrumented function tracing runtime. Buffer complete calls per thread, filter durations below 1 µs before buffering, and defer JSON formatting until shutdown. Focused captures read the symbol map once at startup and use an immutable address bitset to omit outlined standard-library, third-party and compiler utilities before reading the clock. Preserve children of excluded calls. Detailed captures retain those calls and resolve names at shutdown. Use `OPENBUS_TRACE_FILE` for the output override or `off` for capture suppression. The default output is `openbus-trace-<pid>.json` in the working directory.
 - `OPENBUS_TRACE_SPANS_PER_FRAME` limits repeated spans shorter than 100 µs per function and thread within desktop frame windows (default 8 in focused builds, 0 means unlimited and is the detailed-build default). Retain longer spans and all spans outside frame windows. Report the suppressed count in JSON.
 - `OPENBUS_TRACE_EVERY_N_FRAMES` optionally records selected desktop frame windows across threads, starting with the first frame. Omit calls crossing a window boundary; default `1` covers all frames. Headless tools have no sampling windows.

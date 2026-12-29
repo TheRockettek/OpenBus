@@ -505,7 +505,7 @@ struct TimetableRoutes {
           }
           if (selection &&
               key(selection->vehicle.schedule.extension().string()) == ".ttp" &&
-              key(selection->vehicle.schedule.stem().string()) ==
+              key(platform::utf8(selection->vehicle.schedule.stem())) ==
                   key(trip.name))
             assigned = true;
           departures.push_back({&line, &tour, &trip, t, i,
@@ -1203,9 +1203,9 @@ std::uint64_t identity(const TimetableRoutes &routes, const Departure &run,
     for (char c : s)
       value = (value ^ static_cast<unsigned char>(c)) * 1099511628211ULL;
   };
-  text(routes.catalog->timetable->map_folder.filename().string());
+  text(platform::utf8(routes.catalog->timetable->map_folder.filename()));
   text(routes.catalog->timetable->project_id);
-  text(run.line->file.filename().string());
+  text(platform::utf8(run.line->file.filename()));
   text(run.tour->name);
   text(run.tour->group);
   number(run.tour_id);
@@ -1286,7 +1286,7 @@ Duty snapshot(const TimetableRoutes &routes, const Service &actor,
   d.date = date;
   d.time = time;
   d.service_day = Date(actor.service_day);
-  d.file = run.line->file.filename().string();
+  d.file = platform::utf8(run.line->file.filename());
   d.tour_name = run.tour->name;
   d.profile = run.trip->profile;
   d.stops = pattern.calls.size();

@@ -2,8 +2,8 @@
   [
     "reverse-stage",
     "native/render/plan.cpp",
-    "return a.stage < b.stage;",
-    "return a.stage > b.stage;"
+    "for (auto &groups : work.groups) {",
+    "for (auto &groups : std::views::reverse(work.groups)) {"
   ],
   [
     "near-first",
@@ -56,8 +56,8 @@
   [
     "disable-alpha-cutout",
     "native/render/diligent/device.cpp",
-    "params.cutout = m.alpha_test;\n      params.blending",
-    "params.cutout = false;\n      params.blending"
+    "params.cutout = m.alpha_test;\n        params.slide",
+    "params.cutout = false;\n        params.slide"
   ],
   [
     "disable-depth-test",

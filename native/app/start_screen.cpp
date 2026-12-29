@@ -235,7 +235,7 @@ void StartScreen::set_driver(const Options &o) {
       if (auto file = content.find(photo); !file.empty())
         portrait = file;
     } catch (const std::exception &) {
-      driver = fs::path(driver).stem().string();
+      driver = platform::utf8(platform::path(driver).stem());
     }
   }
 }
@@ -246,10 +246,11 @@ void StartScreen::inventory() {
         continue;
       try {
         const auto entry = situation::load(content, path, language, {{}, true});
-        files.push_back({path,
-                         entry.name.empty() ? path.stem().string() : entry.name,
-                         entry.description, entry.map.filename().string(),
-                         entry.date, entry.time});
+        files.push_back(
+            {path,
+             entry.name.empty() ? platform::utf8(path.stem()) : entry.name,
+             entry.description, platform::utf8(entry.map.filename()),
+             entry.date, entry.time});
       } catch (const std::exception &) {
       } // The full situations page reports malformed files.
     }
@@ -287,7 +288,7 @@ void StartScreen::select(Index index) {
     try {
       const auto entry = situation::load(content, path, language, {{}, true});
       if (!entry.map.empty() &&
-          key(maps.at(index)) == key(entry.map.filename().string()))
+          key(maps.at(index)) == key(platform::utf8(entry.map.filename())))
         last = File{path,           entry.name, entry.description,
                     maps.at(index), entry.date, entry.time};
     } catch (const std::exception &) {
@@ -593,8 +594,8 @@ void StartScreen::draw(render::Frame &frame, const Options &settings,
   if (choice == Mode::Situation && record)
     details = record->description;
   if (!settings.timetable_project.empty())
-    details =
-        "Timetable project   " + settings.timetable_project.filename().string();
+    details = "Timetable project   " +
+              platform::utf8(settings.timetable_project.filename());
   if (!message.empty())
     details = message;
   form.memo(memo_time, details, time_top);

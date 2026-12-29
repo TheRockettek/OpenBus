@@ -110,6 +110,12 @@ void text_filtering() {
 
 void startup_menu() {
     const Workspace w;
+    const Workspace config;
+    struct RestoreConfig {
+        fs::path previous=platform::environment_path("XDG_CONFIG_HOME");
+        ~RestoreConfig(){platform::set_environment("XDG_CONFIG_HOME",previous);}
+    } restore;
+    platform::set_environment("XDG_CONFIG_HOME",config.root);
     fs::create_directories(w.root/"maps/Grundorf");
     std::ofstream(w.root/"maps/Grundorf/global.cfg")<<"[name]\nGrundorf\n";
     Content content(w.root);
@@ -135,6 +141,22 @@ void startup_menu() {
     settings.action(context,SettingsPanel::Key::Accept);
     check(!settings.open() && options.max_fps!=before && options.range==1050,
           "startup live and deferred preferences apply without a journey");
+    Options restarted;
+    check(!resolve_preferences(content,restarted) && restarted.max_fps==options.max_fps &&
+          restarted.range==options.range,"accepted settings restore on subsequent interactive launch");
+    auto overridden=Options::parse(std::array<std::string_view,2>{"--max-fps","120"});
+    check(!resolve_preferences(content,overridden) && overridden.max_fps==120 &&
+          overridden.range==options.range,"explicit CLI wins over saved profile");
+    auto finite=Options::parse(std::array<std::string_view,2>{"--frames","1"});
+    check(!resolve_preferences(content,finite) && finite.max_fps==before && finite.range==1000,
+          "finite workloads retain reproducible defaults");
+    settings.show(context);
+    settings.action(context,SettingsPanel::Key::Right);
+    settings.action(context,SettingsPanel::Key::Save);
+    settings.action(context,SettingsPanel::Key::Cancel);
+    Options saved_preview;
+    check(!resolve_preferences(content,saved_preview) && saved_preview.max_fps!=options.max_fps,
+          "explicitly saved preview survives cancellation and restart");
     options.driver="Fixture driver";
     report.preview(content,options);
     DriverPanel drivers;
@@ -143,6 +165,29 @@ void startup_menu() {
     drivers.action(context,DriverPanel::Key::Apply);
     check(!drivers.open() && options.driver.empty() && report.display_name=="Local driver",
           "startup driver selection applies without a journey");
+    fs::create_directories(w.root/"Vehicles/Playable");
+    fs::create_directories(w.root/"Vehicles/Cars");
+    fs::create_directories(w.root/"Vehicles/City_KI");
+    std::ofstream(w.root/"Vehicles/Playable/Driver.bus") << "[add_camera_driver]\n";
+    std::ofstream(w.root/"Vehicles/Playable/ai_city.bus") << "[add_camera_driver]\n";
+    std::ofstream(w.root/"Vehicles/City_KI/Bus.bus") << "[add_camera_driver]\n";
+    std::ofstream(w.root/"Vehicles/Playable/City_AI_main.bus") << "[add_camera_driver]\n";
+    std::ofstream(w.root/"Vehicles/Cars/OrdinaryName.bus") << "[mesh]\n";
+    Content inventory(w.root);
+    check(bus_names(inventory,true)==std::vector<std::string>{"Playable/Driver.bus"} &&
+          bus_names(inventory,false).size()==5,"vehicle selector filters AI families and requires an authored driver camera");
+    const auto map=platform::path("Mar\xc3\xa9 Bay");
+    fs::create_directories(w.root/"maps"/map);
+    std::ofstream(w.root/"maps"/map/"global.cfg") << "[name]\nMaré Bay\n";
+    std::ofstream(w.root/"Vehicles/Playable"/platform::path("Mar\xc3\xa9" "Bay.hof"));
+    Content names(w.root);
+    const auto maps=map_names(names);
+    check(std::ranges::find(maps,"Mar\xc3\xa9 Bay")!=maps.end(),"UTF-8 map selector names");
+    options.map="Mar\xc3\xa9 Bay";
+    options.bus="Playable/Driver.bus";
+    options.schedule="none";
+    check(select(names,options).vehicle.depot.filename()==platform::path("Mar\xc3\xa9" "Bay.hof"),
+          "unique compact map HOF name resolves automatically");
 }
 
 void setting_profiles() {
@@ -172,13 +217,15 @@ void setting_profiles() {
     for(const auto& s:profile.notes) check(s.find("private")==std::string::npos,"printed personal data");
     check(Preferences::read(saved).encode()==profile.encode(),"preferences round trip");
     check(!Options{}.auto_start_bus && !Options{}.minimap_3d &&
-          !Options{}.minimap_buildings, "new buses and minimap defaults");
-    auto aids = Options::parse(std::array<std::string_view,3>{
-        "--auto-start-bus","--minimap-3d","--minimap-buildings"});
+          !Options{}.minimap_buildings && !Options{}.batch_opaque_scenery,
+          "new buses, minimap and Vanilla renderer defaults");
+    auto aids = Options::parse(std::array<std::string_view,4>{
+        "--auto-start-bus","--minimap-3d","--minimap-buildings","--batch-opaque-scenery"});
     Preferences::current(aids).save(content,saved);
     const auto configured=Preferences::read(saved).values;
     check(configured.auto_start_bus && configured.minimap_3d &&
-          configured.minimap_buildings,"driving aid preferences round trip");
+          configured.minimap_buildings && configured.batch_opaque_scenery,
+          "driving aid and scenery renderer preferences round trip");
     auto cadence=Options::parse(std::array<std::string_view,8>{
         "--ai-script-interval","3","--ai-script-near","35",
         "--scenery-script-interval","4","--scenery-script-near","80"});

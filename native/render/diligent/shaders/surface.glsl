@@ -9,7 +9,7 @@ layout(std140, binding=0) uniform Params {
     bool blending; bool twoSided; bool receiveLamp; bool receiveMap;
     bool ground; bool useBorder;
     vec4 border;
-    mat4 transforms[8];
+    mat4 transforms[32];
 };
 
 layout(std140, binding=1) uniform Lighting {

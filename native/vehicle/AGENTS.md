@@ -17,6 +17,8 @@ Keep section-local coordinates and callback stack effects explicit. Test cold an
 
 - Resolve encoded HOF line and suffix codes for alphanumeric services, preserving legacy plain numeric route codes. Keep onboard timetable callbacks relative to each trip’s explicit first and last stops, including distinct terminal transfers.
 
+- Refresh the stock matrix's side and plug-in running boards with its authored scheduled-target trigger when it calls the board-selection macro. Preserve the player electrical master and battery values across that trigger.
+
 ## Work Guidance
 
 ## Verification

@@ -26,7 +26,7 @@ void *open_windows_library(DWORD &error) {
       L"third_party/steamworks/redistributable_bin/win64/steam_api64.dll");
   std::wstring executable(32768, L'\0');
   const auto length = GetModuleFileNameW(nullptr, executable.data(),
-                                        static_cast<DWORD>(executable.size()));
+                                         static_cast<DWORD>(executable.size()));
   const auto try_file = [&](const fs::path &file) -> void * {
     std::error_code status;
     if (!fs::is_regular_file(file, status))
@@ -40,7 +40,8 @@ void *open_windows_library(DWORD &error) {
     executable.resize(length);
     auto folder = fs::path(executable).parent_path();
     // The executable may be in any of the normal or traced build folders.
-    // Prefer its packaged library, then the SDK in a local development checkout.
+    // Prefer its packaged library, then the SDK in a local development
+    // checkout.
     if (auto *library = try_file(folder / L"steam_api64.dll"))
       return library;
     while (!folder.empty()) {
@@ -96,11 +97,13 @@ SteamSession::SteamSession() {
     if (!library_) {
       if (const auto home = environment_path("HOME"); !home.empty()) {
 #if defined(__aarch64__)
-        const auto path = home / "OpenBusTest/third_party/steamworks/redistributable_bin/"
-                                 "linuxarm64/libsteam_api.so";
+        const auto path =
+            home / "OpenBusTest/third_party/steamworks/redistributable_bin/"
+                   "linuxarm64/libsteam_api.so";
 #else
-        const auto path = home / "OpenBusTest/third_party/steamworks/redistributable_bin/"
-                                 "linux64/libsteam_api.so";
+        const auto path =
+            home / "OpenBusTest/third_party/steamworks/redistributable_bin/"
+                   "linux64/libsteam_api.so";
 #endif
         library_ = open_library(path);
       }

@@ -30,6 +30,7 @@ private:
     std::string message;
     std::optional<Point3> amber_stop;
     float timer{}, retry{}, progress{}, filtered_brake{};
+    float previous_front{}, previous_rear{};
     float shift_hold{},shift_lock{}, climate_timer{};
     int shift_target{};
     std::size_t stop_index = static_cast<std::size_t>(-1), revision{};

@@ -27,8 +27,8 @@ struct Widget {
 // remain a property of the preference, independently of the tab it appears on.
 constexpr Widget widgets[]{
     {0, "auto-start-bus", Type::Check, {28, 505, 369, 19}},
-    {1, "minimap-3d", Type::Check, {20, 500, 260, 21}},
-    {1, "minimap-buildings", Type::Check, {292, 500, 260, 21}},
+    {1, "minimap-3d", Type::Check, {20, 330, 260, 21}},
+    {1, "minimap-buildings", Type::Check, {292, 330, 260, 21}},
     {0, "ticket-mode", Type::Spin, {156, 192, 135, 22}},
     {0, "wear", Type::Spin, {375, 256, 132, 22}},
     {0, "collisions", Type::Check, {28, 473, 369, 19}},
@@ -40,6 +40,7 @@ constexpr Widget widgets[]{
     {1, "dynamic-mirrors", Type::Check, {20, 306, 260, 21}},
     {1, "stagger-mirrors", Type::Check, {292, 306, 260, 21}},
     {1, "mipmaps", Type::Check, {20, 470, 254, 21}},
+    {1, "batch-opaque-scenery", Type::Spin, {413, 470, 151, 22}},
     {1, "shadows", Type::Check, {316, 400, 178, 20}},
     {1, "particle-limit", Type::Spin, {188, 376, 74, 22}},
     {1, "range", Type::Slider, {116, 168, 161, 25}},
@@ -159,9 +160,11 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
     case Key::Save:
       draft.save(s.content,
                  user_folder(s.content, true, true) / "preferences.omsp");
-      status = "Wrote preferences.omsp. Start with --settings saved to use it.";
+      status = "Saved preferences for the next interactive launch.";
       break;
     case Key::Accept: {
+      draft.save(s.content,
+                 user_folder(s.content, true, true) / "preferences.omsp");
       draft.copy_page(s.edit_options(), Page::Display);
       draft.copy_page(s.edit_options(), Page::Sound);
       const bool changed = std::any_of(
@@ -306,6 +309,7 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     form.group({20, 352, 254, 105}, "Smoke systems", 96);
     form.label(28, 380, "Maximum particle count:");
     form.group({292, 368, 257, 97}, "Lighting", 57);
+    form.label(292, 474, "Scenery renderer:");
     break;
   case 2:
     form.label(20, 40, "Master volume:");

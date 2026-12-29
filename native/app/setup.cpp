@@ -2,6 +2,7 @@
 #include "canvas.hpp"
 #include "daytime.hpp"
 #include "editor/project.hpp"
+#include "platform/platform.hpp"
 #include "preferences.hpp"
 #include "situation/situation.hpp"
 #include "timetable/project.hpp"
@@ -51,7 +52,7 @@ Index find_name(const List &values, std::string_view value) {
   return it == values.end() ? 0 : static_cast<Index>(it - values.begin());
 }
 std::string label(const fs::path &name) {
-  auto s = name.stem().string();
+  auto s = platform::utf8(name.stem());
   std::replace(s.begin(), s.end(), '_', ' ');
   return s;
 }
@@ -69,6 +70,12 @@ struct Setup::Data {
   std::optional<Daytime> daytime;
   StartScreen::Action intent = StartScreen::Action::None;
   std::map<std::string, std::vector<std::string>> inventory;
+  struct VehiclePreview {
+    std::vector<std::string> paints;
+    std::string error;
+    bool substitute{};
+  };
+  std::map<std::string, VehiclePreview> vehicle_previews;
   std::optional<TerrainMap> terrain;
   std::optional<navigation::Catalog> catalog;
   std::optional<timetable::Descriptor> timetable;
@@ -107,8 +114,8 @@ struct Setup::Data {
     maps = map_names(content);
     if (maps.empty())
       throw std::runtime_error("no maps with global.cfg found");
-    map =
-        find_name(maps, map_folder(content, settings.map).filename().string());
+    map = find_name(
+        maps, platform::utf8(map_folder(content, settings.map).filename()));
     if (!options.start_screen && (options.setup_page == SetupPage::Service ||
                                   options.setup_page == SetupPage::Conditions))
       prepare_service();
@@ -176,18 +183,21 @@ struct Setup::Data {
     inventory.clear();
     groups.clear();
     for (auto &name : bus_names(content, true))
-      inventory[fs::path(name).parent_path().string()].push_back(name);
-    const auto current = bus_file(content, settings.bus)
-                             .lexically_relative(content.require("Vehicles"));
-    auto &family = inventory[current.parent_path().string()];
-    if (std::find(family.begin(), family.end(), current.string()) ==
-        family.end())
-      family.push_back(current.string());
+      inventory[platform::utf8(platform::path(name).parent_path())].push_back(
+          name);
+    if (inventory.empty())
+      throw std::runtime_error("No playable vehicle definitions found");
+    const auto vehicles = content.require("Vehicles");
+    const auto requested = platform::path(settings.bus);
+    auto current = content.find(requested);
+    if (current.empty())
+      current = content.find(vehicles, requested);
+    current = current.lexically_relative(vehicles);
     for (auto &[category, list] : inventory)
       groups.push_back(category);
-    group = find_name(groups, current.parent_path().string());
+    group = find_name(groups, platform::utf8(current.parent_path()));
     buses = inventory.at(groups[group]);
-    bus = find_name(buses, current.string());
+    bus = find_name(buses, platform::utf8(current));
     select_bus();
     for (Index i = 0; i < paints.size(); ++i)
       if (key(paints[i]) == key(settings.livery))
@@ -219,17 +229,25 @@ struct Setup::Data {
     paint = 0;
     bus_error.clear();
     substitute = false;
-    try {
-      auto model = assets.model(bus_file(content, buses.at(bus)));
-      auto parts = model->instances({}, 1, assets::View::Exterior);
-      substitute = parts.empty();
-      if (substitute && !settings.standins)
-        bus_error = "This vehicle has no readable exterior meshes";
-      for (auto &item : model->liveries())
-        paints.push_back(item.name);
-    } catch (const std::exception &e) {
-      bus_error = e.what();
+    auto [entry, fresh] = vehicle_previews.try_emplace(buses.at(bus));
+    auto &preview = entry->second;
+    if (fresh) {
+      try {
+        auto model = assets.model(bus_file(content, entry->first));
+        // Read paint metadata without loading exterior mesh geometry. Actual
+        // geometry validation belongs to journey preparation.
+        preview.substitute = model->info().mesh_count == 0;
+        for (const auto &item : model->liveries())
+          preview.paints.push_back(item.name);
+      } catch (const std::exception &e) {
+        preview.error = e.what();
+      }
     }
+    paints = preview.paints;
+    substitute = preview.substitute;
+    bus_error = preview.error;
+    if (substitute && !settings.standins)
+      bus_error = "This vehicle has no exterior meshes";
   }
   bool platform() const {
     return terrain && run() && run()->platform_start.has_value();
@@ -275,7 +293,7 @@ struct Setup::Data {
   }
   bool uses_timetable(const fs::path &folder, const Options &o) const {
     return timetable &&
-           key(timetable->map) == key(folder.filename().string()) &&
+           key(timetable->map) == key(platform::utf8(folder.filename())) &&
            timetable->date == o.selection.service_date;
   }
   void select_map(bool initial = false) {
@@ -302,9 +320,9 @@ struct Setup::Data {
         }
       }
       if (catalog) {
-        auto selected_name = initial
-                                 ? fs::path(settings.schedule).stem().string()
-                                 : std::string{};
+        auto selected_name =
+            initial ? platform::utf8(platform::path(settings.schedule).stem())
+                    : std::string{};
         if (selected_name.empty() && key(maps[map]) == "grundorf")
           selected_name = "76";
         if (selected_name.empty() && key(maps[map]) == "berlin-spandau")
@@ -417,7 +435,8 @@ struct Setup::Data {
           saved.vehicles.push_back(std::move(name));
         }
         saved.name = s.name.empty() ? label(file) : s.name;
-        saved.map = s.map.empty() ? s.map_reference : s.map.filename().string();
+        saved.map =
+            s.map.empty() ? s.map_reference : platform::utf8(s.map.filename());
         saved.date = date_string(s.date);
         saved.time = clock_string(s.time);
         saved.weather = s.weather ? s.weather->name : "Default weather";
@@ -697,7 +716,8 @@ struct Setup::Data {
       if (!import_or_list(content, result)) {
         match_project(result);
         if (!result.timetable_project.empty())
-          result.schedule = fs::path(result.schedule).filename().string();
+          result.schedule =
+              platform::utf8(platform::path(result.schedule).filename());
         return result;
       }
     } catch (const std::exception &e) {
@@ -895,7 +915,7 @@ struct Setup::Data {
     result.map = maps.at(map);
     result.bus = buses.at(bus);
     result.livery = paint ? paints.at(paint - 1) : "";
-    result.schedule = service() ? service()->file.string() : "none";
+    result.schedule = service() ? platform::utf8(service()->file) : "none";
     result.selection = {tour, trip, 0, {}, settings.selection.service_date};
     if (platform() && spawn == terrain->spawns.size()) {
       result.spawn.reset();
@@ -906,7 +926,8 @@ struct Setup::Data {
     result.match_trip = false;
     match_project(result);
     if (!result.timetable_project.empty())
-      result.schedule = fs::path(result.schedule).filename().string();
+      result.schedule =
+          platform::utf8(platform::path(result.schedule).filename());
     return result;
   }
 };
@@ -1225,8 +1246,8 @@ void Setup::draw(render::Frame &f) const {
   const auto *trip = d.run();
   std::array<std::string, row_count> values{
       d.terrain ? d.terrain->friendly_name : d.maps.at(d.map),
-      label(d.groups.at(d.group)),
-      label(d.buses.at(d.bus)),
+      label(platform::path(d.groups.at(d.group))),
+      label(platform::path(d.buses.at(d.bus))),
       d.paint ? d.paints.at(d.paint - 1) : "Standard",
       line ? line->name : "Free drive",
       tour ? std::to_string(d.tour) + "    " + tour->name : "—",

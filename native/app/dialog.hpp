@@ -27,7 +27,7 @@ struct Layout {
     float x,y,scale,width,height;
     Layout(int w,int h,float cw,float ch):width(cw),height(ch) {
         const float fw=static_cast<float>(w),fh=static_cast<float>(h);
-        const float preferred=std::max(1.f,std::round(fh/900.f));
+        const float preferred=std::max(1.f,fh/900.f);
         scale=std::min({fw/(width+4),fh/(height+22),preferred});
         x=std::floor((fw-scale*width)*.5f);
         y=std::floor((fh-scale*(height-18))*.5f);

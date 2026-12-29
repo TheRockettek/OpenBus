@@ -65,7 +65,12 @@ class Planner {
     };
     struct Scratch {
         std::vector<Submission> submissions;
-        std::vector<Group> groups;
+        std::array<std::vector<Group>, static_cast<std::size_t>(RenderStage::Cab)+1> groups;
+        std::vector<Group> sorted_groups;
+        std::unordered_map<const Primitive*,std::size_t> batches;
+        std::vector<std::pair<std::size_t,std::size_t>> batch_heads;
+        std::vector<std::size_t> batch_next;
+        std::vector<Packet> grouped;
     };
     struct Worker;
     struct PartBounds {Point3 center,half; float radius;};
@@ -102,6 +107,7 @@ private:
     void view(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height,Scratch&,
               std::vector<Primitive>&);
     OPENBUS_TRACE_BOUNDARY void order_packets(ViewPlan&,Scratch&,std::vector<Primitive>&);
+    void batch_scenery(ViewPlan&,Scratch&);
 };
 
 // Mirror timing belongs to a consuming renderer, separate from simulation ticks.

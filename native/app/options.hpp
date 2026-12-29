@@ -59,6 +59,7 @@ struct Options {
     float min_object_size=0, min_mirror_object_size=0;
     int max_complexity=5, mirror_min_pixels=2;
     bool dynamic_mirrors=true,stagger_mirrors=true,mipmaps=true;
+    bool batch_opaque_scenery=false;
     bool scenery_audio=true,traffic_audio=true;
     unsigned ai_script_interval=5,scenery_script_interval=5;
     float ai_script_near=0,scenery_script_near=0;
