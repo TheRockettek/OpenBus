@@ -106,6 +106,9 @@ constexpr Preference fields[] = {
     {"traffic-model", "Car following",
      "Adaptive cars vary their spacing, braking and reaction time.", simulation,
      &O::adaptive_traffic, 0, 1, 1},
+    {"seamless-traffic", "Seamless car spawning",
+     "Replenish cars far from the player with cruising speed and safe gaps.",
+     simulation, &O::seamless_traffic, 0, 1, 1},
     {"trains", "Train formations",
      "Maximum number of active scheduled formations, including freight.",
      simulation, &O::trains, 0, 16, 1},
@@ -150,6 +153,35 @@ constexpr Preference fields[] = {
      "Use nearby solid walls to skip hidden scenery. Performance varies by "
      "map.",
      display, &O::static_occlusion, 0, 1, 1},
+    {"anisotropy", "Anisotropic filtering",
+     "Maximum texture anisotropy, limited by the GPU. 1 uses trilinear "
+     "filtering.",
+     display, &O::anisotropy, 1, 16, 1},
+    {"render-scale", "World render scale",
+     "Scale world resolution. Above 100% provides supersampling; UI stays "
+     "native.",
+     display, &O::render_scale, 50, 200, 10},
+    {"supersampling", "Anti-aliasing",
+     "Render with twice the selected world resolution (up to 200%) and resolve "
+     "to native pixels.",
+     display, &O::supersampling, 0, 1, 1},
+    {"edge-aa", "Spatial edge smoothing",
+     "Apply a screen-space edge filter to the world before composing native "
+     "UI.",
+     display, &O::edge_aa, 0, 1, 1},
+    {"dlss", "NVIDIA DLSS super resolution",
+     "Optional NVIDIA Vulkan SDK; quality follows render scale. Falls back when unavailable.",
+     display, &O::dlss, 0, 1, 1},
+    {"motion-vectors", "Motion vector debug",
+     "Visualize previous-frame pixel displacement and invalid history.",
+     display, &O::motion_vectors, 0, 1, 1},
+    {"fsr1", "Spatial upscaler",
+     "AMD FSR 1 (EASU + RCAS) for effective world scales below 100%. Replaces "
+     "linear resolve and edge smoothing.",
+     display, &O::fsr1, 0, 1, 1},
+    {"ui-scale", "Interface scale",
+     "Adjust menu and HUD size within the available screen area.", display,
+     &O::ui_scale, 75, 150, 5},
 };
 const Preference &field(std::string_view name) {
   for (const auto &f : fields)
@@ -223,6 +255,8 @@ void Preference::change(Options &o, int direction) const {
   double next = get(o);
   if (std::holds_alternative<bool Options::*>(member))
     next = next == 0 ? 1 : 0;
+  else if (name == "anisotropy")
+    next = direction < 0 ? std::max(1., next / 2) : next * 2;
   else if (name == "mirror-size")
     next *= direction < 0 ? .5 : 2;
   else {
@@ -236,6 +270,10 @@ void Preference::change(Options &o, int direction) const {
   set(o, std::clamp(next, minimum, maximum));
 }
 std::string Preference::display(const Options &o) const {
+  if (name == "supersampling")
+    return o.supersampling ? "2x SSAA" : "Vanilla";
+  if (name == "fsr1")
+    return o.fsr1 ? "AMD FSR 1" : "Linear / Vanilla";
   if (name == "baked-minimap")
     return o.baked_minimap ? "Baked" : "Vanilla";
   if (name == "static-occlusion")
@@ -261,6 +299,10 @@ std::string Preference::display(const Options &o) const {
   }
   if (name == "ai-script-near" || name == "scenery-script-near")
     return get(o) == 0 ? "Off" : std::to_string(std::lround(get(o))) + " m";
+  if (name == "render-scale" || name == "ui-scale")
+    return std::to_string(std::lround(get(o))) + " %";
+  if (name == "anisotropy")
+    return std::to_string(o.anisotropy) + "x";
   if (name == "passenger-factor")
     return std::to_string(o.passenger_factor) + " %";
   if (name == "wear") {

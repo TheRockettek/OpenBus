@@ -463,6 +463,8 @@ def test(game, build, out, desktop, berlin):
         ("script60", ["--demo", "--player-script-hz", 60], 317, 701),
         ("adaptive", ["--demo", "--traffic-model", "adaptive", "--cars", 70,
                       "--traffic-interval", 2, "--player-script-hz", 25], 317, 701),
+        ("seamless-manual", ["--demo", "--seamless-traffic", "--cars", 70], 317, 701),
+        ("seamless-auto", ["--autodrive", "--traffic-model", "adaptive", "--seamless-traffic", "--cars", 70], 317, 701),
         ("terminal", terminal, 125, 200),
         ("climate", climate, 75, 405),
         ("maintenance", maintenance, 375, 500),
@@ -520,6 +522,11 @@ def test(game, build, out, desktop, berlin):
             lines = first.read_text().splitlines()
             require(lines[0] == "OMSI_NATIVE_JOURNEY 12" and lines[7].endswith(" 2 25 1"),
                     "adaptive model, traffic and player cadence")
+        if label.startswith("seamless-"):
+            lines = first.read_text().splitlines()
+            expected_model = "1" if label == "seamless-auto" else "0"
+            require(lines[0] == "OMSI_NATIVE_JOURNEY 13" and
+                    lines[7].endswith(f" 60 {expected_model} 1"), "seamless spawning journal")
         if label == "demo":
             # The unchanged base selection can be represented in all older
             # journals. Retain only the observation columns each reader knows.

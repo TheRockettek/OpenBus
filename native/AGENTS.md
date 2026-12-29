@@ -12,6 +12,8 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 
 - Resolve the complete native content path first on both platforms, checking the canonical target against the installation root. Fall back to component-wise case matching when the native lookup misses. Keep timetable basenames and content-selection labels UTF-8 across filesystem boundaries.
 
+- `log.hpp` provides a synchronized severity-filtered diagnostic sink for console and optional file records. Keep structured diagnostic messages separate from machine-readable stdout, and avoid logging within high-frequency rendering and simulation loops.
+
 ## Work Guidance
 
 - Use the `openbus` C++ namespace for project APIs.

@@ -25,6 +25,7 @@ public:
 
   Handle<dg::IRenderDevice> device;
   Handle<dg::IDeviceContext> commands;
+  bool dlss_extensions=false;
   dg::TEXTURE_FORMAT color_format = dg::TEX_FORMAT_RGBA8_UNORM;
   dg::TEXTURE_FORMAT depth_format = dg::TEX_FORMAT_D24_UNORM_S8_UINT;
 
@@ -39,7 +40,8 @@ public:
   void begin(int width, int height);
   void bind_and_clear(dg::ITextureView *color, dg::ITextureView *depth) const;
   void bind_primary(bool clear = false) const;
-  void bind_world(dg::ISampler *);
+  void bind_output_image(dg::ITextureView *) const;
+  void bind_world(dg::ISampler *, int width, int height);
   dg::ITextureView *world_view() const;
   Image capture() const;
   void present();
@@ -51,7 +53,7 @@ private:
   Handle<dg::IFence> completed;
   dg::Uint64 submitted = 0;
   mutable std::uint64_t last_loading_pump = 0;
-  TextureHandle color, depth, world;
+  TextureHandle color, depth, world, world_depth;
   dg::ITextureView *current_color() const;
   dg::ITextureView *current_depth() const;
 };

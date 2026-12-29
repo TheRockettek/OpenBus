@@ -1,6 +1,7 @@
 #include "audio/audio.hpp"
 #include "benchmark.hpp"
 #include "canvas.hpp"
+#include "log.hpp"
 #ifdef OPENBUS_IMGUI
 #include "debug_view.hpp"
 #endif
@@ -150,9 +151,17 @@ bool setup_event(Setup &chooser, const SDL_Event &e, SDL_Window *window,
       else if (chooser.click(e.button.x * density, e.button.y * density, w, h))
         request = chooser.accept();
     }
-  } else if (e.type == SDL_EVENT_MOUSE_WHEEL)
-    chooser.wheel(e.wheel.y > 0 ? -1 : 1);
-  else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+  } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+             e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+    chooser.release_map();
+  } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+    int w = 0, h = 0;
+    if (SDL_GetWindowSizeInPixels(window, &w, &h)) {
+      const auto density = SDL_GetWindowPixelDensity(window);
+      chooser.zoom(e.wheel.y, e.wheel.mouse_x * density,
+                   e.wheel.mouse_y * density, w, h);
+    }
+  } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
     switch (e.gbutton.button) {
     case SDL_GAMEPAD_BUTTON_SOUTH:
       request = chooser.accept();
@@ -429,7 +438,8 @@ struct Ride {
           config.additional_trailers.push_back(sections[i].bus);
         sound->configure(config);
       } catch (const std::exception &ex) {
-        std::cerr << "Nearby audio unavailable: " << ex.what() << '\n';
+        log::write(log::Level::Warn, "audio",
+                   std::string("Nearby audio unavailable: ") + ex.what());
       }
       if (!sim.selection.vehicle.tickets.empty()) {
         audio::SpeechConfig actor{
@@ -452,12 +462,14 @@ struct Ride {
         try {
           sound->speech(actor);
         } catch (const std::exception &ex) {
-          std::cerr << "Speech unavailable: " << ex.what() << '\n';
+          log::write(log::Level::Warn, "audio",
+                     std::string("Speech unavailable: ") + ex.what());
         }
       }
       sim.audio = [this](auto kind, auto name) { sound->event(kind, name); };
     } catch (const std::exception &ex) {
-      std::cerr << "Audio unavailable: " << ex.what() << '\n';
+      log::write(log::Level::Warn, "audio",
+                 std::string("Audio unavailable: ") + ex.what());
     }
   }
   void open_setup() {
@@ -489,12 +501,14 @@ struct Ride {
     options.autodrive = ui.autodrive;
     try {
       chooser = std::make_unique<Setup>(sim.content, options);
+      chooser->scheduled_buses(sim);
     } catch (const std::exception &ex) {
       ui.setup = false;
       sim.message(ex.what());
     }
   }
   void event(const SDL_Event &e) {
+    set_interface_scale(sim.options.ui_scale);
     if (!chooser && !ui.configuring && !ui.commands.open() &&
         !ui.saves.open() && !ui.drivers.open() && !ui.duties.open() &&
         !ui.inspector.open() && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
@@ -585,6 +599,7 @@ struct Ride {
   void render_frame(render::Device &device, bool final,
                     Benchmark *bench = nullptr, float fraction = 1,
                     [[maybe_unused]] std::uint64_t start_ns = 0) {
+    set_interface_scale(sim.options.ui_scale);
     int w = 0, h = 0;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w < 1 || h < 1)
       throw std::runtime_error("drawable size unavailable");
@@ -615,6 +630,13 @@ struct Ride {
         fresh.height = h;
         fresh.environment.shadows = fresh.environment.sky_enabled = false;
         fresh.mipmaps = sim.options.mipmaps;
+        fresh.anisotropy = sim.options.anisotropy;
+        fresh.render_scale = sim.options.render_scale;
+        fresh.supersampling = sim.options.supersampling;
+        fresh.edge_aa = sim.options.edge_aa;
+        fresh.fsr1 = sim.options.fsr1;
+        fresh.motion_vectors = sim.options.motion_vectors;
+        fresh.dlss = sim.options.dlss;
       } else if (cache)
         fresh = scene.build(w, h, fraction);
       else
@@ -623,6 +645,14 @@ struct Ride {
         frozen_frame.emplace(std::move(fresh));
     }
     auto &frame = cache ? *frozen_frame : *active;
+    frame.mipmaps = sim.options.mipmaps;
+    frame.anisotropy = sim.options.anisotropy;
+    frame.render_scale = sim.options.render_scale;
+    frame.supersampling = sim.options.supersampling;
+    frame.edge_aa = sim.options.edge_aa;
+    frame.fsr1 = sim.options.fsr1;
+    frame.motion_vectors = sim.options.motion_vectors;
+    frame.dlss = sim.options.dlss;
     frame.ui.mesh.reset();
     if (reuse)
       frame.ui.items.clear();
@@ -866,6 +896,7 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
            std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>>
       pads;
   auto event = [&](const SDL_Event &e) {
+    set_interface_scale(options.ui_scale);
     if (e.type == SDL_EVENT_QUIT ||
         e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
       quit = true;
@@ -911,6 +942,7 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
     }
   };
   while (!quit) {
+    set_interface_scale(options.ui_scale);
     if (dirty && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
       [[maybe_unused]] trace::FrameScope trace_frame;
       render::Frame frame;
@@ -918,6 +950,13 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
           frame.width > 0 && frame.height > 0) {
         frame.environment.shadows = frame.environment.sky_enabled = false;
         frame.mipmaps = options.mipmaps;
+        frame.anisotropy = options.anisotropy;
+        frame.render_scale = options.render_scale;
+        frame.supersampling = options.supersampling;
+        frame.edge_aa = options.edge_aa;
+        frame.fsr1 = options.fsr1;
+        frame.motion_vectors = options.motion_vectors;
+        frame.dlss = options.dlss;
         chooser.draw(frame);
         MenuContext context(content, options, report);
         if (drivers.open())
@@ -930,7 +969,13 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
       dirty = false;
     }
     SDL_Event e;
-    if (!SDL_WaitEvent(&e))
+    if (chooser.audit_pending() || chooser.preview_pending()) {
+      if (!SDL_WaitEventTimeout(&e, 100)) {
+        dirty = true;
+        continue;
+      }
+      dirty = true;
+    } else if (!SDL_WaitEvent(&e))
       throw std::runtime_error(SDL_GetError());
     event(e);
     while (!quit && !request && SDL_PollEvent(&e))
@@ -1259,6 +1304,7 @@ int desktop(Options options) {
              event.type == SDL_EVENT_KEY_UP ||
              event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
              event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+             event.type == SDL_EVENT_MOUSE_MOTION ||
              event.type == SDL_EVENT_MOUSE_WHEEL ||
              event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
         const bool hover =
@@ -1270,9 +1316,16 @@ int desktop(Options options) {
       if (ride->static_menu()) {
         if (wheel)
           wheel->release();
-        if (!SDL_WaitEvent(&event))
-          throw std::runtime_error(SDL_GetError());
-        dispatch(event);
+        if (ride->chooser && (ride->chooser->audit_pending() ||
+                              ride->chooser->preview_pending())) {
+          if (SDL_WaitEventTimeout(&event, 100))
+            dispatch(event);
+          redraw = true;
+        } else {
+          if (!SDL_WaitEvent(&event))
+            throw std::runtime_error(SDL_GetError());
+          dispatch(event);
+        }
         ride->ui.timings.previous = 0;
         last = SDL_GetTicksNS();
         accumulator = 0;

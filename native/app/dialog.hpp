@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/theme.hpp"
+#include "ui_scale.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +28,8 @@ struct Layout {
       : width(cw), height(ch) {
     const float fw = static_cast<float>(w), fh = static_cast<float>(h);
     const float preferred = std::max(1.f, fh / 768.f);
-    scale = std::min({fw / (width + 4), fh / (height + header + 4), preferred});
+    const float fit = std::min(fw / (width + 4), fh / (height + header + 4));
+    scale = std::min(fit, std::min(fit, preferred) * interface_scale);
     x = std::floor((fw - scale * width) * .5f);
     y = std::floor((fh - scale * (height - header)) * .5f);
   }

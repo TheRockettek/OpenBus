@@ -1,6 +1,9 @@
 #pragma once
 
 #include "options.hpp"
+#include "map_audit.hpp"
+
+#include <future>
 #include "render/frame.hpp"
 
 namespace openbus::app {
@@ -30,8 +33,10 @@ public:
     void draw(render::Frame&,const Options&,const std::string& message) const;
     void set_driver(const Options&);
     void inventory();
+    bool audit_pending() const { return audit_job.valid(); }
+    bool audit_open() const { return audit_visible; }
 private:
-    enum class Control {Start,Tutorials,Options,Quit,Map,Latest,Fresh,Saved,Situations,Driver,Personnel,Create,Date,UseDate,Count};
+    enum class Control {Start,Tutorials,Options,Quit,Map,Audit,Latest,Fresh,Saved,Situations,Driver,Personnel,Create,Date,UseDate,Count};
     enum class Drop {None,Map};
     struct File {
         fs::path path;
@@ -54,6 +59,14 @@ private:
     std::size_t map_index=0,cursor=0,selected=0;
     std::size_t description_top=0,time_top=0;
     float mx=-1,my=-1;
+    bool audit_visible=false;
+    mutable std::future<MapAudit> audit_job;
+    mutable std::optional<MapAudit> audit_result;
+    mutable std::vector<std::pair<std::string, bool>> audit_lines;
+    std::size_t audit_top=0;
+    void begin_audit();
+    void draw_audit(render::Frame&) const;
+    void audit_scroll(int);
     const File* current() const;
     void set_mode(Mode);
     void select_file(std::size_t);

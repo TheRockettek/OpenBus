@@ -10,9 +10,11 @@ The engine runs natively on Linux and 64-bit Windows with SDL3 and Diligent Engi
 - **Interactive cabins** — doors, dashboard instruments, mirrors, heating, ventilation, wipers, destination displays and route computers.
 - **Transport operations** — timetables, scheduled AI buses, rail traffic, passenger boarding, ticket sales, driver duties and journey saves.
 - **World simulation** — terrain, road splines, junctions, traffic signals, pedestrians, seasonal scenery, weather, daylight and night lighting.
-- **Traffic behavior** — choose Vanilla or Adaptive car following, with speed-dependent gaps, individual braking behavior and queue control.
+- **Traffic behavior** — choose Vanilla or Adaptive car following, with speed-dependent gaps, individual braking behavior, queue control and optional distant cruising-speed car spawning.
+- **Graphics options** — anisotropic filtering, world render scaling, optional 2× supersampling, spatial edge smoothing, AMD FSR 1 spatial upscaling and adjustable interface size.
 - **Navigation** — live route and vehicle markers on a top-down or perspective minimap, with optional cached road tiles.
 - **Content compatibility** — native readers for OMSI 2 map, vehicle, model, sound, script, timetable and depot files.
+- **Map asset checker** — select a map and choose **Check map assets** on the start screen to inspect missing objects, splines, vehicles, humans, model, texture, sound and script files, including Chrono variants and strict script diagnostics.
 - **Authoring tools** — a map editor, timetable workbench, human pose inspector and script interpreter.
 - **Developer tools** — scene inspection, deterministic input replay, screenshots, performance profiling and automated regression testing.
 

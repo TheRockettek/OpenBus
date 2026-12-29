@@ -14,11 +14,15 @@ namespace {
 using Index = std::size_t;
 using dialog::Rect;
 constexpr float base_width = 1000, base_height = 760;
-constexpr Index map_rows = 14, situation_rows = 10;
+constexpr Index map_rows = 14, situation_rows = 9;
 constexpr float list_step = 32;
 constexpr Rect map_box{530, 116, 438, 40}, driver_box{116, 116, 352, 40};
 constexpr Rect map_list{530, 156, 438, map_rows * list_step},
-    saved_list{530, 172, 438, situation_rows * list_step};
+    saved_list{530, 216, 438, situation_rows * list_step};
+constexpr Rect audit_button{530, 168, 438, 36};
+constexpr Rect audit_close{790, 696, 178, 44}, audit_prev{32, 696, 130, 44},
+    audit_next{170, 696, 130, 44};
+constexpr Index audit_rows = 20;
 constexpr std::array<Rect, 3> choices{
     {{32, 440, 436, 36}, {32, 482, 436, 36}, {32, 524, 436, 36}}};
 constexpr std::array<Rect, 2> drivers{
@@ -272,6 +276,10 @@ void StartScreen::set_mode(Mode next) {
 }
 
 void StartScreen::move(int delta) {
+  if (audit_visible) {
+    audit_scroll(delta);
+    return;
+  }
   if (drop == Drop::Map)
     cursor = cycle(cursor, delta, maps.size());
   else if (focus == Control::Situations && !on_map.empty())
@@ -280,6 +288,10 @@ void StartScreen::move(int delta) {
     tab(delta);
 }
 void StartScreen::tab(int delta) {
+  if (audit_visible) {
+    audit_scroll(delta * static_cast<int>(audit_rows));
+    return;
+  }
   drop = Drop::None;
   focus = static_cast<Control>(cycle(static_cast<Index>(focus), delta,
                                      static_cast<Index>(Control::Count)));
@@ -288,6 +300,10 @@ void StartScreen::tab(int delta) {
     tab(delta < 0 ? -1 : 1);
 }
 void StartScreen::change(int delta) {
+  if (audit_visible) {
+    audit_scroll(delta * static_cast<int>(audit_rows));
+    return;
+  }
   if (drop == Drop::Map) {
     move(delta);
     return;
@@ -318,6 +334,15 @@ void StartScreen::hover(float x, float y, int w, int h) {
 bool StartScreen::click(float x, float y, int w, int h) {
   hover(x, y, w, h);
   auto hit = [&](Rect rect) { return rect.contains(mx, my); };
+  if (audit_visible) {
+    if (hit(audit_close))
+      back();
+    else if (hit(audit_prev))
+      audit_scroll(-static_cast<int>(audit_rows));
+    else if (hit(audit_next))
+      audit_scroll(static_cast<int>(audit_rows));
+    return false;
+  }
   if (drop == Drop::Map) {
     const auto i = first(cursor, maps.size(), map_rows);
     if (hit(map_list)) {
@@ -334,6 +359,10 @@ bool StartScreen::click(float x, float y, int w, int h) {
     cursor = map_index;
     drop = Drop::Map;
     return false;
+  }
+  if (hit(audit_button)) {
+    focus = Control::Audit;
+    return true;
   }
   for (Index i = 0; i < choices.size(); ++i)
     if (hit(choices[i])) {
@@ -380,12 +409,21 @@ bool StartScreen::click(float x, float y, int w, int h) {
   return false;
 }
 bool StartScreen::back() {
+  if (audit_visible) {
+    if (!audit_pending())
+      audit_visible = false;
+    return true;
+  }
   if (drop == Drop::None)
     return false;
   drop = Drop::None;
   return true;
 }
 void StartScreen::scroll(int delta) {
+  if (audit_visible) {
+    audit_scroll(delta);
+    return;
+  }
   if (drop == Drop::Map) {
     move(delta);
     return;
@@ -409,6 +447,10 @@ void StartScreen::scroll(int delta) {
     select(cycle(map_index, delta, maps.size()));
 }
 StartScreen::Action StartScreen::activate() {
+  if (audit_visible) {
+    back();
+    return Action::None;
+  }
   if (drop == Drop::Map) {
     select(cursor);
     drop = Drop::None;
@@ -425,6 +467,9 @@ StartScreen::Action StartScreen::activate() {
   case Control::Map:
     drop = Drop::Map;
     cursor = map_index;
+    return Action::None;
+  case Control::Audit:
+    begin_audit();
     return Action::None;
   case Control::Latest:
     set_mode(Mode::Last);
@@ -465,6 +510,10 @@ StartScreen::displayed_time(const Options &settings) const {
 }
 void StartScreen::draw(render::Frame &frame, const Options &settings,
                        const std::string &message) const {
+  if (audit_visible) {
+    draw_audit(frame);
+    return;
+  }
   Form form(frame);
   frame.ui.box(0, 0, form.screen_width, form.screen_height, theme::canvas);
   form.fill({0, 0, base_width, base_height}, theme::surface);
@@ -526,6 +575,8 @@ void StartScreen::draw(render::Frame &frame, const Options &settings,
   form.label(530, 82, "Map", 438, theme::text, 20);
   form.combo(map_box, maps[map_index],
              hot(Control::Map, map_box) || drop == Drop::Map);
+  form.button(audit_button, "Check map assets",
+              hot(Control::Audit, audit_button));
   if (choice == Mode::Situation) {
     form.fill(saved_list, theme::well);
     const auto start = first(selected, on_map.size(), situation_rows);
@@ -592,4 +643,112 @@ void StartScreen::draw(render::Frame &frame, const Options &settings,
     }
   }
 }
+void StartScreen::begin_audit() {
+  const auto folder = map_folder(content, maps.at(map_index));
+  audit_top = 0;
+  audit_result.reset();
+  audit_lines.clear();
+  audit_job = std::async(std::launch::async, [root = content, folder] {
+    try {
+      return audit_map(root, folder);
+    } catch (const std::exception &e) {
+      MapAudit failed;
+      failed.warnings.push_back(e.what());
+      return failed;
+    }
+  });
+  audit_visible = true;
+}
+
+void StartScreen::audit_scroll(int delta) {
+  const auto maximum =
+      audit_lines.size() > audit_rows ? audit_lines.size() - audit_rows : 0;
+  audit_top =
+      static_cast<Index>(std::clamp(static_cast<long long>(audit_top) + delta,
+                                    0LL, static_cast<long long>(maximum)));
+}
+
+void StartScreen::draw_audit(render::Frame &frame) const {
+  Form form(frame);
+  frame.ui.box(0, 0, form.screen_width, form.screen_height, theme::canvas);
+  form.fill({0, 0, base_width, base_height}, theme::surface);
+  form.fill({0, 0, base_width, 64}, theme::row);
+  form.label(32, 13, "Map asset check", 350, theme::text, 30);
+  form.label(400, 22, maps[map_index], 568, theme::muted, 18,
+             dialog::Align::Right);
+  if (audit_job.valid() && audit_job.wait_for(std::chrono::seconds(0)) ==
+                               std::future_status::ready) {
+    audit_result = audit_job.get();
+    const auto append = [&](std::string value, bool warning) {
+      Text chars;
+      try {
+        chars = from_utf8(value);
+      } catch (const std::invalid_argument &) {
+        for (char c : value)
+          chars.push_back(static_cast<unsigned char>(c) < 128
+                              ? static_cast<char16_t>(c)
+                              : u'?');
+      }
+      constexpr std::size_t columns = 62;
+      while (!chars.empty()) {
+        auto n = std::min(columns, chars.size());
+        if (n < chars.size() && chars[n - 1] >= 0xd800 &&
+            chars[n - 1] <= 0xdbff)
+          --n;
+        audit_lines.emplace_back(
+            to_utf8(std::u16string_view(chars).substr(0, n)), warning);
+        chars.erase(0, n);
+      }
+    };
+    for (const auto &issue : audit_result->missing)
+      append("Missing | " + issue, false);
+    for (const auto &issue : audit_result->warnings)
+      append("Warning | " + issue, true);
+  }
+  if (!audit_result) {
+    form.center({32, 100, 936, 500}, "Checking map files and dependencies...",
+                theme::text, 22);
+    return;
+  }
+  const auto &report = *audit_result;
+  form.label(32, 82, "Asset category", 400, theme::muted, 16);
+  form.label(500, 82, "Total", 150, theme::muted, 16, dialog::Align::Right);
+  form.label(660, 82, "Available", 150, theme::muted, 16, dialog::Align::Right);
+  form.label(820, 82, "Missing", 148, theme::muted, 16, dialog::Align::Right);
+  for (Index i = 0; i < report.counts.size(); ++i) {
+    const float y = 108 + static_cast<float>(i) * 25;
+    const auto row = report.counts[i];
+    if (i % 2 == 0)
+      form.fill({32, y, 936, 25}, theme::row);
+    form.label(40, y + 3, audit_labels[i], 450, theme::text, 16);
+    form.label(500, y + 3, std::to_string(row.total), 150, theme::text, 16,
+               dialog::Align::Right);
+    form.label(660, y + 3, std::to_string(row.total - row.missing), 150,
+               theme::text, 16, dialog::Align::Right);
+    form.label(820, y + 3, std::to_string(row.missing), 148,
+               row.missing ? theme::warning : theme::muted, 16,
+               dialog::Align::Right);
+  }
+  form.label(32, 270,
+             std::to_string(report.missing.size()) + " missing files   |   " +
+                 std::to_string(report.warnings.size()) + " warnings",
+             936, theme::text, 19);
+  form.fill({32, 302, 936, 374}, theme::well);
+  if (audit_lines.empty())
+    form.center({32, 302, 936, 374}, "No missing references or warnings found",
+                theme::muted, 18);
+  for (Index i = audit_top;
+       i < std::min(audit_top + audit_rows, audit_lines.size()); ++i)
+    form.label(42, 306 + static_cast<float>(i - audit_top) * 18,
+               audit_lines[i].first, 916,
+               audit_lines[i].second ? theme::muted : theme::warning, 14);
+  form.button(audit_prev, "Previous", audit_prev.contains(mx, my),
+              audit_top > 0);
+  form.button(audit_next, "Next", audit_next.contains(mx, my),
+              audit_top + audit_rows < audit_lines.size());
+  form.label(316, 708, "Scroll / arrow keys    |    Esc or Enter to close", 455,
+             theme::muted, 14);
+  form.button(audit_close, "Close", audit_close.contains(mx, my), true, 17);
+}
+
 } // namespace openbus::app

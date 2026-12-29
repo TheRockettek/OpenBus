@@ -9,6 +9,7 @@
 #include "app/body.hpp"
 #include "assets/instruments.hpp"
 #include "app/setup.hpp"
+#include "app/map_audit.hpp"
 #include "app/settings_panel.hpp"
 #include "app/driver_panel.hpp"
 #include "app/preferences.hpp"
@@ -16,6 +17,7 @@
 #include "app/daytime.hpp"
 #include "app/menu_icons.hpp"
 #include "app/dialog.hpp"
+#include "log.hpp"
 
 #include <bit>
 #include <chrono>
@@ -50,6 +52,30 @@ struct Workspace {
     }
     ~Workspace() {std::error_code ec;fs::remove_all(root,ec);}
 };
+
+void logging() {
+    Workspace w;
+    const auto path=w.root/"diagnostic.log";
+    {
+        log::Sink sink;
+        sink.set_level(log::Level::Debug);
+        sink.open_file(path);
+        sink.write(log::Level::Debug,"test","debug message");
+        sink.write(log::Level::Info,"test","info message");
+        sink.write(log::Level::Warn,"test","warn\nmessage");
+        sink.write(log::Level::Error,"test","error message");
+        sink.set_level(log::Level::Error);
+        sink.write(log::Level::Info,"test","filtered");
+    }
+    std::ifstream file(path);
+    std::string text((std::istreambuf_iterator<char>(file)),{});
+    check(text.starts_with(log::signature) && text.contains("[DEBUG] [test] debug message") &&
+          text.contains("[INFO] [test] info message") && text.contains("[WARN] [test] warn message") &&
+          text.contains("[ERROR] [test] error message") && !text.contains("filtered"), "diagnostic severity and file sink");
+    const auto unrelated=w.root/"unrelated.log";
+    std::ofstream(unrelated)<<"unrelated data\n";
+    fails([&]{ log::Sink sink; sink.open_file(unrelated); }, "protect unrelated log file");
+}
 
 void text_filtering() {
     const Workspace w;
@@ -146,6 +172,43 @@ void text_filtering() {
           "procedural signs size to widest row within declared limits");
 }
 
+void map_asset_audit() {
+    Workspace w;
+    const auto write = [&](const fs::path& path, std::string_view data) {
+        fs::create_directories((w.root/path).parent_path());
+        std::ofstream(w.root/path) << data;
+    };
+    const fs::path map="maps/Audit";
+    write(map/"global.cfg", "[map]\n0\n0\ntile.map\n");
+    write(map/"tile.map", "[version]\n14\n[object]\n0\nSceneryobjects\\test.sco\n"
+         "[object]\n0\nsceneryobjects/test.sco\n[spline]\n0\nSplines/missing.sli\n");
+    write("Sceneryobjects/test.sco", "[script]\n1\nscript.osc\n[mesh]\nmissing.o3d\n[mesh]\nmesh.x\n");
+    write("Sceneryobjects/Model/mesh.x", R"(xof 0302txt 0032
+        Mesh Panel { 3; 0;0;0;, 1;0;0;, 0;1;0;; 1;3;0,1,2;;
+            MeshMaterialList { 1;1;0;; { Side } }
+        }
+        Material Side { 1;1;1;1;; 8; 0;0;0;; 0;0;0;; TextureFilename {"absent.tga";} }
+    )");
+    write("Sceneryobjects/script.osc", "{init} unknown_operator {end}\n");
+    write(map/"ailists.cfg", "[ailist]\n0\n0\n1\nVehicles/missing.bus\n"
+          "[aigroup_2]\nNormalCars\n\nVehicles/missing.bus\t1\n[end]\n");
+    write(map/"humans.txt", "Humans/missing.hum\n");
+    write(map/"drivers.txt", "Humans/missing.hum\n");
+    write(map/"Chrono/Event/tile.map", "[typ]\nSceneryobjects/chrono.sco\n");
+    Content content(w.root);
+    const auto report=audit_map(content,w.root/map);
+    const auto count=[&](AuditKind kind){return report.counts[static_cast<std::size_t>(kind)];};
+    check(count(AuditKind::Object).total==2 && count(AuditKind::Object).missing==1 &&
+          count(AuditKind::Spline).missing==1 && count(AuditKind::Vehicle).total==1 &&
+          count(AuditKind::Vehicle).missing==1 && count(AuditKind::Human).total==1 &&
+          count(AuditKind::Human).missing==1 && count(AuditKind::Tile).missing==1 &&
+          count(AuditKind::Dependency).total==4 && count(AuditKind::Dependency).missing==2,
+          "audit counts unique authored references including Chrono and missing dependencies");
+    check(std::ranges::any_of(report.warnings, [](const auto& warning){
+        return warning.contains("script.osc") && warning.contains("unknown_operator");
+    }), "audit detects invalid script keyword");
+}
+
 void startup_menu() {
     const Workspace w;
     const Workspace config;
@@ -181,12 +244,45 @@ void startup_menu() {
         const auto [mx,my]=locate(f,"Grundorf");
         check(!chooser.click(mx,my,width,height) && chooser.leave_page(),"map dropdown at drawn position");
         locate(f,"Choose service");
+        locate(f,"Check map assets");
         locate(f,"Map preview unavailable");
+    }
+    {
+        render::Frame audit_frame;
+        audit_frame.width=1000; audit_frame.height=768;
+        chooser.draw(audit_frame);
+        const auto [x,y]=locate(audit_frame,"Check map assets");
+        check(chooser.click(x,y,1000,768),"audit button target");
+        check(!chooser.accept(),"audit does not launch a journey");
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        do {
+            audit_frame.ui.items.clear();
+            chooser.draw(audit_frame);
+            if (!chooser.audit_pending()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } while (std::chrono::steady_clock::now()<deadline);
+        check(!chooser.audit_pending(),"audit worker publishes results");
+        locate(audit_frame,"Map asset check");
+        locate(audit_frame,"Close");
+        check(chooser.leave_page() && chooser.home(),"audit returns to selected map");
     }
     fails([&]{chooser.page(1);},"service selection defers missing vehicle error");
     check(chooser.home(),"failed service selection retains start screen");
     DrivingReport report;
     report.preview(content,options);
+    auto graphics=Options::parse(std::array<std::string_view,7>{"--anisotropy","16","--render-scale","75","--ui-scale","125","--supersampling"});
+    check(graphics.anisotropy==16 && graphics.render_scale==75 && graphics.ui_scale==125 && graphics.supersampling,
+          "graphics option parsing");
+    const dialog::Layout normal(1920,1080,960,582);
+    set_interface_scale(75);
+    const dialog::Layout smaller(1920,1080,960,582);
+    set_interface_scale(150);
+    const dialog::Layout larger(1920,1080,960,582);
+    const float enlarged_hud=Canvas::factor(1920,1080,true);
+    set_interface_scale(100);
+    check(enlarged_hud > Canvas::factor(1920,1080,true), "anchored driving HUD can grow");
+    check(smaller.scale<normal.scale && larger.scale>normal.scale && larger.left(960)<=1920,
+          "interface scale honors drawable fit");
     SettingsPanel settings;
     MenuContext context(content,options,report);
     settings.show(context);
@@ -1167,6 +1263,78 @@ void automatic_contacts() {
     options.cars=options.walkers=options.buses=options.trains=0;
     options.range=80;
     Session sim(options);
+    {
+        const auto family=vehicles/"Preview";
+        fs::create_directories(family);
+        for (const auto file : {"test.bus","test.osc","model.cfg"})
+            fs::copy_file(vehicles/file,family/file);
+        auto setup_options=options;
+        setup_options.bus="Preview/test.bus";
+        const auto preview_map=w.root/"Maps/Preview";
+        const auto tt=preview_map/"TTData";
+        const auto write=[](const fs::path& file,std::string_view text) {
+            fs::create_directories(file.parent_path());
+            std::ofstream(file,std::ios::binary)<<text;
+        };
+        write(preview_map/"global.cfg","[map]\n0\n0\nroad.map\n[entrypoints]\n1\n"
+              "0\n9\n0\n11\n0\n2\n0\n0\n0\n1\n0\nStart\n");
+        std::string grid(4+61*61*4,'\0'); grid[0]=60;
+        write(preview_map/"road.map.terrain",grid);
+        write(w.root/"Splines/road.sli","[path]\n0\n1\n0\n2.7\n0\n");
+        write(w.root/"Scenery/stop.sco","[onlyeditor]\n[busstop]\n");
+        write(preview_map/"road.map","[version]\n14\n[terrain]\n"
+              "[spline]\n0\nSplines\\road.sli\n41\n0\n0\n10\n0\n0\n0\n60\n0\n0\n0\n0\n0\n0\n0\n0\n\n"
+              "[object]\n0\nScenery\\stop.sco\n42\n12\n15\n0\n0\n0\n0\n7\nWest\n2\n1\n\n25\n1\nA\n"
+              "[object]\n0\nScenery\\stop.sco\n43\n12\n55\n0\n0\n0\n0\n7\nEast\n2\n1\n\n25\n1\nA\n");
+        write(tt/"Busstops.cfg","[busstop]\nWest\n0\n42\n[busstop]\nEast\n0\n43\n");
+        write(tt/"StnLinks.cfg","[stnlink]\n40\n42\n43\n1\n1\n15\n55\n0\n0\n[stnlink_entry]\n41\n0\n0\n60\n");
+        write(tt/"Outbound.ttp","[trip]\n\nEast\n9\n[station_typ2]\n42\n[station_typ2]\n43\n[profile]\nDay\n7\n");
+        write(tt/"9.ttl","[userallowed]\n[newtour]\nA\nTown buses\n31\n[addtrip]\nOutbound\n0\n600\n");
+        setup_options.map="Preview";
+        Setup chooser(sim.content,setup_options,false);
+        render::Frame frame;
+        frame.width=1152; frame.height=675;
+        const auto tile=[](const render::Frame& f) {
+            return std::ranges::find(f.ui.items,fs::path(":menu/route-map"),&render::Overlay::Item::texture);
+        };
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        do {
+            frame.ui.items.clear();
+            chooser.draw(frame);
+            if (!chooser.preview_pending()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } while (std::chrono::steady_clock::now()<deadline);
+        const auto whole=tile(frame);
+        check(whole!=frame.ui.items.end() && whole->tile_uv[2]==1.f,"free drive fits baked map");
+        const auto bitmap=frame.images.at(":menu/route-map");
+        const auto x=whole->x+whole->w*.5f, y=whole->y+whole->h*.5f;
+        chooser.zoom(2,x,y,frame.width,frame.height);
+        frame.ui.items.clear(); chooser.draw(frame);
+        const auto zoomed=tile(frame);
+        check(zoomed!=frame.ui.items.end() && zoomed->tile_uv[2]<1.f &&
+              frame.images.at(":menu/route-map")==bitmap,"wheel zoom reuses baked image");
+        const float u=zoomed->tile_uv[0];
+        check(!chooser.click(x,y,frame.width,frame.height),"map click does not start journey");
+        chooser.hover(x+30,y,frame.width,frame.height);
+        chooser.release_map();
+        frame.ui.items.clear(); chooser.draw(frame);
+        check(tile(frame)->tile_uv[0]<u,"map drag pans west");
+        const auto line=std::ranges::find(frame.ui.items,std::string("Line"),&render::Overlay::Item::text);
+        check(line!=frame.ui.items.end(),"selectable timetable line");
+        chooser.click(line->x+300,line->y+5,frame.width,frame.height);
+        frame.ui.items.clear(); chooser.draw(frame);
+        check(tile(frame)->tile_uv[2]<.5f && frame.images.at(":menu/route-map")==bitmap,
+              "selected route fits its stops and keeps road image");
+        check(std::ranges::find(frame.ui.items,std::string("START  West"),&render::Overlay::Item::text)!=frame.ui.items.end() &&
+              std::ranges::find(frame.ui.items,std::string("END      East"),&render::Overlay::Item::text)!=frame.ui.items.end(),
+              "route endpoints are labelled");
+        check(std::ranges::any_of(frame.ui.items,[](const auto& item){
+            return item.kind==render::Overlay::Kind::Line && item.color==render::rgb(0x1665b5);
+        }),"authored route guide is drawn");
+        chooser.change(-1);
+        frame.ui.items.clear(); chooser.draw(frame);
+        check(tile(frame)->tile_uv[2]==1.f,"deselecting route fits whole map again");
+    }
     const auto& spec=sim.bus->spec();
     const auto wall=[&](std::uint32_t id) {
         const auto pose=sim.state().transform()*Mat4::translation(
@@ -1626,10 +1794,32 @@ void body_geometry() {
 }
 }
 
-int main() try {
+int main(int argc, char** argv) try {
+    if (argc == 2 && std::string_view(argv[1]) == "--route-preview") {
+        automatic_contacts();
+        std::cout<<"Route preview and host contact fixture passed\n";
+        return 0;
+    }
+    if (argc == 4 && std::string_view(argv[1]) == "--map-audit") {
+        const Content content(platform::path(argv[2]));
+        const auto report=audit_map(content,content.require("maps",platform::path(argv[3])));
+        for (std::size_t i=0;i<report.counts.size();++i)
+            std::cout<<audit_labels[i]<<": "<<report.counts[i].total<<" total, "<<report.counts[i].missing<<" missing\n";
+        for (const auto& issue:report.missing) std::cout<<"Missing: "<<issue<<'\n';
+        for (const auto& issue:report.warnings) std::cout<<"Warning: "<<issue<<'\n';
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--map-audit") {
+        map_asset_audit();
+        startup_menu();
+        std::cout<<"Map asset audit and startup menu passed\n";
+        return 0;
+    }
     filesystem();
+    logging();
     text_filtering();
     setting_profiles();
+    map_asset_audit();
     startup_menu();
     weather_profiles();
     test_image_list();

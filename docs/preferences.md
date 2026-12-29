@@ -35,10 +35,10 @@ Options has five tabs. The footer describes the selected control and shows when 
 | Tab | Controls |
 |---|---|
 | General | Profiles, cold or service-ready starts, ticket sales, wear and collisions |
-| Graphics | Frame rate, main view distance and detail, scenery rendering, lighting, particles and the navigation map |
+| Graphics | Frame rate, world resolution, anti-aliasing, anisotropic filtering, interface size, main view detail, scenery rendering, lighting, particles and the navigation map |
 | Mirrors | Reflected distance, size, detail, update rate and staggering |
 | Sound | Volume, ambient sources, script rates and near ranges |
-| Traffic | Car following, civilian update interval, vehicle and pedestrian counts, parking and boarding |
+| Traffic | Car following, seamless car spawning, civilian update interval, vehicle and pedestrian counts, parking and boarding |
 
 | Input | Effect |
 |---|---|
@@ -73,6 +73,12 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--mirror-interval N` | 1–4. Default 2 | Render each mirror every N drawn frames |
 | `--mirror-fps N` | 0–500. Default 60 | Absolute per-mirror update cap. Zero is unlimited. Both the frame interval and cap must allow an update |
 | `--stagger-mirrors`, `--no-stagger-mirrors` | Enabled by default | Alternate eligible updates across frames at any frame rate with a multi-frame interval. First use always renders the target |
+| `--anisotropy N` | 1–16, default 8 | Sets maximum anisotropic filtering for mipmapped world textures, capped by the adapter. 1 selects trilinear filtering |
+| `--render-scale N` | 50–200%, default 100 | Changes primary world resolution and uses linear scaling when it differs from output. Mirror targets and UI retain their own dimensions |
+| `--supersampling`, `--no-supersampling` | Off by default | Doubles the selected world scale up to 200%, resolving to output pixels for spatial anti-aliasing |
+| `--edge-aa`, `--no-edge-aa` | Off by default | Optional spatial edge smoothing blends high-contrast edges along their local tangent before UI. Can be combined with render scale and supersampling |
+| `--fsr1`, `--no-fsr1` | Linear/Vanilla by default | **Graphics → Spatial upscaler → AMD FSR 1** runs the official edge-adaptive upscale and sharpening passes when effective world resolution is below native. This replaces the linear and edge-smoothing resolve |
+| `--ui-scale N` | 75–150%, default 100 | Adjusts modal size within drawable bounds, and scales the anchored driving-aids header, speed gauge and minimap. Fixed canvas layouts can shrink to fit |
 | `--mipmaps`, `--no-mipmaps` | Enabled by default | Generate and sample mipmaps for ordinary textures. Live changes update resident texture and sampler state |
 | `--baked-minimap`, `--no-baked-minimap` | Vanilla by default | **Graphics → Top-down roads → Baked** draws a cached road tile behind live stops, routes and vehicles. Road edges may appear softer. Perspective mode uses its own projection |
 | `--static-occlusion`, `--no-static-occlusion` | Vanilla by default | **Graphics → Scenery occlusion → Opaque walls** uses nearby solid walls to skip hidden static objects. Savings depend on the view. Use Vanilla to check for missing geometry |
@@ -89,6 +95,10 @@ Display and sound settings take effect when you apply. A drive launched with `--
 
 The interactive loop accounts for time spent processing inputs, rendering and presenting before deciding how much of the frame period is left. The limit uses a monotonic SDL clock in nanoseconds. The simulator advances in 20 ms ticks. Lowering the frame cap changes the number of fixed updates collected per frame. A sustained stall beyond the catch-up bound can slow simulated time. The [benchmark procedure](validation.md) should use the same camera, frame count and backend settings when comparing builds.
 
+### Diagnostic logging
+
+Interactive desktop runs open a timestamped `openbus-<milliseconds>.log` file in the chosen user state directory (`$XDG_STATE_HOME/omsi-native` or `~/.local/state/omsi-native` on Linux, `%LOCALAPPDATA%/OpenBus/state/omsi-native` on Windows). Use `--log-file build/drive.log --log-level DEBUG` to select your own log location and level, including for headless or finite runs. The sink writes UNIX epoch milliseconds, severity, category and message to stderr and the file. INFO is the default threshold. WARN and ERROR select narrower output, while DEBUG includes diagnostic events. `--verbose` also selects DEBUG unless a log level is explicit. Files are appended only when empty or already OpenBus diagnostic logs.
+
 ### Next service
 
 | Switch | Accepted values | What changes |
@@ -98,6 +108,7 @@ The interactive loop accounts for time spent processing inputs, rendering and pr
 | `--buses` | 0–100 | Nearby road services chosen from timetable data |
 | `--traffic-interval` | 1–2 | 1 = 50 Hz (default), 2 = 25 Hz civilian traffic with interpolated motion |
 | `--traffic-model` | `vanilla` (default) or `adaptive` | **Traffic → Car following → Adaptive (IDM)** varies desired gaps, reaction and braking among civilian cars. Applies to the next drive. A restored journey uses its recorded model |
+| `--seamless-traffic`, `--no-seamless-traffic` | Off by default | **Traffic → Seamless car spawning** prefers distant placement away from the player’s nearby forward cone, safe longitudinal clearance and cruising speed. May reduce achieved car count when there are few eligible lanes |
 | `--player-script-hz` | 25, 50 or 60, default 60 | Launch-only authored player frame rate while the native physics clock remains at 50 Hz. The legacy interval switch still selects 50 or 25 Hz |
 | `--trains` | 0–16 | Nearby scheduled formations. A train with several coaches uses one formation slot |
 | `--parking` | 0–1 | Occupancy fraction for usable parking markers |

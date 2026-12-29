@@ -179,7 +179,7 @@ Version 10 uses the same records with one additional integer `player_script_inte
 
 Version 11 replaces that interval field with `player_script_hz` and is emitted for the new 60 Hz default. Old journals preserve their original 50 or 25 Hz cadence independently of the new launch defaults.
 
-Version 12 appends the Boolean `adaptive_traffic` after `player_script_hz` for journeys using Adaptive car following. Earlier formats replay Vanilla. The selected traffic model and player script rate determine which of versions 9–12 the writer uses.
+Version 12 appends the Boolean `adaptive_traffic` after `player_script_hz` for journeys using Adaptive car following. Earlier formats replay Vanilla. Version 13 adds `seamless_traffic` after `adaptive_traffic` when seamless spawning is enabled. Earlier formats use the original spawning policy. The traffic preferences and player script rate determine which of versions 9–13 the writer uses.
 
 | Record | Fields in file order | Notes |
 |---|---|---|

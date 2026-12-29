@@ -230,7 +230,7 @@ void Minimap::select_tile(Point3 position) {
 
 void Minimap::draw(render::Frame &frame, const Session &sim,
                    const Presentation &scene) {
-  Canvas c(frame);
+  Canvas c(frame, true);
   if (revision != sim.landscape.revision)
     prepare(sim);
   const auto &state = sim.state();

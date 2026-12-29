@@ -1,6 +1,8 @@
 #include "benchmark.hpp"
 #include "input/profile.hpp"
+#include "log.hpp"
 #include "platform/platform.hpp"
+#include "ui_scale.hpp"
 #ifdef OPENBUS_DESKTOP
 #include "platform/steam.hpp"
 #endif
@@ -169,6 +171,27 @@ int run(Options options) {
     return 0;
   if (!options.headless) {
 #ifdef OPENBUS_DESKTOP
+    // Ordinary desktop drives retain a diagnostic file in the user state
+    // folder.
+    if (options.diagnostic_log.empty() && !options.hidden && !options.frames &&
+        !options.benchmark.samples && !options.benchmark.sweep_seconds) {
+      try {
+        const Content content(options.root.empty() ? discover_game()
+                                                   : options.root);
+        const auto stamp =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch())
+                .count();
+        const auto path = user_folder(content, false, true) /
+                          ("openbus-" + std::to_string(stamp) + ".log");
+        verify_output(content, path);
+        log::sink().open_file(path);
+        log::write(log::Level::Info, "application",
+                   "Desktop diagnostic log " + platform::utf8(path));
+      } catch (const std::exception &ex) {
+        log::write(log::Level::Warn, "logging", ex.what());
+      }
+    }
     platform::SteamSession steam;
     return desktop(std::move(options));
 #else
@@ -176,6 +199,7 @@ int run(Options options) {
                              "rebuild with OPENBUS_BUILD_DESKTOP=ON");
 #endif
   }
+  set_interface_scale(options.ui_scale);
   Journey journey(std::move(options));
   auto &sim = journey.sim;
   if (sim.options.benchmark.samples) {
@@ -217,8 +241,9 @@ int run(Options options) {
     // A broken guide or an incompatible door script must not keep a
     // validator waiting indefinitely. Fixed-length runs always finish.
     if (sim.frame - last_move > 9000) {
-      std::cerr << "No movement for 180 simulated seconds near stop "
-                << sim.route.index << '\n';
+      log::write(log::Level::Warn, "autodrive",
+                 "No movement for 180 simulated seconds near stop " +
+                     std::to_string(sim.route.index));
       break;
     }
   }
@@ -254,8 +279,31 @@ int main(int argc, char **argv) try {
     return openbus::app::Benchmark::compare(openbus::platform::path(args[1]),
                                             openbus::platform::path(args[2]));
   }
-  return openbus::app::run(openbus::app::Options::parse(args));
+  auto options = openbus::app::Options::parse(args);
+  using namespace openbus;
+  const auto level =
+      (options.log_level == "DEBUG" ||
+       (options.verbose && !options.specified.contains("--log-level")))
+          ? log::Level::Debug
+      : options.log_level == "WARN"  ? log::Level::Warn
+      : options.log_level == "ERROR" ? log::Level::Error
+                                     : log::Level::Info;
+  if (!options.diagnostic_log.empty()) {
+    if (options.root.empty())
+      options.root = app::discover_game();
+    app::verify_output(Content(options.root), options.diagnostic_log);
+  }
+  log::sink().set_level(level);
+  log::sink().open_file(options.diagnostic_log);
+  log::write(log::Level::Info, "application", "OpenBus starting");
+  log::write(log::Level::Debug, "application",
+             options.headless ? "Headless mode" : "Desktop mode");
+  const int status = app::run(std::move(options));
+  log::write(status ? log::Level::Error : log::Level::Info, "application",
+             "OpenBus exit status " + std::to_string(status));
+  return status;
 } catch (const std::exception &ex) {
-  std::cerr << "omsi-native: " << ex.what() << '\n';
+  openbus::log::write(openbus::log::Level::Error, "application",
+                      std::string("omsi-native: ") + ex.what());
   return 1;
 }

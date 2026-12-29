@@ -19,7 +19,8 @@ enum class Pass {
   Flare,
   Weather,
   Overlay,
-  UiMesh
+  UiMesh,
+  Fsr, Motion, TemporalInputs
 };
 
 struct RasterState {
@@ -130,7 +131,8 @@ protected:
     // Diligent consumes dynamic offsets on Draw, including consecutive draws
     // using the same descriptors. Both stages index the same parameter block.
     if constexpr (std::is_same_v<Params, SurfaceParams> ||
-                  std::is_same_v<Params, ShadowParams>)
+                  std::is_same_v<Params, ShadowParams> ||
+                  std::is_same_v<Params, MotionParams>)
       for (auto *variable : active_binding->second.params)
         variable->SetBufferOffset(offset);
   }

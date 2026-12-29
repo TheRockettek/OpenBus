@@ -1,5 +1,6 @@
 #include "landscape.hpp"
 #include "editor/project.hpp"
+#include "log.hpp"
 
 #include "assets/depot_sites.hpp"
 #include "assets/ground_light.hpp"
@@ -458,8 +459,8 @@ Spawn Landscape::spawn(std::size_t index) const {
 }
 
 void Landscape::warn(const std::string &text) {
-  if (warnings.insert(text).second && options.verbose)
-    std::cerr << "Map: " << text << '\n';
+  if (warnings.insert(text).second)
+    log::write(log::Level::Warn, "map", text);
 }
 
 std::vector<DepotSite> Landscape::service_sites(std::size_t index) {

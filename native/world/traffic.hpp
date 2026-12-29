@@ -89,6 +89,7 @@ public:
     // The host uses 20 ms ticks. Two ticks select the optional 25 Hz solver.
     void set_update_interval(unsigned ticks);
     void set_model(TrafficModel model);
+    void set_seamless_spawning(bool enabled);
     // Permit serial preparation for deterministic comparisons.
     void set_parallel_preparation(bool enabled);
     // Sample completed snapshots using the render fraction of the host tick.

@@ -189,6 +189,21 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--no-dynamic-mirrors",
         "--stagger-mirrors",
         "--no-stagger-mirrors",
+        "--anisotropy",
+        "--render-scale",
+        "--ui-scale",
+        "--supersampling",
+        "--no-supersampling",
+        "--edge-aa",
+        "--no-edge-aa",
+        "--fsr1",
+        "--no-fsr1",
+        "--dlss",
+        "--no-dlss",
+        "--motion-vectors",
+        "--no-motion-vectors",
+        "--log-file",
+        "--log-level",
         "--mipmaps",
         "--no-mipmaps",
         "--batch-opaque-scenery",
@@ -458,6 +473,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.buses = count(100);
     else if (k == "--traffic-interval")
       o.traffic_interval = static_cast<unsigned>(parse_number(k, next(), 1, 2));
+    else if (k == "--seamless-traffic" || k == "--no-seamless-traffic")
+      o.seamless_traffic = k == "--seamless-traffic";
     else if (k == "--traffic-model") {
       const auto model = next();
       if (model != "vanilla" && model != "adaptive")
@@ -563,6 +580,22 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.dynamic_mirrors = k == "--dynamic-mirrors";
     else if (k == "--stagger-mirrors" || k == "--no-stagger-mirrors")
       o.stagger_mirrors = k == "--stagger-mirrors";
+    else if (k == "--anisotropy")
+      o.anisotropy = parse_number(k, next(), 1, 16);
+    else if (k == "--render-scale")
+      o.render_scale = parse_number(k, next(), 50, 200);
+    else if (k == "--ui-scale")
+      o.ui_scale = parse_number(k, next(), 75, 150);
+    else if (k == "--supersampling" || k == "--no-supersampling")
+      o.supersampling = k == "--supersampling";
+    else if (k == "--edge-aa" || k == "--no-edge-aa")
+      o.edge_aa = k == "--edge-aa";
+    else if (k == "--dlss" || k == "--no-dlss")
+      o.dlss = k == "--dlss";
+    else if (k == "--motion-vectors" || k == "--no-motion-vectors")
+      o.motion_vectors = k == "--motion-vectors";
+    else if (k == "--fsr1" || k == "--no-fsr1")
+      o.fsr1 = k == "--fsr1";
     else if (k == "--mipmaps" || k == "--no-mipmaps")
       o.mipmaps = k == "--mipmaps";
     else if (k == "--batch-opaque-scenery" || k == "--no-batch-opaque-scenery")
@@ -707,7 +740,17 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.scene_report = platform::path(next());
     else if (k == "--capture")
       o.capture = platform::path(next());
-    else if (k == "--trace")
+    else if (k == "--log-file") {
+      o.diagnostic_log = platform::path(next());
+      if (o.diagnostic_log.empty())
+        throw std::invalid_argument("--log-file requires a nonempty path");
+    } else if (k == "--log-level") {
+      o.log_level = next();
+      if (o.log_level != "DEBUG" && o.log_level != "INFO" &&
+          o.log_level != "WARN" && o.log_level != "ERROR")
+        throw std::invalid_argument(
+            "--log-level expects DEBUG, INFO, WARN or ERROR");
+    } else if (k == "--trace")
       o.trace = next();
     else if (k == "--drive")
       o.drive = next();
@@ -1353,6 +1396,7 @@ Presentation
   --parking N                Fraction of parked vehicle markers used (0.65)
   --buses N                  Scheduled bus target (8, up to 100)
   --traffic-interval N       Road traffic solver interval (1=50 Hz, 2=25 Hz)
+  --seamless-traffic / --no-seamless-traffic  Prefer distant, clear car spawns (default off)
   --traffic-model MODE       Civilian cars, vanilla (default) or adaptive (IDM)
   --player-script-hz N       Player frame scripts (25, 50 or 60 Hz, default 60)
   --player-script-interval N Legacy player rate (1=50 Hz, 2=25 Hz)
@@ -1374,6 +1418,14 @@ Presentation
   --mirror-fps N             Absolute per-mirror FPS cap (0-500, default 60; 0 unlimited)
   --dynamic-mirrors / --no-dynamic-mirrors  Scale to projected glass size (default on)
   --stagger-mirrors / --no-stagger-mirrors  Alternate eligible mirror updates (default on)
+  --anisotropy 1..16        Maximum texture anisotropy (default 8)
+  --render-scale 50..200    World resolution percentage (default 100)
+  --supersampling / --no-supersampling  2x supersampling (default off)
+  --edge-aa / --no-edge-aa   Spatial edge smoothing (default off)
+  --dlss / --no-dlss         NVIDIA DLSS super resolution, optional SDK (default off)
+  --motion-vectors / --no-motion-vectors  Visualize temporal pixel motion (default off)
+  --fsr1 / --no-fsr1         AMD FSR 1 spatial upscale below 100% (default off)
+  --ui-scale 75..150         Interface size percentage (default 100)
   --mipmaps / --no-mipmaps   Generate and sample texture mipmaps (default on)
   --batch-opaque-scenery / --no-batch-opaque-scenery  Group opaque scenery geometry (default Vanilla)
   --static-occlusion / --no-static-occlusion  Skip scenery hidden behind opaque faces (default off)
@@ -1413,6 +1465,9 @@ Testing
   --hidden                   Render with a hidden window, 1 tick by default
   --frames N                 Exact 20 ms ticks, exit after N
   --capture OUT.png          Write last render, implies 1 tick unless --frames
+  --log-file FILE            Append diagnostic records outside the installation
+                             Interactive desktop launches default to a user-state log
+  --log-level LEVEL          DEBUG, INFO, WARN or ERROR (default INFO)
   --trace OUT.csv            Write one row per simulation tick
   --mouse-drive              Enable mouse steering and pedals. Click to engage, right click to stop
   --autodrive                Follow a mapped service with native vehicle controls

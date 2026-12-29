@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "log.hpp"
 #include "user_files.hpp"
 
 #include <charconv>
@@ -323,6 +324,7 @@ Session::Session(Options o, Progress progress)
   landscape.traffic.set_model(options.adaptive_traffic
                                   ? world::TrafficModel::Adaptive
                                   : world::TrafficModel::Vanilla);
+  landscape.traffic.set_seamless_spawning(options.seamless_traffic);
   step_traffic(landscape.traffic, 0, *bus);
   landscape.traffic.spawn(options.cars, options.walkers, state().position,
                           options.range);
@@ -396,15 +398,20 @@ Session::Session(Options o, Progress progress)
       bus->set_passengers(initial_load);
   }
   report.start(*this);
+  log::write(
+      log::Level::Info, "session",
+      "Map " + landscape.map.friendly_name + " | " + bus->spec().model + " | " +
+          (options.adaptive_traffic ? "Adaptive traffic" : "Vanilla traffic") +
+          (options.seamless_traffic ? ", seamless spawning" : ""));
   if (options.project)
     std::cout << "map_project=1\n";
   std::cout << "Map " << landscape.map.friendly_name << " | "
             << landscape.map.spawns[landscape.start].name << " | "
             << bus->spec().model << " | " << state().line << " "
             << state().destination << '\n';
+  for (const auto &note : bus->program().notes)
+    log::write(log::Level::Warn, "script", clean(note));
   if (options.verbose) {
-    for (const auto &note : bus->program().notes)
-      std::cerr << "Script: " << clean(note) << '\n';
     const auto &player = state();
     std::cout << "Spawn " << player.position.x << " " << player.position.y
               << " " << player.position.z << " heading=" << player.heading
@@ -553,6 +560,7 @@ void Session::reset(std::size_t id) {
     bus->command(Action::ToggleParkingBrake);
   bus->set_gear(Gear::Neutral);
   landscape.traffic.set_update_interval(options.traffic_interval);
+  landscape.traffic.set_seamless_spawning(options.seamless_traffic);
   step_traffic(landscape.traffic, 0, *bus);
   scheduled.step(0, landscape, *bus);
   report.reset(*this);
@@ -699,8 +707,9 @@ void Session::execute(const Command &c) {
     ok = bus->command(it->second);
   else
     throw std::invalid_argument("unknown replay action: " + k);
-  if (!ok && options.verbose)
-    std::cerr << "Command declined at tick " << frame << ": " << k << "\n";
+  if (!ok && log::sink().enabled(log::Level::Debug))
+    log::write(log::Level::Debug, "input",
+               "Command declined at tick " + std::to_string(frame) + ": " + k);
 }
 
 // Advance one fixed simulation tick. Commands and vehicle physics precede
@@ -754,11 +763,14 @@ void Session::step(vehicle::Controls c, bool automatic) {
       if (s.impact_speed > .3f)
         ++impacts;
       message(s.trailer_contact ? "Trailer contact" : "Vehicle contact");
-      if (options.verbose)
-        std::cerr << "Contact at tick " << frame << " object=" << s.contact->id
-                  << " trailer=" << s.trailer_contact
-                  << " section=" << s.contact_section
-                  << " speed_mps=" << s.impact_speed << '\n';
+      if (log::sink().enabled(log::Level::Debug)) {
+        std::ostringstream detail;
+        detail << "Contact at tick " << frame << " object=" << s.contact->id
+               << " trailer=" << s.trailer_contact
+               << " section=" << s.contact_section
+               << " speed_mps=" << s.impact_speed;
+        log::write(log::Level::Debug, "collision", detail.str());
+      }
     }
   }
   landscape.observer = s.position;
@@ -1101,9 +1113,10 @@ void Session::finish() const {
             << " unhandled=" << bus->machine().unhandled.size()
             << " map_warnings=" << landscape.warnings.size()
             << " asset_warnings=" << library.warnings().size() << '\n';
+  for (const auto &[name, count] : bus->machine().unhandled)
+    log::write(log::Level::Warn, "script",
+               "Unhandled callback " + name + " x " + std::to_string(count));
   if (options.verbose) {
-    for (const auto &[name, count] : bus->machine().unhandled)
-      std::cerr << "Unhandled callback " << name << " x " << count << '\n';
     const auto &scripts = bus->machine().string_vars;
     std::cout << "Destination " << std::quoted(s.line) << ' '
               << std::quoted(s.destination);
@@ -1116,8 +1129,7 @@ void Session::finish() const {
   }
   if (options.stop_report)
     report.print();
-  if (options.verbose)
-    for (const auto &w : library.warnings())
-      std::cerr << "Asset: " << clean(w) << '\n';
+  for (const auto &w : library.warnings())
+    log::write(log::Level::Warn, "asset", clean(w));
 }
 } // namespace openbus::app

@@ -21,6 +21,8 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - `display-test` covers Diligent offscreen rendering, dense packet buffer growth and reuse, pitched readback, resizing, timer reuse and immutable sampler views. Use `display-test --window` on a Vulkan-capable display to exercise the swap chain. Linux CTest selects a software Vulkan adapter.
 - Compare repeated indirect draws with independent captures after changes to early texture permutations, night switches at the start or inside a run, batching and clipping. Verify cuts through retained opaque and transparent passes as moving groups cross static distance ties. Compare retained and fresh plans when a camera turns across a section boundary at a fixed origin. The platform fixture checks asymmetric L3 selection, fallback on constrained processors and normal scheduling outside a desktop session.
 
+- Exercise the journey setup map in the host fixture, including whole-map free drive, authored route overlay, endpoint labels, selection refitting, wheel zoom, drag and reuse of the baked image.
+
 - The host startup-menu regression uses a map fixture without vehicles or tiles, and exercises standalone preferences and driver selection. The Diligent display regression compares frozen background reuse with a fresh render, including changing overlay content after presentation.
 
 - Verify accepted and explicitly saved preferences across interactive launches using an isolated configuration directory, including CLI precedence and fixed-workload defaults.
@@ -59,12 +61,14 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Asset and host regressions cover scenery bounds across hidden meshes, offset origins, unknown animation envelopes, reflected visibility, retained shadows and UK LED signal phase channels, map light influence, ICU400 script opacity and blind selection. Navigation regressions cover the lateral berth target for a long vehicle on a late lane change, short station links, and distinct terminal transfer geometry.
 
 - Verify rear-only exit availability, accepted-transfer exit selection, Kowloon fare-point approach and middle-door alighting, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states. The optional installed Kowloon journey verifies all five 8P calls with a 250 m scenery range.
-- Verify independent 10 Hz audio script defaults, elapsed time integration, same-tick redraw suppression, optional near and signal transition promotion, player 25/60 Hz execution with 50 Hz native time and retained passenger requests, cadence preference serialization and journal previews through version 12.
-- Check both civilian models for worker determinism and saved journey continuity. Cover adaptive following around bends, moving brake lights, reaction delays, signal queues and blocked exits at crossings.
+- Verify independent 10 Hz audio script defaults, elapsed time integration, same-tick redraw suppression, optional near and signal transition promotion, player 25/60 Hz execution with 50 Hz native time and retained passenger requests, cadence preference serialization.
+- Check both civilian models for worker determinism and saved journey continuity. Verify distant cruising-speed car spawns with longitudinal clearance, journal previews through version 13, installed manual/demo and AUTO seamless replay, and diagnostic severity and file filtering. Check scaled world captures, spatial edge smoothing, FSR 1 EASU and RCAS output, native UI placement, immutable anisotropic views, UI layout fit and anchored HUD growth. Cover adaptive following around bends, moving brake lights, reaction delays, signal queues and blocked exits at crossings. Exercise long waits behind external player bodies and at red signals in both models without retiring waiting cars.
 
 - `steam_test.py` checks the optional Steam session app ID, shutdown lifecycle, flat initialization diagnostics and failure fallback with a synthetic library. On Windows, verify local and adjacent SDK discovery, explicit override precedence and Unicode library paths. Keep the synthetic library uninstrumented in tracing builds.
 
 - Compare approaching audio profiles with direct registration, including exact PCM output, aliases, missing scripts, policy separation, shared files and early demand. Verify rail read-ahead before train publication and compare retained rolling stock against fresh poses, materials, signs and live controls.
+
+- Map asset audit regression covers deduplicated paths, legacy and modern AI lists, human and driver lists, missing mesh, texture and terrain files, Chrono replacements, invalid OSC keywords and the standalone button layout. Run the isolated case with `ctest -R map-asset-audit`. Use `host-test --map-audit GAME_ROOT MAP_NAME` for read-only installed-map reports.
 
 ## Work Guidance
 

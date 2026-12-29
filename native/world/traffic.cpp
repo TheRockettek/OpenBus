@@ -1,5 +1,6 @@
 #include "traffic.hpp"
 #include "following.hpp"
+#include "log.hpp"
 #include "platform/frame_thread.hpp"
 #include "platform/trace_detail.hpp"
 
@@ -406,6 +407,7 @@ struct Traffic::Data {
   std::vector<Agent> public_agents, previous_agents;
   unsigned update_interval = 1;
   TrafficModel model = TrafficModel::Vanilla;
+  bool seamless_spawning = false;
   bool parallel_preparation = true;
   float pending_seconds = 0;
   std::vector<Agent> scheduled, rail, trailers;
@@ -1041,25 +1043,52 @@ struct Traffic::Data {
       next.agent.kind = kind;
       next.agent.length = kind == 0 ? 4.35f : 0.50f;
       next.agent.width = kind == 0 ? 1.8f : 0.54f;
-      next.agent.speed = lane.speed * next.factor * 0.65f;
+      const bool seamless = seamless_spawning && kind == 0;
+      next.agent.speed = lane.speed * next.factor * (seamless ? 1.f : .65f);
       next.locate(lane);
       const Body body(next.agent);
       if (length(body.centre - centre) < std::min(10.0f, radius * 0.25f))
         continue;
-      if ((bus && body.overlaps(*bus, 2)) || trailer_overlap(body, 2))
+      if (seamless) {
+        // Use the outer population band and avoid the nearby forward cone.
+        const auto delta = body.centre - centre;
+        const float distance = length(delta);
+        if (distance < std::min(radius * .9f, std::max(80.f, radius * .65f)) ||
+            (bus && distance < radius * .9f &&
+             dot(delta, bus->forward) > distance * .5f))
+          continue;
+        // Reserve stopping space on the current lane before accepting a moving
+        // spawn.
+        if (lane.total() - next.progress < next.agent.speed * 2.f)
+          continue;
+      }
+      auto spawn_envelope = body;
+      if (seamless)
+        spawn_envelope.half_length += 3.f + next.agent.speed * 2.f;
+      if ((bus && spawn_envelope.overlaps(*bus, 2)) ||
+          trailer_overlap(spawn_envelope, 2))
         continue;
       if (std::any_of(scheduled.begin(), scheduled.end(),
                       [&](const Agent &other) {
-                        return body.overlaps(Body(other), 2);
+                        return spawn_envelope.overlaps(Body(other), 2);
                       }))
         continue;
       if (std::any_of(rail.begin(), rail.end(), [&](const Agent &other) {
-            return body.overlaps(Body(other), 2);
+            return spawn_envelope.overlaps(Body(other), 2);
           }))
         continue;
       bool clear = true;
       for (auto &other : population) {
-        if (body.overlaps(Body(other.agent), kind == 0 ? 2.5f : 0.6f)) {
+        const Body occupied(other.agent);
+        // Predict a short moving envelope in both directions, including
+        // followers.
+        const float approach =
+            seamless && other.agent.kind == 0
+                ? 3.f + 2.f * std::max(next.agent.speed, other.agent.speed)
+                : 0.f;
+        auto reserved = body;
+        reserved.half_length += approach;
+        if (reserved.overlaps(occupied, kind == 0 ? 2.5f : 0.6f)) {
           clear = false;
           break;
         }
@@ -1744,6 +1773,9 @@ struct Traffic::Data {
       }
     }
     if (victim != no_actor) {
+      log::write(log::Level::Warn, "traffic",
+                 "Recovered cyclic wait by retiring car " +
+                     std::to_string(population[victim].agent.id));
       population[victim].agent.id = 0;
       recovery_cooldown = deadlock_wait;
     }
@@ -1878,6 +1910,9 @@ void Traffic::set_model(TrafficModel model) {
     move.agent.braking = false;
   }
   data->publish();
+}
+void Traffic::set_seamless_spawning(bool enabled) {
+  data->seamless_spawning = enabled;
 }
 void Traffic::set_parallel_preparation(bool enabled) {
   data->parallel_preparation = enabled;

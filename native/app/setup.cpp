@@ -4,12 +4,16 @@
 #include "editor/project.hpp"
 #include "platform/platform.hpp"
 #include "preferences.hpp"
+#include "route.hpp"
+#include "session.hpp"
 #include "situation/situation.hpp"
 #include "timetable/project.hpp"
 #include "tutorial/course.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
+#include <stop_token>
 
 namespace openbus::app {
 namespace {
@@ -52,6 +56,151 @@ std::string label(const fs::path &name) {
   std::replace(s.begin(), s.end(), '_', ' ');
   return s;
 }
+
+constexpr float service_width = 1120, preview_left = 650, preview_top = 98,
+                preview_size = 440;
+constexpr int raster_size = 2048;
+struct PreviewBounds {
+  float west = INFINITY, east = -INFINITY, south = INFINITY, north = -INFINITY;
+  void include(Point3 p) {
+    west = std::min(west, p.x);
+    east = std::max(east, p.x);
+    south = std::min(south, p.z);
+    north = std::max(north, p.z);
+  }
+  bool valid() const { return west <= east && south <= north; }
+  Point3 center() const { return {(west + east) / 2, 0, (south + north) / 2}; }
+  float span() const { return std::max(east - west, north - south); }
+};
+struct PreviewMap {
+  std::map<Index, Region> regions;
+  Point3 center{};
+  float span = 1;
+  std::shared_ptr<Image> image;
+  std::size_t missing{};
+};
+// Bake a north-up road image once, retaining only paths and stands for route
+// binding.
+PreviewMap bake_preview(Content content, fs::path folder, TerrainMap map,
+                        Options options, std::stop_token stop) {
+  PreviewMap result;
+  if (map.tiles.empty())
+    return result;
+  const auto origins = tile_origins(map, 0);
+  PreviewBounds bounds;
+  for (Index i = 0; i < map.tiles.size(); ++i) {
+    if (!map.tiles[i].available())
+      continue;
+    bounds.include(origins[i]);
+    bounds.include(origins[i] +
+                   Point3{map.tiles[i].width, 0, map.tiles[i].width});
+  }
+  if (!bounds.valid())
+    return result;
+  result.center = bounds.center();
+  result.span = std::max(100.f, bounds.span() * 1.12f);
+  world::Loader loader(content, folder, map, options.selection.service_date);
+  for (Index i = 0; i < map.tiles.size(); ++i) {
+    if (stop.stop_requested())
+      return {};
+    if (!map.tiles[i].available())
+      continue;
+    try {
+      auto tile = loader.load(i);
+      if (options.project && options.project->map_folder() == folder)
+        options.project->apply(tile, map);
+      auto &region = result.regions[i];
+      region.origin = origins[i];
+      region.tile.paths = std::move(tile.paths);
+      region.tile.stops = std::move(tile.stops);
+    } catch (const std::exception &) {
+      ++result.missing;
+    }
+  }
+  auto image = std::make_shared<Image>();
+  image->width = image->height = raster_size;
+  image->rgba.resize(raster_size * raster_size * 4);
+  using Pixel = std::array<std::uint8_t, 4>;
+  const auto fill = [&](int x, int y, Pixel color) {
+    if (x >= 0 && y >= 0 && x < raster_size && y < raster_size)
+      std::copy(color.begin(), color.end(),
+                image->rgba.data() + 4 * (y * raster_size + x));
+  };
+  for (int y = 0; y < raster_size; ++y) {
+    if (stop.stop_requested())
+      return {};
+    for (int x = 0; x < raster_size; ++x)
+      fill(x, y, {197, 214, 221, 255});
+  }
+  const auto project = [&](Point3 p) {
+    return Point3{(.5f + (p.x - result.center.x) / result.span) * raster_size,
+                  0,
+                  (.5f - (p.z - result.center.z) / result.span) * raster_size};
+  };
+  for (Index i = 0; i < map.tiles.size(); ++i) {
+    if (stop.stop_requested())
+      return {};
+    if (!map.tiles[i].available())
+      continue;
+    const auto lo = project(origins[i] + Point3{0, 0, map.tiles[i].width});
+    const auto hi = project(origins[i] + Point3{map.tiles[i].width, 0, 0});
+    for (int y = static_cast<int>(lo.z); y < static_cast<int>(hi.z); ++y)
+      for (int x = static_cast<int>(lo.x); x < static_cast<int>(hi.x); ++x)
+        fill(x, y, {231, 237, 229, 255});
+  }
+  for (bool border : {true, false})
+    for (const auto &[id, region] : result.regions)
+      for (const auto &path : region.tile.paths) {
+        if (stop.stop_requested())
+          return {};
+        if (path.kind != 0)
+          continue;
+        const float radius =
+            std::max(border ? 1.5f : .65f,
+                     (border ? 5.f : 3.f) * raster_size / result.span);
+        const auto r = static_cast<int>(std::ceil(radius));
+        for (Index j = 1; j < path.points.size(); ++j) {
+          const auto a = project(region.origin + path.points[j - 1]);
+          const auto b = project(region.origin + path.points[j]);
+          const auto delta = b - a;
+          const int n = std::max(
+              1, static_cast<int>(std::ceil(std::hypot(delta.x, delta.z))));
+          for (int k = 0; k <= n; ++k) {
+            const auto p =
+                a + delta * (static_cast<float>(k) / static_cast<float>(n));
+            for (int dy = -r; dy <= r; ++dy)
+              for (int dx = -r; dx <= r; ++dx)
+                if (static_cast<float>(dx * dx + dy * dy) <= radius * radius)
+                  fill(static_cast<int>(p.x) + dx, static_cast<int>(p.z) + dy,
+                       border ? Pixel{163, 177, 188, 255}
+                              : Pixel{255, 255, 255, 255});
+          }
+        }
+      }
+  result.image = std::move(image);
+  return result;
+}
+// Clip route segments to the square viewport before publishing overlay lines.
+bool clip_preview(Point3 &a, Point3 &b) {
+  const auto d = b - a;
+  float lo = 0, hi = 1;
+  const auto edge = [&](float p, float q) {
+    if (p == 0)
+      return q >= 0;
+    const float t = q / p;
+    if (p < 0)
+      lo = std::max(lo, t);
+    else
+      hi = std::min(hi, t);
+    return lo <= hi;
+  };
+  if (!edge(-d.x, a.x) || !edge(d.x, preview_size - a.x) || !edge(-d.z, a.z) ||
+      !edge(d.z, preview_size - a.z))
+    return false;
+  b = a + d * hi;
+  a = a + d * lo;
+  return true;
+}
 } // namespace
 
 struct Setup::Data {
@@ -73,6 +222,238 @@ struct Setup::Data {
   };
   std::map<std::string, VehiclePreview> vehicle_previews;
   std::optional<TerrainMap> terrain;
+  std::stop_source preview_stop;
+  mutable std::future<PreviewMap> preview_job;
+  mutable PreviewMap preview;
+  mutable Route preview_route;
+  mutable std::optional<std::array<Index, 4>> preview_selection;
+  mutable Point3 preview_center{};
+  mutable float preview_span = 1;
+  mutable std::string preview_error;
+  std::vector<std::pair<Point3, std::string>> preview_buses;
+  std::string preview_bus_map;
+  bool dragging = false;
+  Point3 pointer{};
+  float panel_width() const {
+    return page == SetupPage::Service ? service_width : width;
+  }
+  Point3 local(float x, float y, int w, int h) const {
+    const auto scale = Canvas::factor(w, h);
+    return {(x - static_cast<float>(w) / 2) / scale + panel_width() / 2 -
+                preview_left,
+            0,
+            (y - static_cast<float>(h) / 2) / scale + height / 2 - preview_top};
+  }
+  bool on_preview(Point3 p) const {
+    return !home && !daytime && page == SetupPage::Service && p.x >= 0 &&
+           p.z >= 0 && p.x < preview_size && p.z < preview_size;
+  }
+  void constrain_preview() const {
+    const float limit = std::max(0.f, (preview.span - preview_span) / 2);
+    preview_center.x = std::clamp(preview_center.x, preview.center.x - limit,
+                                  preview.center.x + limit);
+    preview_center.z = std::clamp(preview_center.z, preview.center.z - limit,
+                                  preview.center.z + limit);
+  }
+  void update_preview() const {
+    if (preview_job.valid()) {
+      if (preview_job.wait_for(std::chrono::seconds(0)) !=
+          std::future_status::ready)
+        return;
+      try {
+        preview = preview_job.get();
+      } catch (const std::exception &e) {
+        preview_error = e.what();
+      }
+    }
+    if (!preview.image)
+      return;
+    const std::array<Index, 4> selection{line, tour, trip, settings.trip_count};
+    if (preview_selection == selection)
+      return;
+    preview_selection = selection;
+    preview_route = {};
+    preview_error.clear();
+    preview_center = preview.center;
+    preview_span = preview.span;
+    if (!run() || !catalog)
+      return;
+    try {
+      const auto file = service()->file;
+      ScheduleSelection chosen{tour,
+                               trip,
+                               run()->profile,
+                               {},
+                               settings.selection.service_date,
+                               catalog->timetable};
+      auto schedule = preview_route.join(content, file, chosen,
+                                         settings.trip_count, settings.date);
+      if (!schedule)
+        schedule = std::make_shared<Schedule>(Schedule::load(file, chosen));
+      preview_route.prepare(*schedule, file);
+      preview_route.bind(preview.regions, *schedule);
+      PreviewBounds bounds;
+      for (const auto &segment : preview_route.lines)
+        for (auto p : segment)
+          bounds.include(p);
+      for (const auto &stand : preview_route.stands)
+        if (stand.located)
+          bounds.include(stand.position);
+      if (bounds.valid()) {
+        preview_center = bounds.center();
+        preview_span =
+            std::min(preview.span, std::max(60.f, bounds.span() * 1.18f));
+        constrain_preview();
+      }
+      const bool missing_path =
+          preview_route.paths_found <
+          std::accumulate(
+              preview_route.legs.begin(), preview_route.legs.end(), Index{},
+              [](Index count, const auto &leg) { return count + leg.size(); });
+      if (missing_path ||
+          std::ranges::any_of(
+              preview_route.guides,
+              [](const Guide &guide) { return guide.largest_gap > 3; }) ||
+          std::ranges::any_of(
+              preview_route.stands,
+              [](const Stand &stand) { return !stand.located; }) ||
+          (preview_route.lines.size() < 2 ||
+           std::ranges::any_of(
+               std::span(preview_route.lines).subspan(1),
+               [](const auto &segment) { return segment.size() < 2; })))
+        preview_error = "Some route geometry is unavailable";
+    } catch (const std::exception &e) {
+      preview_error = e.what();
+    }
+  }
+  void draw_preview(Canvas &c, render::Frame &frame, float x, float y) const {
+    update_preview();
+    x += preview_left;
+    y += preview_top;
+    c.box(x, y, preview_size, preview_size, theme::well);
+    if (!preview.image) {
+      c.text(x + 16, y + 18, 16,
+             preview_job.valid() ? "Preparing map..."
+                                 : "Map preview unavailable",
+             theme::muted, preview_size - 32);
+      if (!preview_error.empty())
+        c.text(x + 16, y + 44, 13, preview_error, theme::warning,
+               preview_size - 32);
+      return;
+    }
+    const auto name = ":menu/route-map";
+    frame.images[name] = preview.image;
+    c.out.tile(x * c.scale, y * c.scale, preview_size * c.scale, name,
+               {.5f + (preview_center.x - preview.center.x) / preview.span,
+                .5f - (preview_center.z - preview.center.z) / preview.span,
+                preview_span / preview.span, 0});
+    const auto project = [&](Point3 p) {
+      return Point3{
+          preview_size * (.5f + (p.x - preview_center.x) / preview_span), 0,
+          preview_size * (.5f - (p.z - preview_center.z) / preview_span)};
+    };
+    const auto inside = [](Point3 p, float pad) {
+      return p.x >= pad && p.z >= pad && p.x <= preview_size - pad &&
+             p.z <= preview_size - pad;
+    };
+    for (const auto &segment : preview_route.lines)
+      for (Index i = 1; i < segment.size(); ++i) {
+        auto a = project(segment[i - 1]), b = project(segment[i]);
+        if (clip_preview(a, b))
+          c.line(x + a.x, y + a.z, x + b.x, y + b.z, render::rgb(0x1665b5), 3);
+      }
+    if (key(preview_bus_map) == key(maps[map]))
+      for (const auto &[position, line] : preview_buses) {
+        const auto p = project(position);
+        if (!inside(p, 12))
+          continue;
+        c.box(x + p.x - 11, y + p.z - 8, 22, 16, render::rgb(0x7047a8), 4);
+        c.text(x + p.x - 10, y + p.z - 6, 10, line, render::rgb(0xffffff), 20,
+               render::Overlay::Align::Center);
+      }
+    const auto &stands = preview_route.stands;
+    std::string hovered;
+    Index first_call = 0, last_call = stands.size();
+    while (first_call < stands.size() && preview_route.waypoint(first_call))
+      ++first_call;
+    while (last_call > first_call && preview_route.waypoint(last_call - 1))
+      --last_call;
+    Index call = 0;
+    for (Index i = 0; i < stands.size(); ++i) {
+      if (preview_route.waypoint(i))
+        continue;
+      ++call;
+      if (!stands[i].located)
+        continue;
+      auto p = project(stands[i].position);
+      const bool start = i == first_call, end = i + 1 == last_call;
+      if (last_call > first_call + 1 && stands[first_call].located &&
+          stands[last_call - 1].located &&
+          std::hypot(stands[first_call].position.x -
+                         stands[last_call - 1].position.x,
+                     stands[first_call].position.z -
+                         stands[last_call - 1].position.z) *
+                  preview_size / preview_span <
+              20) {
+        if (start)
+          p.x -= 9;
+        if (end)
+          p.x += 9;
+      }
+      if (!inside(p, 10))
+        continue;
+      const auto color = start ? render::rgb(0x17844a)
+                         : end ? render::rgb(0xc23d39)
+                               : render::rgb(0x1665b5);
+      c.box(x + p.x - 9, y + p.z - 9, 18, 18, render::rgb(0xffffff), 9);
+      c.box(x + p.x - 7, y + p.z - 7, 14, 14, color, 7);
+      c.text(x + p.x - 7, y + p.z - 6, 10,
+             start ? "S"
+             : end ? "E"
+                   : std::to_string(call),
+             render::rgb(0xffffff), 14, render::Overlay::Align::Center);
+      if (std::hypot(p.x - pointer.x, p.z - pointer.z) < 12)
+        hovered += (hovered.empty() ? "" : " / ") + stands[i].stop.name;
+    }
+    if (key(preview_bus_map) == key(maps[map]) && !preview_buses.empty()) {
+      c.box(x + preview_size - 120, y + 8, 112, 25, theme::surface, 4);
+      c.box(x + preview_size - 114, y + 15, 11, 11, render::rgb(0x7047a8), 3);
+      c.text(x + preview_size - 98, y + 13, 12, "Scheduled buses", theme::text,
+             90);
+    }
+    c.box(x + 8, y + 8, 34, 25, theme::surface, 4);
+    c.text(x + 17, y + 12, 14, "N", theme::text);
+    c.box(x + 8, y + preview_size - 30, preview_size - 16, 22, theme::surface,
+          3);
+    c.text(x + 15, y + preview_size - 27, 13,
+           hovered.empty() ? "Drag to pan  |  Scroll to zoom" : hovered,
+           theme::text, preview_size - 30);
+    if (run()) {
+      const auto origin =
+          first_call < stands.size() && stands[first_call].located
+              ? stands[first_call].stop.name
+              : run()->origin;
+      c.text(x, y + preview_size + 9, 13, "START  " + origin,
+             render::rgb(0x71dba0), preview_size);
+      const auto *last = &day()->trips[std::min(
+          day()->trips.size() - 1, trip + settings.trip_count - 1)];
+      const auto destination =
+          last_call > first_call && stands[last_call - 1].located
+              ? stands[last_call - 1].stop.name
+              : last->destination;
+      c.text(x, y + preview_size + 26, 13, "END      " + destination,
+             render::rgb(0xff8c83), preview_size);
+    } else
+      c.text(x, y + preview_size + 9, 13,
+             "Whole map  |  Select a line to preview its route", theme::muted,
+             preview_size);
+    if (!preview_error.empty() || preview.missing)
+      c.text(x, y + preview_size + 43, 12,
+             preview_error.empty() ? "Some map tiles could not be loaded"
+                                   : preview_error,
+             theme::warning, preview_size);
+  }
+
   std::optional<navigation::Catalog> catalog;
   std::optional<timetable::Descriptor> timetable;
   std::vector<Index> lines;
@@ -172,6 +553,8 @@ struct Setup::Data {
     else if (first_page != SetupPage::Daytime)
       switch_to(first_page);
   }
+
+  ~Data() { preview_stop.request_stop(); }
 
   void prepare_service() {
     if (service_loaded)
@@ -293,6 +676,13 @@ struct Setup::Data {
            timetable->date == o.selection.service_date;
   }
   void select_map(bool initial = false) {
+    preview_stop.request_stop();
+    preview_job = {};
+    preview_stop = std::stop_source{};
+    preview = {};
+    preview_selection.reset();
+    preview_error.clear();
+    dragging = false;
     terrain.reset();
     catalog.reset();
     lines.clear();
@@ -303,6 +693,13 @@ struct Setup::Data {
       terrain = TerrainMap::load(folder);
       if (settings.project && settings.project->map_folder() == folder)
         settings.project->apply(*terrain, folder);
+      try {
+        preview_job =
+            std::async(std::launch::async, bake_preview, content, folder,
+                       *terrain, settings, preview_stop.get_token());
+      } catch (const std::system_error &e) {
+        preview_error = e.what();
+      }
       if (terrain->spawns.empty())
         throw std::runtime_error("No available entry points");
       if (!content.find(folder, "TTData").empty()) {
@@ -510,6 +907,7 @@ struct Setup::Data {
       prepare_service();
     if (page == target)
       return;
+    dragging = false;
     feedback.clear();
     if (page == SetupPage::Service)
       service_row = selected;
@@ -958,11 +1356,57 @@ void Setup::wheel(int offset) {
   else
     move(offset);
 }
+bool Setup::audit_pending() const {
+  return home() && data->start->audit_pending();
+}
+bool Setup::preview_pending() const {
+  return !home() && data->page == SetupPage::Service &&
+         data->preview_job.valid();
+}
+void Setup::scheduled_buses(const Session &sim) {
+  if (sim.landscape.origins.empty())
+    return;
+  data->preview_bus_map =
+      platform::utf8(map_folder(sim.content, sim.options.map).filename());
+  const auto offset = sim.landscape.origins.front();
+  for (const auto &bus : sim.scheduled.buses())
+    data->preview_buses.emplace_back(bus.transform.point({}) - offset,
+                                     bus.line);
+}
+void Setup::release_map() { data->dragging = false; }
+void Setup::zoom(float amount, float x, float y, int w, int h) {
+  auto &d = *data;
+  const auto p = d.local(x, y, w, h);
+  if (!d.on_preview(p)) {
+    if (amount != 0)
+      wheel(amount > 0 ? -1 : 1);
+    return;
+  }
+  if (!d.preview.image)
+    return;
+  const float before = d.preview_span;
+  d.preview_span = std::clamp(before * std::pow(.8f, amount),
+                              std::min(35.f, d.preview.span), d.preview.span);
+  const float delta = before - d.preview_span;
+  d.preview_center.x += (p.x / preview_size - .5f) * delta;
+  d.preview_center.z -= (p.z / preview_size - .5f) * delta;
+  d.constrain_preview();
+}
 void Setup::hover(float x, float y, int w, int h) {
+  auto &d = *data;
+  const auto p = d.local(x, y, w, h);
+  if (d.dragging) {
+    const float scale = d.preview_span / preview_size;
+    d.preview_center.x -= (p.x - d.pointer.x) * scale;
+    d.preview_center.z += (p.z - d.pointer.z) * scale;
+    d.constrain_preview();
+  }
+  d.pointer = p;
   if (home() && !data->daytime)
     data->start->hover(x, y, w, h);
 }
 bool Setup::leave_page() {
+  data->dragging = false;
   if (data->daytime) {
     data->daytime.reset();
     return true;
@@ -995,6 +1439,10 @@ void Setup::page(int offset) {
   if (data->daytime)
     return;
   if (home()) {
+    if (data->start->audit_open()) {
+      data->start->change(offset);
+      return;
+    }
     data->enter_page(offset > 0 ? SetupPage::Service : SetupPage::Tutorials);
     return;
   }
@@ -1041,11 +1489,21 @@ bool Setup::click(float x, float y, int w, int h) {
   }
   if (home())
     return data->start->click(x, y, w, h);
+  const auto p = data->local(x, y, w, h);
+  if (data->on_preview(p)) {
+    data->pointer = p;
+    data->dragging = data->preview.image != nullptr;
+    return false;
+  }
   const float scale = Canvas::factor(w, h);
-  const float local_x = (x - static_cast<float>(w) / 2) / scale + width / 2;
+  const float panel_width = data->panel_width();
+  const float local_x =
+      (x - static_cast<float>(w) / 2) / scale + panel_width / 2;
   const float local_y =
       (y - static_cast<float>(h) / 2) / scale + height / 2 - first;
-  if (local_x < 16 || local_x > width - 16)
+  if (local_x < 16 ||
+      local_x >
+          (data->page == SetupPage::Service ? preview_left - 20 : width - 16))
     return false;
   const float padded_y = local_y + first;
   if (padded_y > 32 && padded_y < 84 && local_x < 620) {
@@ -1102,10 +1560,11 @@ void Setup::draw(render::Frame &f) const {
     return;
   }
   Canvas c(f);
-  const float x = (c.w - width) * .5f, y = (c.h - height) * .5f;
-  c.window(x, y, width, height);
+  const float panel_width = d.panel_width();
+  const float x = (c.w - panel_width) * .5f, y = (c.h - height) * .5f;
+  c.window(x, y, panel_width, height);
   c.text(x + 30, y + 19, 13, "OpenBus    /    Journey setup", theme::accent);
-  c.text(x + 553, y + 20, 13,
+  c.text(x + panel_width - 245, y + 20, 13,
          d.start         ? "Esc   Return to start screen"
          : d.has_journey ? "Esc   Return to current journey"
                          : "Esc   Close menu",
@@ -1121,8 +1580,8 @@ void Setup::draw(render::Frame &f) const {
              x + left[i] + std::array{89.f, 127.f, 118.f, 103.f}[i], y + 83,
              theme::accent, 3);
   }
-  c.text(x + 611, y + 52, 15, "Pg Up / Down", theme::muted, 155);
-  c.line(x + 29, y + 86, x + width - 29, y + 86, theme::control);
+  c.text(x + panel_width - 187, y + 52, 15, "Pg Up / Down", theme::muted, 155);
+  c.line(x + 29, y + 86, x + panel_width - 29, y + 86, theme::control);
   if (d.page == SetupPage::Tutorials) {
     if (d.lessons.empty()) {
       c.text(x + 33, y + 165, 19,
@@ -1267,24 +1726,27 @@ void Setup::draw(render::Frame &f) const {
       "Enter"};
   if (conditions)
     values = d.condition_values();
+  else
+    d.draw_preview(c, f, x, y);
+  const float controls = conditions ? width : preview_left - 12;
   for (Index i = 0; i < row_count; ++i) {
     const auto top = y + first + step * static_cast<float>(i);
     const bool focus = d.selected == i, go = i + 1 == row_count;
     const auto color = focus ? theme::surface : theme::text;
     if (focus || go)
-      c.box(x + 17, top, width - 34, step - 3,
+      c.box(x + 17, top, controls - 34, step - 3,
             focus ? theme::accent : theme::control);
     c.text(x + 32, top + 7, 16, conditions ? condition_names[i] : labels[i],
            focus ? theme::surface : (go ? theme::accent : theme::muted), 182);
     if (!go && focus) {
       c.text(x + 224, top + 3, 22, "‹", theme::surface);
-      c.text(x + width - 45, top + 3, 22, "›", theme::surface);
+      c.text(x + controls - 45, top + 3, 22, "›", theme::surface);
     }
-    c.text(x + 255, top + 7, 16, values[i], color, 480);
+    c.text(x + 255, top + 7, 16, values[i], color, controls - 300);
   }
   const auto note = conditions ? d.feedback : d.status();
   if (!note.empty())
-    c.text(x + 31, y + 548, 14, note, theme::warning, 733);
+    c.text(x + 31, y + 548, 14, note, theme::warning, controls - 65);
   else if (conditions)
     c.text(x + 31, y + 548, 14,
            "Changes apply to the new service. Historical changes can replace "
@@ -1294,9 +1756,9 @@ void Setup::draw(render::Frame &f) const {
     c.text(x + 31, y + 548, 14,
            "Choose a trip to set its departure time and nearest available "
            "entry point.",
-           theme::muted, 730);
+           theme::muted, controls - 65);
   c.text(x + 31, y + 578, 14,
          "↑ ↓   Select      ← →   Change      Enter   Apply      F10   Close",
-         theme::muted, 730);
+         theme::muted, controls - 65);
 }
 } // namespace openbus::app

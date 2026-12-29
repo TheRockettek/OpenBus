@@ -28,7 +28,7 @@ class Samplers {
 
 public:
   Handle<dg::ISampler> comparison;
-  explicit Samplers(const Context &);
+  explicit Samplers(const Context &, int anisotropy = 8);
   dg::ISampler *get(Sampling mode, bool mipmaps) const {
     return (mipmaps ? filtered : base)[static_cast<unsigned>(mode)];
   }
@@ -43,6 +43,7 @@ struct Texture {
   void upload(const Context &, const Image &pixels, bool linear, bool mipmaps);
   void mirror(const Context &, int width, int height);
   void set_mipmaps(const Context &, bool enabled);
+  void reset_views() { views = {}; }
   OPENBUS_TRACE_LEAF dg::ITextureView *view(const Samplers &,
                                             Sampling = Sampling::Repeat);
 
@@ -91,6 +92,8 @@ struct Images {
   void finish_world() { reserved_names = nullptr; }
   bool stable_files(const Frame &f) const { return reserved_names == &f; }
   void set_mipmaps(bool enabled);
+  void set_anisotropy(int requested);
+  int anisotropy = 8;
   std::size_t size() const { return cache.size() + linear_cache.size(); }
 
 private:

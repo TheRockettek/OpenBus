@@ -19,6 +19,7 @@ FIXTURES = {
     "tests/vehicle/chain.bus", "tests/vehicle/joint.bus", "tests/vehicle/manual.bus",
     "tests/vehicle/manual.osc", "tests/vehicle/middle.bus", "tests/vehicle/tail.bus",
     "tests/vehicle/test.bus", "tests/vehicle/test.osc",
+    "native/render/diligent/shaders/fsr1/LICENSE.txt",
     "docs/early-test-writes.tsv", "tools/win32-abi.tsv", "tools/browser.html",
     "tools/manual.html", "tools/form_view.html",
 }

@@ -1,4 +1,6 @@
 #include "resources.hpp"
+#include "log.hpp"
+#include "platform/platform.hpp"
 
 #include <SDL3/SDL_cpuinfo.h>
 #include <algorithm>
@@ -94,9 +96,10 @@ Geometry::Geometry(const Context &gpu, const std::shared_ptr<const Mesh> &mesh)
                      mesh->indices.size() * sizeof(std::uint32_t),
                      mesh->indices.data())) {}
 
-Samplers::Samplers(const Context &gpu) {
+Samplers::Samplers(const Context &gpu, int requested) {
   const auto anisotropy =
-      std::min<Uint32>(8, gpu.device->GetAdapterInfo().Sampler.MaxAnisotropy);
+      std::min<Uint32>(static_cast<Uint32>(std::clamp(requested, 1, 16)),
+                       gpu.device->GetAdapterInfo().Sampler.MaxAnisotropy);
   for (unsigned i = 0; i < count; ++i) {
     const auto mode = static_cast<Sampling>(i);
     SamplerDesc desc;
@@ -614,7 +617,8 @@ void Images::load_file(Texture &t, const std::filesystem::path &path,
     }
   } catch (const std::exception &ex) {
     if (++errors <= 12)
-      std::cerr << "Texture " << path << ": " << ex.what() << '\n';
+      log::write(log::Level::Warn, "graphics",
+                 "Texture " + platform::utf8(path) + ": " + ex.what());
     t.missing = true;
   }
 }
@@ -818,7 +822,9 @@ void Images::prefetch(const Frame &f, const Plan &plan) {
         remember_decode(request.path, slot.image);
       } catch (const std::exception &ex) {
         if (++errors <= 12)
-          std::cerr << "Texture " << request.path << ": " << ex.what() << '\n';
+          log::write(log::Level::Warn, "graphics",
+                     "Texture " + platform::utf8(request.path) + ": " +
+                         ex.what());
         texture.missing = true;
       }
     }
@@ -848,6 +854,18 @@ void Images::set_mipmaps(bool enabled) {
   for (auto *textures : {&cache, &linear_cache})
     for (auto &[path, texture] : *textures)
       texture.set_mipmaps(gpu, enabled);
+}
+void Images::set_anisotropy(int requested) {
+  if (anisotropy == requested)
+    return;
+  anisotropy = requested;
+  samplers = Samplers(gpu, requested);
+  ++file_generation;
+  clear_staged();
+  white.reset_views();
+  for (auto *textures : {&cache, &linear_cache})
+    for (auto &[path, texture] : *textures)
+      texture.reset_views();
 }
 void Images::clear() {
   reader.reset();

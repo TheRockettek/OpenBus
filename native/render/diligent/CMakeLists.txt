@@ -15,7 +15,7 @@ endif()
 set(shader_headers)
 set(openbus_texture_slots 512)
 set(openbus_packet_bits 18)
-foreach(program surface shadow sky stars particle flare weather overlay ui_mesh indirect_surface indirect_shadow)
+foreach(program surface shadow sky stars particle flare weather overlay ui_mesh fsr motion temporal_inputs indirect_surface indirect_shadow)
     foreach(stage vert frag)
         string(REGEX REPLACE "^indirect_" "" base "${program}")
         set(source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${base}.${stage}")
@@ -38,7 +38,11 @@ foreach(program surface shadow sky stars particle flare weather overlay ui_mesh 
     endforeach()
 endforeach()
 
-add_library(omsi_graphics device.cpp resources.cpp pipelines.cpp context.cpp indirect.cpp
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/shaders/fsr1/LICENSE.txt"
+    "${CMAKE_BINARY_DIR}/fsr-licenses/LICENSE.txt" COPYONLY)
+install(DIRECTORY "${CMAKE_BINARY_DIR}/fsr-licenses" DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+
+add_library(omsi_graphics device.cpp resources.cpp pipelines.cpp context.cpp indirect.cpp dlss.cpp
     ../../platform/diligent_desktop.cpp ${shader_headers})
 target_compile_definitions(omsi_graphics PRIVATE OPENBUS_TEXTURE_SLOTS=${openbus_texture_slots}
     OPENBUS_PACKET_BITS=${openbus_packet_bits})
@@ -53,3 +57,15 @@ target_include_directories(omsi_graphics SYSTEM PRIVATE
     "$<TARGET_PROPERTY:volk::volk,INTERFACE_INCLUDE_DIRECTORIES>"
     "$<TARGET_PROPERTY:Diligent-GraphicsEngineVk-static,INTERFACE_INCLUDE_DIRECTORIES>"
     "$<TARGET_PROPERTY:Diligent-Common,INTERFACE_INCLUDE_DIRECTORIES>")
+
+set(OPENBUS_DLSS_SDK "" CACHE PATH "Optional local NVIDIA DLSS SDK root (Windows x64)")
+if(OPENBUS_DLSS_SDK)
+    if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "The provided DLSS SDK integration targets Windows x64")
+    endif()
+    target_compile_definitions(omsi_graphics PRIVATE OPENBUS_DLSS=1)
+    target_include_directories(omsi_graphics SYSTEM PRIVATE "${OPENBUS_DLSS_SDK}/include")
+    target_link_libraries(omsi_graphics PRIVATE "${OPENBUS_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+    configure_file("${OPENBUS_DLSS_SDK}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "${CMAKE_BINARY_DIR}/nvngx_dlss.dll" COPYONLY)
+    configure_file("${OPENBUS_DLSS_SDK}/LICENSE.txt" "${CMAKE_BINARY_DIR}/dlss-licenses/LICENSE.txt" COPYONLY)
+endif()

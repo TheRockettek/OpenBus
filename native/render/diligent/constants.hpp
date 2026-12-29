@@ -62,6 +62,17 @@ struct alignas(16) ShadowParams {
 };
 static_assert(sizeof(ShadowParams) == 128);
 
+struct alignas(16) MotionParams {
+    Mat4 current_vp, previous_vp, current_world, previous_world;
+    Float2 extent, slide;
+    float repeat_scale, opacity, alpha_reference=cutout_reference;
+    Flag cutout, reverse_u, use_alpha_map, use_coverage, use_border;
+    Color border;
+    Flag valid, transparent, blended, reserved;
+    Float2 jitter;
+};
+static_assert(offsetof(MotionParams,border)==304 && sizeof(MotionParams)==352);
+
 struct alignas(16) SkyParams {
     Mat4 moon_to_world;
     Point3 forward; float overcast;

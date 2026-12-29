@@ -1568,6 +1568,13 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
   f.mirror_settings = {sim.options.mirror_interval, sim.options.mirror_fps,
                        sim.options.stagger_mirrors};
   f.mipmaps = sim.options.mipmaps;
+  f.anisotropy = sim.options.anisotropy;
+  f.render_scale = sim.options.render_scale;
+  f.supersampling = sim.options.supersampling;
+  f.edge_aa = sim.options.edge_aa;
+  f.fsr1 = sim.options.fsr1;
+  f.motion_vectors = sim.options.motion_vectors;
+  f.dlss = sim.options.dlss;
   f.batch_opaque_scenery = sim.options.batch_opaque_scenery;
   f.static_occlusion = sim.options.static_occlusion;
   f.min_object_size = sim.options.min_object_size;

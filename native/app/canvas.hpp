@@ -1,15 +1,19 @@
 #pragma once
 
 #include "render/theme.hpp"
+#include "ui_scale.hpp"
 
 namespace openbus::app {
 struct Canvas {
     render::Overlay& out;
     float scale,w,h;
-    static float factor(int width,int height) {
-        return std::clamp(std::min(static_cast<float>(width)/1152.f,static_cast<float>(height)/675.f),.01f,3.f);
+    static float factor(int width,int height,bool flexible=false) {
+        const float fit = std::min(static_cast<float>(width)/1152.f,static_cast<float>(height)/675.f);
+        // Fixed-size panels must fit; the anchored driving HUD can also grow.
+        const float preference = flexible ? interface_scale : std::min(1.f, interface_scale);
+        return std::clamp(fit * preference,.01f,3.f);
     }
-    explicit Canvas(render::Frame& f):out(f.ui),scale(factor(f.width,f.height)) {
+    explicit Canvas(render::Frame& f,bool flexible=false):out(f.ui),scale(factor(f.width,f.height,flexible)) {
         w=static_cast<float>(f.width)/scale;h=static_cast<float>(f.height)/scale;
     }
     void box(float x,float y,float width,float height,render::Color color,float radius=0) {

@@ -200,7 +200,7 @@
   [
     "narrow-view-loses-travel",
     "native/render/plan.cpp",
-    "b.radius + 14 + .08f * length(b.center - camera.position)",
+    "b.radius + 14 +\n                                  .08f * length(b.center - camera.position)",
     "b.radius"
   ],
   [
@@ -218,8 +218,8 @@
   [
     "join-shadow-index-gap",
     "native/render/diligent/indirect.cpp",
-    "last.first + last.indices == last_range.index + packet.part->first_index",
-    "last.first + last.indices <= last_range.index + packet.part->first_index"
+    "last.first + last.indices ==\n            last_range.index + packet.part->first_index",
+    "last.first + last.indices <=\n            last_range.index + packet.part->first_index"
   ],
   [
     "ignore-shadow-volume",
@@ -250,5 +250,17 @@
     "native/render/plan.cpp",
     "return a.first < b.first;",
     "return a.first > b.first;"
+  ],
+  [
+    "disable-fsr-resolve",
+    "native/render/diligent/device.cpp",
+    "if (has_background && f.fsr1)",
+    "if (false)"
+  ],
+  [
+    "ignore-edge-smoothing",
+    "native/render/diligent/device.cpp",
+    "params.mode = f.edge_aa ? 6 : native ? 3 : 5;",
+    "params.mode = native ? 3 : 5;"
   ]
 ]

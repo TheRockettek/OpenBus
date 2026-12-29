@@ -61,6 +61,8 @@ struct Options {
     int max_complexity=5, mirror_min_pixels=2;
     int mirror_range=0;
     bool dynamic_mirrors=true,stagger_mirrors=true,mipmaps=true;
+    int anisotropy=8, render_scale=100, ui_scale=100;
+    bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false, dlss=false;
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
     bool scenery_audio=true,traffic_audio=true;
@@ -110,7 +112,8 @@ struct Options {
         bool list=false;
     } cards;
     std::shared_ptr<const DriverCard> card;
-    fs::path logbook;
+    fs::path logbook, diagnostic_log;
+    std::string log_level="INFO";
     bool list_situations=false,list_weather=false,strict_scripts=false,collisions=false;
     fs::path situation,weather_file,user_weather,export_weather;
     bool inspect_weather=false,list_clouds=false;
@@ -126,7 +129,7 @@ struct Options {
     SetupPage setup_page=SetupPage::Service;
     float time=43200,temperature=18,cloud=.39f,rain=0,range=1000,volume=.7f,parking=.65f;
     unsigned seed=1,cars=16,walkers=24,buses=8,trains=4,traffic_interval=1;
-    bool adaptive_traffic=false;
+    bool adaptive_traffic=false, seamless_traffic=false;
     int frames=0;
     std::size_t coupling=0;
     BenchmarkOptions benchmark;

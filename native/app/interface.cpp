@@ -92,7 +92,7 @@ void journey_header(render::Frame &frame, const Session &sim,
   const float status_height = base + (automatic.empty() ? 0 : row) +
                               (scene.substitute() ? row : 0) +
                               (extra ? row : 0);
-  Canvas c(frame);
+  Canvas c(frame, true);
   const auto layout = DrivingHeader::fit(c.w, c.h, route_height, status_height,
                                          scene.visible_glass(), center_badge);
   c.scale *= layout.scale;
@@ -195,7 +195,7 @@ void journey_header(render::Frame &frame, const Session &sim,
 void gauges(render::Frame &frame, Minimap &map, const Session &sim,
             const Presentation &scene, std::string_view automatic,
             bool center_badge) {
-  Canvas c(frame);
+  Canvas c(frame, true);
   auto &s = sim.state();
   const auto &rt = sim.route;
   const float x = 22, y = c.h - 120;

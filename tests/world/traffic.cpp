@@ -32,6 +32,26 @@ Point3 position(const Traffic& traffic) {
     return traffic.agents().front().transform.point({});
 }
 
+void seamless_spawning() {
+    Tile tile;
+    auto road=lane(1,0,500);
+    road.spline=true;
+    tile.paths={road};
+    Traffic traffic;
+    traffic.add(tile,{});
+    traffic.set_seamless_spawning(true);
+    traffic.step(0,Mat4::translation({0,0,250}));
+    traffic.spawn(5,0,{0,0,250},200);
+    CHECK(!traffic.agents().empty());
+    for (const auto& actor:traffic.agents()) {
+        CHECK(length(actor.transform.point({})-Point3{0,0,250})>=130.f);
+        CHECK(actor.speed>=8.f);
+        for (const auto& other:traffic.agents())
+            if (actor.id!=other.id)
+                CHECK(length(actor.transform.point({})-other.transform.point({}))>20.f);
+    }
+}
+
 void road_observer() {
     Tile tile;
     auto first=lane(1,0,30);
@@ -609,6 +629,42 @@ void opposing_turns() {
         CHECK(waited && actors.empty());
     }
     CHECK(exercised);
+}
+
+void external_waits_are_not_deadlocks() {
+    for (auto model : {TrafficModel::Vanilla,TrafficModel::Adaptive}) {
+        for (bool signal : {false,true}) {
+            Tile tile;
+            auto approach=lane(710,0,100);
+            approach.spline=true;
+            auto exit=lane(711,0,300);
+            exit.points.front().z=100;
+            if (signal) {
+                exit.signal=0;
+                tile.signals.push_back({711,90,{{"Main",{{0,58},{3,2},{6,27},{9,0}}}}});
+            }
+            tile.paths={approach,exit};
+            Traffic traffic(7);
+            traffic.set_model(model);
+            traffic.add(tile,{});
+            const auto waiting_player=Mat4::translation({0,0,94});
+            const auto clear_player=Mat4::translation({50,0,94});
+            traffic.step(0,signal?clear_player:waiting_player);
+            traffic.spawn(4,0,{0,0,38},34);
+            CHECK(traffic.agents().size()==4);
+            std::vector<std::uint32_t> ids;
+            for (const auto& car:traffic.agents()) ids.push_back(car.id);
+            // Hold the queue much longer than the ten-second cycle timeout.
+            for(int tick=0;tick<2000;++tick) traffic.step(.02f,signal?clear_player:waiting_player);
+            CHECK(traffic.agents().size()==ids.size());
+            CHECK(std::ranges::all_of(traffic.agents(),&Agent::stopped));
+            for (auto id:ids) CHECK(std::ranges::find(traffic.agents(),id,&Agent::id)!=traffic.agents().end());
+            if (signal) traffic.set_time(60);
+            traffic.step(5.f,clear_player);
+            CHECK(traffic.agents().size()==ids.size());
+            CHECK(std::ranges::any_of(traffic.agents(),[](const Agent& car){return car.speed>.1f;}));
+        }
+    }
 }
 
 void deadlock_recovery() {
@@ -1269,11 +1325,11 @@ int main() {
         signals_and_streaming(); avoidance(); warnings(); scheduled_footprints(); service_neighbours();
         crossing_clearance();
         crossing_clearance(true); queue_beyond_crossing();
-        opposing_turns(); deadlock_recovery(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
+        opposing_turns(); deadlock_recovery(); external_waits_are_not_deadlocks(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
         closed_lane(); spline_seam(); changing_neighbours();
         retained_occupancy(); moving_neighbours(); parallel_traffic(); worker_traffic(); interpolated_traffic();
         road_observer(); merging_car(); articulated_player();
-        adaptive_response(); adaptive_queue(); clear_exit();
+        seamless_spawning(); adaptive_response(); adaptive_queue(); clear_exit();
         following_around_bend(false); following_around_bend(true);
         worker_traffic(TrafficModel::Adaptive);
     }

@@ -74,7 +74,8 @@ def main():
         for name in ("README.md", "LICENSE"):
             shutil.copy2(ROOT / name, stage / name)
         for directory, dependency in (("diligent-licenses", "DiligentCore"),
-                                      ("imgui-licenses", "DearImGui")):
+                                      ("imgui-licenses", "DearImGui"),
+                                      ("fsr-licenses", "AMD-FSR1")):
             notices = args.build / directory
             if notices.is_dir():
                 shutil.copytree(notices, stage / "third-party-licenses" / dependency)

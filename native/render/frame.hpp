@@ -300,6 +300,8 @@ struct Frame {
     std::vector<Mirror> mirrors;
     MirrorSettings mirror_settings;
     bool mipmaps=true;
+    int anisotropy=8, render_scale=100;
+    bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false, dlss=false;
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
     float min_object_size=0, min_mirror_object_size=0;

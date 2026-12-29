@@ -32,6 +32,36 @@ std::uint8_t pixel(const Image& image,int x,int y,int channel) {
     return image.rgba.at((std::size_t(y)*image.width+x)*4+channel);
 }
 
+void temporal_motion(Device &device) {
+    Frame f;
+    f.width=480; f.height=300; f.camera.aspect=1.6f;
+    f.environment.sky_enabled=false; f.environment.shadows=false;
+    f.motion_vectors=true;
+    auto &draw=f.draws.emplace_back(); draw.mesh=rectangle("");
+    draw.source={Layer::Cars,123};
+    device.render(f);
+    auto first=device.capture();
+    check(pixel(first,240,150,0)<80,"first motion frame has no history");
+    device.render(f);
+    auto stationary=device.capture();
+    check(std::abs(int(pixel(stationary,240,150,0))-128)<=1 &&
+          std::abs(int(pixel(stationary,240,150,1))-128)<=1,"stationary geometry produces zero motion");
+    draw.world=Mat4::translation({.3f,.1f,0});
+    device.render(f);
+    auto moving=device.capture();
+    check(pixel(moving,240,150,0)<100 && pixel(moving,240,150,1)>133,"moving object produces signed pixel displacement");
+    f.camera.position.x=.3f;
+    device.render(f);
+    auto camera=device.capture();
+    check(pixel(camera,240,150,0)>155,"camera motion has the opposite displacement");
+    draw.source.id=124;
+    device.render(f);
+    check(pixel(device.capture(),240,150,0)<80,"new actor does not borrow previous pose");
+    f.motion_vectors=false;
+    device.render(f);
+    device.reset_cache();
+}
+
 // Over 8 MiB of surface constants in a single view. Tiny repeated parts keep
 // fragment work small while exercising growth, offset changes and reuse of
 // the same descriptor with new transforms and colors.
@@ -1349,6 +1379,11 @@ void resources(SDL_Window* window) {
         check(textures.get(empty,"same",false).image.RawPtr()==color_texture.image.RawPtr() &&
               textures.get(empty,"same",true).image.RawPtr()==linear_texture.image.RawPtr(),
               "both formats reuse their own upload");
+        auto old_view=diligent::Handle<Diligent::ITextureView>(color_texture.view(textures.samplers));
+        textures.set_anisotropy(1);
+        check(color_texture.view(textures.samplers)!=old_view.RawPtr() &&
+              color_texture.view(textures.samplers)->GetSampler()->GetDesc().MinFilter != Diligent::FILTER_TYPE_ANISOTROPIC,
+              "live anisotropy changes immutable texture views");
         textures.set_mipmaps(false);
         check(!textures.mipmaps,"mipmap switch applies to both texture maps");
         textures.clear();
@@ -1674,6 +1709,36 @@ int main(int argc,char** argv) try {
             min_y=std::min(min_y,y);max_y=std::max(max_y,y);
         }
     check(max_y-min_y>max_x-min_x && max_y>min_y,"rotated overlay text");
+    for (int scale : {50, 200}) {
+        f.render_scale=scale;
+        f.anisotropy=1;
+        dev->render(f);
+        const auto scaled=dev->capture();
+        check(scaled.width==first.width && scaled.height==first.height, "scaled world keeps output resolution");
+        check(pixel(scaled,240,150,1)>130 && pixel(scaled,240,150,0)<65 &&
+              pixel(scaled,330,150,0)>130 && pixel(scaled,400,40,1)>190, "scaled world and native overlay orientation");
+    }
+    f.render_scale=100;
+    f.anisotropy=8;
+    f.edge_aa=true;
+    dev->render(f);
+    const auto smoothed=dev->capture();
+    check(smoothed.rgba!=first.rgba && pixel(smoothed,240,150,1)>130 &&
+          pixel(smoothed,400,40,1)==pixel(first,400,40,1), "edge filter smooths world and preserves native UI");
+    f.edge_aa=false;
+    f.render_scale=75;
+    dev->render(f);
+    const auto linear_scale=dev->capture();
+    f.fsr1=true;
+    dev->render_frozen(f,false);
+    const auto fsr=dev->capture();
+    check(fsr.rgba!=linear_scale.rgba && fsr.width==first.width && fsr.height==first.height &&
+          pixel(fsr,240,150,1)>130 && pixel(fsr,330,150,0)>130 &&
+          pixel(fsr,400,40,1)==pixel(first,400,40,1), "FSR 1 upscales and sharpens world before native UI");
+    dev->render_frozen(f,true);
+    check(dev->capture().rgba==fsr.rgba, "FSR frozen background is deterministic");
+    f.fsr1=false;
+    f.render_scale=100;
     dev->render_frozen(f,false);
     check(dev->capture().rgba==first.rgba,"frozen background matches ordinary frame");
     dev->present();
@@ -1866,6 +1931,7 @@ int main(int argc,char** argv) try {
                   "reading a duration preserves it until the next interval");
         }
     }
+    temporal_motion(*dev);
     std::cout<<"Diligent rendering test passed\n";
     return 0;
 } catch(const std::exception& ex) {

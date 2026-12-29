@@ -8,10 +8,16 @@ using namespace Diligent;
 namespace {
 #include "flare.frag.h"
 #include "flare.vert.h"
+#include "fsr.frag.h"
+#include "fsr.vert.h"
 #include "indirect_shadow.frag.h"
 #include "indirect_shadow.vert.h"
 #include "indirect_surface.frag.h"
 #include "indirect_surface.vert.h"
+#include "motion.frag.h"
+#include "temporal_inputs.vert.h"
+#include "temporal_inputs.frag.h"
+#include "motion.vert.h"
 #include "overlay.frag.h"
 #include "overlay.vert.h"
 #include "particle.frag.h"
@@ -58,6 +64,12 @@ Stages stages(Pass pass) {
     return {"Overlay", overlay_vert, overlay_frag};
   case Pass::UiMesh:
     return {"Indexed UI", ui_mesh_vert, ui_mesh_frag};
+  case Pass::Fsr:
+    return {"FidelityFX FSR 1", fsr_vert, fsr_frag};
+  case Pass::Motion:
+    return {"Temporal motion and depth", motion_vert, motion_frag};
+  case Pass::TemporalInputs:
+    return {"Temporal inputs", temporal_inputs_vert, temporal_inputs_frag};
   }
   throw std::logic_error("Unknown Diligent pass");
 }
@@ -126,6 +138,7 @@ InputLayoutDesc layout(Pass pass) {
     return {surface, std::size(surface)};
   case Pass::IndirectShadow:
   case Pass::Shadow:
+  case Pass::Motion:
     return {shadow, std::size(shadow)};
   case Pass::Stars:
     return {stars, std::size(stars)};
@@ -150,7 +163,8 @@ Program::Program(const Context &context, Pass type, std::size_t bytes,
   vertex = shader(gpu, name, SHADER_TYPE_VERTEX, code.vertex);
   fragment = shader(gpu, name, SHADER_TYPE_PIXEL, code.fragment);
   if (pass != Pass::Surface && pass != Pass::Shadow && pass != Pass::Overlay &&
-      pass != Pass::IndirectSurface && pass != Pass::IndirectShadow)
+      pass != Pass::IndirectSurface && pass != Pass::IndirectShadow &&
+      pass != Pass::Motion)
     constants = buffer(gpu, name, BIND_UNIFORM_BUFFER, bytes);
   if (pass == Pass::Surface || pass == Pass::IndirectSurface) {
     block_size += surface_tail;
@@ -194,7 +208,7 @@ Handle<IPipelineState> Program::create_pipeline(RasterState raster) {
   pipeline.PrimitiveTopology =
       (pass == Pass::Surface || pass == Pass::Shadow || pass == Pass::Sky ||
        pass == Pass::UiMesh || pass == Pass::IndirectSurface ||
-       pass == Pass::IndirectShadow)
+       pass == Pass::IndirectShadow || pass == Pass::Motion)
           ? PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
           : PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
   pipeline.DSVFormat = gpu.depth_format;
@@ -211,7 +225,19 @@ Handle<IPipelineState> Program::create_pipeline(RasterState raster) {
     pipeline.RasterizerDesc.SlopeScaledDepthBias = 1.7f;
   } else {
     pipeline.NumRenderTargets = 1;
-    pipeline.RTVFormats[0] = gpu.color_format;
+    pipeline.RTVFormats[0] =
+        pass == Pass::Motion ? TEX_FORMAT_RGBA32_FLOAT : gpu.color_format;
+    // The diagnostic field uses conventional top-left rows, reversing winding.
+    if (pass == Pass::Motion)
+      pipeline.RasterizerDesc.FrontCounterClockwise = false;
+  }
+  if (pass == Pass::TemporalInputs) {
+    pipeline.NumRenderTargets=4;
+    pipeline.RTVFormats[0]=TEX_FORMAT_RGBA16_FLOAT;
+    pipeline.RTVFormats[1]=TEX_FORMAT_RG16_FLOAT;
+    pipeline.RTVFormats[2]=TEX_FORMAT_R32_FLOAT;
+    pipeline.RTVFormats[3]=TEX_FORMAT_R8_UNORM;
+    pipeline.DSVFormat=TEX_FORMAT_UNKNOWN;
   }
   if (raster.blend) {
     auto &target = pipeline.BlendDesc.RenderTargets[0];
@@ -246,7 +272,7 @@ Program::Binding Program::bind(IPipelineState *state,
         std::string("Cannot allocate Diligent resources for ") + name);
   for (auto stage : {SHADER_TYPE_VERTEX, SHADER_TYPE_PIXEL}) {
     auto *params = result->GetVariableByName(stage, "Params");
-    if (pass == Pass::Surface || pass == Pass::Shadow) {
+    if (pass == Pass::Surface || pass == Pass::Shadow || pass == Pass::Motion) {
       if (!params)
         throw std::runtime_error(std::string("Missing packet constants for ") +
                                  name);

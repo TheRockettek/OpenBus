@@ -269,7 +269,7 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   if (columns)
     form.fill({479, 60, 1, 398}, theme::line);
   const auto note =
-      page == SettingsTab::Graphics  ? "View distance changes on the next drive"
+      page == SettingsTab::Graphics  ? "View distance applies on the next drive"
       : page == SettingsTab::Mirrors ? "Changes apply when you choose Apply"
       : page == SettingsTab::Sound
           ? (s.options.audio ? "Changes apply when you choose Apply"

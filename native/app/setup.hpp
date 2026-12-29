@@ -11,6 +11,7 @@ std::vector<std::string> map_names(const Content&);
 std::vector<std::string> bus_names(const Content&,bool drivers_only);
 bool inspect_or_prepare(Options&);
 
+class Session;
 class Setup {
     struct Data;
     std::unique_ptr<Data> data;
@@ -29,8 +30,13 @@ public:
     void error(std::string message);
     void hover(float x,float y,int width,int height);
     void wheel(int offset);
+    void zoom(float amount,float x,float y,int width,int height);
+    void release_map();
+    void scheduled_buses(const Session&);
     bool leave_page();
     bool home() const;
+    bool audit_pending() const;
+    bool preview_pending() const;
     StartScreen::Action requested();
     void driver(const Options&);
     void preferences(const Options&);

@@ -18,6 +18,37 @@ Times are milliseconds. Host time includes presentation. GPU work overlaps host 
 
 The primary and reflected workloads matched on every row. The strict comparison passed Kowloon, Grundorf and Berlin. It flagged Porto and London for two fewer overlay items on every frame. Those starts have no service line. The [driving header](../native/app/interface.cpp) omits the empty line badge and its placeholder text. Keep the original captures and record this difference when reviewing a new baseline. These figures describe one machine and a short route segment.
 
+## World render scale and spawn-policy smoke comparison
+
+The Windows Clang-cl Release build ran hardware Vulkan on the GeForce RTX 3080 Ti at a 1280 x 720 output. Each case used 20 warmup frames and 120 measured frames with four fixed ticks per frame (11.2 simulated seconds including warmup). Driving aids were enabled, audio and VSync disabled, 500 m range, all mirrors every frame with no mirror FPS cap. Kowloon used the 8A automatic service with 100 cars, 100 walkers, 50 scheduled bus targets and 20% passenger demand. Grundorf used the automatic tutorial service with 24 cars, 20 walkers and eight scheduled bus targets. The hidden hardware captures avoid desktop compositor variability. All five runs completed in under four wall-clock seconds each.
+
+| Map / option | Host median / p95 / p99 (ms) | GPU median / p95 / p99 (ms) | Median primary calls | Median mirror triangles | Host frames under 1 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Kowloon 100% | 1.542 / 4.586 / 8.153 | 0.735 / 0.953 / 1.143 | 2,123 | 866,787 | 0 / 120 |
+| Kowloon 75% | 1.590 / 4.860 / 7.916 | 0.646 / 0.848 / 0.949 | 2,123 | 866,787 | 0 / 120 |
+| Kowloon Adaptive + seamless | 1.643 / 4.164 / 8.236 | 0.689 / 0.942 / 1.040 | 2,084 | 887,936 | 0 / 120 |
+| Grundorf 100% | 0.901 / 1.177 / 1.354 | 0.309 / 0.339 / 0.393 | 232 | 184,672 | 83 / 120 |
+| Grundorf 75% | 0.943 / 1.219 / 1.467 | 0.262 / 0.292 / 0.351 | 232 | 184,672 | 68 / 120 |
+
+The 100% and 75% pairs match every recorded tick, primary draw count and triangle count, mirrored view and triangle count, and overlay count. GPU p95 fell by about 11% in Kowloon and 14% in Grundorf; host p95 rose slightly in both single runs. The traffic case changes the workload, with 179 agents at the final tick versus 194 in Vanilla. Its timing is a separate smoke measurement. Matched native, 75% and supersampled screenshots were reviewed for main scene alignment, mirror orientation and native UI placement. Keep `build/quality/graphics-traffic-options/manifest.json`, the five CSVs, diagnostic records and six PNG captures for reproduction. These short runs support correctness and a GPU-time observation, and longer matching runs are needed to assess host throughput and traffic outcomes.
+
+### FSR 1 and spatial edge smoothing
+
+A separate isolated Release build added the pinned FSR 1 EASU and RCAS pipeline and the contrast-gated edge filter. The final binary and SHA-256, exact case arguments, eight 120-sample CSVs and image captures are in `build/quality/graphics-traffic-options/spatial-final/`. These are the same two map workloads and hardware settings as the preceding comparison. The four modes on each map match every recorded primary and reflected workload and UI count.
+
+| Map / option | Host median / p95 / p99 (ms) | GPU median / p95 / p99 (ms) |
+| --- | ---: | ---: |
+| Kowloon native | 1.677 / 5.242 / 14.170 | 0.712 / 0.955 / 1.066 |
+| Kowloon linear 75% | 1.759 / 5.094 / 8.656 | 0.657 / 1.022 / 1.103 |
+| Kowloon FSR 1 75% | 1.823 / 4.992 / 8.596 | 0.679 / 0.883 / 1.018 |
+| Kowloon spatial edge smoothing | 1.814 / 5.302 / 8.605 | 0.722 / 0.936 / 1.228 |
+| Grundorf native | 0.941 / 1.167 / 1.387 | 0.328 / 0.357 / 0.413 |
+| Grundorf linear 75% | 0.971 / 1.232 / 1.478 | 0.262 / 0.291 / 0.347 |
+| Grundorf FSR 1 75% | 0.958 / 1.234 / 1.401 | 0.301 / 0.327 / 0.387 |
+| Grundorf spatial edge smoothing | 1.039 / 1.521 / 2.061 | 0.332 / 0.361 / 0.421 |
+
+The FSR1 captures show the expected spatial sharpening and preserved native-resolution overlay. The 125% UI captures enlarge the anchored route header, gauges and minimap without changing the world. Other workspace build processes ran during portions of this short comparison, so use the timings as a feature smoke check with synchronized GPU data. Repeat with an otherwise idle host and longer representative travel before making throughput claims.
+
 ## What to measure next
 
 1. **Porto primary submission.** A separate 1 km diagnostic view contained about 18,000 packets, 16,845 static packets and 380 depth-state changes. The planner could retain the sorted static order, yet the main thread still rebuilt many [indirect commands](../native/render/diligent/indirect.cpp). Measure argument assembly, descriptor changes, buffer uploads and driver calls separately. Try reusing larger spans across compatible passes. Verify first-instance indices, depth writes, glass order, day/night switches and texture-table rollover against the direct Vulkan path. A separate list of weak mesh owners gave no consistent improvement across four maps.
@@ -25,7 +56,7 @@ The primary and reflected workloads matched on every row. The strict comparison 
 3. **Travel and late frames.** Separate frames advancing the 50 Hz simulation from interpolated frames. Cross those groups with the number of mirrors updated. Inspect the slowest rows in the local Perfetto Trace Processor for traffic synchronization, vehicle scripts, approaching trains, tile publication, audio preparation and texture uploads. Repeat the same bridge, junction and tile transition warm and cold. Record p99, worst row, consecutive misses and final GPU drain. Compare input-to-present latency as well as throughput before considering another frame in flight.
 4. **Navigation and HUD.** In matched 2,130-frame drives with baked roads, route bounds reduced median UI preparation from 55 to 29 µs in Berlin and 28 to 18 µs in Kowloon. Porto stayed at 22 µs. Check tile boundaries, same-map service changes, sharp turns, perspective buildings, mirror clearance and high-DPI labels. Keep route, traffic and player markers live. Compare captured pixels before accepting any change to the default roads.
 5. **Adaptive traffic.** Compare Vanilla and Adaptive with the same seeds, schedules and spawn targets. Measure queue discharge, headway distributions, hard braking, blocked junction time, pedestrian conflicts and bus punctuality alongside CPU cost. Prioritize merging, gap acceptance and yielding near stops. Run each model twice at both supported traffic cadences and compare [trajectory signatures](../tests/quality/traffic.cpp) within each configuration. Keep collision and signal decisions on completed simulation ticks.
-6. **Graphics after the CPU target.** Check sustained timings with audio, the driving UI, actual mirror cadence and a moving camera on more than one machine. The Vulkan sampler already uses up to 8× anisotropy on eligible textures. Investigate a selectable limit and measure texture shimmer and bandwidth. For temporal upscaling and frame generation, first validate previous transforms for scenery, articulated buses, traffic and wheels, disocclusion, camera cuts and mirror history. Composite the HUD at output resolution. Evaluate DLSS, AMD FidelityFX Super Resolution, XeSS and MetalFX against available devices and backends. Report real rendered frames, generated frames and latency separately. These integrations remain future work.
+6. **Graphics after the CPU target.** Check sustained timings with audio, the driving UI, actual mirror cadence and a moving camera on more than one machine. The Vulkan sampler has a selectable maximum anisotropy of 1 through 16, default 8. Measure texture shimmer and bandwidth across its settings. For temporal upscaling and frame generation, first validate previous transforms for scenery, articulated buses, traffic and wheels, disocclusion, camera cuts and mirror history. Composite the HUD at output resolution. Evaluate DLSS, temporal AMD FidelityFX Super Resolution, XeSS and MetalFX against available devices and backends. Report real rendered frames, generated frames and latency separately. These integrations remain future work.
 
 ## Reproduce the comparison
 
