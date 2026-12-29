@@ -10,7 +10,7 @@ Owns tests/ and its unlisted descendants.
 
 Keep default CTest offline with synthetic fixtures. Verify resolved symbolic links that leave and stay within a data directory when link creation is supported. Gate installation tests on explicit local content. Use temporary output directories. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
-- `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf instrumentation, qualified local/lambda labels, output naming, runtime capture suppression, frame sampling across threads, repeated-span limits, slow-span retention and unlimited capture.
+- `trace.cpp` and `trace_test.py` verify the tracing build with synthetic multithreaded calls, recursion, repeated exception unwinding, duration filtering, focused or detailed leaf instrumentation, qualified local/lambda labels, output naming, runtime capture suppression, frame sampling across threads, repeated-span limits, slow-span retention and unlimited capture. Exercise file-stream initialization before shutdown and validate full demangled signatures for both C++ ABIs.
 
 - Check static index batching across gaps, blend and material changes, independent mirror and shadow visibility, and single-part road bounds. Compare instanced scenery against separate draws across a tint change and a full transform array.
 - Renderer and host regressions cover per-view primitive culling, mirror cadence and cap, stagger scheduling, dynamic sizing and cache reuse, GPU vertex/index storage and live mipmap settings.
@@ -41,7 +41,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Verify rear-only exit availability, accepted-transfer exit selection, Kowloon fare-point approach and middle-door alighting, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states. The optional installed Kowloon journey verifies all five 8P calls with a 250 m scenery range.
 - Verify independent 10 Hz audio script defaults, elapsed time integration, same-tick redraw suppression, optional near and signal transition promotion, player 25/60 Hz execution with 50 Hz native time and retained passenger requests, cadence preference serialization and journal previews through version 11.
 
-- `steam_test.py` checks the optional Steam session app ID, shutdown lifecycle, flat initialization diagnostics and failure fallback with a synthetic library.
+- `steam_test.py` checks the optional Steam session app ID, shutdown lifecycle, flat initialization diagnostics and failure fallback with a synthetic library. Keep the synthetic library uninstrumented in tracing builds.
 
 ## Work Guidance
 

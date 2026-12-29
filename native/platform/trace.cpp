@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -122,6 +122,29 @@ std::string short_name(std::string_view signature) {
   std::string result;
   for (std::size_t i = 0; i < signature.size(); ++i) {
     const auto remaining = signature.substr(i);
+    if (remaining.starts_with("`anonymous namespace'::")) {
+      result += "local::";
+      i += std::string_view("`anonymous namespace'::").size() - 1;
+      continue;
+    }
+    // MS ABI local scopes quote the enclosing function and number its block.
+    if (remaining.starts_with("'::`")) {
+      const auto end = remaining.find("'::", 4);
+      if (end != std::string_view::npos) {
+        i += end + 2;
+        result += "::";
+        continue;
+      }
+    }
+    if (remaining.starts_with("<lambda_")) {
+      const auto end = remaining.find('>');
+      if (end != std::string_view::npos) {
+        result += "lambda#";
+        result += remaining.substr(8, end - 8);
+        i += end;
+        continue;
+      }
+    }
     if (remaining.starts_with("(anonymous namespace)::")) {
       result += "local::";
       i += std::string_view("(anonymous namespace)::").size() - 1;
@@ -187,6 +210,11 @@ std::string short_name(std::string_view signature) {
       }
       const auto end = balanced_end(i, '(', ')');
       if (end != std::string_view::npos &&
+          signature.substr(end).starts_with("'::`")) {
+        i = end - 1;
+        continue;
+      }
+      if (end != std::string_view::npos &&
           signature.substr(end).starts_with("::")) {
         i = end - 1;
         continue; // Enclosing function scope, not the final argument list.
@@ -201,6 +229,8 @@ std::string short_name(std::string_view signature) {
   const auto space = result.rfind(' ', op);
   if (space != std::string::npos)
     result.erase(0, space + 1);
+  if (result.starts_with('`'))
+    result.erase(0, 1);
 
   // These nested overloads otherwise combine into one misleading asset
   // loading total in Perfetto's name-based aggregation.
@@ -228,13 +258,31 @@ public:
     if (path.empty())
       return;
     path += ".symbols";
-    std::ifstream input(path);
+    // This can run after C++ locale facets have been destroyed. Use buffered
+    // C stdio so symbol resolution does not depend on iostream shutdown order.
+#ifdef _WIN32
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> input(
+        _wfopen(path.c_str(), L"r"), &std::fclose);
+#else
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> input(
+        std::fopen(path.c_str(), "r"), &std::fclose);
+#endif
+    if (!input)
+      return;
     std::string line;
-    while (std::getline(input, line)) {
+    char chunk[4096];
+    while (std::fgets(chunk, sizeof(chunk), input.get())) {
+      line += chunk;
+      if (!line.ends_with('\n') && !std::feof(input.get()))
+        continue;
+      if (line.ends_with('\n'))
+        line.pop_back();
+      const auto record = std::move(line);
+      line.clear();
       char *end = nullptr;
       const auto address =
-          static_cast<Address>(std::strtoull(line.c_str(), &end, 16));
-      if (end == line.c_str() || *end != ' ' || end[1] == '\0' || end[2] != ' ')
+          static_cast<Address>(std::strtoull(record.c_str(), &end, 16));
+      if (end == record.c_str() || *end != ' ' || end[1] == '\0' || end[2] != ' ')
         continue;
       const char type = end[1];
       if (type != 'T' && type != 't' && type != 'W' && type != 'w')

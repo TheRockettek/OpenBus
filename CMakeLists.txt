@@ -84,6 +84,8 @@ if(OPENBUS_ENABLE_TRACING)
             # clang-cl otherwise ignores these GNU-style driver flags.
             target_compile_options(openbus_trace PRIVATE /clang:-fno-omit-frame-pointer)
             add_compile_options(/clang:-finstrument-functions-after-inlining /clang:-fno-omit-frame-pointer)
+            # Release PE executables normally lack the COFF table used by nm.
+            add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:/DEBUG:SYMTAB>)
         else()
             target_compile_options(openbus_trace PRIVATE -fno-omit-frame-pointer)
             add_compile_options(-finstrument-functions-after-inlining -fno-omit-frame-pointer)
@@ -226,7 +228,8 @@ if(OPENBUS_BUILD_DESKTOP)
         if(OPENBUS_ENABLE_TRACING)
             set_property(TARGET steam-mock PROPERTY LINK_LIBRARIES "")
             get_target_property(steam_mock_options steam-mock COMPILE_OPTIONS)
-            list(REMOVE_ITEM steam_mock_options -finstrument-functions -finstrument-functions-after-inlining)
+            list(REMOVE_ITEM steam_mock_options -finstrument-functions
+                -finstrument-functions-after-inlining /clang:-finstrument-functions-after-inlining)
             set_property(TARGET steam-mock PROPERTY COMPILE_OPTIONS "${steam_mock_options}")
         endif()
         add_executable(steam-session-test tests/steam_session.cpp native/platform/steam.cpp)

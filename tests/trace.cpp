@@ -1,5 +1,6 @@
 #include <atomic>
 #include <chrono>
+#include <fstream>
 #include <thread>
 #include "platform/trace_detail.hpp"
 #include "platform/trace_frame.hpp"
@@ -88,6 +89,13 @@ using namespace std::chrono_literals;
 }
 
 int main(int argc, char **argv) {
+  // Exercise the C++ file-stream locale before the late trace finalizer runs.
+  // The symbol reader must remain usable after runtime locale teardown.
+  {
+    std::ifstream executable(argv[0], std::ios::binary);
+    if (executable.get() == std::char_traits<char>::eof())
+      return 1;
+  }
   if (argc > 1 && std::strcmp(argv[1], "repeat") == 0) {
     for (int i = 0; i < 2; ++i) {
       openbus::trace::FrameScope frame;

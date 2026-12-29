@@ -24,9 +24,15 @@ with tempfile.TemporaryDirectory() as directory:
     require(events, 'Missing trace events')
     require(all(event['ph'] == 'X' and event['dur'] >= 1 and event['ts'] >= 0
                 for event in events), 'Invalid complete event or sub-microsecond duration')
-    leaves = [event for event in events if event['name'] == 'trace_leaf' and event['args']['signature'] == 'trace_leaf()']
-    workers = [event for event in events if event['name'] == 'trace_worker' and event['args']['signature'] == 'trace_worker()']
-    recursive = [event for event in events if event['name'] == 'trace_recursive' and event['args']['signature'] == 'trace_recursive(unsigned int)']
+    def calls(name, arguments=''):
+        signatures = {f'{name}({arguments})',
+                      f'void __cdecl {name}({arguments or "void"})'}
+        return [event for event in events if event['name'] == name
+                and event['args']['signature'] in signatures]
+
+    leaves = calls('trace_leaf')
+    workers = calls('trace_worker')
+    recursive = calls('trace_recursive', 'unsigned int')
     require(len(leaves) == 3 * (1100 + 4 + 2 * 2100), 'Missing events from a full or partial thread batch')
     require(len(workers) == 3 and len({event['tid'] for event in workers}) == 3,
             'Expected three independent thread timelines')

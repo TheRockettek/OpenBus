@@ -14,6 +14,7 @@ Keep Windows and Linux semantics aligned for root containment, temporary files, 
 - `OPENBUS_TRACE_SPANS_PER_FRAME` limits repeated spans shorter than 100 µs per function and thread within desktop frame windows (default 8 in focused builds, 0 means unlimited and is the detailed-build default). Retain longer spans and all spans outside frame windows. Report the suppressed count in JSON.
 - `OPENBUS_TRACE_EVERY_N_FRAMES` optionally records selected desktop frame windows across threads, starting with the first frame. Omit calls crossing a window boundary; default `1` covers all frames. Headless tools have no sampling windows.
 - `trace_symbols.cmake` generates address-to-name maps beside traced executables. Preserve relocation-aware name resolution and independent thread timelines, including recovery from missing Clang exception-exit hooks. Use concise timeline labels that preserve lambda/local scopes and distinguish nested seasonal image overloads. Retain the entire demangled signature in event arguments.
+- Reject empty symbol maps. Read maps using C stdio so late trace finalization remains independent of C++ locale teardown.
 
 - `trace_detail.hpp` marks high-frequency implementation boundaries that omit compiler instrumentation in focused builds. `OPENBUS_TRACE_DETAILED=ON` restores those hooks. Keep cold operations and meaningful parent timings visible.
 
