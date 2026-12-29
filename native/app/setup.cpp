@@ -17,10 +17,6 @@ using Index = std::size_t;
 constexpr Index row_count = 12;
 constexpr float width = 798, height = 616;
 constexpr float first = 98, step = 440.f / row_count;
-using render::rgb;
-constexpr auto back = rgb(0x0c1e29), light = rgb(0xf2f6ef),
-               subtle = rgb(0xa7bec6), green = rgb(0x76edbc);
-constexpr auto accents = rgb(0x1c3644), yellow = rgb(0xffca76);
 constexpr std::array pages{"Service", "Conditions", "Situations", "Tutorials"};
 constexpr std::array<float, 4> columns{30, 159, 329, 485};
 constexpr float course_top = 152, course_height = 66;
@@ -1107,84 +1103,86 @@ void Setup::draw(render::Frame &f) const {
   }
   Canvas c(f);
   const float x = (c.w - width) * .5f, y = (c.h - height) * .5f;
-  c.box(0, 0, c.w, c.h, rgb(0x071923, .55f));
-  c.box(x, y, width, height, back, 18);
-  c.text(x + 30, y + 19, 13, "OMSI    /    NATIVE LINUX", green);
+  c.window(x, y, width, height);
+  c.text(x + 30, y + 19, 13, "OpenBus    /    Journey setup", theme::accent);
   c.text(x + 553, y + 20, 13,
          d.start         ? "Esc   Return to start screen"
          : d.has_journey ? "Esc   Return to current journey"
                          : "Esc   Close menu",
-         subtle, 216);
+         theme::muted, 216);
   const auto page = static_cast<Index>(d.page);
   const auto &left = columns;
   for (Index i = 0; i < pages.size(); ++i) {
     const bool on = i == page;
-    c.text(x + left[i], y + 44, 23, pages[i], on ? green : subtle, 170);
+    c.text(x + left[i], y + 44, 23, pages[i], on ? theme::accent : theme::muted,
+           170);
     if (on)
       c.line(x + left[i], y + 83,
              x + left[i] + std::array{89.f, 127.f, 118.f, 103.f}[i], y + 83,
-             green, 3);
+             theme::accent, 3);
   }
-  c.text(x + 611, y + 52, 15, "Pg Up / Down", subtle, 155);
-  c.line(x + 29, y + 86, x + width - 29, y + 86, accents);
+  c.text(x + 611, y + 52, 15, "Pg Up / Down", theme::muted, 155);
+  c.line(x + 29, y + 86, x + width - 29, y + 86, theme::control);
   if (d.page == SetupPage::Tutorials) {
     if (d.lessons.empty()) {
       c.text(x + 33, y + 165, 19,
              d.feedback.empty() ? "No local tutorial courses found"
                                 : d.feedback,
-             light, 732);
+             theme::text, 732);
       return;
     }
     const auto &selected = d.lessons.at(d.course);
-    c.box(x + 22, y + 102, 391, 38, accents, 7);
+    c.box(x + 22, y + 102, 391, 38, theme::control);
     c.text(x + 38, y + 110, 16,
-           "←     Lesson language     " + d.languages[d.language], green, 316);
-    c.text(x + 376, y + 110, 16, "→", green);
-    c.text(x + 445, y + 113, 14, "READ AND PRACTISE", subtle);
+           "←     Lesson language     " + d.languages[d.language],
+           theme::accent, 316);
+    c.text(x + 376, y + 110, 16, "→", theme::accent);
+    c.text(x + 445, y + 113, 14, "READ AND PRACTISE", theme::muted);
     for (Index i = 0; i < d.lessons.size(); ++i) {
       const auto &lesson = d.lessons[i];
       const float top = y + course_top + static_cast<float>(i) * course_height;
       const auto on = i == d.course;
-      c.box(x + 22, top, 391, course_height - 6, on ? green : accents, 7);
+      c.box(x + 22, top, 391, course_height - 6,
+            on ? theme::accent : theme::control);
       c.text(x + 38, top + 9, 18,
              std::to_string(lesson.number) + "     " + lesson.title,
-             on ? back : light, 358);
+             on ? theme::surface : theme::text, 358);
       c.text(x + 66, top + 34, 13, std::to_string(lesson.count) + " pages",
-             on ? back : subtle, 290);
+             on ? theme::surface : theme::muted, 290);
     }
-    c.box(x + 438, y + 152, 332, 183, accents, 7);
+    c.box(x + 438, y + 152, 332, 183, theme::control);
     if (!selected.illustration.empty())
       c.out.picture((x + 438) * c.scale, (y + 152) * c.scale, 332 * c.scale,
                     183 * c.scale, selected.illustration);
-    c.text(x + 440, y + 359, 16, "Use the Linux controls on each page.", light,
+    c.text(x + 440, y + 359, 16, "Each page lists its controls.", theme::text,
            323);
     c.text(x + 440, y + 387, 16, "Space   Practise      Shift + F1   Read",
-           green, 323);
+           theme::accent, 323);
     c.text(x + 30, y + 444, 15,
            "Each course starts in its saved bus and location. Use F7 to save "
            "your progress.",
-           subtle, 731);
-    c.box(x + 17, y + 493, width - 34, 44, green, 7);
+           theme::muted, 731);
+    c.box(x + 17, y + 493, width - 34, 44, theme::accent);
     c.text(x + 32, y + 502, 17,
-           "Enter    Start course " + std::to_string(selected.number), back,
-           682);
+           "Enter    Start course " + std::to_string(selected.number),
+           theme::surface, 682);
     const auto &message = d.feedback.empty() ? selected.problem : d.feedback;
     if (!message.empty())
-      c.text(x + 31, y + 548, 14, message, yellow, 730);
+      c.text(x + 31, y + 548, 14, message, theme::warning, 730);
     c.text(
         x + 31, y + 578, 14,
         "↑ ↓   Select      ← →   Language      Enter   Start      F10   Close",
-        subtle, 730);
+        theme::muted, 730);
     return;
   }
   if (d.page == SetupPage::Situations) {
-    c.text(x + 33, y + 94, 13, "SITUATION", subtle);
-    c.text(x + 414, y + 94, 13, "MAP", subtle);
-    c.text(x + 603, y + 94, 13, "LOCAL START", subtle);
+    c.text(x + 33, y + 94, 13, "SITUATION", theme::muted);
+    c.text(x + 414, y + 94, 13, "MAP", theme::muted);
+    c.text(x + 603, y + 94, 13, "LOCAL START", theme::muted);
     if (d.saves.empty()) {
-      c.text(x + 32, y + 158, 19, "No saved situations found", light);
+      c.text(x + 32, y + 158, 19, "No saved situations found", theme::text);
       if (!d.feedback.empty())
-        c.text(x + 32, y + 199, 14, d.feedback, yellow, 719);
+        c.text(x + 32, y + 199, 14, d.feedback, theme::warning, 719);
       return;
     }
     const auto start = d.first_situation();
@@ -1196,48 +1194,51 @@ void Setup::draw(render::Frame &f) const {
       const bool focus = i == d.situation_index;
       if (focus || i % 2)
         c.box(x + 17, r, width - 34, situation_height - 2,
-              focus ? green : accents, 6);
-      c.text(x + 33, r + 7, 15, saved.name, focus ? back : light, 362);
-      c.text(x + 414, r + 7, 15, saved.map, focus ? back : light, 171);
+              focus ? theme::accent : theme::control);
+      c.text(x + 33, r + 7, 15, saved.name,
+             focus ? theme::surface : theme::text, 362);
+      c.text(x + 414, r + 7, 15, saved.map,
+             focus ? theme::surface : theme::text, 171);
       c.text(x + 603, r + 8, 14, saved.date + "   " + saved.time.substr(0, 5),
-             focus ? back : subtle, 168);
+             focus ? theme::surface : theme::muted, 168);
     }
     const auto &record = d.saves[d.situation_index];
-    c.line(x + 27, y + 425, x + 771, y + 425, accents);
+    c.line(x + 27, y + 425, x + 771, y + 425, theme::control);
     c.text(x + 31, y + 432, 16, record.vehicle + "   •   " + record.service,
-           light, 512);
-    c.text(x + 546, y + 434, 14, record.weather, subtle, 218);
+           theme::text, 512);
+    c.text(x + 546, y + 434, 14, record.weather, theme::muted, 218);
     if (!record.vehicles.empty()) {
       const auto bus = record.vehicle_index
                            ? "#" + std::to_string(*record.vehicle_index) +
                                  "   " +
                                  record.vehicles.at(*record.vehicle_index)
                            : "Saved default";
-      c.box(x + 22, y + 455, width - 44, 29, accents, 5);
-      c.text(x + 32, y + 461, 14, "[   ←       Vehicle    " + bus, green, 664);
-      c.text(x + 721, y + 461, 14, "→   ]", green);
+      c.box(x + 22, y + 455, width - 44, 29, theme::control);
+      c.text(x + 32, y + 461, 14, "[   ←       Vehicle    " + bus,
+             theme::accent, 664);
+      c.text(x + 721, y + 461, 14, "→   ]", theme::accent);
     } else
       c.text(x + 31, y + 462, 13,
-             record.file.lexically_relative(d.content.root()).generic_string(),
-             subtle, 734);
-    c.box(x + 17, y + 493, width - 34, 44, green, 7);
-    c.text(x + 32, y + 502, 17, "Enter    Load situation", back, 480);
+             platform::utf8(record.file.lexically_relative(d.content.root())),
+             theme::muted, 734);
+    c.box(x + 17, y + 493, width - 34, 44, theme::accent);
+    c.text(x + 32, y + 502, 17, "Enter    Load situation", theme::surface, 480);
     c.text(x + 655, y + 504, 15,
            std::to_string(d.situation_index + 1) + " / " +
                std::to_string(d.saves.size()),
-           back, 102);
+           theme::surface, 102);
     const auto &message = d.feedback.empty() ? record.error : d.feedback;
     if (message.empty())
       c.text(x + 31, y + 548, 14,
              "Loads the saved position, date, service and weather with a "
              "stationary vehicle.",
-             subtle, 732);
+             theme::muted, 732);
     else
-      c.text(x + 31, y + 548, 14, message, yellow, 730);
+      c.text(x + 31, y + 548, 14, message, theme::warning, 730);
     c.text(x + 31, y + 578, 14,
            "↑ ↓   Select      ← →   Skip eight      [ ]   Vehicle      Enter   "
            "Load      F10   Close",
-           subtle, 730);
+           theme::muted, 730);
     return;
   }
   const bool conditions = d.page == SetupPage::Conditions;
@@ -1269,32 +1270,33 @@ void Setup::draw(render::Frame &f) const {
   for (Index i = 0; i < row_count; ++i) {
     const auto top = y + first + step * static_cast<float>(i);
     const bool focus = d.selected == i, go = i + 1 == row_count;
-    const auto color = focus ? back : light;
+    const auto color = focus ? theme::surface : theme::text;
     if (focus || go)
-      c.box(x + 17, top, width - 34, step - 3, focus ? green : accents, 6);
+      c.box(x + 17, top, width - 34, step - 3,
+            focus ? theme::accent : theme::control);
     c.text(x + 32, top + 7, 16, conditions ? condition_names[i] : labels[i],
-           focus ? back : (go ? green : subtle), 182);
+           focus ? theme::surface : (go ? theme::accent : theme::muted), 182);
     if (!go && focus) {
-      c.text(x + 224, top + 3, 22, "‹", back);
-      c.text(x + width - 45, top + 3, 22, "›", back);
+      c.text(x + 224, top + 3, 22, "‹", theme::surface);
+      c.text(x + width - 45, top + 3, 22, "›", theme::surface);
     }
     c.text(x + 255, top + 7, 16, values[i], color, 480);
   }
   const auto note = conditions ? d.feedback : d.status();
   if (!note.empty())
-    c.text(x + 31, y + 548, 14, note, yellow, 733);
+    c.text(x + 31, y + 548, 14, note, theme::warning, 733);
   else if (conditions)
     c.text(x + 31, y + 548, 14,
            "Changes apply to the new service. Historical changes can replace "
            "available lines.",
-           subtle, 730);
+           theme::muted, 730);
   else
     c.text(x + 31, y + 548, 14,
            "Choose a trip to set its departure time and nearest available "
            "entry point.",
-           subtle, 730);
+           theme::muted, 730);
   c.text(x + 31, y + 578, 14,
          "↑ ↓   Select      ← →   Change      Enter   Apply      F10   Close",
-         subtle, 730);
+         theme::muted, 730);
 }
 } // namespace openbus::app

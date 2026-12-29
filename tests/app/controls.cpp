@@ -25,10 +25,11 @@ struct Tester:Rig {
         key(SDL_SCANCODE_P);
         key(SDL_SCANCODE_F2);
         auto view=draw();
-        check(!view.mirrors.empty() && view.mirrors.size()<=3 && scene.interaction_count()>40 && !view.images.empty(),"cab view content");
+        check(!view.mirrors.empty() && view.mirrors.size()<=3 && !scene.visible_glass().empty() &&
+              scene.interaction_count()>40 && !view.images.empty(),"cab view content");
         const auto yaw=scene.cameras.yaw;
         scene.cameras.rotate(3.14159265f,0);
-        check(draw().mirrors.empty(),"looking away prepares no mirror camera");
+        check(draw().mirrors.empty() && scene.visible_glass().empty(),"looking away releases the mirror camera and HUD bounds");
         scene.cameras.yaw=yaw;
         key(SDL_SCANCODE_F3);
         check(scene.cameras.view==View::Exterior,"exterior");
@@ -59,6 +60,10 @@ struct Tester:Rig {
             return item.text=="100 m";
         }),"benchmark displays minimap");
         sim.options.benchmark.sweep_seconds=0;
+        sim.options.driving_aids=true;
+        Interface fixed(sim);
+        check(fixed.aids,"explicit driving aids outside a sweep");
+        sim.options.driving_aids=false;
         key(SDL_SCANCODE_F8);
         const auto aids=draw();
         check(ui.aids && sim.options.ui && !aids.ui.items.empty(),"optional driving aids");
@@ -75,6 +80,7 @@ struct Tester:Rig {
         world::Path distant;
         distant.points={origin+Point3{300,0,300},origin+Point3{400,0,300}};
         paths.push_back(distant);
+        ++sim.landscape.revision;
         const auto far=draw();
         const auto lines=[](const auto& frame) {
             return std::ranges::count_if(frame.ui.items,[](const auto& item) {
@@ -83,15 +89,47 @@ struct Tester:Rig {
         };
         check(lines(far)==lines(aids),"off-map minimap path contributes no strokes");
         paths.back().points={origin+Point3{-300,0,0},origin+Point3{300,0,0}};
+        ++sim.landscape.revision;
         const auto crossing=draw();
         check(lines(crossing)==lines(aids)+2,"road crossing the minimap retains both clipped strokes");
+        sim.options.baked_minimap=true;
+        const auto baked=draw();
+        const auto& roads=baked.images.at(":map/roads");
+        check(lines(baked)<lines(crossing) && roads && roads==draw().images.at(":map/roads"),
+              "baked road layer reused while vehicle markers remain live");
+        check(std::ranges::any_of(baked.ui.items,[&](const auto& item) {
+            return item.text==sim.state().line && item.x>900 && item.y>450;
+        }),"baked map keeps the live route number");
+        const auto here=sim.state().position;
+        auto& leg=sim.route.lines.emplace_back(65,here+Point3{-300,0,0});
+        ++sim.route.line_revision;
+        check(lines(draw())==lines(baked),"distant route contributes no strokes");
+        // The only visible segments straddle the boundary between stretches.
+        leg[32]=here+Point3{300,0,0};
+        ++sim.route.line_revision;
+        const auto rebound=draw();
+        check(lines(rebound)==lines(baked)+2 && roads==rebound.images.at(":map/roads"),
+              "live route crosses a stretch boundary without replacing the road tile");
+        sim.route.lines.pop_back();
+        ++sim.route.line_revision;
+        check(lines(draw())==lines(baked),"removed route leaves no cached segments");
+        distant.points={origin+Point3{900,0,900},origin+Point3{950,0,900}};
+        paths.push_back(distant);
+        ++sim.landscape.revision;
+        check(roads==draw().images.at(":map/roads"),
+              "remote landscape publication leaves the local road bitmap intact");
         paths.pop_back();
+        paths.pop_back();
+        ++sim.landscape.revision;
+        check(roads!=draw().images.at(":map/roads"),"published roads invalidate cached tile");
         sim.options.minimap_3d=true;
         sim.options.minimap_buildings=true;
         auto& buildings=sim.landscape.loaded.begin()->second.buildings;
         buildings.push_back({sim.state().transform()*Mat4::translation({15,0,45}),
                              {-4,0,-4},{4,12,4}});
         const auto perspective=draw();
+        check(!perspective.images.contains(":map/roads"),"perspective map always uses the live projection");
+        sim.options.baked_minimap=false;
         check(std::any_of(perspective.ui.items.begin(),perspective.ui.items.end(),[](const auto& item) {
             return item.kind==render::Overlay::Kind::Triangle;
         }),"perspective minimap draws simplified building faces");
@@ -147,18 +185,18 @@ struct Tester:Rig {
         key(SDL_SCANCODE_ESCAPE);
         check(!ui.frozen(),"close inspector");
         key(SDL_SCANCODE_ESCAPE);
-        check(ui.menu && ui.selected<0 && draw().ui.items.size()==11,"five-button pause form");
-        click(610,217);
+        check(ui.menu && ui.selected<0 && draw().ui.items.size()==15,"five-button pause form");
+        click(610,267);
         check(ui.menu && !ui.setup,"gap between rows");
-        ui.pointer(sim,576,514,1152,675,true);
+        ui.pointer(sim,576,480,1152,675,true);
         check(ui.menu && ui.menu_pressed==4 && !ui.quit,"quit waits for release");
-        ui.menu_release(sim,575,423,1152,675);
+        ui.menu_release(sim,575,412,1152,675);
         check(!ui.quit && ui.menu && !ui.settings.open(),"drag across rows cancels");
-        click(576,424);
+        click(576,412);
         check(ui.settings.open() && !ui.menu,"options via pause");
         key(SDL_SCANCODE_ESCAPE);
         key(SDL_SCANCODE_ESCAPE);
-        click(576,339);
+        click(576,350);
         check(ui.saves.open() && !ui.menu,"save via pause");
         key(SDL_SCANCODE_ESCAPE);
         key(SDL_SCANCODE_ESCAPE);
@@ -166,7 +204,7 @@ struct Tester:Rig {
         check(ui.selected==4,"pause wraps to quit");
         key(SDL_SCANCODE_DOWN);
         check(ui.selected==0,"pause wraps to continue");
-        click(620,158);
+        click(620,238);
         check(!ui.frozen(),"continue");
         sim.time(45000);
         check(sim.state().time==45000,"clock control");
@@ -364,18 +402,20 @@ struct Tester:Rig {
               "preferences pause");
         key(SDL_SCANCODE_RIGHT);
         key(SDL_SCANCODE_TAB);
+        key(SDL_SCANCODE_TAB);
         key(SDL_SCANCODE_LEFT);
         key(SDL_SCANCODE_ESCAPE);
         check(!ui.frozen() && sim.options.volume==initial && !sim.options.max_fps,"cancel preferences");
         open();
         key(SDL_SCANCODE_RIGHT);
-        key(SDL_SCANCODE_DOWN);key(SDL_SCANCODE_DOWN);
+        for(int row=0;row<4;++row) key(SDL_SCANCODE_DOWN); // View distance
         key(SDL_SCANCODE_RIGHT);
-        // The graphics tab includes cadence, FPS cap, scaling, staggering,
-        // mipmaps, shadows and particles before the deferred view distance.
-        for(int row=0;row<8;++row) key(SDL_SCANCODE_DOWN); // View distance
+        key(SDL_SCANCODE_TAB);
+        key(SDL_SCANCODE_DOWN); // Maximum mirror resolution
         key(SDL_SCANCODE_RIGHT);
-        click(460,72); // Sound
+        key(SDL_SCANCODE_UP);key(SDL_SCANCODE_UP); // Mirror distance
+        key(SDL_SCANCODE_RIGHT);
+        click(490,89); // Sound
         key(SDL_SCANCODE_LEFT);
         key(SDL_SCANCODE_TAB);
         const auto traffic=draw();
@@ -386,14 +426,15 @@ struct Tester:Rig {
         auto next=sim.options;
         ui.settings.apply_next(next);
         check(!ui.frozen() && sim.frame==frame && sim.options.max_fps==5 && sim.options.mirror_size==512 &&
-              sim.options.volume<initial && sim.options.range==1000 && next.range==1050,
+              sim.options.mirror_range==50 && sim.options.volume<initial &&
+              sim.options.range==1000 && next.range==1050,
               "live and next-service preferences");
         open();key(SDL_SCANCODE_HOME);key(SDL_SCANCODE_RETURN);
         next=sim.options;
         ui.settings.apply_next(next);
         check(next.range==1000 && next.volume==initial && !next.max_fps &&
               next.traffic_interval==1 && next.mirror_interval==2 && next.mirror_fps==60 &&
-              next.stagger_mirrors,"restore native defaults");
+              !next.mirror_range && next.stagger_mirrors,"restore native defaults");
     }
     void weather() {
         auto open=[&] {
@@ -450,49 +491,49 @@ struct Tester:Rig {
             start.draw(form);
             return std::any_of(form.ui.items.begin(),form.ui.items.end(),[&](const auto& i){return i.text==label;});
         };
-        check(start.home() && has("Start!") && has("Load latest state of map"),"initial startup form");
+        check(start.home() && has("Resume journey") && has("Resume last journey on this map"),"initial startup form");
         check(!start.click(10,97,1366,768),"ignore letterbox");
-        click(897,32);
+        click(897,130);
         check(start.leave_page() && start.home(),"map dropdown closes without leaving home");
-        click(135,381);
-        check(has("Select Day and Time..."),"time dialog from start");
+        click(135,324);
+        check(has("Date and time"),"time dialog from start");
         click(449,336);
-        check(start.leave_page() && !has("Select Day and Time..."),"dismiss time draft");
-        const auto saved=click(91,750);
+        check(start.leave_page() && !has("Date and time"),"dismiss time draft");
+        const auto saved=click(828,717);
         check(saved && openbus::key(saved->situation.filename().string())=="laststn.osn" &&
               !saved->explicit_time && !saved->menu && !saved->start_screen,"latest state preserved");
-        click(141,380);
+        click(141,318);
         start.digit(0);start.digit(9);
         start.tab(1);start.digit(1);start.digit(5);
         start.tab(1);start.digit(0);start.digit(8);
-        click(40+294,207+281);
-        check(has("9:15:08 AM") && !has("Select Day and Time..."),"apply date and time");
-        const auto changed=click(91,750);
+        click(692,525);
+        check(has("09:15:08") && !has("Date and time"),"apply date and time");
+        const auto changed=click(828,717);
         check(changed && changed->explicit_time && changed->time==33308 && changed->date==saved->date,
               "time draft reaches imported situation");
-        click(110,426);
-        const auto restored=click(91,750);
+        click(110,366);
+        const auto restored=click(828,717);
         check(restored && !restored->explicit_time && restored->time==saved->time,"use saved time again");
-        click(562,750);
+        click(207,721);
         check(start.requested()==StartScreen::Action::Settings,"open preferences");
-        click(205,227);
+        click(205,189);
         check(start.requested()==StartScreen::Action::Drivers,"open personnel file");
-        click(205,277);
+        click(367,189);
         check(start.requested()==StartScreen::Action::NewDriver,"open new driver form");
-        click(357,750);
+        click(357,728);
         check(!start.home() && start.leave_page() && start.home(),"tutorial picker and back");
-        click(634,101);click(91,750);
+        click(134,502);click(828,717);
         check(!start.home() && start.leave_page() && start.home(),"vehicle picker and back");
-        click(657,150);
-        if(has("Start opens all saved situations.")) {
-            click(91,750);
+        click(157,542);
+        if(has("No saved situations for this map")) {
+            click(828,717);
             check(!start.home() && start.leave_page(),"map without saved services can browse all");
         }
         if(!sim.content.find("Situations/Linie 5.osn").empty()) {
             auto berlin_options=start_options;
             berlin_options.map="Berlin-Spandau";
             Setup berlin(sim.content,berlin_options);
-            check(!berlin.click(657,150,1000,768),"select saved services");
+            check(!berlin.click(157,542,1000,768),"select saved services");
             render::Frame form;
             form.width=1000;form.height=768;
             berlin.draw(form);
@@ -500,11 +541,11 @@ struct Tester:Rig {
                 return item.text=="Line 5";
             }),"Berlin situation names");
         }
-        click(833,746);
+        click(84,720);
         check(start.requested()==StartScreen::Action::Quit && start.requested()==StartScreen::Action::None,
               "close request consumed once");
         key(SDL_SCANCODE_ESCAPE);
-        Rig::click(576,243);
+        Rig::click(576,296);
         check(ui.new_game && ui.setup && !ui.menu,"pause to start form");
         ui.new_game=ui.setup=false;
     }
@@ -1050,9 +1091,9 @@ void verify_commands(Options o,SDL_Window* window) {
     tap();
     check(menu.open(),"Alt from pause menu");
     test.key(SDL_SCANCODE_TAB);
-    test.click(625,215); // camera tab of the second-level list
+    test.click(625,225); // camera tab of the second-level list
     check(menu.selected()==A::Cab,"pointer tab");
-    test.click(355,254); // driver seat
+    test.click(355,268); // driver seat
     check(test.scene.cameras.view==View::Cab && !test.ui.frozen(),"pointer action");
     test.click(576,667);
     check(!menu.open(),"no invisible command target over the cab");
@@ -1121,7 +1162,7 @@ void verify_commands(Options o,SDL_Window* window) {
     test.click(1151,0);
     vehicle::Controls request{};
     for(int n=0;n<50;++n) request=test.input.controls(tick);
-    check(test.ui.mouse.engaged() && request.steer>.99f && request.throttle==1 && !request.brake,
+    check(test.ui.mouse.engaged() && request.steer>.99f && request.throttle==1 && request.brake==0,
           "mouse drive axes through SDL");
     SDL_Event mouse{};
     mouse.type=SDL_EVENT_MOUSE_MOTION;
@@ -1129,7 +1170,7 @@ void verify_commands(Options o,SDL_Window* window) {
     mouse.motion.y=675;
     test.input.event(mouse);
     request=test.input.controls(tick);
-    check(!request.steer && !request.throttle && request.brake==1,"mouse braking");
+    check(request.steer==0 && request.throttle==0 && request.brake==1,"mouse braking");
     test.key(SDL_SCANCODE_P);
     test.key(SDL_SCANCODE_P);
     check(test.ui.mouse.enabled() && !test.ui.mouse.engaged(),"pause cancels latched pointer");
@@ -1185,9 +1226,156 @@ void verify_desktop(Options options,SDL_Window* window,const fs::path& path) {
     std::cout<<"Input, pause, views, service switch, cab, fare desk and manual journey replay passed\n";
 }
 
+void verify_rail_presentation(Options options, SDL_Window* window) {
+    if(Content(options.root).find("maps/Berlin-Spandau/global.cfg").empty()) return;
+    options.map="Berlin-Spandau";
+    options.spawn=41;
+    options.cars=options.walkers=options.buses=0;
+    options.range=500;
+    options.schedule="none";
+    Rig test(options,window);
+    auto& scene=test.scene;
+    unsigned seen=0;
+    const auto rail=[](const render::Draw& d){return d.source.layer==render::Layer::Rail;};
+    for(int tick=0;tick<=2250;tick+=15) {
+        if(tick) test.advance(15);
+        const auto& held=scene.build_reused(1152,675);
+        const auto fresh=scene.build(1152,675);
+        const auto count=std::ranges::count_if(held.draws,rail);
+        check(count==std::ranges::count_if(fresh.draws,rail),"rail visibility differs");
+        if(!count) continue;
+        ++seen;
+        auto other=fresh.draws.begin();
+        for(const auto& d:held.draws) {
+            if(!rail(d)) continue;
+            other=std::find_if(other,fresh.draws.end(),rail);
+            check(other!=fresh.draws.end() && d.mesh==other->mesh && d.source.id==other->source.id &&
+                  d.world.m==other->world.m && d.model_origin==other->model_origin &&
+                  d.material_overrides()==other->material_overrides() &&
+                  d.material_bindings()==other->material_bindings(),"live rail placement and material order");
+            ++other;
+        }
+        for(const auto& [name,image]:fresh.images) {
+            const auto& same=held.images.at(name);
+            check(same==image || same->rgba==image->rgba,"live train display changed");
+        }
+    }
+    check(seen>=30,"approaching train was not visible");
+}
+
 void verify_presentation_interpolation(Options options,SDL_Window* window) {
+    // Exercise the road presentation worker against the independent serial
+    // build on both sides of the interpolation and scenery cache boundaries.
+    options.cars=100;
+    options.walkers=100;
     Rig test(options,window);
     auto& sim=test.sim;
+    const auto scenery_matches=[&](float fraction=1) {
+        const auto reference=test.scene.build(1152,675,fraction);
+        const auto clickable=test.scene.interaction_count();
+        const auto& actual=test.scene.build_reused(1152,675,fraction);
+        check(actual.draws.size()==reference.draws.size() && actual.images.size()==reference.images.size() &&
+              actual.lights.size()==reference.lights.size() && actual.flares.size()==reference.flares.size() &&
+              actual.mirrors.size()==reference.mirrors.size() && clickable==test.scene.interaction_count() &&
+              actual.contacts.size()==reference.contacts.size(),
+              "borrowed and independent presentation workloads");
+        for(std::size_t i=0;i<actual.mirrors.size();++i) {
+            const auto& a=actual.mirrors[i];
+            const auto& b=reference.mirrors[i];
+            check(a.camera==b.camera && a.width==b.width && a.height==b.height && a.texture==b.texture,
+                  "reused glass retains live camera and projection");
+        }
+        for(std::size_t i=0;i<actual.draws.size();++i) {
+            const auto& a=actual.draws[i];
+            const auto& b=reference.draws[i];
+            if(b.source.layer!=render::Layer::Scenery && b.source.layer!=render::Layer::Roads &&
+               b.source.layer!=render::Layer::Cars && b.source.layer!=render::Layer::Services &&
+               b.source.layer!=render::Layer::Pedestrians && b.source.layer!=render::Layer::Drivers &&
+               b.source.layer!=render::Layer::Player) continue;
+            check(a.source.layer==b.source.layer && a.source.id==b.source.id && a.world.m==b.world.m &&
+                  a.model_origin==b.model_origin && a.receives_headlights==b.receives_headlights &&
+                  a.stage==b.stage && a.mesh->materials==b.mesh->materials &&
+                  a.material_overrides()==b.material_overrides() && a.material_bindings()==b.material_bindings(),
+                  "scenery, traffic and cab match live placement, order and materials");
+        }
+        for(const auto& [name,image]:reference.images) {
+            const auto& other=actual.images.at(name);
+            check(other==image || other->rgba==image->rgba,"reused sign image matches independent build");
+        }
+        for(std::size_t i=0;i<actual.flares.size();++i)
+            check(actual.flares[i].position==reference.flares[i].position &&
+                  actual.flares[i].color==reference.flares[i].color &&
+                  actual.flares[i].direction==reference.flares[i].direction &&
+                  actual.flares[i].source.id==reference.flares[i].source.id &&
+                  actual.flares[i].source.layer==reference.flares[i].source.layer,
+                  "live lamp position, direction, color and ownership");
+        for(std::size_t i=0;i<actual.lights.size();++i)
+            check(actual.lights[i].position==reference.lights[i].position &&
+                  actual.lights[i].color==reference.lights[i].color &&
+                  actual.lights[i].source.layer==reference.lights[i].source.layer &&
+                  actual.lights[i].source.id==reference.lights[i].source.id,"local light order");
+        for(std::size_t i=0;i<actual.contacts.size();++i)
+            check(actual.contacts[i].position==reference.contacts[i].position &&
+                  actual.contacts[i].forward==reference.contacts[i].forward &&
+                  actual.contacts[i].strength==reference.contacts[i].strength &&
+                  actual.contacts[i].source.layer==reference.contacts[i].source.layer &&
+                  actual.contacts[i].source.id==reference.contacts[i].source.id,"contact shadow order");
+    };
+    scenery_matches();
+    scenery_matches();
+    test.scene.cameras.select(View::Cab,sim);
+    const auto main_camera=test.scene.build_reused(1152,675).camera;
+    for(const auto limit:{200,1500,0}) {
+        sim.options.mirror_range=limit;
+        scenery_matches();
+        const auto& frame=test.scene.build_reused(1152,675);
+        check(frame.camera==main_camera,"mirror distance leaves main view intact");
+        check(!frame.mirrors.empty(),"active cab mirror distance control");
+        const float expected=limit ? std::min(static_cast<float>(limit),main_camera.far_plane) : main_camera.far_plane;
+        for(const auto& mirror:frame.mirrors)
+            check(mirror.camera.far_plane==expected,"live mirror range is capped by the main view");
+    }
+    sim.options.mirrors=!sim.options.mirrors;
+    scenery_matches();
+    sim.options.mirrors=!sim.options.mirrors;
+    // At a fixed camera the sun, building occupancy and signals remain
+    // live. Changing the shadow setting can reveal offscreen placements.
+    const float original_time=sim.state().time;
+    const bool original_shadows=sim.options.shadows;
+    const auto original_range=sim.options.range;
+    sim.options.shadows=true;
+    sim.options.range=175;
+    scenery_matches();
+    scenery_matches();
+    sim.time(21.f*3600);
+    scenery_matches();
+    sim.options.hidden_layers.set(render::index(render::Layer::Parked));
+    sim.options.hidden_layers.set(render::index(render::Layer::Scenery));
+    scenery_matches();
+    sim.options.hidden_layers.reset();
+    scenery_matches();
+    sim.options.shadows=false;
+    scenery_matches();
+    sim.options.range=original_range;
+    sim.options.shadows=original_shadows;
+    sim.time(original_time);
+    scenery_matches();
+    // Change the visible sequence without advancing the simulation tick.
+    // Restored placements must never inherit the draw previously in that slot.
+    const auto complexity=sim.options.max_complexity;
+    sim.options.max_complexity=0;
+    scenery_matches();
+    sim.options.max_complexity=complexity;
+    scenery_matches();
+    sim.options.hidden_layers.set(render::index(render::Layer::Scenery));
+    scenery_matches();
+    sim.options.hidden_layers.reset();
+    scenery_matches();
+    test.scene.cameras.select(View::Exterior,sim);
+    scenery_matches();
+    scenery_matches();
+    test.scene.cameras.select(View::Cab,sim);
+    scenery_matches();
     auto retained=test.scene.build(1152,675);
     const auto player=std::ranges::find_if(retained.draws,[](const auto& draw) {
         return draw.source.layer==render::Layer::Player;
@@ -1207,6 +1395,11 @@ void verify_presentation_interpolation(Options options,SDL_Window* window) {
         sim.bus->command(vehicle::Action::ToggleParkingBrake);
     const vehicle::Controls drive{.throttle=.5f};
     test.advance(150,drive);
+    scenery_matches();
+    scenery_matches(.25f);
+    scenery_matches(.75f);
+    ++sim.landscape.revision;
+    scenery_matches();
     const auto next=test.scene.build(1152,675);
     check(!next.draws.empty() && retained.draws.size()>player_index &&
           retained.draws[player_index].mesh==retained_mesh &&
@@ -1227,8 +1420,22 @@ void verify_presentation_interpolation(Options options,SDL_Window* window) {
           "25 Hz player presentation matches traffic delay");
     check(sim.presentation_pose().m==current.m,"authoritative captures keep current pose");
     sim.reset(0);
+    scenery_matches();
     check(sim.presentation_pose(0).m==sim.state().transform().m,
           "teleport discards presentation history");
+    // Replenish after retaining both kinds. The traffic order now contains
+    // cars on either side of pedestrians, including in the interpolated view.
+    auto& road=sim.landscape.traffic;
+    road.spawn(10,12,sim.state().position,sim.options.range);
+    scenery_matches();
+    road.spawn(100,100,sim.state().position,sim.options.range);
+    check(std::ranges::adjacent_find(road.agents(),[](const auto& a,const auto& b) {
+              return a.kind==1 && b.kind==0;
+          })!=road.agents().end(),"replenishment interleaves actor kinds");
+    scenery_matches(.4f);
+    scenery_matches();
+    road.spawn(0,100,sim.state().position,sim.options.range);
+    scenery_matches();
 }
 }
 
@@ -1247,6 +1454,7 @@ int main(int argc,char** argv) try {
     verify_commands(o,window.get());
     verify_desktop(o,window.get(),argv[2]);
     verify_presentation_interpolation(o,window.get());
+    verify_rail_presentation(o,window.get());
     verify_workshop(o,window.get(),std::string(argv[2])+"-workshop");
     verify_saves(o,window.get());
     verify_couplings(o,window.get());

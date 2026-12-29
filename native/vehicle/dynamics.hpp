@@ -36,7 +36,7 @@ private:
 
     const Spec& spec;
     State& state;
-    Numbers& vars;
+    LocalVariables& vars;
     SurfaceQuery surface;
     SweepQuery collision;
     std::vector<Wheel> wheels;

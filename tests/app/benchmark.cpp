@@ -57,6 +57,25 @@ struct Delayed final:Provider {
     bool wait_idle() override {++c.drains;return true;}
     std::unique_ptr<render::RenderTimer> timer() override {return std::make_unique<Query>(c);}
 };
+void cadence() {
+    BenchmarkOptions options;
+    options.samples=1;
+    for (int hz : {24,50,60,120,144,240,1000}) {
+        options.display_hz=hz;
+        Benchmark benchmark(options,"test");
+        int ticks=0;
+        for (int i=1;i<=20*hz;++i) {
+            const auto [steps,fraction]=benchmark.advance();
+            ticks+=steps;
+            check(ticks==50*i/hz,"display cadence drift");
+            check(fraction==float(50*i%hz)/float(hz),"interpolation phase");
+        }
+    }
+    options.display_hz=0;
+    options.steps=4;
+    const auto [steps,fraction]=Benchmark(options,"test").advance();
+    check(steps==4 && fraction==1,"fixed benchmark uses authoritative pose");
+}
 void measure(Provider* device) {
     BenchmarkOptions opts;
     opts.samples=19;
@@ -67,6 +86,10 @@ void measure(Provider* device) {
         tick+=3;
         render::Frame f;
         f.width=800;f.height=480;
+        f.ui.box(0,0,40,40,render::rgb(0));
+        auto overlay=std::make_shared<render::OverlayMesh>();
+        overlay->batches.resize(2);
+        f.ui.mesh=overlay;
         if(bench) {
             bench->simulated(tick);
             bench->built();
@@ -78,6 +101,7 @@ void measure(Provider* device) {
         if(device) device->present();
     });
     auto frames=b.samples();
+    check(frames.front().overlays==3,"ordinary and indexed UI command counts");
     check(frames.size()==19 && frames.front().tick==13 && frames.back().tick==67,"warmup ticks");
     check(b.chart().find("Test&amp;&lt;chart&gt;")!=std::string::npos,"escaped backend");
     auto rows=b.csv();
@@ -122,6 +146,7 @@ void comparison() {
 }
 
 int main() try {
+    cadence();
     Provider fallback;
     Delayed delayed;
     measure(nullptr);

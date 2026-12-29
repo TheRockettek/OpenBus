@@ -163,6 +163,7 @@ struct Bus::Impl {
       return dynamics.clearance({x, y, z});
     };
     vm.seed = c.seed;
+    vm.locals.enable_index();
     vm.callback = [this](std::string_view name, Machine &machine) {
       return textures.handle(name, machine) ||
              service_callback(name, machine) || host.handle(name, machine);

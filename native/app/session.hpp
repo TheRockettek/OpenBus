@@ -81,6 +81,7 @@ public:
     void message(std::string value);
 private:
     std::array<std::vector<Mat4>,2> previous_poses;
+    bool collision_bypassed=false;
     friend class Journey;
     bool recording=false,overflow=false;
     std::vector<Command> commands,history;

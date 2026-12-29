@@ -20,6 +20,15 @@ std::string station(std::string_view value) {
   return result;
 }
 
+float wheel_rotation(const RailSpec &spec, const RailState &s) {
+  return s.metres * (s.reversed ? -1.f : 1.f) /
+         std::max(.25f, spec.wheel_diameter * .5f);
+}
+
+bool diesel(const std::string &family) {
+  return family == "br218" || family == "br132" || family == "ohe";
+}
+
 Numbers controls(const RailSpec &spec, const RailState &s,
                  const std::string &family) {
   // The frame transform already includes reversal. Select the local end
@@ -49,13 +58,12 @@ Numbers controls(const RailSpec &spec, const RailState &s,
     const auto name = start + (left ? "l" : "r");
     vars[name] = vars[name + "_e"] = std::clamp(s.doors, 0.f, 1.f);
   }
-  const float wheel = s.metres * (s.reversed ? -1.f : 1.f) /
-                      std::max(.25f, spec.wheel_diameter * .5f);
+  const float wheel = wheel_rotation(spec, s);
   for (std::size_t i = 0; i < spec.axles.size(); ++i) {
     const auto name = "wheel_rotation_" + std::to_string(i);
     vars[name + "_l"] = vars[name + "_r"] = wheel;
   }
-  if (family == "br218" || family == "br132" || family == "ohe") {
+  if (diesel(family)) {
     // Simplified traction request for visual-only timetable vehicles.
     // The speed range is used when a script-provided RPM is absent.
     const float throttle =
@@ -144,6 +152,30 @@ RailVisual::RailVisual(const Content &content, Library &library,
   }
 }
 
+const Numbers &RailVisual::channels(RailChannels &cache,
+                                    const RailState &state) const {
+  const RailChannels::Switches switches{
+      state.doors,      state.platform, state.reversed, state.headlights,
+      state.taillights, state.braking,  state.night};
+  // Diesel traction also changes the emitter frequencies and opacity.
+  if (cache.owner.lock() != model_ || cache.switches != switches ||
+      diesel(family_)) {
+    cache.values = controls(spec_, state, family_);
+    cache.switches = switches;
+    cache.wheels.clear();
+    for (const auto &[name, value] : cache.values)
+      if (name.starts_with("wheel_rotation_"))
+        cache.wheels.push_back(name);
+    cache.owner = model_;
+  } else {
+    cache.values.at("velocity") = state.speed * 3.6f;
+    const auto rotation = wheel_rotation(spec_, state);
+    for (const auto &name : cache.wheels)
+      cache.values.at(name) = rotation;
+  }
+  return cache.values;
+}
+
 RailFrame RailVisual::sample(const RailState &state, float screen_ratio) const {
   if (!std::isfinite(state.speed) || !std::isfinite(state.metres) ||
       !std::isfinite(state.doors) || !std::isfinite(screen_ratio) ||
@@ -173,10 +205,16 @@ RailFrame RailVisual::sample(const RailState &state, float screen_ratio) const {
       }
     }
   }
-  if (out.parts.empty() || out.substitute ||
-      model_->info().text_textures.empty())
-    return out;
-  auto &signs = out.signs;
+  if (!out.parts.empty() && !out.substitute)
+    out.signs = signs(state);
+  return out;
+}
+
+std::unordered_map<std::string, Text>
+RailVisual::signs(const RailState &state) const {
+  std::unordered_map<std::string, Text> signs;
+  if (model_->info().text_textures.empty())
+    return signs;
   if (!numbers_.empty())
     signs["number"] = numbers_[state.number_index % numbers_.size()];
   signs["terminus"] = from_utf8(state.destination);
@@ -190,6 +228,6 @@ RailFrame RailVisual::sample(const RailState &state, float screen_ratio) const {
     if (!t.roller.empty())
       signs["rollband_aktu"] = signs["rollband_neu"] = t.roller;
   }
-  return out;
+  return signs;
 }
 } // namespace openbus::assets

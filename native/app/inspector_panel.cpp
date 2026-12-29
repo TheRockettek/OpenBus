@@ -10,11 +10,6 @@ constexpr float width = 1084, height = 624, top = 124, stride = 29;
 constexpr std::size_t rows = 9, fields = 4;
 constexpr float tab_height =
     std::min(32.f, 454.f / static_cast<float>(tables.size()));
-constexpr auto mint = render::rgb(0x76edbc), white = render::rgb(0xf5f8f3),
-               gray = render::rgb(0xb7cace);
-constexpr auto dark = render::rgb(0x0c1e28), amber = render::rgb(0xffc768),
-               slate = render::rgb(0x29424f);
-constexpr auto bg = render::rgb(0x18313d);
 std::string display(std::string_view s) {
   if (s.empty())
     return "—";
@@ -139,31 +134,31 @@ void InspectorPanel::draw(render::Frame &f, const Session &s,
   }
   Canvas c(f);
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
-  c.box(0, 0, c.w, c.h, render::rgb(0x071623, .6f));
-  c.box(x, y, width, height, render::rgb(0x10242f, .99f), 16);
-  c.text(x + 26, y + 23, 25, "Scene inspector", white);
-  c.text(x + 250, y + 29, 18, std::string(tables[tab].name), mint, 230);
+  c.window(x, y, width, height);
+  c.text(x + 26, y + 23, 25, "Scene inspector", theme::text);
+  c.text(x + 250, y + 29, 18, std::string(tables[tab].name), theme::accent,
+         230);
   const auto remaining = s.options.hidden_layers.count();
   c.text(x + 504, y + 32, 14,
          "Tick   " + std::to_string(s.frame) + "    /    " +
              clock_string(s.state().time),
-         gray, 241);
+         theme::muted, 241);
   c.text(x + 760, y + 32, 14, std::to_string(remaining) + " hidden",
-         remaining ? amber : gray, 128);
+         remaining ? theme::warning : theme::muted, 128);
   const auto n = data.rows.size();
   c.text(x + 896, y + 32, 14,
          std::to_string(n ? row() + 1 : 0) + "   /   " + std::to_string(n) +
              (data.omitted ? "+" : ""),
-         white, 156);
-  c.box(x + 24, y + 71, width - 48, 1, slate);
+         theme::text, 156);
+  c.box(x + 24, y + 71, width - 48, 1, theme::control);
   for (std::size_t i = 0; i < tables.size(); ++i) {
     const auto at = y + 89 + tab_height * static_cast<float>(i);
     if (i == tab)
-      c.box(x + 23, at, 205, tab_height - 2, mint, 6);
+      c.box(x + 23, at, 205, tab_height - 2, theme::accent);
     c.text(x + 37, at + 5, 15, std::string(tables[i].name),
-           i == tab ? dark : gray, 181);
+           i == tab ? theme::well : theme::muted, 181);
   }
-  c.box(x + 247, y + 89, 813, 298, dark, 9);
+  c.box(x + 247, y + 89, 813, 298, theme::well);
   const auto cols = std::min(fields, data.columns.size());
   const bool is_layers = table() == TableId::Layers;
   const std::array<float, 5> positions =
@@ -173,16 +168,16 @@ void InspectorPanel::draw(render::Frame &f, const Session &s,
                   : std::array<float, 5>{262, 502, 1055, 1055, 1055};
   for (std::size_t i = 0; i < cols; ++i) {
     c.text(x + positions[i], y + 96, 14,
-           is_layers && i == 0 ? "Layer" : std::string(data.columns[i]), gray,
-           positions[i + 1] - positions[i] - 10);
+           is_layers && i == 0 ? "Layer" : std::string(data.columns[i]),
+           theme::muted, positions[i + 1] - positions[i] - 10);
   }
   if (!n)
-    c.text(x + 267, y + 164, 17, "No entries in this frame.", gray);
+    c.text(x + 267, y + 164, 17, "No entries in this frame.", theme::muted);
   for (auto j = first(); j < std::min(n, first() + rows); ++j) {
     const float at = y + top + static_cast<float>(j - first()) * stride;
     const auto focus = j == row();
     if (focus || j % 2 == 0)
-      c.box(x + 251, at, 805, 28, focus ? slate : bg, 5);
+      c.box(x + 251, at, 805, 28, focus ? theme::control : theme::row);
     const bool off = is_layers && s.options.hidden_layers[j];
     for (std::size_t i = 0; i < cols; ++i) {
       auto text = display(data.rows[j][i].display());
@@ -191,49 +186,52 @@ void InspectorPanel::draw(render::Frame &f, const Session &s,
       if (is_layers && i == 1)
         text = off ? "Hidden" : "On";
       c.text(x + positions[i], at + 5, 14, text,
-             off     ? amber
-             : focus ? mint
-                     : white,
+             off     ? theme::warning
+             : focus ? theme::accent
+                     : theme::text,
              positions[i + 1] - positions[i] - 9);
     }
   }
-  c.box(x + 247, y + 395, 813, 139, bg, 9);
+  c.box(x + 247, y + 395, 813, 139, theme::row);
   if (n) {
     const auto &values = data.rows[row()];
     if (is_layers) {
       const auto &layer = render::layers[row()];
-      c.text(x + 263, y + 409, 16, std::string(layer.description), white, 774);
+      c.text(x + 263, y + 409, 16, std::string(layer.description), theme::text,
+             774);
       c.text(x + 263, y + 443, 15,
-             "Command line    --hide " + std::string(layer.key), mint, 774);
+             "Command line    --hide " + std::string(layer.key), theme::accent,
+             774);
       c.text(x + 263, y + 476, 14,
              "Source counts are taken before filtering. Kept counts include "
              "parent visibility.",
-             gray, 775);
+             theme::muted, 775);
       c.text(x + 263, y + 503, 14,
              "Filtering only changes the image. Close this panel to resume "
              "driving.",
-             gray, 775);
+             theme::muted, 775);
     } else {
       const auto start = std::min(field, (values.size() - 1) / fields * fields);
       c.text(x + 263, y + 403, 13,
              "FIELDS    " + std::to_string(start + 1) + " – " +
                  std::to_string(std::min(values.size(), start + fields)) +
                  "    /    " + std::to_string(values.size()),
-             mint, 600);
+             theme::accent, 600);
       if (values.size() > fields) {
-        c.text(x + 946, y + 402, 17, "[   ‹", gray);
-        c.text(x + 1003, y + 402, 17, "›   ]", gray);
+        c.text(x + 946, y + 402, 17, "[   ‹", theme::muted);
+        c.text(x + 1003, y + 402, 17, "›   ]", theme::muted);
       }
       for (auto j = start; j < std::min(values.size(), start + fields); ++j) {
         const float at = y + 431 + 24 * static_cast<float>(j - start);
-        c.text(x + 263, at, 14, std::string(data.columns[j]), gray, 178);
-        c.text(x + 450, at, 14, display(values[j].display()), white, 590);
+        c.text(x + 263, at, 14, std::string(data.columns[j]), theme::muted,
+               178);
+        c.text(x + 450, at, 14, display(values[j].display()), theme::text, 590);
       }
     }
   }
   auto button = [&](float left, float w, const std::string &label) {
-    c.box(x + left, y + 555, w, 43, slate, 7);
-    c.text(x + left + 17, y + 566, 16, label, white, w - 30);
+    c.box(x + left, y + 555, w, 43, theme::control);
+    c.text(x + left + 17, y + 566, 16, label, theme::text, w - 30);
   };
   button(24, 204, "R   Show all layers");
   c.text(x + 249, y + 568, 14,
@@ -241,7 +239,7 @@ void InspectorPanel::draw(render::Frame &f, const Session &s,
              ? "Enter    Toggle layer       ← →    Category       ↑ ↓    Row"
              : "← →    Category       ↑ ↓    Row       [ ]    Fields      F5   "
                " Refresh",
-         gray, 526);
+         theme::muted, 526);
   button(780, 58, "↑");
   button(845, 58, "↓");
   button(914, 146, "Close");

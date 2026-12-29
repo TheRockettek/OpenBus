@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -69,11 +70,60 @@ struct Program {
     void add_constants(std::string_view source, const std::string& name);
 };
 
+// A hot interpreter can keep a small index of numeric map nodes. Insertion
+// and rehash preserve their addresses. Erasure and replacement drop the
+// borrowed entries before they can dangle. Readers see the ordinary map.
+class LocalVariables {
+    using Index = std::array<Numbers::value_type*,4096>;
+    Numbers values;
+    std::unique_ptr<Index> slots;
+    friend struct Machine;
+    float& lookup(const Instruction&);
+public:
+    LocalVariables() = default;
+    LocalVariables(Numbers source):values(std::move(source)) {}
+    LocalVariables(const LocalVariables& other):values(other.values) {
+        if (other.slots) enable_index();
+    }
+    LocalVariables(LocalVariables&&) = default;
+    LocalVariables& operator=(LocalVariables other) {
+        slots.swap(other.slots);
+        values.swap(other.values);
+        return *this;
+    }
+    void enable_index() { if (!slots) slots = std::make_unique<Index>(); }
+    operator const Numbers&() const { return values; }
+    Numbers release() && { slots.reset(); return std::move(values); }
+    bool operator==(const LocalVariables& other) const { return values == other.values; }
+    float& operator[](const std::string& name) { return values[name]; }
+    auto try_emplace(const std::string& name,float value) { return values.try_emplace(name,value); }
+    auto find(const std::string& name) { return values.find(name); }
+    auto find(const std::string& name) const { return values.find(name); }
+    bool contains(const std::string& name) const { return values.contains(name); }
+    float& at(const std::string& name) { return values.at(name); }
+    const float& at(const std::string& name) const { return values.at(name); }
+    auto begin() { return values.begin(); }
+    auto end() { return values.end(); }
+    auto begin() const { return values.begin(); }
+    auto end() const { return values.end(); }
+    auto size() const { return values.size(); }
+    bool empty() const { return values.empty(); }
+    void reserve(std::size_t size) { values.reserve(size); }
+    void clear() {
+        if (slots) slots->fill(nullptr);
+        values.clear();
+    }
+    auto erase(const std::string& name) {
+        if (slots) slots->fill(nullptr);
+        return values.erase(name);
+    }
+};
+
 struct Machine {
     std::array<float, 8> stack{};
     std::array<Text, 8> strings{};
     std::array<float, 10> cache{};
-    Numbers locals;
+    LocalVariables locals;
     Numbers system;
     std::unordered_map<std::string, Text> string_vars;
     std::uint32_t seed = 1;

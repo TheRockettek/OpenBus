@@ -1,9 +1,87 @@
 [
   [
+    "forget-cold-mirror",
+    "native/render/diligent/resources.cpp",
+    "if (cold_loads >= 4)\n    prefetch_frames = interval;",
+    "if (cold_loads >= 4)\n    prefetch_frames = 1;"
+  ],
+  [
+    "allow-cutout-occluder",
+    "native/render/occlusion.cpp",
+    "m.alpha_test || m.blend ||",
+    "m.blend ||"
+  ],
+  [
+    "stale-occlusion-eye",
+    "native/render/occlusion.cpp",
+    "length(camera.position - mask.eye.position) < motion",
+    "true"
+  ],
+  [
+    "alias-prefix-section",
+    "native/render/diligent/device.cpp",
+    "&lookup[packet.static_part]",
+    "&lookup[0]"
+  ],
+  [
+    "ignore-index-gap",
+    "native/render/plan.cpp",
+    "part.first_index - first == previous.indices",
+    "part.first_index >= first"
+  ],
+  [
+    "retain-compacted-offset",
+    "native/render/diligent/device.cpp",
+    "if (arena.sweep()) {",
+    "if (arena.sweep() && false) {"
+  ],
+  [
+    "retain-day-at-night",
+    "native/render/diligent/indirect.hpp",
+    "return variable && lit ? night : base;",
+    "return base;"
+  ],
+  [
+    "reuse-wrong-albedo-index",
+    "native/render/diligent/indirect.cpp",
+    "remap |= index != image.index;",
+    "remap = false;"
+  ],
+  [
+    "delay-interleaved-prefix",
+    "native/render/plan.cpp",
+    "if (at != prefix.end() && precedes(*at, group))",
+    "if (false && at != prefix.end() && precedes(*at, group))"
+  ],
+  [
+    "ignore-repeated-night-switch",
+    "native/render/diligent/indirect.cpp",
+    "if (packets[i].night_enabled(sky) != lit)",
+    "if (packets[i].night_enabled(sky) != lit && false)"
+  ],
+  [
+    "ignore-turning-sections",
+    "native/render/plan.cpp",
+    "(saved.camera == camera || same_visibility())",
+    "(saved.camera.position == camera.position || same_visibility())"
+  ],
+  [
+    "retain-stale-sampler",
+    "native/render/diligent/resources.cpp",
+    "mipmaps = enabled;\n  ++file_generation;\n  clear_staged();",
+    "mipmaps = enabled;\n  clear_staged();"
+  ],
+  [
     "reverse-stage",
     "native/render/plan.cpp",
-    "for (auto &groups : work.groups) {",
-    "for (auto &groups : std::views::reverse(work.groups)) {"
+    "for (std::size_t i = 0; i < work.groups.size(); ++i) {",
+    "for (std::size_t i = work.groups.size(); i-- != 0;) {"
+  ],
+  [
+    "drop-static-during-merge",
+    "native/render/plan.cpp",
+    "ordered = merged;",
+    "ordered = groups;"
   ],
   [
     "near-first",
@@ -14,8 +92,8 @@
   [
     "sort-authored-parts",
     "native/render/plan.cpp",
-    "draw.model_origin ? model_distance",
-    "draw.model_origin ? distance"
+    "return model_distance;",
+    "return distance;"
   ],
   [
     "ignore-no-z-write",
@@ -31,15 +109,27 @@
   ],
   [
     "centre-only-side-cull",
-    "native/render/frame.cpp",
+    "native/render/frame.hpp",
     "std::abs(p.x) <= tx_ * p.z + radius * nx_",
     "std::abs(p.x) <= tx_ * p.z"
   ],
   [
+    "stale-pooled-mesh",
+    "native/render/plan.cpp",
+    "if (it != cache.end() && it->second.owner.expired())",
+    "if (false && it != cache.end() && it->second.owner.expired())"
+  ],
+  [
+    "reuse-opaque-glass",
+    "native/render/plan.cpp",
+    "use ? use->blend : blended(sub.material())",
+    "use ? false : blended(sub.material())"
+  ],
+  [
     "disable-mirror-primitive-cull",
     "native/render/plan.cpp",
-    "if (!frustum.visible_box(box.center, box.half, local_view) ||\n            small_part(box))\n          continue;\n      }\n      const Packet",
-    "if (small_part(box))\n          continue;\n      }\n      const Packet"
+    "if (!included(frustum, box, local_view, contained, size_culling,\n                        scale))\n            continue;\n        }\n        const Packet",
+    "if (!included(frustum, box, local_view, true, size_culling,\n                        scale))\n            continue;\n        }\n        const Packet"
   ],
   [
     "disable-primary-primitive-cull",
@@ -50,8 +140,8 @@
   [
     "force-depth-write",
     "native/render/diligent/device.cpp",
-    "packet.depth_write(pass.blend)",
-    "true"
+    "packet.depth_write(pass.blend), !m.double_sided",
+    "true, !m.double_sided"
   ],
   [
     "disable-alpha-cutout",
@@ -69,7 +159,7 @@
     "invert-mirror-panel",
     "native/render/diligent/shaders/surface.frag",
     "vec4 texel=materialSample(albedo,t);",
-    "vec4 texel=materialSample(albedo,(layers & 256)!=0 ? vec2(t.x,1.-t.y) : t);"
+    "vec4 texel=materialSample(albedo,(params.layers & 256)!=0 ? vec2(t.x,1.-t.y) : t);"
   ],
   [
     "invert-world",
@@ -80,7 +170,7 @@
   [
     "ignore-shadow-cutout",
     "native/render/diligent/shaders/shadow.frag",
-    "if(alpha<=alphaReference) discard;",
+    "if(alpha<=params.alphaReference) discard;",
     "if(alpha<0.) discard;"
   ],
   [
@@ -102,10 +192,58 @@
     "images.set_mipmaps(true);"
   ],
   [
+    "freeze-frustum-boundary",
+    "native/render/plan.cpp",
+    "if (near_boundary(prior, world[i].sphere))",
+    "if (false)"
+  ],
+  [
+    "narrow-view-loses-travel",
+    "native/render/plan.cpp",
+    "b.radius + 14 + .08f * length(b.center - camera.position)",
+    "b.radius"
+  ],
+  [
+    "freeze-reused-packet-distance",
+    "native/render/plan.cpp",
+    "sub.packet.distance = distance;",
+    "sub.packet.distance = 0;"
+  ],
+  [
+    "lose-caster-travel-margin",
+    "native/render/plan.cpp",
+    "caster_distance + 32.f + b.radius",
+    "caster_distance + 0.f + b.radius"
+  ],
+  [
+    "join-shadow-index-gap",
+    "native/render/diligent/indirect.cpp",
+    "last.first + last.indices == last_range.index + packet.part->first_index",
+    "last.first + last.indices <= last_range.index + packet.part->first_index"
+  ],
+  [
     "ignore-shadow-volume",
     "native/render/plan.cpp",
     "if (shadow_visible(box.center, box.half, local_light))",
     "if (true)"
+  ],
+  [
+    "skip-mirror-publication",
+    "native/render/plan.cpp",
+    "mirrors_ready(result.mirrors);",
+    "(void)0;"
+  ],
+  [
+    "forget-merged-index-range",
+    "native/render/plan.cpp",
+    "previous.combined = true;",
+    "previous.combined = false;"
+  ],
+  [
+    "ignore-split-distance-tie",
+    "native/render/plan.cpp",
+    "if (g.order != key(submissions[i]))",
+    "if (false)"
   ],
   [
     "reverse-equal-order",

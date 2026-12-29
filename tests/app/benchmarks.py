@@ -10,6 +10,13 @@ def test_benchmarks(run, metrics, require, out, desktop):
                "--mirror-interval", 1, "--mirror-fps", 0]
 
     def measure(mode):
+        cadence = out / f"{mode}-cadence.csv"
+        metrics(run(f"--{mode}", "--benchmark", 8, "--warmup", 3,
+                    "--benchmark-hz", 120, "--no-audio", "--benchmark-csv", cadence),
+                benchmark_frames=8, warmup=3, display_hz=120, ticks=4)
+        with cadence.open() as f:
+            require([int(r["tick"]) for r in csv.DictReader(f)] ==
+                    [i*50//120 for i in range(4, 12)], "interpolated warmup phase")
         data, plot = (out / f"{mode}.{ext}" for ext in ("csv", "svg"))
         saved = out / f"{mode}.omsi"
         result = run(f"--{mode}", *options, "--benchmark-csv", data,
@@ -33,8 +40,9 @@ def test_benchmarks(run, metrics, require, out, desktop):
                         ["simulation", "scene", "audio", "ui", "render", "present"])
             require(abs(total - float(row["frame_ms"])) < .000005, "frame timing partition")
         root = ElementTree.parse(plot).getroot()
+        report = "".join(root.itertext())
         require(root.tag == "{http://www.w3.org/2000/svg}svg" and
-                "P95 FRAME" in "".join(root.itertext()), "timing report")
+                "P95 FRAME" in report and "OpenBus frame timings" in report, "timing report")
         return data, saved
 
     baseline, reference = measure("headless")

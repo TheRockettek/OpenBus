@@ -1,6 +1,7 @@
 #include "save_panel.hpp"
 #include "canvas.hpp"
 #include "journey.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,10 +12,6 @@ namespace openbus::app {
 namespace {
 constexpr std::size_t rows = 8;
 constexpr float width = 930, height = 562, top = 102, stride = 46;
-constexpr auto mint = render::rgb(0x76edbc), white = render::rgb(0xf5f8f3),
-               ink = render::rgb(0x10202a);
-constexpr auto gray = render::rgb(0xb6c9ce), amber = render::rgb(0xffc768),
-               slate = render::rgb(0x233e4a);
 std::string distance(double metres) {
   if (metres < 1000)
     return std::to_string(std::lround(metres)) + " m";
@@ -262,40 +259,44 @@ void SavePanel::draw(render::Frame &frame, const Session &sim) const {
   Canvas c(frame);
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
   const auto *slot = selected();
-  c.box(0, 0, c.w, c.h, render::rgb(0x061520, .58f));
-  c.box(x, y, width, height, render::rgb(0x10242f, .985f), 17);
-  c.text(x + 29, y + 22, 25, "Saved journeys", white, 358);
+  c.window(x, y, width, height);
+  c.text(x + 29, y + 22, 25, "Saved journeys", theme::text, 358);
   c.text(x + 30, y + 60, 14,
-         "Local Linux saves    /    " + std::to_string(slots.size()) +
-             " recorded",
-         gray, 485);
+         "Local saves    /    " + std::to_string(slots.size()) + " recorded",
+         theme::muted, 485);
   auto button = [&](float bx, float by, float w, const std::string &title,
                     bool highlight) {
-    c.box(x + bx, y + by, w, 42, highlight ? mint : slate, 8);
-    c.text(x + bx + 16, y + by + 10, 16, title, highlight ? ink : white,
-           w - 28);
+    c.box(x + bx, y + by, w, 42, highlight ? theme::accent : theme::control);
+    c.text(x + bx + 16, y + by + 10, 16, title,
+           highlight ? theme::surface : theme::text, w - 28);
   };
   button(625, 25, 132, "Load", !writing);
   button(765, 25, 138, "Save", writing);
-  c.box(x + 24, y + 91, width - 48, 1, slate);
+  c.box(x + 24, y + 91, width - 48, 1, theme::control);
   if (!count()) {
-    c.text(x + 42, y + 153, 19, "No journeys saved", white);
-    c.text(x + 42, y + 194, 15, "Use Save or press N for a new slot.", gray);
-    c.text(x + 42, y + 225, 15, "F7 writes the quick save by default.", gray);
+    c.text(x + 42, y + 153, 19, "No journeys saved", theme::text);
+    c.text(x + 42, y + 194, 15, "Use Save or press N for a new slot.",
+           theme::muted);
+    c.text(x + 42, y + 225, 15, "F7 writes the quick save by default.",
+           theme::muted);
   }
   for (std::size_t i = first(); i < std::min(count(), first() + rows); ++i) {
     const float r = y + top + stride * static_cast<float>(i - first());
     const bool focus = cursor == i;
     if (focus || i % 2 == 0)
-      c.box(x + 25, r, 403, 42, focus ? mint : render::rgb(0x172f3c), 8);
+      c.box(x + 25, r, 403, 42, focus ? theme::accent : theme::row);
     if (writing && i == 0) {
-      c.text(x + 40, r + 10, 16, "+    New save", focus ? ink : mint, 354);
+      c.text(x + 40, r + 10, 16, "+    New save",
+             focus ? theme::surface : theme::accent, 354);
       continue;
     }
     const auto &entry = slots[i - static_cast<std::size_t>(writing)];
-    c.text(x + 40, r + 9, 16, entry.name, focus ? ink : white, 222);
+    c.text(x + 40, r + 9, 16, entry.name, focus ? theme::surface : theme::text,
+           222);
     c.text(x + 272, r + 11, 13, entry.valid ? entry.map : "Unreadable",
-           focus ? ink : (entry.valid ? gray : amber), 145);
+           focus ? theme::surface
+                 : (entry.valid ? theme::muted : theme::warning),
+           145);
   }
   if (count() > rows) {
     const float h = static_cast<float>(rows) * stride;
@@ -305,61 +306,62 @@ void SavePanel::draw(render::Frame &frame, const Session &sim) const {
           3,
           std::max(4.f,
                    h * static_cast<float>(rows) / static_cast<float>(count())),
-          mint, 1);
+          theme::accent, 1);
   }
   const float a = x + 463;
-  c.box(x + 448, y + 102, 455, 363, render::rgb(0x0c1c26), 10);
+  c.box(x + 448, y + 102, 455, 363, theme::well);
   const auto &state = sim.state();
   if (editing) {
-    c.text(a, y + 118, 13, "NEW SAVE    /    NAME", mint);
-    c.box(a, y + 151, 421, 56, slate, 8);
+    c.text(a, y + 118, 13, "NEW SAVE    /    NAME", theme::accent);
+    c.box(a, y + 151, 421, 56, theme::control);
     c.text(a + 14, y + 165, 20, name.empty() ? "Type a name" : name + "_",
-           name.empty() ? gray : white, 393);
+           name.empty() ? theme::muted : theme::text, 393);
     c.text(a, y + 222, 14,
            std::to_string(name.size()) +
                " / 64 UTF-8 bytes      No extension needed",
-           gray, 418);
-    c.text(a, y + 273, 18, sim.landscape.map.friendly_name, white, 420);
-    c.text(a, y + 307, 16, sim.selection.vehicle.bus.filename().string(), gray,
-           420);
+           theme::muted, 418);
+    c.text(a, y + 273, 18, sim.landscape.map.friendly_name, theme::text, 420);
+    c.text(a, y + 307, 16, platform::utf8(sim.selection.vehicle.bus.filename()),
+           theme::muted, 420);
     c.text(a, y + 346, 15,
            date_string(state.date) + "      " + clock_string(state.time) +
                "      " + distance(state.distance),
-           white, 420);
-    c.text(a, y + 407, 14, "A matching slot needs a second confirmation.", gray,
-           420);
+           theme::text, 420);
+    c.text(a, y + 407, 14, "A matching slot needs a second confirmation.",
+           theme::muted, 420);
   } else if (slot && !slot->valid) {
-    c.text(a, y + 122, 14, "UNAVAILABLE", amber);
-    c.text(a, y + 160, 20, slot->name, white, 418);
-    c.text(a, y + 213, 15, "The preview could not be read.", gray, 417);
-    c.text(a, y + 248, 15, "Choose a new name to preserve this file.", gray,
-           417);
+    c.text(a, y + 122, 14, "UNAVAILABLE", theme::warning);
+    c.text(a, y + 160, 20, slot->name, theme::text, 418);
+    c.text(a, y + 213, 15, "The preview could not be read.", theme::muted, 417);
+    c.text(a, y + 248, 15, "Choose a new name to preserve this file.",
+           theme::muted, 417);
   } else {
     c.text(a, y + 117, 13,
            slot ? (confirm ? "CONFIRM SELECTION" : "SAVED JOURNEY")
                 : "CURRENT JOURNEY",
-           confirm ? amber : mint);
+           confirm ? theme::warning : theme::accent);
     c.text(a, y + 140, 23, slot ? slot->map : sim.landscape.map.friendly_name,
-           white, 418);
+           theme::text, 418);
     const auto time = slot ? clock_string(static_cast<float>(slot->seconds))
                            : clock_string(state.time);
     c.text(a, y + 178, 16,
-           (slot ? slot->date : date_string(state.date)) + "     " + time, gray,
-           418);
+           (slot ? slot->date : date_string(state.date)) + "     " + time,
+           theme::muted, 418);
     const auto line = slot ? slot->line : state.line;
     const auto destination = slot ? slot->destination : state.destination;
     c.text(a, y + 218, 18,
            line.empty() && destination.empty() ? "No destination"
                                                : line + "    " + destination,
-           white, 418);
+           theme::text, 418);
     c.text(a, y + 250, 15,
-           slot ? slot->bus : sim.selection.vehicle.bus.filename().string(),
-           gray, 418);
-    c.box(a, y + 284, 421, 1, slate);
+           slot ? slot->bus
+                : platform::utf8(sim.selection.vehicle.bus.filename()),
+           theme::muted, 418);
+    c.box(a, y + 284, 421, 1, theme::control);
     const auto item = [&](float dx, float dy, const char *label,
                           const std::string &value) {
-      c.text(a + dx, y + dy, 13, label, gray, 185);
-      c.text(a + dx, y + dy + 20, 18, value, white, 196);
+      c.text(a + dx, y + dy, 13, label, theme::muted, 185);
+      c.text(a + dx, y + dy + 20, 18, value, theme::text, 196);
     };
     item(0, 304, "DISTANCE", distance(slot ? slot->distance : state.distance));
     item(212, 304, "STOPS SERVED",
@@ -374,7 +376,7 @@ void SavePanel::draw(render::Frame &frame, const Session &sim) const {
            slot ? "Version " + std::to_string(slot->version) +
                       (slot->automatic ? "     Automatic" : "     Manual")
                 : "Preview of the current drive",
-           gray, 417);
+           theme::muted, 417);
   }
   std::string hint =
       editing
@@ -385,8 +387,8 @@ void SavePanel::draw(render::Frame &frame, const Session &sim) const {
                    : "Leave this drive and restore the selected journey?";
   if (!message.empty())
     hint = message;
-  c.text(x + 28, y + 497, 15, hint, confirm || !message.empty() ? amber : gray,
-         536);
+  c.text(x + 28, y + 497, 15, hint,
+         confirm || !message.empty() ? theme::warning : theme::muted, 536);
   button(575, 487, 122, confirm || editing ? "Back" : "Close", false);
   button(705, 487, 198,
          writing ? (confirm           ? "Replace"

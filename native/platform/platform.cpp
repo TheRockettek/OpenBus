@@ -1,9 +1,12 @@
 #include "platform.hpp"
+#include "frame_thread.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 #include <stdexcept>
 #include <system_error>
@@ -23,6 +26,117 @@
 #endif
 
 namespace openbus::platform {
+#ifdef _WIN32
+namespace {
+std::atomic<unsigned> desktop_hosts{};
+
+std::vector<ULONG> frame_processors() {
+  DWORD_PTR allowed{}, system{};
+  if (environment_path("OPENBUS_FRAME_CACHE") == "0" ||
+      GetActiveProcessorGroupCount() != 1 ||
+      !GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system))
+    return {};
+  DWORD bytes{};
+  GetLogicalProcessorInformation(nullptr, &bytes);
+  using Info = SYSTEM_LOGICAL_PROCESSOR_INFORMATION;
+  std::vector<Info> topology(bytes / sizeof(Info));
+  if (topology.empty() || bytes % sizeof(Info) ||
+      !GetLogicalProcessorInformation(topology.data(), &bytes))
+    return {};
+  std::vector<CacheDomain> caches;
+  for (const auto &info : topology)
+    if (info.Relationship == RelationCache && info.Cache.Level == 3 &&
+        info.Cache.Type == CacheUnified) {
+      const auto cores = std::ranges::count_if(topology, [&](const Info &core) {
+        return core.Relationship == RelationProcessorCore &&
+               (core.ProcessorMask & info.ProcessorMask) != 0;
+      });
+      caches.push_back(
+          {info.ProcessorMask, info.Cache.Size, static_cast<unsigned>(cores)});
+    }
+  const auto mask = frame_cache(caches, allowed, system);
+  if (!mask)
+    return {};
+  ULONG size{};
+  GetSystemCpuSetInformation(nullptr, 0, &size, GetCurrentProcess(), 0);
+  std::vector<std::byte> buffer(size);
+  if (buffer.empty() ||
+      !GetSystemCpuSetInformation(
+          reinterpret_cast<PSYSTEM_CPU_SET_INFORMATION>(buffer.data()), size,
+          &size, GetCurrentProcess(), 0))
+    return {};
+  std::uint64_t members{};
+  std::vector<ULONG> ids;
+  // The API returns variable-length records. A reserved or parked core
+  // may reflect a deliberate user or power-management decision.
+  for (std::size_t offset = 0; offset < size;) {
+    SYSTEM_CPU_SET_INFORMATION record{};
+    if (size - offset < sizeof(record))
+      return {};
+    std::memcpy(&record, buffer.data() + offset, sizeof(record));
+    if (record.Size < sizeof(record) || record.Size > size - offset)
+      return {};
+    offset += record.Size;
+    if (record.Type != CpuSetInformation)
+      continue;
+    const auto &cpu = record.CpuSet;
+    if (cpu.Group || cpu.LogicalProcessorIndex >= 64)
+      return {};
+    const auto bit = std::uint64_t{1} << cpu.LogicalProcessorIndex;
+    if (bit & mask) {
+      if (cpu.Allocated || cpu.Parked)
+        return {};
+      members |= bit;
+      ids.push_back(cpu.Id);
+    }
+  }
+  if (members != mask)
+    return {};
+  return ids;
+}
+} // namespace
+#endif
+
+FrameThread::FrameThread(Role role) noexcept : host(role == Role::Host) {
+#ifdef _WIN32
+  // Headless simulation and content tools retain normal scheduling.
+  if (!host && desktop_hosts.load(std::memory_order_relaxed) == 0)
+    return;
+  try {
+    static const auto ids = frame_processors();
+    ULONG count{};
+    GROUP_AFFINITY group{};
+    DWORD_PTR allowed{}, system{};
+    if (!ids.empty() &&
+        GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system) &&
+        allowed == system &&
+        GetThreadGroupAffinity(GetCurrentThread(), &group) &&
+        group.Mask == allowed &&
+        GetProcessDefaultCpuSets(GetCurrentProcess(), nullptr, 0, &count) &&
+        count == 0 &&
+        GetThreadSelectedCpuSets(GetCurrentThread(), nullptr, 0, &count) &&
+        count == 0)
+      selected =
+          SetThreadSelectedCpuSets(GetCurrentThread(), ids.data(),
+                                   static_cast<ULONG>(ids.size())) != FALSE;
+    if (selected && host)
+      ++desktop_hosts;
+  } catch (...) {
+    // Scheduling is a hint. A failed query must not disable rendering.
+  }
+#endif
+}
+
+FrameThread::~FrameThread() {
+#ifdef _WIN32
+  if (selected) {
+    if (host)
+      --desktop_hosts;
+    SetThreadSelectedCpuSets(GetCurrentThread(), nullptr, 0);
+  }
+#endif
+}
+
 std::string utf8(const fs::path &p) {
   const auto value = p.generic_u8string();
   return {reinterpret_cast<const char *>(value.data()), value.size()};

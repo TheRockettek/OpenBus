@@ -1,5 +1,6 @@
 #include "duty_panel.hpp"
 #include "canvas.hpp"
+#include "platform/platform.hpp"
 #include "presentation.hpp"
 
 #include <algorithm>
@@ -10,10 +11,6 @@ namespace openbus::app {
 namespace {
 constexpr float width = 1030, height = 610, top = 134, stride = 58;
 constexpr std::size_t count = 6;
-constexpr auto mint = render::rgb(0x76edbc), white = render::rgb(0xf5f8f3),
-               gray = render::rgb(0xb7cace);
-constexpr auto ink = render::rgb(0x10202a), amber = render::rgb(0xffc768),
-               slate = render::rgb(0x28414f);
 std::string speed(float mps) {
   char out[64];
   std::snprintf(out, sizeof out, "%.1f km/h", static_cast<double>(mps) * 3.6);
@@ -289,9 +286,8 @@ std::optional<Options> DutyPanel::apply(const Session &sim,
       const auto record = scene.fleet_assignment(d->id);
       if (!record || record->bus != file)
         throw std::invalid_argument("This fleet assignment has changed.");
-      o.bus = sim.content.require(file)
-                  .lexically_relative(sim.content.root())
-                  .string();
+      o.bus = platform::utf8(
+          sim.content.require(file).lexically_relative(sim.content.root()));
       o.number = record->number;
       o.plate = record->registration;
       o.livery = record->paint;
@@ -354,27 +350,26 @@ void DutyPanel::draw(render::Frame &frame, const Session &sim,
                      const Presentation &scene) const {
   Canvas c(frame);
   const auto x = (c.w - width) / 2, y = (c.h - height) / 2;
-  c.box(0, 0, c.w, c.h, render::rgb(0x071623, .62f));
-  c.box(x, y, width, height, render::rgb(0x10242f, .99f), 17);
-  c.text(x + 27, y + 22, 26, "Find a bus", white);
-  c.text(x + 29, y + 66, 17, sim.landscape.map.friendly_name, gray, 550);
+  c.window(x, y, width, height);
+  c.text(x + 27, y + 22, 26, "Find a bus", theme::text);
+  c.text(x + 29, y + 66, 17, sim.landscape.map.friendly_name, theme::muted,
+         550);
   c.text(x + 29, y + 95, 15,
          date_string(sim.state().date) + "     /     " +
              clock_string(live ? sim.state().time : time, true) +
              "      •      " + std::to_string(rows.size()) +
              (rows.size() == 1 ? " service" : " services"),
-         mint, 550);
+         theme::accent, 550);
   auto button = [&](float left, float at, float size, const std::string &label,
                     bool selected = false, bool enabled = true) {
     c.box(x + left, y + at, size, 40,
-          selected  ? mint
-          : enabled ? slate
-                    : ink,
-          7);
+          selected  ? theme::accent
+          : enabled ? theme::control
+                    : theme::surface);
     c.text(x + left + 14, y + at + 9, 15, label,
-           selected  ? ink
-           : enabled ? white
-                     : gray,
+           selected  ? theme::surface
+           : enabled ? theme::text
+                     : theme::muted,
            size - 24);
   };
   button(615, 23, 170, "Nearby buses", live);
@@ -386,77 +381,82 @@ void DutyPanel::draw(render::Frame &frame, const Session &sim,
     const auto &d = rows[i];
     const auto r = y + top + stride * static_cast<float>(i - first());
     const auto focus = i == cursor;
-    c.box(x + 27, r, 419, 53, focus ? mint : render::rgb(0x19333f), 7);
+    c.box(x + 27, r, 419, 53, focus ? theme::accent : theme::row);
     c.text(x + 40, r + 13, 20, d.line.empty() ? "—" : d.line,
-           focus ? ink : mint, 64);
-    c.text(x + 109, r + 5, 16, d.destination, focus ? ink : white, 315);
-    c.text(x + 109, r + 29, 13, d.next_stop, focus ? ink : gray, 220);
+           focus ? theme::surface : theme::accent, 64);
+    c.text(x + 109, r + 5, 16, d.destination,
+           focus ? theme::surface : theme::text, 315);
+    c.text(x + 109, r + 29, 13, d.next_stop,
+           focus ? theme::surface : theme::muted, 220);
     c.text(x + 337, r + 29, 13, d.boarding ? "Boarding" : speed(d.speed),
-           focus ? ink : gray, 97);
+           focus ? theme::surface : theme::muted, 97);
   }
   if (rows.size() > count) {
     const auto ratio =
         static_cast<float>(count) / static_cast<float>(rows.size());
     c.box(x + 452, y + top + stride * static_cast<float>(first()) * ratio, 3,
-          std::max(5.f, stride * count * ratio), mint, 1.5f);
+          std::max(5.f, stride * count * ratio), theme::accent, 1.5f);
   }
-  c.box(x + 464, y + top, 536, 347, render::rgb(0x0c1e28), 11);
+  c.box(x + 464, y + top, 536, 347, theme::well);
   const auto *d = selected();
   if (d) {
-    c.text(x + 486, y + 149, 21, d->line + "    " + d->destination, white, 490);
+    c.text(x + 486, y + 149, 21, d->line + "    " + d->destination, theme::text,
+           490);
     c.text(x + 487, y + 184, 14,
            d->file + "     /     " + d->tour_name + "     /     Trip " +
                std::to_string(d->trip),
-           gray, 485);
+           theme::muted, 485);
     c.text(x + 487, y + 209, 14,
            "Service day    " + date_string(d->service_day) + "    •    " +
                d->group,
-           gray, 485);
-    c.box(x + 487, y + 243, 487, 1, slate);
-    c.text(x + 487, y + 258, 13, "DRIVER CHANGE", mint, 234);
+           theme::muted, 485);
+    c.box(x + 487, y + 243, 487, 1, theme::control);
+    c.text(x + 487, y + 258, 13, "DRIVER CHANGE", theme::accent, 234);
     c.text(x + 487, y + 282, 17,
            stop          ? "At a passenger stop"
            : d->boarding ? "Now, boarding"
                          : "Now, " + speed(d->speed),
-           white, 483);
+           theme::text, 483);
     button(487, 321, 53, "←");
     button(921, 321, 53, "→");
     const auto &row = d->platforms.at(stop.value_or(d->stop));
-    c.text(x + 554, y + 322, 16, (stop ? "" : "Next    ") + row.name, white,
-           354);
+    c.text(x + 554, y + 322, 16, (stop ? "" : "Next    ") + row.name,
+           theme::text, 354);
     c.text(x + 554, y + 347, 13,
            service_time(row.arrival) + "     /     " +
                service_time(row.departure) + "      •      " +
                std::to_string(stop.value_or(d->stop) + 1) + " of " +
                std::to_string(d->stops),
-           gray, 351);
+           theme::muted, 351);
     c.text(x + 487, y + 387, 14, "← →   Choose stop       Home   Join now",
-           gray, 485);
+           theme::muted, 485);
     const auto model = source ? live_bus(scene, d) : sim.selection.vehicle.bus;
     const auto vehicle = source ? scene.fleet_assignment(d->id) : std::nullopt;
     const auto number = vehicle ? vehicle->number : sim.options.number;
     button(487, 427, 282,
            "B   " + (model.empty()
                          ? "Model unavailable"
-                         : number + "    " + model.filename().string()),
+                         : number + "    " + platform::utf8(model.filename())),
            source, live);
     button(779, 427, 195, automatic ? "O   Autodrive" : "O   Take wheel",
            automatic);
   } else {
     c.text(x + 490, y + 180, 22,
-           live ? "No buses in range" : "No active departure", white, 470);
+           live ? "No buses in range" : "No active departure", theme::text,
+           470);
     c.text(x + 490, y + 235, 16, "Press T for the next scheduled departure.",
-           mint, 475);
+           theme::accent, 475);
     c.text(x + 490, y + 272, 15,
-           "Use [ and ] to change the clock by five minutes.", gray, 475);
+           "Use [ and ] to change the clock by five minutes.", theme::muted,
+           475);
     c.text(x + 490, y + 313, 15,
-           "Searching leaves your current service paused.", gray, 475);
+           "Searching leaves your current service paused.", theme::muted, 475);
   }
   c.text(x + 29, y + 500, 15,
          message.empty() ? "↑ ↓   Select      Tab   Search mode      [ ]   "
                            "Time      F5   Current time"
                          : message,
-         message.empty() ? gray : amber, 969);
+         message.empty() ? theme::muted : theme::warning, 969);
   button(27, 541, 184, "V   Follow bus", false, live && d);
   button(221, 541, 409,
          estimate ? "L   Estimate passengers from earlier stops"

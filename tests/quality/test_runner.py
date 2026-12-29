@@ -41,12 +41,130 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 run.graphics_details("Diligent Vulkan 1.4 | Mesa\n" + summary + "Diligent " + error)
 
+    def test_driving_scenarios_include_cab_and_live_mirrors(self):
+        args = argparse.Namespace(case=[])
+        cases = run.selected(args, "driving")
+        self.assertEqual(len(cases), len({case["id"] for case in cases}))
+        flags = {case["id"]: case["args"] for case in cases}
+        audio = {case["id"] for case in cases if case.get("audio")}
+        self.assertEqual(audio, {"kowloon-audio", "kowloon-1000m", "kowloon-short-mirrors",
+                                 "kowloon-occlusion", "grundorf-audio",
+                                "berlin-audio", "porto-audio", "london-audio"})
+        self.assertEqual(flags["kowloon-audio"], flags["kowloon-120hz"])
+        for city in ("grundorf", "berlin", "porto", "london"):
+            self.assertEqual(flags[city + "-audio"],
+                             flags[city + "-ui"] + ["--benchmark-hz", "120", "--baked-minimap"])
+        self.assertEqual(flags["kowloon-1000m"], flags["kowloon-audio"] + ["--range", "1000"])
+        self.assertEqual(flags["kowloon-short-mirrors"], flags["kowloon-1000m"] + ["--mirror-range", "350"])
+        self.assertEqual(flags["kowloon-occlusion"], flags["kowloon-1000m"] + ["--static-occlusion"])
+        self.assertEqual([case["id"] for case in cases if case.get("cpu")], ["kowloon-crowd"])
+        self.assertIn("--minimap-buildings", flags["kowloon-perspective"])
+        self.assertTrue({"--diagnostics", "--frame-chart"}.issubset(flags["kowloon-diagnostics"]))
+        self.assertIn("--traffic-model", flags["kowloon-adaptive"])
+        departure = next(c for c in run.selected(args, "maps") if c["id"] == "kowloon-cab")
+        for case in cases:
+            flags = run.driving_flags() + case["args"]
+            self.assertIn("--driving-aids", flags)
+            self.assertNotIn("--no-ui", flags)
+            self.assertEqual(flags[flags.index("--camera")+1], "cab")
+            self.assertEqual(flags[flags.index("--mirror-fps")+1], "0")
+            if case.get("map_case") == "kowloon-cab":
+                self.assertTrue(all(a in flags for a in departure["args"] if a != "--no-ui"))
+
+    def test_partial_gpu_timings_preserve_sample_pairing(self):
+        samples = [dict(frame_ms=t, simulation_ms=".1", scene_ms=".1", render_ms=".2",
+                        ui_ms=".03", present_ms=".01", triangles="10", calls="2",
+                        overlays="27", mirror_triangles="4", graphics_ms=g)
+                   for t, g in [(".7", ".4"), ("20", ""), ("1", ".5")]]
+        summary = run.sample_summary(samples, driving=True)
+        self.assertEqual(summary["frames_under_1ms"], 1)
+        self.assertEqual(summary["graphics_ms"]["samples"], 2)
+        self.assertEqual(summary["paired_frame_ms"]["max"], 1)
+        self.assertEqual(summary["paired_before_present_ms"]["max"], .99)
+        self.assertEqual(summary["before_present_ms"]["max"], 19.99)
+        self.assertEqual(summary["scene_to_submit_ms"]["median"], .89)
+        self.assertEqual(summary["frame_ms"]["p99"], 20)
+        self.assertEqual(summary["longest_run_at_least_1ms"], 2)
+        self.assertEqual(summary["after_simulation_ms"]["median"], .9)
+        self.assertEqual(summary["after_simulation_under_1ms"], 2)
+        self.assertEqual(summary["slowest_frames"][0]["sample"], 2)
+        self.assertIsNone(summary["slowest_frames"][0]["graphics_ms"])
+        self.assertEqual(summary["slowest_frames"][1]["graphics_ms"], .5)
+        ticks = run.sample_summary([dict(row, tick=tick) for row, tick in
+                                    zip(samples, (10, 11, 11))])
+        self.assertEqual(ticks["same_tick_frame_ms"]["median"], 1)
+        self.assertEqual(ticks["advancing_frame_ms"]["median"], 20)
+        mixed = run.sample_summary([dict(row, tick=tick, mirrors=mirrors, audio_ms=ms)
+                                    for row, tick, mirrors, ms in
+                                    zip(samples, (10, 11, 11), (0, 1, 0), (".01", ".02", ".03"))],
+                                   audio=True)
+        self.assertEqual(mixed["audio_ms"]["median"], .02)
+        self.assertEqual([(group["steps"], group["mirrors"], group["frame_ms"]["median"])
+                          for group in mixed["cadence"]], [(0, 0, 1), (1, 1, 20)])
+        with self.assertRaises((RuntimeError, ValueError)):
+            run.sample_summary(samples, audio=True)
+        for field, value in (("graphics_ms", "nan"), ("ui_ms", "-1"),
+                             ("overlays", "0"), ("mirror_triangles", "0")):
+            with self.assertRaises((RuntimeError, ValueError)):
+                run.sample_summary([dict(row, **{field: value}) for row in samples], driving=True)
+
+    def test_tail_and_simulation_share_sample_identity(self):
+        rows = [dict(frame_ms=str(t), simulation_ms=str(s), scene_ms=".1", render_ms=".1",
+                     triangles="100", calls="2", sample=str(i), tick=str(i), graphics_ms="")
+                for i, (t,s) in enumerate([(1.5,1.2), (.8,.1), (.9,.6), (2,.2), (1,.1), (.5,.1)], 10)]
+        summary = run.sample_summary(rows)
+        self.assertEqual(summary["longest_run_at_least_1ms"], 2)
+        self.assertEqual(summary["after_simulation_under_1ms"], 5)
+        self.assertAlmostEqual(summary["after_simulation_ms"]["median"], .55)
+        self.assertNotIn("before_present_ms", summary)
+        waits = run.sample_summary([dict(row, present_ms=str(wait)) for row, wait in
+                                    zip(rows, (.2, .1, .1, 1.7, .2, .1))])
+        self.assertEqual(waits["before_present_ms"]["max"], 1.3)
+        self.assertEqual(waits["scene_to_submit_ms"]["max"], .7)
+        self.assertNotIn("paired_before_present_ms", waits)
+        with self.assertRaises(RuntimeError):
+            run.sample_summary([dict(rows[0], present_ms=".4")])
+        self.assertEqual([item["tick"] for item in summary["slowest_frames"]], [13,10,14,12,11])
+        self.assertEqual(summary["slowest_frames"][1]["largest_host_stage"], "simulation_ms")
+        exact = run.sample_summary([dict(rows[0], frame_ms="1.4", simulation_ms=".4")])
+        self.assertEqual(exact["after_simulation_under_1ms"], 0)
+        with self.assertRaises(RuntimeError):
+            run.sample_summary([dict(rows[0], simulation_ms="2.3")])
+
     def test_synchronized_throughput(self):
         log = "benchmark_frames=3 synchronized=1 wall_ms=30.0 final_drain_ms=5 throughput_fps=100"
         self.assertEqual(run.throughput(log)["throughput_fps"], 100)
         for invalid in (log.replace("=1 ", "=0 "), log.replace("=100", "=nan")):
             with self.assertRaises(RuntimeError):
                 run.throughput(invalid)
+
+    def test_benchmark_compare_reconstructs_immutable_older_results(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            before, after = root / "old", root / "current"
+            args = argparse.Namespace(baseline=before, candidate=after, binary=root / "sim",
+                                      max_regression=10, output=root / "diff.json")
+            for directory, frame in ((before, "1.2"), (after, ".8")):
+                directory.mkdir()
+                sample = directory / "one.csv"
+                sample.write_text("frame_ms,simulation_ms,render_ms,scene_ms,calls,triangles,present_ms\n"
+                                  f"{frame},.4,.2,.1,3,4,.1\n", encoding="utf-8")
+                row = dict(id="one", sha256=run.digest(sample), throughput_fps=100)
+                run.write_json(directory / "manifest.json", {"cases": [{"id": "one"}]})
+                run.write_json(directory / "results.json", [row])
+                (directory / "complete").touch()
+            original = run.digest(before / "results.json")
+            with patch.object(run, "execute", return_value=subprocess.CompletedProcess([], 0)):
+                run.benchmark_compare(args)
+            timings = run.read_json(args.output)[0]["timings"]
+            self.assertEqual(timings["after_simulation_ms"]["p99"]["baseline"], .8)
+            self.assertEqual(timings["before_present_ms"]["p95"]["candidate"], .7)
+            self.assertEqual(timings["scene_to_submit_ms"]["median"]["baseline"], .7)
+            self.assertEqual(timings["frames_under_1ms"], {"baseline": 0, "candidate": 1})
+            self.assertEqual(run.digest(before / "results.json"), original)
+            (before / "one.csv").write_text("modified", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "CSV changed"):
+                run.benchmark_compare(args)
 
     def test_renderer_selection_for_both_providers(self):
         for key in ("OPENBUS_VULKAN_SOFTWARE", "LIBGL_ALWAYS_SOFTWARE"):

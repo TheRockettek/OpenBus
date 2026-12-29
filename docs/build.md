@@ -4,7 +4,7 @@
 
 ## What is required at each stage
 
-The compiler consumes the files under `native/` and the CMake target definitions. A fresh build requires no Windows SDK, Delphi compiler, Ghidra, Java, Python-based launcher or copy of the game. CMake can register the Python integration tests if it finds a sufficiently recent interpreter. The executable needs a content tree only when a command actually selects a map, bus or external data file.
+The compiler consumes the files under `native/` and the CMake target definitions. A fresh build needs the target platform's development tools. CMake can register the Python integration tests if it finds a sufficiently recent interpreter. The executable needs a content tree only when a command actually selects a map, bus or external data file.
 
 | Component | Build dependency | Runtime role |
 |---|---|---|
@@ -15,6 +15,7 @@ The compiler consumes the files under `native/` and the CMake target definitions
 | SDL3_ttf | `sdl3-ttf` | UTF-8 HUD text |
 | Fontconfig | `fontconfig` and a usable system sans-serif font | Resolves the HUD font only |
 | DiligentCore | C compiler, Git, Python 3 and pinned sources fetched by CMake | Statically linked Vulkan engine |
+| Dear ImGui | Pinned 1.92.7 sources for built-in desktop diagnostics | F9 readings and Shift+F9 frame timings |
 | glslang | Host `glslangValidator` or `glslang` with SPIR-V header and depfile support | Build only |
 | Vulkan | Linux desktop builds need X11, XCB and Wayland headers. Vulkan headers come with DiligentCore | System Vulkan loader and a working graphics driver, including for hidden rendering |
 | libpng | `libpng` for the desktop, CMake `PNG` for the optional texture decoder | Frame captures and optional PNG source textures |
@@ -52,17 +53,18 @@ pacman -S --needed git gcc cmake ninja pkgconf python python-pillow sdl3 sdl3_tt
   noto-fonts libpng libjpeg-turbo
 ```
 
-For an offline configure, reuse the two source directories from a completed desktop configure. Keep the five submodules at their pinned revisions. The following example assumes the previous build is in `build/dev-desktop`.
+For an offline configure, reuse the dependency sources from a completed desktop configure. Keep the five submodules at their pinned revisions. The following example assumes the previous build is in `build/dev-desktop`. Omit the ImGui directory and pass `-DOPENBUS_ENABLE_IMGUI=OFF` to use the fallback diagnostics.
 
 ```sh
 deps="$PWD/build/dev-desktop/_deps"
 cmake -S . -B build/offline -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DFETCHCONTENT_SOURCE_DIR_DILIGENTCORE="$deps/diligentcore-src" \
+  -DFETCHCONTENT_SOURCE_DIR_IMGUI="$deps/imgui-src" \
   -DFETCHCONTENT_SOURCE_DIR_ABSEIL-CPP="$deps/abseil-cpp-src"
 cmake --build build/offline --parallel 4
 ```
 
-Cross builds must run the shader compiler on the build machine. Supply its full path with `-DOPENBUS_GLSLANG_VALIDATOR=/path/to/glslangValidator` if it is outside the search path. CMake rebuilds the affected stages when a shared GLSL include changes. The executable contains the resulting SPIR-V. Runtime installations need neither the shader sources nor a compiler. Keep the staged `diligent-licenses/` notices with distributed binaries.
+Cross builds must run the shader compiler on the build machine. Supply its full path with `-DOPENBUS_GLSLANG_VALIDATOR=/path/to/glslangValidator` if it is outside the search path. CMake rebuilds the affected stages when a shared GLSL include changes. The executable contains the resulting SPIR-V. Runtime installations need neither the shader sources nor a compiler. Keep the staged `diligent-licenses/` and `imgui-licenses/` notices with distributed binaries.
 
 ## Windows
 
@@ -102,6 +104,23 @@ python tools/package_windows.py --build build/windows-desktop \
 ```
 
 Extract the ZIP to a new folder and run OpenBus.exe. Keep the supplied dependency DLLs and notices alongside it. The archive contains the project's executables and dependencies, with game content supplied from the user's installation. For visual comparisons use a Windows-specific baseline and a consistent renderer, font and driver.
+
+## Profile-guided Release builds
+
+Clang can optimize the simulator using a representative set of local journeys. Use a fresh build directory with static project libraries, matching LLVM tools and LLD. Keep tracing off during training and comparison. The following Windows example runs in Command Prompt with the Clang-cl and vcpkg prerequisites from the [README](../README.md). Set `OPENBUS_DIR` to the installed game first.
+
+```bat
+call windows_clang_env.bat
+set "OUT=build/windows-clang-tune"
+cmake --preset windows-clang-desktop -B "%OUT%" -DOPENBUS_PGO=GENERATE
+cmake --build "%OUT%" --parallel 8 --target omsi-native
+python tests/quality/run.py benchmark --suite driving --binary "%OUT%/omsi-native.exe" --game-dir "%OPENBUS_DIR%" --renderer hardware --size 1366x768 --warmup 48 --samples 600 --timeout 265 --output "%OUT%/training"
+llvm-profdata merge -o "%OUT%/profiles/openbus.profdata" "%OUT%/profiles/raw"
+cmake --preset windows-clang-desktop -B "%OUT%" -DOPENBUS_PGO=USE
+cmake --build "%OUT%" --parallel 8 --target omsi-native
+```
+
+Use `--case` to select only installed journeys. Training collects counters and changes speed. Evaluate the final executable using fresh output directories and the [same workload](../tests/quality/README.md#L113) as an ordinary Release build. Recreate the profile after source or compiler changes. Choose a new `OPENBUS_PROFILE_DIR` for another corpus. The USE phase enables ThinLTO. Linux Clang builds use the same two phases with the desktop preset, Clang as the selected compiler and `ld.lld` available.
 
 ## Recommended release build
 
@@ -208,6 +227,9 @@ Use a separate directory per build type or provider. The generated build system 
 | `BUILD_TESTING` | `ON` | Enable the unit and component tests. The opt-in installed checks below depend on this switch |
 | `OPENBUS_ENABLE_TRACING` | `OFF` | Instrument native functions and emit Perfetto JSON for qualifying calls lasting at least 1 µs. Requires GCC or Clang, the toolchain `nm` utility and static project libraries. See [function tracing](profiling.md#capture-native-function-timings) |
 | `OPENBUS_TRACE_DETAILED` | `OFF` | In a tracing build, include high-frequency leaves and outlined library utilities that focused traces aggregate into their callers |
+| `OPENBUS_PGO` | `OFF` | Select `GENERATE` or `USE` for a separate Clang profile-guided Release build |
+| `OPENBUS_PROFILE_DIR` | `profiles` in the build directory | Holds `raw/` training data and the merged `openbus.profdata` |
+| `OPENBUS_ENABLE_IMGUI` | `ON` | Build Dear ImGui diagnostics for the built-in desktop provider. Headless and alternate providers omit the dependency |
 | `OPENBUS_CXX_STANDARD` | `AUTO` | Select the highest supported mode (26 or 23), or explicitly require 23 or 26 |
 | `OPENBUS_BUILD_DESKTOP` | `ON` | Build the SDL3 device host, real-time input and audio, PNG capture and desktop graphics. Turning it off retains CPU presentation, inspection and journal support |
 | `OPENBUS_BACKEND_DIR` | Empty | Use the built-in Diligent Vulkan provider when empty. An absolute directory containing a `CMakeLists.txt` can supply a replacement `omsi_graphics` target in a desktop build |

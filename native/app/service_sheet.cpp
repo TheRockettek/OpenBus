@@ -13,10 +13,6 @@ constexpr std::size_t visible(Sheet page) {
 constexpr float list_top(Sheet page) {
   return page == Sheet::Report ? 256.f : top;
 }
-using render::rgb;
-constexpr auto ink = rgb(0x10202a), white = rgb(0xf5f8f3), gray = rgb(0xb9c6cb),
-               mint = rgb(0x76edbc);
-constexpr auto amber = rgb(0xffc768), slate = rgb(0x293f4b);
 
 std::string kilometres(double distance) {
   char buf[48];
@@ -30,7 +26,7 @@ std::string delay_text(float seconds) {
 void report_summary(Canvas c, const Session &s, float x, float y) {
   const auto &r = s.report;
   const auto &d = r.drive;
-  c.text(x + 31, y + 72, 19, r.display_name, white, 257);
+  c.text(x + 31, y + 72, 19, r.display_name, theme::text, 257);
   auto prior = r.previous_count
                    ? std::to_string(r.previous_count) + " other journeys   " +
                          kilometres(r.previous.metres)
@@ -38,13 +34,14 @@ void report_summary(Canvas c, const Session &s, float x, float y) {
                                            : "New logbook";
   if (r.original)
     prior += "      Original   " + kilometres(r.original->hectometres * 100.);
-  c.text(x + 297, y + 76, 14, prior, gray, 503);
+  c.text(x + 297, y + 76, 14, prior, theme::muted, 503);
   auto box = [&](float left, std::string title, std::string value,
                  std::string note, bool warn = false) {
-    c.box(x + left, y + 108, 188, 91, slate, 8);
-    c.text(x + left + 14, y + 117, 13, title, gray, 163);
-    c.text(x + left + 14, y + 136, 21, value, warn ? amber : mint, 163);
-    c.text(x + left + 14, y + 168, 13, note, white, 163);
+    c.box(x + left, y + 108, 188, 91, theme::control);
+    c.text(x + left + 14, y + 117, 13, title, theme::muted, 163);
+    c.text(x + left + 14, y + 136, 21, value,
+           warn ? theme::warning : theme::accent, 163);
+    c.text(x + left + 14, y + 168, 13, note, theme::text, 163);
   };
   auto n = [](auto v) { return std::to_string(v); };
   box(28, "DISTANCE", kilometres(d.metres),
@@ -59,16 +56,16 @@ void report_summary(Canvas c, const Session &s, float x, float y) {
   c.text(x + 33, y + 205, 14,
          "Comfort     " + n(d.braking) + " hard brakes     " + n(d.turns) +
              " hard turns     " + n(d.unsafe_doors) + " moving with doors open",
-         gray, 579);
+         theme::muted, 579);
   c.text(x + 628, y + 205, 14,
          "Auto    " + service_time(static_cast<float>(d.automatic) * tick),
-         gray, 170);
-  c.text(x + 39, y + 234, 13, "STOP", gray);
-  c.text(x + 318, y + 234, 13, "DUE", gray);
-  c.text(x + 430, y + 234, 13, "READY", gray);
-  c.text(x + 538, y + 234, 13, "OFFSET", gray);
-  c.text(x + 640, y + 234, 13, "STATUS", gray);
-  c.text(x + 740, y + 234, 13, "IN / OUT", gray);
+         theme::muted, 170);
+  c.text(x + 39, y + 234, 13, "STOP", theme::muted);
+  c.text(x + 318, y + 234, 13, "DUE", theme::muted);
+  c.text(x + 430, y + 234, 13, "READY", theme::muted);
+  c.text(x + 538, y + 234, 13, "OFFSET", theme::muted);
+  c.text(x + 640, y + 234, 13, "STATUS", theme::muted);
+  c.text(x + 740, y + 234, 13, "IN / OUT", theme::muted);
 }
 std::string departure_time(float difference) {
   if (!std::isfinite(difference))
@@ -249,16 +246,17 @@ void ServiceSheet::draw(render::Frame &f, const Session &s) const {
   const auto &host = s.bus->host();
   const auto &state = s.state();
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
-  c.box(0, 0, c.w, c.h, rgb(0x06151f, .59f));
-  c.box(x, y, width, height, ink, 17);
-  c.text(x + 30, y + 18, 21, "Timetable", sign || report ? gray : mint);
-  c.text(x + 202, y + 18, 21, "Destination sign", sign ? mint : gray);
-  c.text(x + 410, y + 18, 21, "Report", report ? mint : gray);
+  c.window(x, y, width, height);
+  c.text(x + 30, y + 18, 21, "Timetable",
+         sign || report ? theme::muted : theme::accent);
+  c.text(x + 202, y + 18, 21, "Destination sign",
+         sign ? theme::accent : theme::muted);
+  c.text(x + 410, y + 18, 21, "Report", report ? theme::accent : theme::muted);
   c.text(x + 546, y + 24, 14,
-         date_string(state.date) + "    " + clock_string(state.time), gray,
-         198);
-  c.text(x + 785, y + 13, 27, "×", white);
-  c.line(x + 26, y + 57, x + 806, y + 57, slate);
+         date_string(state.date) + "    " + clock_string(state.time),
+         theme::muted, 198);
+  c.text(x + 785, y + 13, 27, "×", theme::text);
+  c.line(x + 26, y + 57, x + 806, y + 57, theme::control);
   c.line(x + (report ? 410
               : sign ? 201
                      : 30),
@@ -266,54 +264,56 @@ void ServiceSheet::draw(render::Frame &f, const Session &s) const {
          x + (report ? 484
               : sign ? 374
                      : 133),
-         y + 57, mint, 3);
+         y + 57, theme::accent, 3);
   if (report)
     report_summary(c, s, x, y);
   else if (sign) {
-    c.box(x + 28, y + 69, 168, 41, slate, 7);
-    c.text(x + 41, y + 70, 24, "‹", mint);
-    c.text(x + 86, y + 75, 18, line.empty() ? "—" : line, white, 74);
-    c.text(x + 172, y + 70, 24, "›", mint);
+    c.box(x + 28, y + 69, 168, 41, theme::control);
+    c.text(x + 41, y + 70, 24, "‹", theme::accent);
+    c.text(x + 86, y + 75, 18, line.empty() ? "—" : line, theme::text, 74);
+    c.text(x + 172, y + 70, 24, "›", theme::accent);
     if (host.depot)
-      c.text(x + 215, y + 78, 17, to_utf8(host.depot->name), white, 300);
+      c.text(x + 215, y + 78, 17, to_utf8(host.depot->name), theme::text, 300);
     c.text(x + 535, y + 79, 15,
-           "On bus    " + state.line + "  " + state.destination, gray, 263);
-    c.text(x + 39, y + 123, 13, "CODE", gray);
-    c.text(x + 144, y + 123, 13, "DESTINATION", gray);
-    c.text(x + 590, y + 123, 13, "PASSENGERS", gray);
+           "On bus    " + state.line + "  " + state.destination, theme::muted,
+           263);
+    c.text(x + 39, y + 123, 13, "CODE", theme::muted);
+    c.text(x + 144, y + 123, 13, "DESTINATION", theme::muted);
+    c.text(x + 590, y + 123, 13, "PASSENGERS", theme::muted);
   } else if (host.schedule) {
     const auto &trip = *host.schedule;
     c.text(x + 31, y + 77, 20,
-           to_utf8(trip.line) + "   " + to_utf8(trip.target), white, 327);
-    c.text(x + 368, y + 81, 14, to_utf8(trip.profile), gray, 176);
+           to_utf8(trip.line) + "   " + to_utf8(trip.target), theme::text, 327);
+    c.text(x + 368, y + 81, 14, to_utf8(trip.profile), theme::muted, 176);
     c.text(x + 556, y + 80, 15, departure_time(host.delay_seconds),
-           host.delay_seconds > 0 ? amber : mint, 245);
-    c.text(x + 39, y + 123, 13, "STOP", gray);
-    c.text(x + 397, y + 123, 13, "ARRIVE", gray);
-    c.text(x + 514, y + 123, 13, "DEPART", gray);
-    c.text(x + 644, y + 123, 13, "STATUS", gray);
+           host.delay_seconds > 0 ? theme::warning : theme::accent, 245);
+    c.text(x + 39, y + 123, 13, "STOP", theme::muted);
+    c.text(x + 397, y + 123, 13, "ARRIVE", theme::muted);
+    c.text(x + 514, y + 123, 13, "DEPART", theme::muted);
+    c.text(x + 644, y + 123, 13, "STATUS", theme::muted);
   }
   if (!count && report) {
-    c.text(x + 32, y + 294, 21, "No completed calls", white);
+    c.text(x + 32, y + 294, 21, "No completed calls", theme::text);
     c.text(x + 32, y + 333, 16,
-           "Completed stops and timing points will appear here.", gray);
+           "Completed stops and timing points will appear here.", theme::muted);
   } else if (!count) {
     c.text(x + 32, y + 195, 24, sign ? "No destination codes" : "Free drive",
-           white);
+           theme::text);
     c.text(x + 32, y + 240, 17,
            sign ? "Select a depot with --hof FILE."
                 : "Press F10 to choose a scheduled trip.",
-           gray);
+           theme::muted);
   }
   const auto start = first();
   for (std::size_t i = start; i < std::min(start + rows, count); ++i) {
     const float r = y + list_top(mode) + static_cast<float>(i - start) * stride;
     const bool chosen = i == cursor;
     if (chosen)
-      c.box(x + 23, r, 786, stride - 2, mint, 6);
+      c.box(x + 23, r, 786, stride - 2, theme::accent);
     else if (i % 2)
-      c.box(x + 23, r, 786, stride - 2, rgb(0x1a2d37), 6);
-    const auto color = chosen ? ink : white, muted = chosen ? ink : gray;
+      c.box(x + 23, r, 786, stride - 2, theme::row);
+    const auto color = chosen ? theme::surface : theme::text,
+               muted = chosen ? theme::surface : theme::muted;
     if (report) {
       const auto &v = s.report.visits.at(i);
       const auto attention = v.status == driver::Punctuality::Early ||
@@ -323,7 +323,7 @@ void ServiceSheet::draw(render::Frame &f, const Session &s) const {
       c.text(x + 318, r + 7, 15, service_time(v.scheduled), muted, 101);
       c.text(x + 430, r + 7, 15, service_time(v.ready), color, 99);
       c.text(x + 538, r + 7, 15, delay_text(v.delay),
-             attention && !chosen ? amber : color, 98);
+             attention && !chosen ? theme::warning : color, 98);
       c.text(x + 640, r + 7, 15, std::string(driver::label(v.status)), muted,
              95);
       c.text(x + 740, r + 7, 15,
@@ -344,7 +344,7 @@ void ServiceSheet::draw(render::Frame &f, const Session &s) const {
       c.text(x + 644, r + 7, 14, stop_label(s, i), muted, 149);
     }
   }
-  c.line(x + 28, y + 485, x + 804, y + 485, slate);
+  c.line(x + 28, y + 485, x + 804, y + 485, theme::control);
   c.text(x + 29, y + 506, 15,
          (count ? std::to_string(cursor + 1) + " / " + std::to_string(count) +
                       "     "
@@ -352,15 +352,16 @@ void ServiceSheet::draw(render::Frame &f, const Session &s) const {
              (report ? "↑ ↓   Calls     Pg Up / Down   Page     Tab   Timetable"
               : sign ? "Type a line or use ← →    •    Choose a sign with ↑ ↓"
                      : "↑ ↓   Stops     Pg Up / Down   Page     Tab   Sign"),
-         white, 537);
+         theme::text, 537);
   c.text(x + 29, y + 536, 13,
          report ? "Ready after boarding. Early below −60 s, late above +180 s."
          : sign ? "Backspace   Erase digit      Tab   Report      Esc   Cancel"
                 : "Times are local to the service day.     Esc   Return",
-         gray, 530);
-  c.box(x + 602, y + 502, 201, 52, mint, 8);
+         theme::muted, 530);
+  c.box(x + 602, y + 502, 201, 52, theme::accent);
   c.text(x + 625, y + 517, 16,
-         sign && count ? "Enter    Set sign" : "Enter    Return", ink, 165);
+         sign && count ? "Enter    Set sign" : "Enter    Return",
+         theme::surface, 165);
 }
 
 } // namespace openbus::app

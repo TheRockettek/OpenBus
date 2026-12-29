@@ -30,7 +30,15 @@ New interactive buses start cold by default. Enable **Start new buses** in Gener
 
 ### Panel controls
 
-The Options window has four tabs. **General** covers profiles, ticket sales, wear and collisions. **Graphics** contains frame rate, visibility, mirrors, main/reflected minimum object size, scenery complexity, particle limit and shadows. **Sound** controls volume and the two ambient sources. **AI Traffic** contains vehicle, pedestrian, parking and boarding density settings and the road traffic solver rate. The native panel exposes the supported settings listed below. The original includes additional pages and fields. A tab can mix immediate display changes with simulation values that take effect on the next drive.
+Options has five tabs. The footer describes the selected control and shows when changes take effect.
+
+| Tab | Controls |
+|---|---|
+| General | Profiles, cold or service-ready starts, ticket sales, wear and collisions |
+| Graphics | Frame rate, main view distance and detail, scenery rendering, lighting, particles and the navigation map |
+| Mirrors | Reflected distance, size, detail, update rate and staggering |
+| Sound | Volume, ambient sources, script rates and near ranges |
+| Traffic | Car following, civilian update interval, vehicle and pedestrian counts, parking and boarding |
 
 | Input | Effect |
 |---|---|
@@ -38,7 +46,7 @@ The Options window has four tabs. **General** covers profiles, ticket sales, wea
 | Up and Down or mouse wheel | Change the selected control |
 | Left and Right | Adjust the selected value. With a pointer use its slider, checkbox or arrows |
 | [ and ] | Cycle the current values and installed profiles. The profile strip can also be clicked on the left or right |
-| Home | Preview native defaults on all four tabs |
+| Home | Preview native defaults on all five tabs |
 | Ctrl + L | Preview the locally saved profile |
 | Ctrl + S | Write the preview to the local profile. Esc afterwards cancels the live changes while keeping that file |
 | Enter | Save the preview, apply display and sound values, and retain simulation changes for F10 |
@@ -60,11 +68,14 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--mirror-min-pixels N` | 0–8, default 2 | Minimum projected diameter in the actual mirror attachment; 0 disables this extra threshold |
 | `--max-complexity N` | 0–4 or 5 (all), default 5 | Hide higher-complexity scenery visually while retaining its collision and surface data |
 | `--mirror-size N` | 64, 128, 256, 512, 1024. Default 256 | Maximum square mirror target size. Doubling the edge quadruples its pixel count |
+| `--mirror-range N` | 0 or 50–1,500 m, default 0 | **Mirrors → Mirror distance** follows the main camera at zero. Positive values cap reflected distance. A shorter view can hide distant vehicles and scenery |
 | `--dynamic-mirrors`, `--no-dynamic-mirrors` | Enabled by default | Select a power-of-two resolution from the projected glass size and UV coverage, up to the maximum. A stable smaller request reduces the target after eight frames. Disable for fixed resolution |
 | `--mirror-interval N` | 1–4. Default 2 | Render each mirror every N drawn frames |
 | `--mirror-fps N` | 0–500. Default 60 | Absolute per-mirror update cap. Zero is unlimited. Both the frame interval and cap must allow an update |
 | `--stagger-mirrors`, `--no-stagger-mirrors` | Enabled by default | Alternate eligible updates across frames at any frame rate with a multi-frame interval. First use always renders the target |
 | `--mipmaps`, `--no-mipmaps` | Enabled by default | Generate and sample mipmaps for ordinary textures. Live changes update resident texture and sampler state |
+| `--baked-minimap`, `--no-baked-minimap` | Vanilla by default | **Graphics → Top-down roads → Baked** draws a cached road tile behind live stops, routes and vehicles. Road edges may appear softer. Perspective mode uses its own projection |
+| `--static-occlusion`, `--no-static-occlusion` | Vanilla by default | **Graphics → Scenery occlusion → Opaque walls** uses nearby solid walls to skip hidden static objects. Savings depend on the view. Use Vanilla to check for missing geometry |
 | `--batch-opaque-scenery`, `--no-batch-opaque-scenery` | Vanilla by default | Select Batched opaque in **Graphics → Scenery renderer** to group depth-writing road and scenery primitives within their existing render priorities. This reduces indexed draw submissions. Overlapping equal-depth surfaces can differ slightly |
 | `--shadows`, `--no-shadows` | Enabled by default | Controls the shadow pass and nearby contact patches. Map view has separate lighting rules |
 | `--particle-limit N` | 0–2,048. Default 2,048 | Submission cap for billboard particles such as exhaust. Zero hides these draws. Emission simulation, rain and snowfall have separate controls |
@@ -86,10 +97,11 @@ The interactive loop accounts for time spent processing inputs, rendering and pr
 | `--cars` and `--walkers` | 0–500 each | Unscheduled traffic and street walkers. Available path length and collision avoidance constrain actual counts |
 | `--buses` | 0–100 | Nearby road services chosen from timetable data |
 | `--traffic-interval` | 1–2 | 1 = 50 Hz (default), 2 = 25 Hz civilian traffic with interpolated motion |
+| `--traffic-model` | `vanilla` (default) or `adaptive` | **Traffic → Car following → Adaptive (IDM)** varies desired gaps, reaction and braking among civilian cars. Applies to the next drive. A restored journey uses its recorded model |
 | `--player-script-hz` | 25, 50 or 60, default 60 | Launch-only authored player frame rate while the native physics clock remains at 50 Hz. The legacy interval switch still selects 50 or 25 Hz |
 | `--trains` | 0–16 | Nearby scheduled formations. A train with several coaches uses one formation slot |
 | `--parking` | 0–1 | Occupancy fraction for usable parking markers |
-| `--collisions`, `--no-collisions` | On or off | Extra solid-object, parked and traffic tests. Ground and road sampling always run |
+| `--collisions`, `--no-collisions` | On or off | Solid-object, parked and traffic body tests during manual driving. AUTO bypasses them. Ground and road sampling always run |
 | `--ticket-mode` | 0, 1 or 2 | Disable ticket purchases, enable easy sales or require advanced operation. See below |
 | `--passenger-factor` | 0–500 percent | Scale requests for boarding. A value of 0 lets an empty bus run the timetable without new riders |
 | `--map-demand`, `--no-map-demand` | On by default | Read the selected map's passenger-demand curve at the current time, or use 1 as the map factor |

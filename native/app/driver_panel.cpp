@@ -1,5 +1,6 @@
 #include "driver_panel.hpp"
 #include "canvas.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -8,10 +9,6 @@ namespace openbus::app {
 namespace {
 constexpr float width = 980, height = 590, top = 116, stride = 45;
 constexpr std::size_t rows = 8, per_page = 6;
-constexpr auto mint = render::rgb(0x76edbc), white = render::rgb(0xf5f8f3),
-               gray = render::rgb(0xb7cace);
-constexpr auto ink = render::rgb(0x10202a), amber = render::rgb(0xffc768),
-               slate = render::rgb(0x28414f);
 std::string kilometres(double value) {
   char out[64];
   std::snprintf(out, sizeof out, "%.2f km", value / 1000);
@@ -54,7 +51,8 @@ void DriverPanel::show(const MenuContext &s) {
     for (const auto &file : driver::profiles(s.content)) {
       if (s.report.original && file == s.report.original->file.filename())
         focus = entries.size();
-      entries.push_back({Kind::Original, file.string(), file.string()});
+      const auto name = platform::utf8(file);
+      entries.push_back({Kind::Original, name, name});
     }
   } catch (const std::exception &ex) {
     warning = ex.what();
@@ -91,7 +89,7 @@ void DriverPanel::select(const MenuContext &s, std::size_t index) {
         }
       }
     } else if (entry.kind == Kind::Original) {
-      source = driver::Original::load(s.content, entry.id);
+      source = driver::Original::load(s.content, platform::path(entry.id));
       current.name = source->name;
       current.marker = source->gender;
       current.birthday = date_string(source->birthday);
@@ -433,70 +431,72 @@ void DriverPanel::point(const MenuContext &s, float px, float py, int w,
 void DriverPanel::draw(render::Frame &frame, const MenuContext &s) const {
   Canvas c(frame);
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
-  c.box(0, 0, c.w, c.h, render::rgb(0x071623, .62f));
-  c.box(x, y, width, height, render::rgb(0x10242f, .99f), 17);
-  c.text(x + 27, y + 23, 26, "Drivers", white);
-  c.text(x + 28, y + 67, 15, "Active    /    " + s.report.display_name, gray,
-         556);
+  c.window(x, y, width, height);
+  c.text(x + 27, y + 23, 26, "Drivers", theme::text);
+  c.text(x + 28, y + 67, 15, "Active    /    " + s.report.display_name,
+         theme::muted, 556);
   auto button = [&](float left, float row, float w, const std::string &label,
                     bool active_button = false) {
-    c.box(x + left, y + row, w, 42, active_button ? mint : slate, 8);
-    c.text(x + left + 16, y + row + 10, 16, label, active_button ? ink : white,
-           w - 27);
+    c.box(x + left, y + row, w, 42,
+          active_button ? theme::accent : theme::control);
+    c.text(x + left + 16, y + row + 10, 16, label,
+           active_button ? theme::surface : theme::text, w - 27);
   };
   if (!edit) {
     button(620, 29, 161, "Overview", !history);
     button(790, 29, 161, "Logbook", history);
   }
-  c.box(x + 26, y + 97, 928, 1, slate);
+  c.box(x + 26, y + 97, 928, 1, theme::control);
   for (std::size_t i = first(); i < std::min(entries.size(), first() + rows);
        ++i) {
     const auto &entry = entries[i];
     const float r = y + top + stride * static_cast<float>(i - first());
     bool focus = cursor == i && !edit;
     if (focus || i % 2 == 0)
-      c.box(x + 25, r, 336, 41, focus ? mint : render::rgb(0x1b3340), 7);
-    c.text(x + 39, r + 9, 15, entry.name, focus ? ink : white, 213);
+      c.box(x + 25, r, 336, 41, focus ? theme::accent : theme::row);
+    c.text(x + 39, r + 9, 15, entry.name, focus ? theme::surface : theme::text,
+           213);
     c.text(x + 260, r + 11, 13,
            entry.archived                 ? "Archived"
            : entry.kind == Kind::Original ? "Installed"
            : entry.kind == Kind::Card     ? "Native"
                                           : "Guest",
-           focus ? ink : gray, 95);
+           focus ? theme::surface : theme::muted, 95);
   }
   if (entries.size() > rows) {
     const auto scale =
         static_cast<float>(rows) / static_cast<float>(entries.size());
     c.box(x + 368, y + top + stride * static_cast<float>(first()) * scale, 3,
-          std::max(4.f, stride * rows * scale), mint, 1);
+          std::max(4.f, stride * rows * scale), theme::accent, 1);
   }
   auto portrait = [&](const DriverCard &card, float left, float row,
                       float size) {
-    c.box(x + left, y + row, size, size, slate, 8);
+    c.box(x + left, y + row, size, size, theme::control);
     if (card.portrait) {
       const fs::path path = "@driver-card/preview";
       frame.images[path] = card.portrait;
       frame.ui.picture((x + left) * c.scale, (y + row) * c.scale,
                        size * c.scale, size * c.scale, path);
     } else {
-      c.box(x + left + .34f * size, y + row + .19f * size, .32f * size,
-            .32f * size, gray, .16f * size);
-      c.box(x + left + .2f * size, y + row + .55f * size, .6f * size,
-            .29f * size, gray, .14f * size);
+      theme::driver_placeholder(frame.ui, (x + left) * c.scale,
+                                (y + row) * c.scale, size * c.scale);
     }
   };
-  c.box(x + 383, y + 116, 568, 359, render::rgb(0x0c1e28), 11);
+  c.box(x + 383, y + 116, 568, 359, theme::well);
   if (edit) {
     c.text(x + 401, y + 131, 17,
-           draft.revision ? "Edit native card" : "New native card", mint, 383);
+           draft.revision ? "Edit native card" : "New native card",
+           theme::accent, 383);
     constexpr std::array labels{"Display name", "Birthday", "Marker",
                                 "Portrait"};
     const std::array values{draft.name, draft.birthday, draft.marker,
                             std::string{}};
     for (std::size_t i = 0; i < 4; ++i) {
       const auto row = y + 169 + 60 * static_cast<float>(i);
-      c.box(x + 395, row, 542, 51, field == i ? slate : ink, 7);
-      c.text(x + 409, row + 14, 15, labels[i], field == i ? mint : gray, 142);
+      c.box(x + 395, row, 542, 51,
+            field == i ? theme::control : theme::surface);
+      c.text(x + 409, row + 14, 15, labels[i],
+             field == i ? theme::accent : theme::muted, 142);
       if (i < 3) {
         auto value = values[i];
         if (i == 2)
@@ -505,71 +505,76 @@ void DriverPanel::draw(render::Frame &frame, const MenuContext &s) const {
           value = i == 1 ? "Optional     YYYY-MM-DD" : "Type a name";
         else if (field == i && typing())
           value += replace ? "    •" : "_";
-        c.text(x + 556, row + 13, 17, value, white, 360);
+        c.text(x + 556, row + 13, 17, value, theme::text, 360);
       } else {
         portrait(draft, 556, 353, 42);
-        c.text(x + 610, row + 15, 14, "Drop an image here", gray, 183);
+        c.text(x + 610, row + 15, 14, "Drop an image here", theme::muted, 183);
         if (draft.portrait)
-          c.text(x + 836, row + 15, 14, "Remove", amber, 89);
+          c.text(x + 836, row + 15, 14, "Remove", theme::warning, 89);
       }
     }
     c.text(x + 405, y + 420, 14,
-           "Tab   Next field      ← →   Marker      Delete   Clear field", gray,
-           515);
+           "Tab   Next field      ← →   Marker      Delete   Clear field",
+           theme::muted, 515);
     c.text(x + 405, y + 444, 13, "Name is required. Other fields are optional.",
-           gray, 515);
+           theme::muted, 515);
   } else if (!available) {
-    c.text(x + 406, y + 144, 19, "Record unavailable", amber);
+    c.text(x + 406, y + 144, 19, "Record unavailable", theme::warning);
   } else if (history) {
-    c.text(x + 402, y + 131, 17, "RECORDED DUTIES", mint);
+    c.text(x + 402, y + 131, 17, "RECORDED DUTIES", theme::accent);
     c.text(x + 761, y + 133, 14,
-           std::to_string(book.entries.size()) + " journeys", gray, 166);
+           std::to_string(book.entries.size()) + " journeys", theme::muted,
+           166);
     if (book.entries.empty()) {
-      c.text(x + 406, y + 222, 18, "No saved duties in this logbook.", white);
+      c.text(x + 406, y + 222, 18, "No saved duties in this logbook.",
+             theme::text);
       c.text(x + 406, y + 264, 15, "Choose a native card to record a drive.",
-             gray, 497);
+             theme::muted, 497);
     }
     for (std::size_t i = 0;
          i < per_page && page * per_page + i < book.entries.size(); ++i) {
       const auto &row =
           book.entries[book.entries.size() - 1 - page * per_page - i];
       const float at = y + 179 + 39 * static_cast<float>(i);
-      c.text(x + 402, at, 14, row.date, gray, 102);
-      c.text(x + 512, at, 14, row.line.empty() ? "—" : row.line, white, 52);
-      c.text(x + 568, at, 14, fs::path(row.map).filename().string(), white,
+      c.text(x + 402, at, 14, row.date, theme::muted, 102);
+      c.text(x + 512, at, 14, row.line.empty() ? "—" : row.line, theme::text,
+             52);
+      c.text(x + 568, at, 14,
+             platform::utf8(platform::path(row.map).filename()), theme::text,
              154);
       c.text(x + 725, at, 14, kilometres(row.metres),
-             row.complete ? mint : white, 112);
-      c.text(x + 839, at, 14, std::to_string(row.stops) + " stops", gray, 92);
+             row.complete ? theme::accent : theme::text, 112);
+      c.text(x + 839, at, 14, std::to_string(row.stops) + " stops",
+             theme::muted, 92);
     }
     if (book.entries.size() > per_page) {
       c.text(
           x + 402, y + 439, 14,
           "Page " + std::to_string(page + 1) + " of " +
               std::to_string((book.entries.size() + per_page - 1) / per_page),
-          gray);
+          theme::muted);
       button(775, 427, 74, "←");
       button(860, 427, 74, "→");
     }
   } else {
     portrait(current, 404, 139, 116);
-    c.text(x + 540, y + 144, 22, current.name, white, 386);
+    c.text(x + 540, y + 144, 22, current.name, theme::text, 386);
     c.text(x + 541, y + 187, 15,
            "Birthday     " +
                (current.birthday.empty() ? "—" : current.birthday),
-           gray, 236);
+           theme::muted, 236);
     c.text(x + 780, y + 187, 15,
-           "Marker    " + (current.marker.empty() ? "—" : current.marker), gray,
-           147);
+           "Marker    " + (current.marker.empty() ? "—" : current.marker),
+           theme::muted, 147);
     c.text(x + 541, y + 220, 15,
            current.hired.empty() ? "Session only"
                                  : "Hired     " + current.hired,
-           gray, 290);
-    c.box(x + 403, y + 275, 524, 1, slate);
+           theme::muted, 290);
+    c.box(x + 403, y + 275, 524, 1, theme::control);
     auto item = [&](float left, float at, const char *label,
                     const std::string &value) {
-      c.text(x + left, y + at, 12, label, gray, 155);
-      c.text(x + left, y + at + 21, 18, value, white, 153);
+      c.text(x + left, y + at, 12, label, theme::muted, 155);
+      c.text(x + left, y + at + 21, 18, value, theme::text, 153);
     };
     item(404, 294, "DISTANCE",
          kilometres(source ? 100. * source->hectometres : totals.metres));
@@ -594,14 +599,15 @@ void DriverPanel::draw(render::Frame &frame, const MenuContext &s) const {
                   std::to_string(book.entries.size()) +
                   (book.entries.size() == 1 ? " recorded journey"
                                             : " recorded journeys");
-    c.text(x + 404, y + 429, 15, label, mint, 515);
+    c.text(x + 404, y + 429, 15, label, theme::accent, 515);
   }
   auto hint = status;
   if (hint.empty())
     hint = edit ? "Enter   Save card       Esc   Cancel"
                 : "↑ ↓   Select      Tab   Change view      Page Up / Down   "
                   "Browse      F5   Refresh";
-  c.text(x + 28, y + 488, 15, hint, !status.empty() ? amber : gray, 921);
+  c.text(x + 28, y + 488, 15, hint,
+         !status.empty() ? theme::warning : theme::muted, 921);
   if (!edit) {
     button(27, 526, 137, "N   New");
     button(173, 526, 131, source ? "E   Copy" : "E   Edit");

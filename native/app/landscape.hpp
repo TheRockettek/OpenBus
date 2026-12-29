@@ -43,6 +43,7 @@ struct Region {
     std::vector<render::Draw> geometry;
     std::map<fs::path,std::shared_ptr<const Image>> painted_masks;
     std::vector<Placement> animated;
+    std::vector<std::pair<fs::path,bool>> animated_images;
     struct Building { Mat4 pose; Point3 minimum, maximum; };
     std::vector<Building> buildings;
     struct ParticleSource {
@@ -86,7 +87,15 @@ struct Landscape {
     Landscape(const Content&,const Selection&,const Options&,assets::Library&);
     ~Landscape();
     Spawn spawn(std::size_t index) const;
-    void stream(Point3 focus,const Progress& progress={});
+    void stream(Point3 focus,const Progress& progress={},
+                assets::Season season=assets::Season::Summer);
+    // Refresh the two reader predictions between publication boundaries.
+    void anticipate(Point3 focus,assets::Season);
+    // Demand decoders may call this concurrently after publication. The
+    // next simulation step waits for them before changing the streamed set.
+    std::shared_ptr<const Image> image(const fs::path&,assets::Season) const;
+    void upcoming_images(render::Frame&,assets::Season);
+    render::ImageResidency image_residency(assets::Season) const;
     std::optional<Surface> sample(float x,float z) const;
     std::optional<std::size_t> tile_at(Point3 point) const;
     std::vector<DepotSite> service_sites(std::size_t tile_index);
@@ -98,6 +107,9 @@ struct Landscape {
         std::size_t revision{}, count{};
         int complexity=-1;
         std::shared_ptr<const render::Frame::StaticPrefix> prefix;
+        // Keep this many slots after the prefix for the presentation to
+        // revalidate. They are never part of the planner's static prefix.
+        std::size_t animated_count{};
     };
     void render_static(render::Frame&, StaticDraws* reuse=nullptr) const;
     void warn(const std::string&);
@@ -111,10 +123,12 @@ private:
         std::optional<assets::Bounds> building_bounds;
     };
     using ModelSamples = std::map<fs::path,ModelSample>;
-    void place(Region&,const world::Instance&,ModelSamples&);
+    struct Assembly;
     struct Prefetch;
-    std::unique_ptr<Prefetch> prefetch;
-    void prefetch_next(Point3 focus);
+    std::array<std::unique_ptr<Prefetch>,2> readers;
+    std::size_t next_animated_image{};
+    std::optional<Point3> previous_focus;
+    void prefetch_next(Point3 focus,assets::Season season);
 };
 
 render::Draw draw_instance(const Mat4& pose,assets::Instance part);

@@ -3,6 +3,8 @@
 #include "app/camera.hpp"
 #include "input/mouse.hpp"
 #include "app/displays.hpp"
+#include "app/interface.hpp"
+#include "app/canvas.hpp"
 #include "app/fleet.hpp"
 #include "app/body.hpp"
 #include "assets/instruments.hpp"
@@ -16,9 +18,12 @@
 #include "app/dialog.hpp"
 
 #include <bit>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <sstream>
+#include <thread>
 
 namespace {
 using namespace openbus;
@@ -87,6 +92,20 @@ void text_filtering() {
     const std::array<std::shared_ptr<const Image>,1> script{blank};
     render::Frame f;
     Displays signs(lib);
+    render::Draw panel;
+    auto glass=std::make_shared<Mesh>();
+    glass->materials.emplace_back().texture="glass.tga";
+    panel.mesh=glass;
+    panel.bindings.emplace_back().script_alpha_index=0;
+    signs.apply(f,panel,model,"glass",{},script);
+    check(panel.overrides.empty() && panel.material(0).texture=="glass.tga" &&
+          f.images.at(panel.bindings.front().transparency)==blank,
+          "an alpha-only display keeps its original shared material");
+    panel.bindings.front().script_index=0;
+    signs.apply(f,panel,model,"glass",{},script);
+    check(!panel.overrides.empty() && f.images.at(panel.material(0).texture)==blank &&
+          glass->materials.front().texture=="glass.tga",
+          "script albedo detaches the material without changing other instances");
     signs.apply(f,draw,model,"fixture",{{"sign",u"A"}},script);
     const auto albedo=f.images.at(draw.overrides[0].texture);
     const auto masked=f.images.at(draw.overrides[1].texture);
@@ -94,6 +113,25 @@ void text_filtering() {
           masked->rgba[9*4]==210 && masked->rgba[9*4+3]==255 &&
           f.images.at(draw.overrides[2].texture)==masked && f.images.at(draw.bindings[2].transparency)==blank,
           "separate coverage masks keep vacant RGB black for both static and script maps");
+    render::Draw free_texture;
+    free_texture.bindings.emplace_back().texture_variable="display";
+    free_texture.overrides.resize(1);
+    model.source=w.root/"Fonts"/"sample.oft";
+    for(auto file:{u"Color.tga",u"Alpha.tga",u"Color.tga",u"absent.tga"}) {
+        free_texture.overrides.front().texture="default";
+        signs.next_frame();
+        signs.apply(f,free_texture,model,"dynamic",{{"display",file}});
+        const auto expected=Text(file)==u"absent.tga" ? fs::path("default") : fs::path(file);
+        check(free_texture.material(0).texture.filename()==expected,
+              "animated free texture name and missing fallback");
+    }
+    fs::create_directories(w.root/"Other");
+    std::ofstream(w.root/"Other"/"sign.cfg")<<"fixture";
+    std::ofstream(w.root/"Other"/"Color.tga")<<"fixture";
+    model.source=w.root/"Other"/"sign.cfg";
+    signs.apply(f,free_texture,model,"dynamic",{{"display",u"Color.tga"}});
+    check(free_texture.material(0).texture.parent_path().filename()=="Other",
+          "same relative sign texture under a different model");
     const auto stacked=text_image(lib,spec,u"A@@A");
     check(stacked->rgba[2*4+3]==255 && stacked->rgba[9*4+3]==0 && stacked->rgba[16*4+3]==255,
           "empty line keeps height in the destination display");
@@ -127,6 +165,24 @@ void startup_menu() {
     chooser.draw(frame);
     check(chooser.home() && !frame.ui.items.empty() && frame.draws.empty(),
           "startup menu works without vehicles or simulation tiles");
+    const auto locate=[](const render::Frame& f,std::string_view title) {
+        const auto item=std::ranges::find(f.ui.items,title,&render::Overlay::Item::text);
+        check(item!=f.ui.items.end(),"visible menu label");
+        return std::pair{item->x+item->w*.5f,item->y+item->h*.5f};
+    };
+    for (const auto& [width,height]:{std::pair{480,270},{1000,768},{1366,768},{3840,2160}}) {
+        render::Frame f;
+        f.width=width; f.height=height;
+        chooser.draw(f);
+        const auto [x,y]=locate(f,"Settings");
+        check(chooser.click(x,y,width,height),"settings target at drawn position");
+        chooser.accept();
+        check(chooser.requested()==StartScreen::Action::Settings,"start screen action");
+        const auto [mx,my]=locate(f,"Grundorf");
+        check(!chooser.click(mx,my,width,height) && chooser.leave_page(),"map dropdown at drawn position");
+        locate(f,"Choose service");
+        locate(f,"Map preview unavailable");
+    }
     fails([&]{chooser.page(1);},"service selection defers missing vehicle error");
     check(chooser.home(),"failed service selection retains start screen");
     DrivingReport report;
@@ -136,7 +192,7 @@ void startup_menu() {
     settings.show(context);
     const auto before=options.max_fps;
     settings.action(context,SettingsPanel::Key::Right);
-    for(int row=0;row<10;++row) settings.action(context,SettingsPanel::Key::Down);
+    for(int row=0;row<4;++row) settings.action(context,SettingsPanel::Key::Down);
     settings.action(context,SettingsPanel::Key::Right);
     settings.action(context,SettingsPanel::Key::Accept);
     check(!settings.open() && options.max_fps!=before && options.range==1050,
@@ -157,6 +213,57 @@ void startup_menu() {
     Options saved_preview;
     check(!resolve_preferences(content,saved_preview) && saved_preview.max_fps!=options.max_fps,
           "explicitly saved preview survives cancellation and restart");
+    for (const auto& [width,height]:{std::pair{480,270},{1152,675},{2560,1440}}) {
+        settings.show(context);
+        render::Frame f;
+        f.width=width; f.height=height;
+        const auto draw=[&] {
+            f.ui.items.clear();
+            settings.draw(f,context);
+            for(const auto& op:f.ui.items) {
+                check(op.x>=0 && op.y>=0 && op.x+op.w<=static_cast<float>(width)+1 &&
+                      op.y+op.h<=static_cast<float>(height)+1,"settings fit viewport");
+            }
+        };
+        const auto click=[&](std::string_view title) {
+            const auto [x,y]=locate(f,title);
+            settings.pointer(context,x,y,width,height,true);
+            draw();
+        };
+        draw();
+        click("Top-down roads");
+        locate(f,"Baked");
+        click("Scenery occlusion");
+        locate(f,"Opaque walls");
+        click("Mirrors");
+        locate(f,"Mirror distance");
+        click("Traffic");
+        click("Car following");
+        locate(f,"Adaptive (IDM)");
+        click("Sound");
+        locate(f,"Master volume");
+        click("General");
+        locate(f,"Start new buses");
+        // Count editable rows separately from the footer. The footer
+        // repeats the selected label alongside current and default values.
+        std::vector<std::string> labels;
+        const dialog::Layout form(width,height,960,582);
+        for (int page=0;page<5;++page) {
+            for (const auto& op:f.ui.items) {
+                if (op.kind!=render::Overlay::Kind::Text ||
+                    !form.inside({20,60,920,398},op.x,op.y)) continue;
+                labels.push_back(op.text);
+            }
+            settings.action(context,SettingsPanel::Key::Next);
+            draw();
+        }
+        for (const auto& field:preferences())
+            check(std::ranges::count(labels,field.label)==1,
+                  "expected one editable row for "+std::string(field.label));
+        click("Esc    Cancel");
+        check(!settings.open() && !options.adaptive_traffic && !options.baked_minimap,
+              "do not publish cancelled choices");
+    }
     options.driver="Fixture driver";
     report.preview(content,options);
     DriverPanel drivers;
@@ -217,15 +324,18 @@ void setting_profiles() {
     for(const auto& s:profile.notes) check(s.find("private")==std::string::npos,"printed personal data");
     check(Preferences::read(saved).encode()==profile.encode(),"preferences round trip");
     check(!Options{}.auto_start_bus && !Options{}.minimap_3d &&
-          !Options{}.minimap_buildings && !Options{}.batch_opaque_scenery,
+          !Options{}.minimap_buildings && !Options{}.baked_minimap && !Options{}.batch_opaque_scenery &&
+          !Options{}.static_occlusion && Options{}.mirror_range==0,
           "new buses, minimap and Vanilla renderer defaults");
-    auto aids = Options::parse(std::array<std::string_view,4>{
-        "--auto-start-bus","--minimap-3d","--minimap-buildings","--batch-opaque-scenery"});
+    auto aids = Options::parse(std::array<std::string_view,10>{
+        "--auto-start-bus","--minimap-3d","--minimap-buildings","--baked-minimap","--batch-opaque-scenery",
+        "--traffic-model","adaptive","--mirror-range","350","--static-occlusion"});
     Preferences::current(aids).save(content,saved);
     const auto configured=Preferences::read(saved).values;
     check(configured.auto_start_bus && configured.minimap_3d &&
-          configured.minimap_buildings && configured.batch_opaque_scenery,
-          "driving aid and scenery renderer preferences round trip");
+          configured.minimap_buildings && configured.baked_minimap && configured.batch_opaque_scenery &&
+          configured.adaptive_traffic && configured.mirror_range==350 && configured.static_occlusion,
+          "driving aid, scenery, mirror and traffic preferences round trip");
     auto cadence=Options::parse(std::array<std::string_view,8>{
         "--ai-script-interval","3","--ai-script-near","35",
         "--scenery-script-interval","4","--scenery-script-near","80"});
@@ -242,7 +352,8 @@ void setting_profiles() {
     fails([&]{Preferences::preset(content,"../settings.oop");},"escaped preset");
     fails([&]{profile.save(content,game/"bad.omsp");},"settings in installation");
     for(const char* text:{"volume nan","volume 0\nvolume 1","volume 0.3 tail","unknown 1","max-fps 4",
-                          "mirror-size 257","mirror-interval 5","mirror-fps 501","mipmaps 2","shadows 0.25","passenger-factor 501","particle-limit -1"}) {
+                          "mirror-size 257","mirror-interval 5","mirror-fps 501","mirror-range 49","mirror-range 1501",
+                          "mipmaps 2","shadows 0.25","passenger-factor 501","particle-limit -1"}) {
         std::ofstream(saved)<<"OMSI_NATIVE_SETTINGS 1\n"<<text<<'\n';
         fails([&]{Preferences::read(saved);},text);
     }
@@ -260,7 +371,20 @@ void weather_profiles() {
     std::ofstream(game/"Weather/clouds.cfg")<<"\t[cloudtype]\nheader\ntexture\nscale\nsct\n"
         "[cloudtype]\nGrey bank\nCloud.tga\n2500\nsct\n[cloudtype]\nInvalid\n../other\n10\novc\n"
         "[cloudtype]\nBad size\nCloud.tga\n-1\nsct\n[cloudtype]\nDusk\nother.bmp\n1300\novc\n";
+    const std::string name="Wärme.owt";
+    std::ofstream(game/"Weather"/platform::path(name))<<"[precip]\n1\n125\n0\n-2\n0\n";
     Content c(game);
+    {
+        Options options;
+        options.list_weather=true;
+        std::ostringstream output;
+        struct Restore {
+            std::streambuf *original;
+            ~Restore() { std::cout.rdbuf(original); }
+        } restore{std::cout.rdbuf(output.rdbuf())};
+        check(import_or_list(c,options) && output.str().contains(name+"\t"),
+              "weather catalogue prints UTF-8 filenames");
+    }
     auto types=cloud_types(c);
     check(types.size()==2 && cloud_type(types,"grey BANK")==&types[0] &&
           !types[0].texture.empty() && types[1].overcast && types[1].texture.empty(),"cloud catalogue");
@@ -497,13 +621,13 @@ void test_daytime() {
     }
     for(auto [w,h]:{std::pair{480,270},{1152,675},{3840,2160}}) {
         Daytime edit(leap,20);
-        const dialog::Layout layout(w,h,412,224);
+        const dialog::Layout layout(w,h,546,306);
         auto click=[&](float x,float y){return edit.click(layout.left(x),layout.top(y),w,h);};
-        check(click(76,57)==Daytime::Result::Continue && edit.time()==17*3600,"dusk button");
-        check(click(252,12)==Daytime::Result::Continue && edit.time()==17*3600+1,"seconds increment");
-        check(click(138,48)==Daytime::Result::Continue && edit.time()==0,"night button");
-        check(click(42,199)==Daytime::Result::Apply && click(111,207)==Daytime::Result::Cancel &&
-              click(404,-10)==Daytime::Result::Cancel,"daytime apply and dismiss");
+        check(click(199,80)==Daytime::Result::Continue && edit.time()==17*3600,"dusk button");
+        check(click(386,25)==Daytime::Result::Continue && edit.time()==17*3600+1,"seconds increment");
+        check(click(282,80)==Daytime::Result::Continue && edit.time()==0,"night button");
+        check(click(445,275)==Daytime::Result::Apply && click(340,275)==Daytime::Result::Cancel &&
+              click(516,-16)==Daytime::Result::Cancel,"daytime apply and dismiss");
         render::Frame frame;
         frame.width=w;frame.height=h;
         edit.draw(frame);
@@ -565,8 +689,12 @@ void parsing() {
           unicode_capture.scene_report==fs::path(u8"Äpfel.json"),"UTF-8 capture paths");
     check(parse({"--situation","Äpfel.osn"}).situation==fs::path(u8"Äpfel.osn"),
           "UTF-8 saved situation path");
+    check(!parse({"--benchmark","1"}).driving_aids &&
+          parse({"--benchmark","1","--driving-aids"}).driving_aids,
+          "explicit navigation workload for fixed samples");
     const auto kowloon=parse({"--benchmark-kowloon"});
     check(kowloon.benchmark.sweep_seconds==600 && kowloon.autodrive &&
+          !kowloon.vsync && kowloon.max_fps==0 &&
           kowloon.map=="HK West Kowloon" && kowloon.bus=="Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus" &&
           kowloon.hof=="Vehicles/Dennis_Enviro500MMC/HK West Kowloon.hof" &&
           kowloon.livery=="Replay" && kowloon.schedule=="8A.ttl" &&
@@ -579,6 +707,10 @@ void parsing() {
           "short sweep smoke test");
     check(parse({"--benchmark-kowloon","--range","800"}).range==800,
           "Kowloon benchmark range override");
+    const auto driving=parse({"--benchmark-sweep","5","--autodrive","--max-fps","240"});
+    check(!driving.vsync && driving.max_fps==0,"visible benchmarks are uncapped");
+    check(!parse({"--benchmark","1"}).vsync && parse({}).vsync,
+          "fixed benchmarks disable vsync; normal drives retain it");
     fails([&]{parse({"--benchmark-kowloon","--headless"});},"sweep must be visible");
     fails([&]{parse({"--benchmark-kowloon","--benchmark","1"});},"conflicting benchmarks");
     fails([&]{parse({"--benchmark-sweep","5"});},"sweep requires automatic driving");
@@ -588,6 +720,12 @@ void parsing() {
     fails([&]{parse({"--benchmark","1","--capture","one.png"});},"include readback");
     fails([&]{parse({"--benchmark","1","--benchmark-report","one.html"});},"report extension");
     fails([&]{parse({"--benchmark","1","--benchmark-step","101"});},"step size");
+    check(parse({"--benchmark","10","--benchmark-hz","144"}).benchmark.display_hz==144,
+          "interpolated display benchmark");
+    fails([&]{parse({"--benchmark-hz","120"});},"rate without benchmark");
+    fails([&]{parse({"--benchmark","1","--benchmark-hz","0"});},"zero display rate");
+    fails([&]{parse({"--benchmark","1","--benchmark-hz","60","--benchmark-step","1"});},
+          "ambiguous benchmark rate");
     fails([&]{parse({"--warmup","1"});},"no benchmark");
     check(parse({"--headless"}).frames==600 && parse({"--hidden"}).frames==1,"frame defaults");
     for(auto key:{"--date","--game-dir","--no-such-option","--schedule","--capture"})
@@ -599,12 +737,21 @@ void parsing() {
     fails([&]{parse({"--weather","in.owt","--user-weather","alt.owt"});},"competing presets");
     fails([&]{parse({"--wind-speed","81"});},"wind bound");
     check(parse({"--sheet","settings"}).sheet==Sheet::Settings,"preferences panel");
+    check(parse({"--sheet","settings-traffic"}).settings_tab==SettingsTab::Traffic &&
+          parse({"--sheet","settings-mirrors"}).settings_tab==SettingsTab::Mirrors &&
+          parse({"--sheet","settings-sound"}).settings_tab==SettingsTab::Sound &&
+          parse({"--sheet","settings-general"}).settings_tab==SettingsTab::General,
+          "direct preferences tabs");
     const auto culling=parse({"--min-object-size","0.013","--min-mirror-object-size","0.046","--mirror-min-pixels","3","--max-complexity","2"});
     check(close(culling.min_object_size,.013f) && close(culling.min_mirror_object_size,.046f) && culling.mirror_min_pixels==3 && culling.max_complexity==2,"independent graphics culling options");
     fails([&]{parse({"--min-object-size","0.3"});},"invalid object-size threshold");
     check(parse({"--traffic-interval","2","--buses","100"}).traffic_interval==2,
           "half-rate traffic option");
     fails([&]{parse({"--traffic-interval","0"});},"invalid traffic interval");
+    check(!parse({}).adaptive_traffic && !parse({"--traffic-model","vanilla"}).adaptive_traffic &&
+          parse({"--traffic-model","adaptive"}).adaptive_traffic,
+          "car following is opt-in and independent of the traffic interval");
+    fails([&]{parse({"--traffic-model","bad"});},"invalid car following model");
     check(parse({"--sheet","pause"}).sheet==Sheet::Pause,"pause capture");
     check(parse({"--menu"}).start_screen && parse({"--menu-page","start"}).start_screen &&
           !parse({"--menu-page","service"}).start_screen,"start screen selection");
@@ -621,12 +768,14 @@ void parsing() {
     fails([&]{parse({"--camera","cab","--look-at","bus","1","2","3","1","2","4","45"});},"competing cameras");
     for(auto [width,height]:{std::pair{480,270},{420,496},{1152,675},{1152,676},{3840,2160}}) {
         PauseForm form(width,height);
-        render::Overlay out;
-        form.draw(out,-1,-1);
-        check(out.items.size()==11 && out.items[0].w<=static_cast<float>(width) &&
+        render::Frame pause;
+        pause.width=width; pause.height=height;
+        form.draw(pause,-1,-1);
+        const auto& out=pause.ui;
+        check(out.items.size()==14 && out.items[0].w<=static_cast<float>(width) &&
               out.items[0].h<=static_cast<float>(height),"pause fits window");
         for(int i=0;i<5;++i) {
-            const auto& rect=out.items.at(1+2*static_cast<std::size_t>(i));
+            const auto& rect=out.items.at(4+2*static_cast<std::size_t>(i));
             check(form.hit(rect.x,rect.y)==i && form.hit(rect.x+rect.w-1,rect.y+rect.h-1)==i &&
                   form.hit(rect.x+rect.w,rect.y)==-1 && form.hit(rect.x,rect.y+rect.h)==-1 &&
                   form.hit(rect.x-1,rect.y)==-1,"pause half-open buttons");
@@ -641,6 +790,19 @@ void parsing() {
     fails([&]{parse({"--mirror-interval","0"});},"zero mirror interval");
     fails([&]{parse({"--mirror-interval","5"});},"mirror interval limit");
     fails([&]{parse({"--mirror-fps","501"});},"mirror FPS limit");
+    fails([&]{parse({"--mirror-range","49"});},"short mirror range");
+    fails([&]{parse({"--mirror-range","1501"});},"excessive mirror range");
+    auto range=parse({"--resume","saved.omjourney","--mirror-range","65","--static-occlusion"});
+    check(range.mirror_range==65 && range.static_occlusion,"resumed drive keeps presentation controls");
+    check(!parse({"--static-occlusion","--no-static-occlusion"}).static_occlusion,
+          "explicitly disable static occlusion");
+    const auto distance=std::ranges::find(preferences(),"mirror-range",&Preference::name);
+    check(distance!=preferences().end() && distance->page==Page::Display &&
+          distance->display(range)=="65 m","mirror range control");
+    distance->change(range,-1);
+    check(!range.mirror_range && distance->display(range)=="Full distance","restore full mirror range");
+    distance->change(range,1);
+    check(range.mirror_range==50,"minimum mirror range step");
     fails([&]{parse({"--max-fps","2"});},"very low FPS");
     fails([&]{parse({"--ticket-mode","3"});},"ticket mode");
     fails([&]{parse({"--passenger-factor","501"});},"passenger demand");
@@ -789,6 +951,15 @@ void frame_math() {
     frame.width=800; frame.height=600; frame.camera.aspect=4.f/3;
     frame.camera.vertical_fov=90;
     render::Draw panel;
+    Material mirror_material;
+    mirror_material.name="Reflexion2.bmp";
+    check(mirror_index(mirror_material)==2,"mirror material fallback");
+    mirror_material.texture="cab/REFLEXION5.BMP";
+    check(mirror_index(mirror_material)==5,"case insensitive mirror texture");
+    for(auto file:{"cab/myreflexion5.bmp","reflexion6.bmp","reflexion01.bmp","body.bmp",":mirror/0"}) {
+        mirror_material.texture=file;
+        check(!mirror_index(mirror_material),"only exact mirror filenames redirect");
+    }
     auto mirror_mesh=std::make_shared<Mesh>(triangle());
     for(auto& v:mirror_mesh->vertices) {
         v.position*=.5f;
@@ -799,14 +970,63 @@ void frame_math() {
     panel.world=Mat4::translation({0,0,10});
     check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==64,"small projected mirror target");
     panel.world=Mat4::translation({0,0,2});
-    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==256,"near mirror scales to screen");
+    MirrorPanel area;
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024,&area)==256 &&
+          close(area.left,.40625f) && close(area.right,.59375f) &&
+          close(area.top,.375f) && close(area.bottom,.625f),"near mirror projects to the HUD");
     check(mirror_resolution(frame,panel,panel.mesh->parts[0],128)==128,"mirror resolution respects user maximum");
     auto cropped_mesh=std::make_shared<Mesh>(*panel.mesh);
     for(auto& v:cropped_mesh->vertices) {v.u*=.25f; v.v*=.25f;}
     panel.mesh=cropped_mesh;
-    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==1024,"cropped mirror UVs preserve texel density");
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024,&area)==1024 &&
+          close(area.left,.40625f) && close(area.top,.375f),
+          "cropped mirror UVs preserve texel density without moving the visible panel");
+    auto clipped=std::make_shared<Mesh>(*panel.mesh);
+    clipped->vertices[2].position.z=-2.5f;
+    panel.mesh=clipped;
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024,&area)==1024 &&
+          area.left>=0 && area.right==1 && area.bottom==1 && area.top<area.bottom,
+          "clip mirror triangles at the near plane before fitting driving aids");
+    panel.mesh=cropped_mesh;
     panel.world=Mat4::translation({100,0,2});
-    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024)==0,"offscreen mirror is skipped");
+    check(mirror_resolution(frame,panel,panel.mesh->parts[0],1024,&area)==0 &&
+          area.left==area.right && area.top==area.bottom,"offscreen mirror releases HUD space");
+    for(auto [width,height]:{std::pair{480,270},std::pair{800,600},std::pair{1366,768},
+                             std::pair{2560,1080},std::pair{600,900}}) {
+        const auto scale=Canvas::factor(width,height);
+        const float w=float(width)/scale,h=float(height)/scale;
+        std::array<MirrorPanel,3> glass_panels{{
+            {.09f,.01f,.18f,.5f},{.86f,0,.99f,.5f},{0,.01f,.11f,.7f}}};
+        auto layout=DrivingHeader::fit(w,h,128,100,glass_panels);
+        check(layout.scale==1 && layout.route_x>w*.18f &&
+              layout.status_x+DrivingHeader::status_width<w*.86f &&
+              layout.route_x+DrivingHeader::route_width<layout.status_x,
+              "route, clock and auto status clear both upper mirrors");
+        for(auto& p:glass_panels) p.top=.4f;
+        layout=DrivingHeader::fit(w,h,128,100,glass_panels);
+        check(layout.route_x==22 && layout.status_x==w-22-DrivingHeader::status_width,
+              "low glass leaves the top corners available");
+    }
+    const std::array narrow{MirrorPanel{0,0,.28f,.5f},MirrorPanel{.72f,0,1,.5f}};
+    const auto compact=DrivingHeader::fit(1200,675,128,100,narrow);
+    check(compact.scale<1 && compact.route_x>336 &&
+          compact.route_x+DrivingHeader::route_width*compact.scale<compact.status_x &&
+          compact.status_x+DrivingHeader::status_width*compact.scale<864,
+          "narrow opening scales both driving panels together");
+    const auto practice=DrivingHeader::fit(1200,675,128,100,narrow,true);
+    check(practice.y>91 && practice.route_x>336 &&
+          practice.status_x+DrivingHeader::status_width*practice.scale<864,
+          "move below a centered practice badge when narrow mirrors prevent a single row");
+    const std::array corner{MirrorPanel{0,0,.1f,.7f}};
+    const auto following=DrivingHeader::fit(1200,675,128,100,corner,true);
+    check(following.y==DrivingHeader::top && following.route_x>120 &&
+          following.route_x+DrivingHeader::route_width*following.scale<434 &&
+          following.status_x>766,"keep both panels beside the follow badge where possible");
+    const std::array zoomed{MirrorPanel{0,0,1,1}};
+    const auto fallback=DrivingHeader::fit(1152,675,128,100,zoomed,true);
+    check(fallback.route_x>=0 && fallback.route_x+DrivingHeader::route_width*fallback.scale<410 &&
+          fallback.status_x>742 && fallback.status_x+DrivingHeader::status_width*fallback.scale<=1152,
+          "full-screen glass preserves readable separate instruments");
     MirrorScale scale;
     check(scale.update(512,1024)==512 && scale.update(1024,1024)==1024,"mirror resolution grows immediately");
     for(int i=0;i<7;++i)
@@ -915,6 +1135,73 @@ void scenery_frusta() {
           "unbounded animations reach renderer");
 }
 
+void automatic_contacts() {
+    Workspace w;
+    const auto map=w.root/"Maps/Test";
+    const auto vehicles=w.root/"Vehicles";
+    fs::create_directories(map);
+    fs::create_directories(vehicles);
+    const auto vehicle_fixture=fs::path(__FILE__).parent_path().parent_path()/"vehicle";
+    for(const auto name : {"test.bus","test.osc"})
+        fs::copy_file(vehicle_fixture/name,vehicles/name);
+    std::ofstream(vehicles/"test.bus",std::ios::app) << "\n[model]\nmodel.cfg\n";
+    std::ofstream(vehicles/"model.cfg") << "Headless collision fixture\n";
+    std::ofstream(map/"global.cfg") << "[map]\n0\n0\ntile.map\n"
+        "[entrypoints]\n1\n-1\n0\n0\n100\n1\n100\n0\n0\n0\n1\n0\nStart\n";
+    std::ofstream(map/"tile.map") << "[version]\n14\n[terrain]\n";
+    {
+        std::ofstream grid(map/"tile.map.terrain",std::ios::binary);
+        const auto word=[&](std::uint32_t value) {
+            for(int bit=0;bit<32;bit+=8)
+                grid.put(static_cast<char>((value>>bit)&255));
+        };
+        word(60);
+        for(int n=0;n<3721;++n) word(std::bit_cast<std::uint32_t>(1.f));
+    }
+    Options options;
+    options.root=w.root;
+    options.map="Test";
+    options.bus="test.bus";
+    options.schedule=options.hof=options.tickets="none";
+    options.headless=options.collisions=true;
+    options.cars=options.walkers=options.buses=options.trains=0;
+    options.range=80;
+    Session sim(options);
+    const auto& spec=sim.bus->spec();
+    const auto wall=[&](std::uint32_t id) {
+        const auto pose=sim.state().transform()*Mat4::translation(
+            {0,1.5f,spec.centre.z+.5f*spec.size.z+3.f});
+        sim.landscape.collision.add_box(0,id,pose,{10,6,.2f});
+    };
+    wall(1001);
+    check(sim.gear(vehicle::Gear::Drive) && sim.action(vehicle::Action::ToggleParkingBrake),
+          "collision fixture drive controls");
+    const vehicle::Controls throttle{.throttle=1};
+    for(int i=0;i<500 && !sim.state().contact;++i) sim.step(throttle);
+    check(sim.state().contact && sim.state().contact->id==1001 &&
+          sim.impacts==1 && close(sim.state().speed,0),"manual driving stops at first wall");
+    const auto contacts=sim.contact_ticks;
+    const auto script_impacts=sim.bus->machine().locals["impacts"];
+    const auto blocked=sim.state().distance;
+    for(int i=0;i<500 && sim.state().distance<blocked+spec.size.z+1;++i) {
+        sim.step(throttle,true);
+        check(!sim.state().contact && !sim.state().trailer_contact &&
+              sim.state().impact_speed==0 && sim.state().impact_energy==0 &&
+              !sim.state().surface_missing,"AUTO clears contact and retains surface sampling");
+    }
+    check(sim.state().distance>=blocked+spec.size.z+1 && sim.state().speed>0 &&
+          sim.contact_ticks==contacts && sim.impacts==1 &&
+          sim.bus->machine().locals["impacts"]==script_impacts &&
+          sim.options.collisions && sim.landscape.collision.stats().boxes==1,
+          "AUTO passes the wall without contact, impact or preference changes");
+    wall(1002);
+    for(int i=0;i<500 && !sim.state().contact;++i) sim.step(throttle);
+    check(sim.state().contact && sim.state().contact->id==1002 &&
+          sim.impacts==2 && sim.contact_ticks>contacts && close(sim.state().speed,0) &&
+          sim.bus->machine().locals["impacts"]==script_impacts+1,
+          "manual takeover restores collision response and authored impact trigger");
+}
+
 void streamed_regions() {
     Workspace w;
     const auto folder=w.root/"Maps/Test";
@@ -924,8 +1211,9 @@ void streamed_regions() {
         cfg<<"[entrypoints]\n1\n-1\n0\n0\n10\n0\n10\n0\n1\n0\n0\n0\nStart\n";
         for (int i=0;i<3;++i)
             cfg<<"[map]\n"<<i<<"\n0\ntile_"<<i<<".map\n";
+        cfg<<"[map]\n2\n-1\ntile_3.map\n";
     }
-    for (int i=0;i<3;++i) {
+    for (int i=0;i<4;++i) {
         const auto name="tile_"+std::to_string(i)+".map";
         std::ofstream(folder/name)<<"[version]\n14\n[terrain]\n";
         std::ofstream grid(folder/(name+".terrain"),std::ios::binary);
@@ -940,20 +1228,27 @@ void streamed_regions() {
     const auto scenery=w.root/"Scenery/Marker";
     fs::create_directories(scenery/"model");
     fs::create_directories(scenery/"Texture");
-    std::ofstream(scenery/"Texture/Marker.bmp");
+    {
+        // One uncompressed BGR texel in a top-down TGA.
+        constexpr unsigned char bytes[]={0,0,2, 0,0,0,0,0, 0,0,0,0, 1,0,1,0,24,32, 36,72,108};
+        std::ofstream(scenery/"Texture/Marker.tga",std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes),sizeof(bytes));
+    }
     std::ofstream(scenery/"marker.sco")
-        <<"[mesh]\nmarker.x\n[matl]\nMarker.bmp\n0\n[matl_alpha]\n1\n";
+        <<"[mesh]\nmarker.x\n[matl]\nMarker.tga\n0\n[matl_alpha]\n1\n";
     std::ofstream(scenery/"model/marker.x")<<R"(xof 0302txt 0032
         Mesh marker {
             3; 0;0;0;, 1;0;0;, 0;1;1;;
             1;3;0,1,2;;
             MeshTextureCoords {3;0;0;,1;0;,0;1;;}
             MeshMaterialList {1;1;0;;
-                Material {1;1;1;1;; 8; 0;0;0;; 0;0;0;; TextureFilename {"Marker.bmp";}}
+                Material {1;1;1;1;; 8; 0;0;0;; 0;0;0;; TextureFilename {"Marker.tga";}}
             }
         }
     )";
     std::ofstream(scenery/"building.sco") << "[groups]\n1\nBuildings\n[mesh]\nmarker.x\n";
+    std::ofstream(scenery/"lamp.sco")
+        <<"[mesh]\nmarker.x\n[interiorlight]\nrw_flash\n2\n255\n230\n200\n1\n0\n2\n";
     {
         std::ofstream objects(folder/"tile_0.map",std::ios::app);
         objects<<"[object]\n0\nScenery/Marker/building.sco\n20\n10\n10\n10\n0\n0\n0\n0\n";
@@ -964,6 +1259,9 @@ void streamed_regions() {
         for(int i=0;i<2;++i)
             objects<<"[object]\n"<<i<<"\nScenery/Marker/marker.sco\n"<<10+i
                    <<"\n"<<10+i<<"\n10\n12\n0\n0\n0\n0\n";
+        for(int i=0;i<2;++i)
+            objects<<"[object]\n0\nScenery/Marker/lamp.sco\n"<<12+i
+                   <<"\n"<<12+i<<"\n10\n12\n0\n0\n0\n0\n";
     }
     Content content(w.root);
     assets::Library library(content);
@@ -981,18 +1279,44 @@ void streamed_regions() {
     check(scene.loaded.at(0).buildings.size()==1 &&
           close(scene.loaded.at(0).buildings.front().maximum-scene.loaded.at(0).buildings.front().minimum,{1,1,1}),
           "minimap bounds include building classification and exclude generic scenery");
-    for(int x=50;x<=410;x+=40)
+    for(int x=50;x<=370;x+=40)
         scene.stream({float(x),11,10});
-    check(scene.loaded.contains(1) && !scene.loaded.contains(2),
-          "speculative tile is not visible before demand");
+    check(scene.loaded.contains(1) && !scene.loaded.contains(2) && !scene.loaded.contains(3),
+          "speculative tiles are not visible before demand");
     const auto revision=scene.revision;
+    scene.anticipate({388,11,10},assets::Season::Summer);
+    render::Frame offered;
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(offered.upcoming.empty() && std::chrono::steady_clock::now()<deadline) {
+        scene.upcoming_images(offered,assets::Season::Winter);
+        check(offered.upcoming.empty(),"upcoming pixels stay with the decoded season");
+        scene.upcoming_images(offered,assets::Season::Summer);
+        std::this_thread::yield();
+    }
+    check(offered.upcoming.size()==1 &&
+          offered.upcoming[0].file.filename()=="Marker.tga" &&
+          !offered.upcoming[0].linear &&
+          offered.upcoming[0].pixels->rgba==std::vector<std::uint8_t>{108,72,36,255},
+          "prepared file has real pixels before either region publishes");
     scene.stream({410,11,10});
-    check(scene.revision==revision && !scene.loaded.contains(2),
-          "waiting for prefetch does not publish a tile");
+    scene.anticipate({481,11,10},assets::Season::Summer);
+    check(scene.revision==revision && !scene.loaded.contains(2) && !scene.loaded.contains(3),
+          "waiting for prefetch does not publish either tile");
     scene.stream({485,11,10});
-    check(scene.loaded.contains(2) && scene.revision>revision,
-          "demand activates the prefetched tile");
+    check(scene.loaded.contains(2) && scene.loaded.contains(3) && scene.revision==revision+1,
+          "adjacent tiles publish together on demand");
+    const auto& preview=offered.upcoming.front();
+    check(scene.image(preview.file,assets::Season::Summer)==preview.pixels,
+          "published color and speculative upload use the same decoded image");
+    const auto adjacent=scene.sample(605,-10);
+    check(adjacent && close(adjacent->elevation,13.f),"adjacent terrain uses the correct reader");
     const auto &region=scene.loaded.at(2);
+    render::Frame hints;
+    scene.upcoming_images(hints,assets::Season::Summer);
+    check(region.animated.size()==2 && region.animated_images.size()==1 &&
+          hints.upcoming.size()==1 && !hints.upcoming.front().pixels &&
+          hints.upcoming.front().file==preview.file,
+          "shared animated images are hinted from the default sample without new draws");
     std::vector<const render::Draw*> markers;
     for (const auto &draw : region.geometry)
         if (draw.source.layer==render::Layer::Scenery)
@@ -1039,10 +1363,22 @@ void streamed_regions() {
     scene.render_static(retained,&reuse);
     check(matches() && retained.draws.data()==storage,
           "unchanged scenery retains its ordered draw storage and removes dynamic suffix");
+    const auto static_count=reuse.count;
+    retained.draws.emplace_back().placement=42;
+    retained.draws.emplace_back().placement=43;
+    reuse.animated_count=1;
+    scene.render_static(retained,&reuse);
+    check(reuse.count==static_count && retained.draws.size()==static_count+1 &&
+          retained.draws.back().placement==42,"only the requested animated range survives after the static prefix");
+    retained.draws.pop_back();
+    scene.render_static(retained,&reuse);
+    check(!reuse.animated_count && matches(),"an incomplete animated range cannot be reused");
+    retained.draws.emplace_back().placement=44;
+    reuse.animated_count=1;
     retained.camera.position={10000,12,10};
     retained.images.clear();
     scene.render_static(retained,&reuse);
-    check(retained.draws.empty() && retained.images.empty(),
+    check(retained.draws.empty() && retained.images.empty() && !reuse.animated_count,
           "camera range invalidates the prefix without a streaming revision");
     retained.camera=detail.camera;
     scene.render_static(retained,&reuse);
@@ -1061,7 +1397,7 @@ void streamed_regions() {
     check(height && close(height->elevation,12.f),
           "prefetched region retains its terrain");
     scene.stream({10,10,10});
-    check(scene.loaded.contains(0) && !scene.loaded.contains(2),
+    check(scene.loaded.contains(0) && !scene.loaded.contains(2) && !scene.loaded.contains(3),
           "teleport retires the previously streamed region");
     retained.images.clear();
     scene.render_static(retained,&reuse);
@@ -1303,6 +1639,7 @@ int main() try {
     landscape_geometry();
     fleet_rosters();
     scenery_frusta();
+    automatic_contacts();
     streamed_regions();
     initial_framing();
     body_geometry();

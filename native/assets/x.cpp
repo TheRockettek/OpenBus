@@ -483,8 +483,8 @@ struct XFile {
 } // namespace
 
 Imported read_x(const fs::path &path) {
-  const auto data = bytes(path);
-  return XFile(data).load();
+  const FileInput input(path);
+  return XFile(input.bytes()).load();
 }
 
 } // namespace openbus::assets::detail

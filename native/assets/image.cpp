@@ -27,7 +27,28 @@ OPENBUS_TRACE_LEAF Pixel bgr(Reader &r, unsigned depth, bool alpha) {
   return out;
 }
 
-Image read_bmp(Bytes data) {
+// The caller validates the whole source row, including any BMP padding.
+// A fixed pixel stride lets the compiler vectorize the channel shuffle.
+template <unsigned Channels>
+OPENBUS_TRACE_LEAF bool bgr_row(const std::uint8_t *src, std::uint8_t *dst,
+                                unsigned width) {
+  static_assert(Channels == 3 || Channels == 4);
+  std::uint8_t alpha = 0;
+  for (unsigned x = 0; x < width; ++x) {
+    dst[4 * x] = src[Channels * x + 2];
+    dst[4 * x + 1] = src[Channels * x + 1];
+    dst[4 * x + 2] = src[Channels * x];
+    if constexpr (Channels == 4) {
+      const auto a = src[Channels * x + 3];
+      dst[4 * x + 3] = a;
+      alpha |= a;
+    } else
+      dst[4 * x + 3] = 255;
+  }
+  return alpha != 0;
+}
+
+OPENBUS_TRACE_BOUNDARY Image read_bmp(Bytes data) {
   Reader r{data};
   if (r.text(2) != "BM")
     throw std::runtime_error("bad BMP signature");
@@ -88,6 +109,15 @@ Image read_bmp(Bytes data) {
   for (unsigned row = 0; row < height; ++row) {
     const unsigned y = top ? row : height - row - 1;
     Reader pixels{data.subspan(offset + stride * row, stride)};
+    auto *dst = image.rgba.data() + 4 * y * width;
+    if (depth == 24) {
+      bgr_row<3>(pixels.data.data(), dst, width);
+      continue;
+    }
+    if (depth == 32 && !masks) {
+      has_alpha |= bgr_row<4>(pixels.data.data(), dst, width);
+      continue;
+    }
     for (unsigned x = 0; x < width; ++x) {
       Pixel color;
       if (depth <= 8) {
@@ -99,7 +129,6 @@ Image read_bmp(Bytes data) {
         color = channels(packed(pixels, depth / 8));
       else
         color = bgr(pixels, depth, depth == 32);
-      has_alpha |= color[3] != 0;
       put(image, x, y, color);
     }
   }
@@ -128,7 +157,45 @@ OPENBUS_TRACE_LEAF Pixel tga_pixel(Reader &r, unsigned kind, unsigned depth,
   return palette[index - first];
 }
 
-Image read_tga(Bytes data) {
+// True-color TGA packets may span several rows. Bound each packet once,
+// then split it at row ends so the same conversion works bottom-up too.
+template <unsigned Channels>
+void tga_runs(Reader &r, Image &image, unsigned width, unsigned height,
+              bool top) {
+  unsigned x = 0, row = 0;
+  while (row < height) {
+    const unsigned packet = r.u8();
+    unsigned left = 1 + (packet & 127);
+    if (left > (height - row) * width - x)
+      throw std::runtime_error("TGA packet exceeds image");
+    const bool repeat = (packet & 128) != 0;
+    const auto source = r.take((repeat ? 1 : left) * Channels);
+    auto *src = source.data();
+    Pixel color{};
+    if (repeat)
+      bgr_row<Channels>(src, color.data(), 1);
+    while (left) {
+      const auto n = std::min(left, width - x);
+      const auto y = top ? row : height - row - 1;
+      auto *out = image.rgba.data() + 4 * (y * width + x);
+      if (repeat) {
+        for (unsigned i = 0; i < n; ++i)
+          std::memcpy(out + 4 * i, color.data(), 4);
+      } else {
+        bgr_row<Channels>(src, out, n);
+        src += Channels * n;
+      }
+      left -= n;
+      x += n;
+      if (x == width) {
+        x = 0;
+        ++row;
+      }
+    }
+  }
+}
+
+OPENBUS_TRACE_BOUNDARY Image read_tga(Bytes data) {
   Reader r{data};
   const auto id = r.u8(), map = r.u8(), type = r.u8();
   const unsigned first = r.u16(), entries = r.u16(), entry_bits = r.u8();
@@ -149,6 +216,25 @@ Image read_tga(Bytes data) {
       palette.push_back(bgr(r, entry_bits, entry_bits != 15));
   }
   auto image = make_image(width, height);
+  if (kind == 2 && !(desc & 16) && (depth == 24 || depth == 32)) {
+    if (rle) {
+      if (depth == 24)
+        tga_runs<3>(r, image, width, height, (desc & 32) != 0);
+      else
+        tga_runs<4>(r, image, width, height, (desc & 32) != 0);
+      return image;
+    }
+    for (unsigned row = 0; row < height; ++row) {
+      const auto y = desc & 32 ? row : height - row - 1;
+      auto *dst = image.rgba.data() + 4 * y * width;
+      const auto src = r.take(width * (depth / 8));
+      if (depth == 24)
+        bgr_row<3>(src.data(), dst, width);
+      else
+        bgr_row<4>(src.data(), dst, width);
+    }
+    return image;
+  }
   for (unsigned i = 0; i < width * height;) {
     const unsigned packet = rle ? r.u8() : 0;
     const unsigned n = 1 + (packet & 127);
@@ -210,7 +296,8 @@ Image read_jpeg(Bytes data) {
 
 Image read_image(const fs::path &path) {
   const auto ext = key(path.extension().string());
-  const auto data = bytes(path);
+  const FileInput input(path);
+  const auto data = input.bytes();
   Reader r{data};
   const auto magic = r.text(4);
   if (magic == "DDS ")

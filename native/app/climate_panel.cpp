@@ -6,13 +6,8 @@
 
 namespace openbus::app {
 namespace {
-using render::rgb;
 using Air = vehicle::Climate;
 constexpr float width = 564, height = 606, top = 148, stride = 46;
-constexpr auto ink = rgb(0x10202a), slate = rgb(0x263f4b), soft = rgb(0x38535d),
-               white = rgb(0xf5f8f3);
-constexpr auto mint = rgb(0x76edbc), amber = rgb(0xffc768),
-               gray = rgb(0xb9c6cb);
 constexpr int count = 8;
 
 struct Row {
@@ -176,36 +171,37 @@ void ClimatePanel::draw(render::Frame &f, const Session &s) const {
   const auto a = s.bus->climate();
   Canvas c(f);
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
-  c.box(0, 0, c.w, c.h, rgb(0x06151f, .31f));
-  c.box(x, y, width, height, ink, 17);
+  c.window(x, y, width, height, true);
   c.text(x + 26, y + 17, 23, doors ? "Doors and drive" : "Cab and climate",
-         white, 203);
-  c.box(x + 231, y + 14, 142, 36, slate, 7);
-  c.text(x + 246, y + 22, 15, doors ? "‹    Climate" : "Doors    ›", mint, 119);
-  c.text(x + 389, y + 25, 14, "LIVE    " + clock_string(s.state().time), mint,
-         118);
-  c.text(x + 515, y + 11, 28, "×", white);
+         theme::text, 203);
+  c.box(x + 231, y + 14, 142, 36, theme::control);
+  c.text(x + 246, y + 22, 15, doors ? "‹    Climate" : "Doors    ›",
+         theme::accent, 119);
+  c.text(x + 389, y + 25, 14, "LIVE    " + clock_string(s.state().time),
+         theme::accent, 118);
+  c.text(x + 515, y + 11, 28, "×", theme::text);
   auto air = [&](float left, std::string label, float temp, float rh) {
-    c.box(left, y + 62, 253, 72, slate, 8);
-    c.text(left + 13, y + 70, 13, label, gray);
-    c.text(left + 13, y + 91, 22, temperature(temp), white, 122);
-    c.text(left + 137, y + 96, 15, percent(rh) + " RH", mint, 100);
+    c.box(left, y + 62, 253, 72, theme::control);
+    c.text(left + 13, y + 70, 13, label, theme::muted);
+    c.text(left + 13, y + 91, 22, temperature(temp), theme::text, 122);
+    c.text(left + 137, y + 96, 15, percent(rh) + " RH", theme::accent, 100);
   };
   if (doors) {
-    c.box(x + 24, y + 62, 516, 72, slate, 8);
+    c.box(x + 24, y + 62, 516, 72, theme::control);
     const auto n = s.bus->door_count();
-    c.text(x + 37, y + 73, 13, "OPENING BY DOOR", gray);
+    c.text(x + 37, y + 73, 13, "OPENING BY DOOR", theme::muted);
     c.text(x + 37, y + 96, 16, std::to_string(s.route.onboard) + " on board",
-           white, 154);
+           theme::text, 154);
     for (std::size_t i = 1; i <= n; ++i) {
       const auto v = s.bus->door_opening(i);
       const auto left = x + 209 + static_cast<float>(i - 1) * 65;
-      c.text(left + 22, y + 71, 15, std::to_string(i), v > .05f ? amber : mint);
-      c.box(left, y + 100, 54, 16, ink, 3);
+      c.text(left + 22, y + 71, 15, std::to_string(i),
+             v > .05f ? theme::warning : theme::accent);
+      c.box(left, y + 100, 54, 16, theme::surface, 3);
       const auto leaf = 26.f * (1 - v);
       if (leaf > 0) {
-        c.box(left, y + 100, leaf, 16, mint, 2);
-        c.box(left + 54 - leaf, y + 100, leaf, 16, mint, 2);
+        c.box(left, y + 100, leaf, 16, theme::accent, 2);
+        c.box(left + 54 - leaf, y + 100, leaf, 16, theme::accent, 2);
       }
     }
   } else {
@@ -217,22 +213,22 @@ void ClimatePanel::draw(render::Frame &f, const Session &s) const {
     const float next = y + top + stride * static_cast<float>(i);
     const bool focus = i == selected;
     if (focus || i % 2)
-      c.box(x + 20, next, 524, 42, focus ? slate : rgb(0x192d37), 7);
-    c.text(x + 34, next + 10, 16, r.name, r.available ? white : gray, 182);
+      c.box(x + 20, next, 524, 42, focus ? theme::control : theme::row);
+    c.text(x + 34, next + 10, 16, r.name,
+           r.available ? theme::text : theme::muted, 182);
     c.text(x + 227, next + 11, 15, r.available ? r.value : "Unavailable",
-           r.available ? mint : gray, 162);
+           r.available ? theme::accent : theme::muted, 162);
     auto button = [&](int side, float left, float size, const char *label) {
       const bool chosen = focus && (column == side || r.less.empty());
       c.box(left, next + 4, size, 34,
-            chosen        ? mint
-            : r.available ? soft
-                          : slate,
-            6);
+            chosen        ? theme::accent
+            : r.available ? theme::hover
+                          : theme::control);
       c.text(left + (size - (r.less.empty() ? 50.f : 15.f)) / 2, next + 9, 16,
              label,
-             chosen        ? ink
-             : r.available ? white
-                           : gray,
+             chosen        ? theme::surface
+             : r.available ? theme::text
+                           : theme::muted,
              size - 8);
     };
     if (r.less.empty())
@@ -245,7 +241,7 @@ void ClimatePanel::draw(render::Frame &f, const Session &s) const {
       button(1, x + 470, 63, "+");
     }
   }
-  c.line(x + 25, y + 526, x + 539, y + 526, slate);
+  c.line(x + 25, y + 526, x + 539, y + 526, theme::control);
   std::string feedback;
   if (s.frame - feedback_tick < 75)
     feedback =
@@ -259,10 +255,12 @@ void ClimatePanel::draw(render::Frame &f, const Session &s) const {
                "       Stop brake    " +
                (a.stop_brake_active ? "Holding" : "Released");
   c.text(x + 27, y + 538, 15, feedback,
-         !accepted && s.frame - feedback_tick < 75 ? amber : white, 512);
+         !accepted && s.frame - feedback_tick < 75 ? theme::warning
+                                                   : theme::text,
+         512);
   c.text(
       x + 27, y + 570, 14,
       "↑ ↓   Row    ← →   Key    Enter   Apply    PgDn   Page    Esc   Close",
-      gray, 512);
+      theme::muted, 512);
 }
 } // namespace openbus::app

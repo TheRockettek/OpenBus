@@ -17,6 +17,8 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 - Use the `openbus` C++ namespace for project APIs.
 - Document function contracts for non-obvious work, particularly ownership, ordering, coordinate conventions and hot paths. Explain the reason for an optimization near its implementation.
 - Keep script execution and run boundaries visible in focused traces. Aggregate individual VM operations and stack manipulation into those scopes.
+- Numeric instruction indices are lookup hints. Compare the complete variable name on every indexed hit. Preserve implicit zero insertion and callbacks, invalidate borrowed nodes on erasure or replacement, and give copied machines independent storage.
+- A paired numeric load and binary operation must follow the linked successor, charge both instructions separately and preserve all eight stack slots, signed zero and source diagnostics at the budget boundary.
 
 ## Verification
 
@@ -39,4 +41,4 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 - [input/AGENTS.md](input/AGENTS.md) covers Input mapping and device calibration.
 - [driver/AGENTS.md](driver/AGENTS.md) covers Driver identity, logbook and saved records.
 - [tutorial/AGENTS.md](tutorial/AGENTS.md) covers Tutorial course reader and progress.
-- [platform/AGENTS.md](platform/AGENTS.md) covers Operating-system services, native window handles and portable file operations.
+- [platform/AGENTS.md](platform/AGENTS.md) covers operating-system services, frame worker placement, native window handles and portable file operations.

@@ -5,8 +5,8 @@
 
 namespace openbus::app {
 
-// Native rendering of the 1000 x 768 start form. Rendering and picking
-// use the same uniformly scaled client coordinates, including letterboxing.
+// Standalone launch screen. Rendering and picking share client coordinates,
+// including letterboxing, before a session exists.
 class StartScreen {
 public:
     enum class Action {None,Open,Service,Scenarios,Conditions,Lessons,Drivers,NewDriver,Settings,Quit};
@@ -41,7 +41,7 @@ private:
     };
     const Content& content;
     const std::vector<std::string>& maps;
-    fs::path logo,portrait,picture;
+    fs::path portrait,picture;
     std::shared_ptr<const Image> personal;
     std::string driver,language,description;
     std::vector<File> files;

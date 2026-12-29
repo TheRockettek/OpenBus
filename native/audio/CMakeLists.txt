@@ -1,4 +1,4 @@
-add_library(omsi_audio audio.cpp ambient.cpp graph.cpp mixer.cpp speech.cpp traffic_audio.cpp)
+add_library(omsi_audio audio.cpp ambient.cpp graph.cpp mixer.cpp profile.cpp speech.cpp traffic_audio.cpp)
 target_link_libraries(omsi_audio PUBLIC omsi_script PRIVATE PkgConfig::SDL3)
 target_compile_options(omsi_audio PRIVATE ${openbus_warning_options})
 

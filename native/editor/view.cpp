@@ -1,5 +1,6 @@
 #include "view.hpp"
 #include "render/sampling.hpp"
+#include "render/theme.hpp"
 #include "survey.hpp"
 
 #include "app/landscape.hpp"
@@ -473,7 +474,7 @@ void View::projected_grid(const Projection &projection) {
   if (span >= 321)
     text += "    ·    " + std::to_string(patch.covered.count()) + " / " +
             std::to_string(patch.covered.size()) + " samples";
-  frame_.ui.box(260, 69, span, 31, render::rgb(0x13232d, .94f), 5);
+  frame_.ui.box(260, 69, span, 31, theme::hud);
   frame_.ui.text(271, 76, 14, text, gold, span - 21);
 }
 
@@ -534,7 +535,7 @@ render::Frame &View::frame(int width, int height, bool helpers) {
       try {
         projected_grid(*p);
       } catch (const std::runtime_error &e) {
-        f.ui.text(260, 76, 14, e.what(), render::rgb(0xffbd99),
+        f.ui.text(260, 76, 14, e.what(), theme::warning,
                   std::max(120.f, float(width) - 430));
       }
     }

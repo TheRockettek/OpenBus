@@ -1,5 +1,17 @@
 [
   [
+    "paired-operand-lost-tail",
+    "native/machine.cpp",
+    "stack.back() = stack[6];",
+    "stack.back() = stack[5];"
+  ],
+  [
+    "indexed-local-alias",
+    "native/machine.cpp",
+    "if (!slot || slot->first != op.name)",
+    "if (!slot)"
+  ],
+  [
     "add-subtract",
     "native/machine.cpp",
     "result = b + t;",

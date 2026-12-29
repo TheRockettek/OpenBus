@@ -251,6 +251,8 @@ void link(Block &block, std::vector<std::string> &notes, ScriptPolicy policy,
   std::size_t next = code.size();
   for (std::size_t i = code.size(); i > 0;) {
     auto &op = code[--i];
+    if (op.kind == Kind::Load || op.kind == Kind::Store)
+      op.index = std::hash<std::string>{}(op.name);
     if (op.kind == Kind::EndIf) {
       pending.push_back({next, next, op.line, false});
     } else if (op.kind == Kind::Else) {

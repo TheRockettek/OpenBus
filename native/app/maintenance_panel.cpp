@@ -7,11 +7,6 @@
 
 namespace openbus::app {
 namespace {
-using render::rgb;
-constexpr auto ink = rgb(0x10202a), slate = rgb(0x233c48), soft = rgb(0x39535d),
-               white = rgb(0xf5f8f3);
-constexpr auto mint = rgb(0x76edbc), amber = rgb(0xffc768),
-               gray = rgb(0xb9c6cb);
 constexpr float width = 883, height = 572, left = 470, top = 139, step = 46;
 constexpr std::array labels{"Engine", "Transmission", "Electrical system",
                             "Door",   "Lamp",         "Battery"};
@@ -174,52 +169,57 @@ void MaintenancePanel::draw(render::Frame &f, const Session &s) const {
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
   const auto m = s.bus->maintenance();
   const auto &bus = s.state();
-  c.box(0, 0, c.w, c.h, rgb(0x061825, .6f));
-  c.box(x, y, width, height, ink, 16);
+  c.window(x, y, width, height);
   c.text(x + 29, y + 20, 14,
-         "VEHICLE MAINTENANCE    /    " + s.bus->spec().model, mint, 551);
+         "VEHICLE MAINTENANCE    /    " + s.bus->spec().model, theme::accent,
+         551);
   c.text(x + 592, y + 19, 16,
-         date_string(bus.date) + "     " + clock_string(bus.time), white, 253);
-  c.text(x + 29, y + 55, 23, "Service", tests ? gray : mint);
-  c.text(x + 190, y + 55, 23, "Fault tests", tests ? mint : gray);
-  c.text(x + 574, y + 61, 14, "Tab   Change page", gray, 264);
-  c.line(x + 26, y + 99, x + 855, y + 99, soft);
-  c.line(x + (tests ? 190 : 29), y + 98, x + (tests ? 314 : 116), y + 98, mint,
-         3);
+         date_string(bus.date) + "     " + clock_string(bus.time), theme::text,
+         253);
+  c.text(x + 29, y + 55, 23, "Service", tests ? theme::muted : theme::accent);
+  c.text(x + 190, y + 55, 23, "Fault tests",
+         tests ? theme::accent : theme::muted);
+  c.text(x + 574, y + 61, 14, "Tab   Change page", theme::muted, 264);
+  c.line(x + 26, y + 99, x + 855, y + 99, theme::hover);
+  c.line(x + (tests ? 190 : 29), y + 98, x + (tests ? 314 : 116), y + 98,
+         theme::accent, 3);
 
-  c.box(x + 26, y + 119, 419, 298, slate, 10);
+  c.box(x + 26, y + 119, 419, 298, theme::control);
   c.text(x + 45, y + 136, 14,
          m.on_depot ? "ON SITE    /    DEPOT OR PETROL STATION"
                     : "AWAY FROM DEPOT",
-         m.on_depot ? mint : amber, 383);
+         m.on_depot ? theme::accent : theme::warning, 383);
   c.text(x + 45, y + 169, 25,
          m.fuel ? fixed(m.litres) + " / " + fixed(m.capacity, 0) + " litres"
                 : "Tank unavailable",
-         white, 263);
+         theme::text, 263);
   if (m.fuel)
-    c.text(x + 335, y + 172, 20, fixed(m.fraction * 100, 0) + " %", mint, 86);
-  c.box(x + 45, y + 210, 378, 8, soft, 4);
+    c.text(x + 335, y + 172, 20, fixed(m.fraction * 100, 0) + " %",
+           theme::accent, 86);
+  c.box(x + 45, y + 210, 378, 8, theme::hover);
   if (m.fuel && m.fraction > 0)
-    c.box(x + 45, y + 210, 378 * m.fraction, 8, m.fraction < .1f ? amber : mint,
-          4);
-  c.text(x + 45, y + 229, 15, fixed(m.litres_per_hour, 2) + " L/h", white, 171);
-  c.text(x + 227, y + 229, 15, fixed(m.litres_used, 2) + " L used", gray, 195);
+    c.box(x + 45, y + 210, 378 * m.fraction, 8,
+          m.fraction < .1f ? theme::warning : theme::accent);
+  c.text(x + 45, y + 229, 15, fixed(m.litres_per_hour, 2) + " L/h", theme::text,
+         171);
+  c.text(x + 227, y + 229, 15, fixed(m.litres_used, 2) + " L used",
+         theme::muted, 195);
   auto metric = [&](float r, const std::string &name, const std::string &value,
-                    render::Color tint = white) {
-    c.text(x + 45, y + r, 15, name, gray, 182);
+                    render::Color tint = theme::text) {
+    c.text(x + 45, y + r, 15, name, theme::muted, 182);
     c.text(x + 237, y + r, 16, value, tint, 186);
   };
   metric(263, "Battery",
          m.battery ? fixed(m.battery_fraction * 100, 0) + " %" : "Unavailable",
-         m.flat_battery ? amber : white);
+         m.flat_battery ? theme::warning : theme::text);
   metric(297, "Engine", bus.engine_on ? "Running" : "Off");
   metric(331, "Callout", duration(m.callout_minutes));
   metric(365, "Total repair time",
          m.repair ? duration(m.repair_minutes) : "Unavailable",
-         m.repair_minutes > 0 ? amber : mint);
+         m.repair_minutes > 0 ? theme::warning : theme::accent);
   c.text(x + left, y + 112, 13,
          tests ? "SIMULATE A FAULT    /    PARKED TEST" : "SERVICE ACTIONS",
-         gray, 377);
+         theme::muted, 377);
   const std::array failures{m.engine_fault,     m.transmission_fault,
                             m.electrical_fault, m.door_fault,
                             m.failed_lamps > 0, m.flat_battery};
@@ -232,17 +232,20 @@ void MaintenancePanel::draw(render::Frame &f, const Session &s) const {
                         : i == 1       ? "Repair vehicle"
                         : m.refuelling ? "Stop refuelling"
                                        : "Refuel";
-    c.box(x + left, y1, 384, 40, active ? (confirm ? amber : mint) : slate, 7);
-    c.text(x + left + 14, y1 + 9, 17, choice, active ? ink : white, 243);
+    c.box(x + left, y1, 384, 40,
+          active ? (confirm ? theme::warning : theme::accent) : theme::control);
+    c.text(x + left + 14, y1 + 9, 17, choice,
+           active ? theme::surface : theme::text, 243);
     if (!tests && i == 2)
       c.text(x + left + 210, y1 + 10, 14,
-             "Dirt   " + fixed(m.dirt * 100, 2) + " %", active ? ink : gray,
-             155);
+             "Dirt   " + fixed(m.dirt * 100, 2) + " %",
+             active ? theme::surface : theme::muted, 155);
     if (tests && failures[id])
-      c.text(x + left + 277, y1 + 10, 14, "Active", active ? ink : amber, 94);
+      c.text(x + left + 277, y1 + 10, 14, "Active",
+             active ? theme::surface : theme::warning, 94);
   }
   if (!tests) {
-    c.text(x + left, y + 287, 13, "REPORTED FAULTS", gray);
+    c.text(x + left, y + 287, 13, "REPORTED FAULTS", theme::muted);
     bool any = false;
     int i = 0;
     for (std::size_t j = 0; j < failures.size(); ++j)
@@ -250,28 +253,29 @@ void MaintenancePanel::draw(render::Frame &f, const Session &s) const {
         const std::string name =
             j == 4 ? std::to_string(m.failed_lamps) + " lamps" : labels[j];
         c.text(x + left + 191.f * static_cast<float>(i % 2),
-               y + 310 + 27.f * static_cast<float>(i / 2), 17, name, amber,
-               183);
+               y + 310 + 27.f * static_cast<float>(i / 2), 17, name,
+               theme::warning, 183);
         any = true;
         ++i;
       }
     if (!any)
-      c.text(x + left, y + 310, 17, "No active fault flags", mint, 369);
+      c.text(x + left, y + 310, 17, "No active fault flags", theme::accent,
+             369);
     c.text(x + left, y + 392, 14, "Clock advances when you confirm a repair.",
-           gray, 380);
+           theme::muted, 380);
   }
   const auto hint = tests ? "Tests change the bus. Save with F7 before "
                             "testing. Repair clears supported faults."
                           : "Refuelling and washing resume the drive. Keep the "
                             "bus stopped on site.";
   c.text(x + 32, y + 444, 16, status.empty() ? hint : status,
-         confirm ? amber : white, 819);
-  c.box(x + 26, y + 494, 194, 48, slate, 8);
-  c.text(x + 44, y + 506, 17, confirm ? "Esc   Cancel" : "Esc   Close", white,
-         155);
-  c.text(x + 289, y + 508, 15, "↑ ↓   Choose an action", gray, 301);
-  c.box(x + 619, y + 494, 235, 48, confirm ? amber : mint, 8);
+         confirm ? theme::warning : theme::text, 819);
+  c.box(x + 26, y + 494, 194, 48, theme::control);
+  c.text(x + 44, y + 506, 17, confirm ? "Esc   Cancel" : "Esc   Close",
+         theme::text, 155);
+  c.text(x + 289, y + 508, 15, "↑ ↓   Choose an action", theme::muted, 301);
+  c.box(x + 619, y + 494, 235, 48, confirm ? theme::warning : theme::accent);
   c.text(x + 641, y + 506, 17, confirm ? "Enter   Confirm" : "Enter   Select",
-         ink, 185);
+         theme::surface, 185);
 }
 } // namespace openbus::app

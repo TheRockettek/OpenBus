@@ -131,7 +131,7 @@ void verify_hardware(Options options,SDL_Window* window,const fs::path& path) {
     rig.run.save(journal);
     check(SDL_DetachVirtualJoystick(id),"detach wheel");
     pump();
-    check(rig.ui.paused && !rig.input.controls(tick).steer,"disconnect pauses and releases inputs");
+    check(rig.ui.paused && rig.input.controls(tick).steer==0,"disconnect pauses and releases inputs");
     Options restore;
     restore.root=options.root;
     restore.resume=journal;

@@ -1,10 +1,14 @@
 #include "presentation.hpp"
 #include "assets/instruments.hpp"
 #include "assets/standins.hpp"
+#include "platform/frame_thread.hpp"
 #include "timetable/ai.hpp"
 
+#include <exception>
 #include <iostream>
+#include <semaphore>
 #include <sstream>
+#include <thread>
 #include <tuple>
 
 namespace openbus::app {
@@ -42,17 +46,19 @@ Point3 actor_local(const Mat4 &pose, Point3 point) {
 // These footprints approximate ambient occlusion across all parts of a
 // vehicle. They complement the directional shadow and follow lane slopes.
 void footprint(render::Frame &f, const Mat4 &pose, float width, float length_m,
-               Point3 local = {}, float strength = .78f) {
+               Point3 local = {}, float strength = .78f,
+               render::Source source = {}) {
   const auto center = pose.point({local.x, 0, local.z});
   const float distance = length(f.camera.position - center);
+  if (!(distance < 62))
+    return;
   const auto forward = normalized(pose.vector({0, 0, 1}));
   if (!(width > .01f && length_m > .01f && width < 50 && length_m < 80 &&
-        std::abs(forward.y) < .95f && dot(forward, forward) > .99f &&
-        distance < 62))
+        std::abs(forward.y) < .95f && dot(forward, forward) > .99f))
     return;
   float fade = std::clamp((62 - distance) / 15.f, 0.f, 1.f);
-  f.contacts.push_back(
-      {center, forward, width * .48f, length_m * .485f, strength * fade});
+  f.contacts.push_back({center, forward, width * .48f, length_m * .485f,
+                        strength * fade, source});
 }
 void player_contacts(render::Frame &f, const vehicle::Spec &spec,
                      const Mat4 &pose) {
@@ -63,24 +69,21 @@ void player_contacts(render::Frame &f, const vehicle::Spec &spec,
                 {side * axle.track * .5f, 0, axle.longitudinal}, .96f);
 }
 
-void lights(render::Frame &f, const Mat4 &placement, const assets::Model &model,
-            const Numbers &variables, assets::View view, float ratio,
-            bool player = false) {
+void emit_lights(render::Frame &f, const Mat4 &placement,
+                 std::span<const assets::Light> lamps,
+                 const Numbers *player = nullptr, render::Source source = {}) {
   constexpr float half_angle = std::numbers::pi_v<float> / 360.f;
   auto &env = f.environment;
-  const auto lamps = model.lights(variables, ratio, view);
   for (const auto &lamp : lamps) {
     if (lamp.intensity < .001f)
       continue;
-    auto pos = placement.point(lamp.position),
-         dir = normalized(placement.vector(lamp.direction));
-    auto color = lamp.color * std::min(lamp.intensity, 4.f);
+    const auto color = lamp.color * std::min(lamp.intensity, 4.f);
     if (lamp.kind == assets::LightKind::Spot) {
-      const bool high = variable(variables, "lights_fern") > .5f;
+      const bool high = player && variable(*player, "lights_fern") > .5f;
       if (!player || env.headlights <= 0 || lamp.index != (high ? 0 : 1))
         continue;
-      env.lamp_position = pos;
-      env.lamp_direction = dir;
+      env.lamp_position = placement.point(lamp.position);
+      env.lamp_direction = normalized(placement.vector(lamp.direction));
       env.lamp_color = lamp.color;
       env.lamp_range = std::clamp(lamp.radius, 12.f, 250.f);
       env.lamp_inner = std::cos(lamp.inner_deg * half_angle);
@@ -89,19 +92,23 @@ void lights(render::Frame &f, const Mat4 &placement, const assets::Model &model,
     } else if (lamp.kind == assets::LightKind::Interior) {
       if (!player)
         continue;
-      f.lights.push_back(
-          {pos, color * 1.6f, std::clamp(lamp.radius * 3.1f, 1.6f, 5.f)});
+      f.lights.push_back({placement.point(lamp.position), color * 1.6f,
+                          std::clamp(lamp.radius * 3.1f, 1.6f, 5.f), false,
+                          source});
     } else if (lamp.kind == assets::LightKind::Map) {
       const float brightness = std::clamp(.38f - env.sun.y * 5, 0.f, 1.f);
       if (brightness > 0 && lamp.radius > 0)
-        f.lights.push_back({pos, color * (brightness * 2),
-                            std::clamp(lamp.radius * 3, 3.f, 55.f), true});
+        f.lights.push_back(
+            {placement.point(lamp.position), color * (brightness * 2),
+             std::clamp(lamp.radius * 3, 3.f, 55.f), true, source});
     } else if (lamp.kind == assets::LightKind::Flare) {
+      const auto pos = placement.point(lamp.position);
       if (length(pos - f.camera.position) > 270)
         continue;
       auto &flare = f.flares.emplace_back();
       flare.position = pos;
-      flare.direction = dir;
+      flare.direction = normalized(placement.vector(lamp.direction));
+      flare.source = source;
       flare.size = lamp.size;
       flare.color = color;
       flare.star = lamp.flags & 1;
@@ -111,6 +118,27 @@ void lights(render::Frame &f, const Mat4 &placement, const assets::Model &model,
       flare.inner_cos = std::cos(lamp.inner_deg * half_angle);
       flare.outer_cos = std::cos(lamp.outer_deg * half_angle);
     }
+  }
+}
+
+void lights(render::Frame &f, const Mat4 &placement, const assets::Model &model,
+            const Numbers &variables, assets::View view, float ratio,
+            bool player = false) {
+  emit_lights(f, placement, model.lights(variables, ratio, view),
+              player ? &variables : nullptr);
+}
+
+void place_model(render::Frame &f, const Mat4 &world,
+                 const std::vector<render::Draw> &parts,
+                 const assets::InstanceLayout &pose) {
+  const auto transforms = pose.transforms();
+  if (parts.size() != transforms.size())
+    throw std::logic_error("model and pose differ in size");
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    auto &draw = f.draws.emplace_back(parts[i]);
+    draw.world = world * transforms[i];
+    if (draw.model_origin)
+      draw.model_origin = world.point({});
   }
 }
 
@@ -136,9 +164,97 @@ Numbers lamp_variables(int phase) {
 }
 } // namespace
 
+// While simulation is between steps, build the independent road draws from
+// its completed tick. Only the host appends them to the scene, after rail.
+// Scenery owns a separate display cache and all scenery particle emission.
+struct Presentation::RoadWorker {
+  render::Frame road;
+  std::binary_semaphore request{0}, complete{0};
+  float dt{}, fraction{};
+  RoadBatch batch{};
+  std::span<const world::Agent> population;
+  bool stopping{};
+  std::exception_ptr failure;
+  std::jthread thread;
+
+  explicit RoadWorker(Presentation &owner)
+      : thread([this, &owner] {
+          platform::FrameThread placement;
+          for (;;) {
+            request.acquire();
+            if (stopping)
+              return;
+            try {
+              owner.agents(road, dt, fraction, population, true, batch);
+            } catch (...) {
+              failure = std::current_exception();
+            }
+            complete.release();
+          }
+        }) {}
+  ~RoadWorker() {
+    stopping = true;
+    request.release();
+  }
+  void prepare(const render::Frame &f, float elapsed, float alpha,
+               std::span<const world::Agent> input, RoadBatch group) {
+    dt = elapsed;
+    fraction = alpha;
+    population = input;
+    batch = group;
+    road.camera = f.camera;
+    road.environment = f.environment;
+    road.draws.clear();
+    road.lights.clear();
+    road.contacts.clear();
+    road.flares.clear();
+    road.images.clear();
+    failure = {};
+  }
+  OPENBUS_TRACE_BOUNDARY std::exception_ptr wait_for_agents() {
+    complete.acquire();
+    return failure;
+  }
+  void publish(render::Frame &f, RoadWorker *cars) {
+    const auto append = [&](auto field) {
+      auto &out = f.*field;
+      auto &values = road.*field;
+      const auto move = [](auto i) { return std::make_move_iterator(i); };
+      if (!cars || (cars->road.*field).empty()) {
+        out.insert(out.end(), move(values.begin()), move(values.end()));
+      } else {
+        // Services and their seated drivers precede all civilians. Spawn
+        // IDs increase monotonically, even after replenishment interleaves
+        // cars and pedestrians. Merge each stream without reordering parts.
+        auto &vehicles = cars->road.*field;
+        const auto first =
+            std::find_if(values.begin(), values.end(), [](const auto &v) {
+              return v.source.layer == render::Layer::Pedestrians;
+            });
+        out.reserve(out.size() + values.size() + vehicles.size());
+        out.insert(out.end(), move(values.begin()), move(first));
+        std::merge(move(first), move(values.end()), move(vehicles.begin()),
+                   move(vehicles.end()), std::back_inserter(out),
+                   [](const auto &a, const auto &b) {
+                     return a.source.id < b.source.id;
+                   });
+        vehicles.clear();
+      }
+      values.clear();
+    };
+    append(&render::Frame::draws);
+    append(&render::Frame::lights);
+    append(&render::Frame::contacts);
+    append(&render::Frame::flares);
+    f.images.merge(road.images);
+  }
+};
+
+Presentation::~Presentation() = default;
+
 Presentation::Presentation(Session &s)
-    : sim(s), displays(s.library), fleet(s), vehicle(s.vehicle_model),
-      cameras(s) {
+    : sim(s), displays(s.library), scenery_displays(s.library), fleet(s),
+      vehicle(s.vehicle_model), cameras(s) {
   if (!sim.options.standins && vehicle->info().mesh_count == 0)
     throw std::runtime_error("no vehicle meshes in model configuration");
   for (const auto &joint : sim.bus->trailers())
@@ -323,23 +439,9 @@ void Presentation::actor(render::Frame &f, std::uint64_t id, const Mat4 &world,
   }
 }
 
-void Presentation::rail(render::Frame &f, float dt) {
+void Presentation::rail(render::Frame &f, float dt, bool reuse) {
   displayed_cars = substitute_cars = 0;
   const auto &trains = sim.scheduled.trains();
-  const auto stock = [&](const fs::path &file,
-                         bool standins) -> const assets::RailVisual * {
-    auto [it, fresh] = rolling_stock.try_emplace(file);
-    auto &visual = it->second;
-    if (fresh) {
-      try {
-        visual.emplace(sim.content, sim.library, file, standins);
-      } catch (const std::exception &ex) {
-        sim.landscape.warn("Rail " + file.filename().string() + ": " +
-                           ex.what());
-      }
-    }
-    return visual ? &*visual : nullptr;
-  };
   if (resets != sim.resets || dt < 0)
     rail_travel.clear();
   std::erase_if(rail_travel, [&](const auto &item) {
@@ -348,7 +450,10 @@ void Presentation::rail(render::Frame &f, float dt) {
   });
   for (const auto &train : trains) {
     render::LayerScope service(f, render::Layer::Rail, train.id);
-    auto &metres = rail_travel[train.id];
+    auto &travel = rail_travel[train.id];
+    if (reuse)
+      travel.cars.resize(train.cars.size());
+    auto &metres = travel.metres;
     metres = std::fmod(metres + std::max(0.f, dt) * train.speed, 32768.f);
     assets::RailState state;
     state.speed = train.speed;
@@ -368,7 +473,8 @@ void Presentation::rail(render::Frame &f, float dt) {
           (d > shadow_range &&
            !visible_in_views(car.transform.point({}), car.length)))
         continue;
-      const auto *visual = stock(car.vehicle, sim.options.standins);
+      const auto *visual =
+          rolling_stock.get(sim, car.vehicle, sim.options.standins);
       if (!visual)
         continue;
       state.reversed = car.reversed;
@@ -377,36 +483,91 @@ void Presentation::rail(render::Frame &f, float dt) {
       state.number_index =
           train.id * 2654435761u + static_cast<std::uint32_t>(i / 2);
       const float ratio = std::clamp(car.length / std::max(1.f, d), .01f, 1.f);
-      auto sample = visual->sample(state, ratio);
-      if (sample.parts.empty())
-        continue;
-      ++displayed_cars;
-      footprint(f, car.transform, 2.65f, car.length);
-      if (sample.substitute)
-        ++substitute_cars;
       const auto &model = visual->model();
-      // The far A3 mesh has no repeated flare declarations.
-      lights(f, car.transform, model, sample.variables, assets::View::AI, 1);
+      auto *coach = reuse ? &travel.cars[i] : nullptr;
+      const auto identity = [&] {
+        return "rail" + std::to_string(train.id) + "-" + std::to_string(i);
+      };
       const auto source =
           (std::uint64_t{3} << 62) | (std::uint64_t{train.id} << 20) | i;
-      particles.emit(model.info().emitters, sample.variables, car.transform,
-                     source, car.direction * train.speed);
-      const auto id =
-          "rail" + std::to_string(train.id) + "-" + std::to_string(i);
-      for (auto &part : sample.parts) {
-        auto draw = draw_instance(car.transform, std::move(part));
-        if (!sample.signs.empty())
-          displays.apply(f, draw, model.info(), id, sample.signs);
-        f.draws.push_back(std::move(draw));
+      if (coach && !visual->has_substitute()) {
+        auto &body = coach->body;
+        const auto &vars = visual->channels(body.controls, state);
+        // A trip can change signs without changing the mesh layout.
+        if (body.destination != state.destination ||
+            body.number != state.number_index) {
+          body.pose = {};
+          body.destination = state.destination;
+          body.number = state.number_index;
+        }
+        if (auto selection = model.road_instances(body.pose, vars, ratio)) {
+          const auto signs = visual->signs(state);
+          const auto id = identity();
+          render::Frame labels;
+          body.parts.clear();
+          for (auto &part : *selection) {
+            auto &draw =
+                body.parts.emplace_back(draw_instance(Mat4{}, std::move(part)));
+            if (!signs.empty())
+              displays.apply(labels, draw, model.info(), id, signs);
+            draw.freeze_materials();
+          }
+          body.images = std::move(labels.images);
+        }
+        if (body.parts.empty())
+          continue;
+        f.images.insert(body.images.begin(), body.images.end());
+        place_model(f, car.transform, body.parts, body.pose);
+        // The far A3 mesh has no repeated flare declarations.
+        emit_lights(f, car.transform,
+                    model.sample_lights(body.lamps, vars, 1, assets::View::AI));
+        particles.emit(model.info().emitters, vars, car.transform, source,
+                       car.direction * train.speed);
+      } else {
+        auto sample = visual->sample(state, ratio);
+        if (sample.parts.empty())
+          continue;
+        if (sample.substitute)
+          ++substitute_cars;
+        lights(f, car.transform, model, sample.variables, assets::View::AI, 1);
+        particles.emit(model.info().emitters, sample.variables, car.transform,
+                       source, car.direction * train.speed);
+        const auto id = identity();
+        for (auto &part : sample.parts) {
+          auto draw = draw_instance(car.transform, std::move(part));
+          if (!sample.signs.empty())
+            displays.apply(f, draw, model.info(), id, sample.signs);
+          f.draws.push_back(std::move(draw));
+        }
       }
+      ++displayed_cars;
+      footprint(f, car.transform, 2.65f, car.length);
       // Wheelsets turn on their own shorter chord through a
       // curve. They share the coach's travel and door state.
-      for (const auto &piece : car.parts) {
-        const auto *child = stock(piece.vehicle, false);
+      if (coach)
+        coach->pieces.resize(car.parts.size());
+      for (std::size_t j = 0; j < car.parts.size(); ++j) {
+        const auto &piece = car.parts[j];
+        const auto *child = rolling_stock.get(sim, piece.vehicle, false);
         if (!child)
           continue;
         state.reversed = piece.reversed;
         state.headlights = state.taillights = false;
+        if (coach && !child->has_substitute()) {
+          auto &item = coach->pieces[j];
+          const auto &vars = child->channels(item.controls, state);
+          if (auto selection =
+                  child->model().road_instances(item.pose, vars, ratio)) {
+            item.parts.clear();
+            for (auto &part : *selection) {
+              auto &draw = item.parts.emplace_back(
+                  draw_instance(Mat4{}, std::move(part)));
+              draw.freeze_materials();
+            }
+          }
+          place_model(f, piece.transform, item.parts, item.pose);
+          continue;
+        }
         auto detail = child->sample(state, ratio);
         for (auto &part : detail.parts)
           f.draws.push_back(draw_instance(piece.transform, std::move(part)));
@@ -541,8 +702,35 @@ render::Color Presentation::service_color(std::uint32_t id) const {
   return *unit->map_color;
 }
 
-void Presentation::agents(render::Frame &f, float dt, float fraction) {
-  rail(f, dt);
+namespace {
+// Sample each visible road model with the same named channels as an
+// independent actor. References to map nodes survive insertion and rehash.
+struct RoadVariables {
+  Numbers values;
+  float &velocity = values["velocity"];
+  float &brake = values["ai_brakelights"];
+  float &light = values["ai_light"];
+  float &rotation = values["wheel_rot"];
+  std::array<float *, 4> wheels{
+      &values["wheel_rotation_0_l"], &values["wheel_rotation_0_r"],
+      &values["wheel_rotation_1_l"], &values["wheel_rotation_1_r"]};
+
+  RoadVariables() = default;
+  RoadVariables(const RoadVariables &) = delete;
+  void sample(const world::Agent &agent, float metres, bool night) {
+    velocity = agent.speed * 3.6f;
+    brake = agent.stopped || agent.braking ? 1.f : 0.f;
+    light = night ? 1.f : 0.f;
+    rotation = metres / .31f;
+    for (auto *wheel : wheels)
+      *wheel = rotation;
+  }
+};
+
+} // namespace
+
+void Presentation::services(render::Frame &f, float dt, float fraction,
+                            bool reuse) {
   displayed_services = substitute_services = 0;
   fleet.retain(sim.scheduled.buses());
   for (const auto &bus : sim.scheduled.buses()) {
@@ -559,25 +747,52 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
     if (!visible)
       continue;
     const auto ratio = std::clamp(11.5f / std::max(1.f, d), .01f, 1.f);
-    auto parts = unit.model->instances(unit.variables, ratio, assets::View::AI);
-    if (parts.empty())
-      parts = unit.model->instances(unit.variables, 1, assets::View::Exterior);
-    if (parts.empty())
-      continue;
-    for (auto &part : parts)
-      if (unit.paint)
-        assets::apply_livery(part, *unit.paint);
+    if (reuse) {
+      if (auto parts = unit.model->road_instances(
+              unit.pose, unit.variables, ratio, assets::View::Exterior)) {
+        // Sign scripts are isolated and fixed for the assigned trip. Keep
+        // their generated images alongside that trip's immutable draws.
+        const auto id = "service" + std::to_string(bus.id);
+        render::Frame signs;
+        unit.parts.clear();
+        for (auto &part : *parts) {
+          if (unit.paint)
+            paint_cache.apply(part, *unit.paint);
+          auto &draw =
+              unit.parts.emplace_back(draw_instance(Mat4{}, std::move(part)));
+          displays.apply(signs, draw, unit.model->info(), id, unit.signs,
+                         unit.scripts);
+          draw.freeze_materials();
+        }
+        unit.images = std::move(signs.images);
+      }
+      if (unit.parts.empty())
+        continue;
+      f.images.insert(unit.images.begin(), unit.images.end());
+      place_model(f, pose, unit.parts, unit.pose);
+    } else {
+      auto parts =
+          unit.model->instances(unit.variables, ratio, assets::View::AI);
+      if (parts.empty())
+        parts =
+            unit.model->instances(unit.variables, 1, assets::View::Exterior);
+      if (parts.empty())
+        continue;
+      const auto id = "service" + std::to_string(bus.id);
+      for (auto &part : parts) {
+        if (unit.paint)
+          paint_cache.apply(part, *unit.paint);
+        auto draw = draw_instance(pose, std::move(part));
+        displays.apply(f, draw, unit.model->info(), id, unit.signs,
+                       unit.scripts);
+        f.draws.push_back(std::move(draw));
+      }
+    }
     ++displayed_services;
     footprint(f, pose, 2.48f, 11.4f);
     if (unit.substitute)
       ++substitute_services;
     lights(f, pose, *unit.model, unit.variables, assets::View::AI, ratio);
-    const auto id = "service" + std::to_string(bus.id);
-    for (auto &part : parts) {
-      auto draw = draw_instance(pose, std::move(part));
-      displays.apply(f, draw, unit.model->info(), id, unit.signs, unit.scripts);
-      f.draws.push_back(std::move(draw));
-    }
     if (unit.driver && unit.driver->seated()) {
       actors::Movement motion{actors::Role::Driver};
       motion.seat = unit.driver->height;
@@ -588,12 +803,31 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
       actor(f, bus.id, pose * unit.driver->transform(), motion);
     }
   }
-  std::span<const world::Agent> road = sim.landscape.traffic.agents();
-  if (fraction < 1) {
-    sim.landscape.traffic.interpolate(fraction, interpolated_traffic);
-    road = interpolated_traffic;
-  }
+}
+
+void Presentation::agents(render::Frame &f, float dt, float fraction,
+                          std::span<const world::Agent> road, bool reuse,
+                          RoadBatch batch) {
+  if (batch != RoadBatch::Cars)
+    services(f, dt, fraction, reuse);
+  // Cars and pedestrian fallbacks have distinct channel sets. Overwrite
+  // every value between samples without allocating a map per vehicle.
+  RoadVariables car_variables;
+  auto &left = car_variables.values["ai_blinker_l"];
+  auto &right = car_variables.values["ai_blinker_r"];
+  std::optional<RoadVariables> pedestrian_variables;
+  const bool blink = std::fmod(f.environment.seconds, .75f) < .38f;
+  if (reuse && batch != RoadBatch::Pedestrians)
+    for (auto &[id, visual] : road_visuals)
+      visual.visible = false;
   for (const auto &a : road) {
+    if ((batch == RoadBatch::Pedestrians && a.kind == 0) ||
+        (batch == RoadBatch::Cars && a.kind != 0))
+      continue;
+    const auto pos = a.transform.point({});
+    const auto d = length(f.camera.position - pos);
+    if (d > sim.options.range || (d > 75 && !visible_in_views(pos, 6)))
+      continue;
     render::LayerScope traffic(
         f, a.kind == 1 ? render::Layer::Pedestrians : render::Layer::Cars,
         a.id);
@@ -601,10 +835,6 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
     if (!model)
       continue;
     const float metres = static_cast<float>(std::fmod(a.travelled, 32768.));
-    const auto pos = a.transform.point({});
-    const auto d = length(f.camera.position - pos);
-    if (d > sim.options.range || (d > 75 && !visible_in_views(pos, 6)))
-      continue;
     const float ratio = (a.kind == 1 ? 1.8f : 4.f) / std::max(1.f, d);
     const actors::Movement motion{a.speed > .08f ? actors::Role::Walking
                                                  : actors::Role::Standing,
@@ -614,20 +844,43 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
       footprint(f, a.transform, a.width, a.length, {}, .48f);
       continue;
     }
-    Numbers vars{{"velocity", a.speed * 3.6f},
-                 {"ai_brakelights", a.stopped ? 1.f : 0.f},
-                 {"ai_light", f.environment.sun.y < .1f ? 1.f : 0.f},
-                 {"wheel_rot", metres / .31f}};
-    for (auto name : {"wheel_rotation_0_l", "wheel_rotation_0_r",
-                      "wheel_rotation_1_l", "wheel_rotation_1_r"})
-      vars[name] = metres / .31f;
+    if (a.kind != 0 && !pedestrian_variables)
+      pedestrian_variables.emplace();
+    auto &channels = a.kind == 0 ? car_variables : *pedestrian_variables;
+    channels.sample(a, metres, f.environment.sun.y < .1f);
+    const auto &vars = channels.values;
     if (a.kind == 0) {
-      vars["ai_blinker_l"] =
-          a.blinker == 1 && std::fmod(f.environment.seconds, .75f) < .38f ? 1.f
-                                                                          : 0.f;
-      vars["ai_blinker_r"] =
-          a.blinker == 2 && std::fmod(f.environment.seconds, .75f) < .38f ? 1.f
-                                                                          : 0.f;
+      left = a.blinker == 1 && blink ? 1.f : 0.f;
+      right = a.blinker == 2 && blink ? 1.f : 0.f;
+      if (reuse) {
+        auto &visual = road_visuals[a.id];
+        emit_lights(
+            f, a.transform,
+            model->sample_lights(visual.lamps, vars, ratio, assets::View::AI));
+        const auto &skins = model->liveries();
+        const auto *paint =
+            skins.empty() ? nullptr
+                          : &skins[(a.id + sim.options.seed) % skins.size()];
+        if (paint != visual.paint) {
+          visual.pose = {};
+          visual.paint = paint;
+        }
+        visual.visible = true;
+        if (auto parts = model->road_instances(visual.pose, vars, ratio)) {
+          visual.draws.clear();
+          for (auto &part : *parts) {
+            if (paint)
+              car_paint.apply(part, *paint);
+            auto &draw = visual.draws.emplace_back(
+                draw_instance(Mat4{}, std::move(part)));
+            draw.freeze_materials();
+          }
+        }
+        if (!visual.draws.empty())
+          footprint(f, a.transform, a.width, a.length, {}, .76f);
+        place_model(f, a.transform, visual.draws, visual.pose);
+        continue;
+      }
       lights(f, a.transform, *model, vars, assets::View::AI, ratio);
     }
     auto parts = a.kind == 1 ? actors_live.instances(*model, ratio, motion)
@@ -640,28 +893,60 @@ void Presentation::agents(render::Frame &f, float dt, float fraction) {
     const auto &skins = model->liveries();
     for (auto &part : parts) {
       if (!skins.empty())
-        assets::apply_livery(part,
-                             skins[(a.id + sim.options.seed) % skins.size()]);
+        paint_cache.apply(part,
+                          skins[(a.id + sim.options.seed) % skins.size()]);
       f.draws.push_back(draw_instance(a.transform, std::move(part)));
     }
   }
+  if (reuse && batch != RoadBatch::Pedestrians)
+    std::erase_if(road_visuals,
+                  [](const auto &item) { return !item.second.visible; });
 }
 
 void Presentation::scenery(render::Frame &f, Landscape::StaticDraws *reuse) {
+  scenery_displays.next_frame();
   f.scenery_revision = sim.landscape.revision;
   sim.landscape.render_static(f, reuse);
+  // A borrowed frame can retain the previous animated range. An unchanged
+  // sample at the same offset is already in place. Overwrite shifted slots
+  // in source order and truncate the old tail before publishing actors.
+  const auto previous_end = f.draws.size();
+  const auto previous_generation = scenery_generation;
+  if (reuse)
+    ++scenery_generation;
+  std::size_t next = reuse ? reuse->count : previous_end;
+  const auto publish = [&](auto &&draw) {
+    if (next < previous_end)
+      f.draws[next] = std::forward<decltype(draw)>(draw);
+    else
+      f.draws.push_back(std::forward<decltype(draw)>(draw));
+    ++next;
+  };
+  if (reuse && !sim.options.headless) {
+    sim.landscape.upcoming_images(f, sim.season);
+    if (sim.options.trains)
+      rolling_stock.anticipate(sim, f);
+  }
   // Signal channels are constant within a frame. Keep maps with different
   // optional clock/season channels separate: missing variables can affect
   // authored material selection even when their default numeric value is zero.
   std::map<std::tuple<int, bool, bool, bool>, Numbers> scenery_variables;
   const float streetlights = f.environment.night_factor(0, 0);
+  const auto month = static_cast<unsigned>(sim.state().date.month());
+  const bool flash = assets::road_signal_flash(sim.state().time);
+  if (sampled_revision != sim.landscape.revision) {
+    scenery_samples.clear();
+    sampled_revision = sim.landscape.revision;
+  }
+  std::size_t index = 0;
+  render::Frame signs;
   for (const auto &[tile, region] : sim.landscape.loaded) {
     for (const auto &parked : region.parked_bodies) {
       if (sim.options.max_complexity < 5 &&
           parked.complexity > sim.options.max_complexity)
         continue;
-      render::LayerScope body_tag(f, render::Layer::Parked, parked.id);
-      footprint(f, parked.world, parked.size.x, parked.size.z, parked.centre);
+      footprint(f, parked.world, parked.size.x, parked.size.z, parked.centre,
+                .78f, {render::Layer::Parked, parked.id});
     }
     for (const auto &source : region.particle_sources) {
       if (sim.options.max_complexity < 5 &&
@@ -678,18 +963,61 @@ void Presentation::scenery(render::Frame &f, Landscape::StaticDraws *reuse) {
       particles.emit(info.emitters, {}, source.transform, source.id, {}, true);
     }
     for (const auto &a : region.animated) {
+      const auto slot = index++;
       if (!a.ground && sim.options.max_complexity < 5 &&
           a.complexity > sim.options.max_complexity)
         continue;
       if (!a.visible(f.camera.position, f.environment.shadows, view_frusta,
                      sim.options.range))
         continue;
-      render::LayerScope object_tag(
-          f, a.ground ? render::Layer::Roads : render::Layer::Scenery, a.id);
+      const auto layer =
+          a.ground ? render::Layer::Roads : render::Layer::Scenery;
+      const render::Source source{layer, a.id};
       const float d = length(a.transform.point({}) - f.camera.position);
       const auto phase =
           a.signal < 0 ? -1 : sim.landscape.traffic.aspect(a.parent, a.signal);
       const auto &info = a.model->info();
+      const float ratio = std::min(1.f, 7.f / std::max(1.f, d));
+      // The roadwork lamp varies its pulse period by up to 190 ms.
+      const float period = 1.f + float((a.id * 2654435761u) % 20u) * .01f;
+      const auto mode = info.night_mode;
+      const SceneryInputs inputs{
+          &a,
+          info.lod_index(ratio),
+          sim.options.seed,
+          phase,
+          month,
+          streetlights,
+          mode ? f.environment.night_factor(mode, a.id) : streetlights,
+          !mode || f.environment.in_use(mode, a.id),
+          phase == 8 && flash,
+          info.roadwork_flash && std::fmod(sim.state().time, period) < .2f};
+      // Time-continuous parts and stand-in attachments always sample live.
+      // Reuse only in the borrowed frame path. Independent builds also give
+      // us an uncached reference for regression checks.
+      ScenerySample *sample = nullptr;
+      if (reuse && !info.clock_hands && info.escalator_rate == 0) {
+        if (scenery_samples.size() <= slot)
+          scenery_samples.resize(slot + 1);
+        sample = &scenery_samples[slot];
+        if (sample->inputs == inputs) {
+          const bool in_place = sample->generation == previous_generation &&
+                                sample->offset == next &&
+                                next + sample->draws.size() <= previous_end;
+          sample->generation = scenery_generation;
+          sample->offset = next;
+          if (in_place)
+            next += sample->draws.size();
+          else
+            for (const auto &draw : sample->draws)
+              publish(draw);
+          for (const auto &[path, image] : sample->images)
+            f.images.insert_or_assign(path, image);
+          emit_lights(f, a.transform, sample->lamps, nullptr, source);
+          continue;
+        }
+        sample->inputs.reset();
+      }
       auto [entry, fresh] = scenery_variables.try_emplace(
           std::tuple{phase, info.scenery_updates, info.clock_hands,
                      info.escalator_rate != 0});
@@ -701,25 +1029,17 @@ void Presentation::scenery(render::Frame &f, Landscape::StaticDraws *reuse) {
               assets::road_signal_variables(phase, sim.state().time));
         variables["streetlights"] = streetlights;
       }
-      // The roadwork lamp varies its pulse period by up to 190 ms.
-      const float period = 1.f + float((a.id * 2654435761u) % 20u) * .01f;
-      variables["rw_flash"] =
-          std::fmod(sim.state().time, period) < .2f ? 1.f : 0.f;
-      const auto mode = info.night_mode;
-      const auto glow = f.environment.night_factor(mode, a.id);
-      variables["inuse"] = f.environment.in_use(mode, a.id) ? 1.f : 0.f;
+      variables["rw_flash"] = inputs.roadwork ? 1.f : 0.f;
+      variables["inuse"] = inputs.in_use ? 1.f : 0.f;
       for (auto name :
            {"nightlighta", "nightlightb", "nightlightc", "nightlight"})
-        variables[name] = glow;
-      if (!assets::scenery_time(
-              variables, info, f.environment.seconds,
-              static_cast<unsigned>(sim.state().date.month())))
+        variables[name] = inputs.glow;
+      if (!assets::scenery_time(variables, info, f.environment.seconds, month))
         continue;
-      const float ratio = std::min(1.f, 7.f / std::max(1.f, d));
       auto instances = a.model->instances(variables, ratio);
       a.model->apply_scenery_textures(instances, a.id, sim.options.seed);
-      lights(f, a.transform, *a.model, variables, assets::View::Exterior,
-             ratio);
+      auto lamps = a.model->lights(variables, ratio, assets::View::Exterior);
+      emit_lights(f, a.transform, lamps, nullptr, source);
       std::unordered_map<std::string, Text> values;
       for (std::size_t i = 0;
            i < info.text_textures.size() && i < a.labels.size(); ++i)
@@ -739,20 +1059,26 @@ void Presentation::scenery(render::Frame &f, Landscape::StaticDraws *reuse) {
             if (lit(phase, m.name))
               m.emissive = assets::standin_signal_color(info, m.name);
           if (!info.text_textures.empty())
-            displays.apply(f, draw, info, "object" + std::to_string(a.id),
-                           values);
-          f.draws.push_back(std::move(draw));
+            scenery_displays.apply(f, draw, info,
+                                   "object" + std::to_string(a.id), values);
+          draw.source = source;
+          publish(std::move(draw));
           for (auto &part :
                assets::standin_attachments(info, f.environment.seconds)) {
             auto hand = draw_instance(a.transform, std::move(part));
             hand.placement = a.id;
             hand.stage = info.render_stage;
-            f.draws.push_back(std::move(hand));
+            hand.source = source;
+            publish(std::move(hand));
           }
         }
       }
+      if (instances.empty())
+        continue;
+      const auto first = next;
       for (auto &part : instances) {
         auto draw = draw_instance(a.transform, std::move(part));
+        draw.source = source;
         draw.placement = a.id;
         draw.ground = a.ground;
         draw.stage = info.render_stage;
@@ -760,12 +1086,30 @@ void Presentation::scenery(render::Frame &f, Landscape::StaticDraws *reuse) {
         if (draw.ground && draw.receives_map_light)
           draw.ground_light = region.ground_light();
         if (!values.empty())
-          displays.apply(f, draw, info, "object" + std::to_string(a.id),
-                         values);
-        f.draws.push_back(std::move(draw));
+          scenery_displays.apply(sample ? signs : f, draw, info,
+                                 "object" + std::to_string(a.id), values);
+        if (sample)
+          draw.freeze_materials();
+        publish(std::move(draw));
+      }
+      if (sample) {
+        sample->generation = scenery_generation;
+        sample->offset = first;
+        sample->draws.assign(
+            f.draws.begin() + static_cast<std::ptrdiff_t>(first),
+            f.draws.begin() + static_cast<std::ptrdiff_t>(next));
+        sample->lamps = std::move(lamps);
+        sample->images = std::move(signs.images);
+        signs.images.clear();
+        for (const auto &[path, image] : sample->images)
+          f.images.insert_or_assign(path, image);
+        sample->inputs = inputs;
       }
     }
   }
+  f.draws.resize(next);
+  if (reuse)
+    reuse->animated_count = next - reuse->count;
 }
 
 void Presentation::fare_pieces(render::Frame &f, const Mat4 &transform) {
@@ -804,7 +1148,8 @@ void Presentation::fare_pieces(render::Frame &f, const Mat4 &transform) {
   place(sale.change, layout.change);
 }
 
-void Presentation::player(render::Frame &f, float dt, float fraction) {
+void Presentation::player(render::Frame &f, float dt, float fraction,
+                          bool reuse) {
   render::LayerScope body_tag(f, render::Layer::Player);
   const auto &machine = sim.bus->machine();
   const auto transform = sim.presentation_pose(fraction);
@@ -814,13 +1159,25 @@ void Presentation::player(render::Frame &f, float dt, float fraction) {
       section.pose = {};
     resets = sim.resets;
   }
-  auto parts = vehicle->animate(pose, dt, machine.locals, 1,
-                                cameras.inside() ? assets::View::Cab
-                                                 : assets::View::Exterior);
+  const auto view =
+      cameras.inside() ? assets::View::Cab : assets::View::Exterior;
+  if (reuse && (player_parts.empty() || player_paint != sim.livery ||
+                player_failures != vehicle->failed_mesh_count()))
+    player_layout = {};
+  auto sample =
+      reuse
+          ? vehicle->animated_instances(player_layout, pose, dt, machine.locals,
+                                        1, view)
+          : std::optional{vehicle->animate(pose, dt, machine.locals, 1, view)};
   using_body = using_tail = hybrid = false;
-  partial = vehicle->failed_mesh_count() > 0;
+  partial = !sample && player_failures > 0;
   const auto *layout = sim.cabin ? &sim.cabin->layout() : nullptr;
-  const auto body_text = VehicleBody::text(sim.state(), sim.options.number);
+  std::optional<std::unordered_map<std::string, Text>> substitute_text;
+  const auto body_text = [&]() -> const auto & {
+    if (!substitute_text)
+      substitute_text = VehicleBody::text(sim.state(), sim.options.number);
+    return *substitute_text;
+  };
   // Return the split between authored and generated pieces. The two groups
   // have distinct material, livery, text and script texture namespaces.
   const auto augment = [&](auto &pieces, auto &substitute,
@@ -862,10 +1219,52 @@ void Presentation::player(render::Frame &f, float dt, float fraction) {
                   std::make_move_iterator(extra.end()));
     return original;
   };
-  const auto original = augment(parts, body, *vehicle, sim.bus->spec(), 0);
+  std::size_t original = player_parts.size();
+  if (sample) {
+    original = augment(*sample, body, *vehicle, sim.bus->spec(), 0);
+    if (reuse) {
+      player_parts.clear();
+      player_failures = vehicle->failed_mesh_count();
+      player_paint = sim.livery;
+      // Sparse bodies can change fit as their geometry moves. Keep the
+      // ordinary selection path for both generated and hybrid vehicles.
+      if (!using_body && original > player_failures / 6) {
+        player_parts.reserve(original);
+        for (auto &part : *sample) {
+          if (sim.livery)
+            paint_cache.apply(part, *sim.livery);
+          auto &base = player_parts.emplace_back();
+          base.event = std::move(part.mouse_event);
+          auto &draw = base.draw;
+          draw = draw_instance(Mat4{}, std::move(part));
+          base.display = std::ranges::any_of(draw.bindings, [](const auto &b) {
+            return !b.texture_variable.empty() || b.script_alpha_index >= 0 ||
+                   b.text_index >= 0 || b.script_index >= 0;
+          });
+          base.glass =
+              base.display ||
+              std::ranges::any_of(draw.mesh->parts, [&](const auto &section) {
+                const auto &material = draw.material(section.material);
+                return mirror_index(material).has_value() ||
+                       (!material.texture.empty() &&
+                        material.texture.native().front() == ':');
+              });
+          draw.freeze_materials();
+        }
+        sample.reset();
+      }
+    }
+  }
   if (using_body)
     f.images.emplace(assets::instruments_texture, assets::instrument_image());
-  lights(f, transform, *vehicle, machine.locals, assets::View::All, 1, true);
+  if (reuse) {
+    const Numbers &inputs = machine.locals;
+    emit_lights(
+        f, transform,
+        vehicle->sample_lights(player_lamps, inputs, 1, assets::View::All),
+        &inputs);
+  } else
+    lights(f, transform, *vehicle, machine.locals, assets::View::All, 1, true);
   constexpr std::uint64_t player_source = std::uint64_t{1} << 63;
   particles.emit(vehicle->info().emitters, machine.locals, transform,
                  player_source, transform.vector({0, 0, sim.state().speed}));
@@ -881,54 +1280,78 @@ void Presentation::player(render::Frame &f, float dt, float fraction) {
     revisions[i] = revision;
   }
   clickable.clear();
-  for (std::size_t i = 0; i < parts.size(); ++i) {
-    auto &part = parts[i];
-    if (sim.livery && i < original)
-      assets::apply_livery(part, *sim.livery);
-    if (!part.mouse_event.empty())
-      clickable.push_back(
-          {part.mesh, transform * part.transform, part.mouse_event});
-    auto draw = draw_instance(transform, std::move(part));
+  const auto count = sample ? sample->size() : player_parts.size();
+  const auto transforms = player_layout.transforms();
+  if (!sample && count != transforms.size())
+    throw std::logic_error("player model and pose differ in size");
+  for (std::size_t i = 0; i < count; ++i) {
+    render::Draw draw;
+    bool display = true, glass = true;
+    if (sample) {
+      auto &part = (*sample)[i];
+      if (sim.livery && i < original)
+        paint_cache.apply(part, *sim.livery);
+      if (!part.mouse_event.empty())
+        clickable.push_back(
+            {part.mesh, transform * part.transform, part.mouse_event});
+      draw = draw_instance(transform, std::move(part));
+    } else {
+      const auto &base = player_parts[i];
+      draw = base.draw;
+      draw.world = transform * transforms[i];
+      if (draw.model_origin)
+        draw.model_origin = transform.point({});
+      if (!base.event.empty())
+        clickable.push_back({draw.mesh, draw.world, base.event});
+      display = base.display;
+      glass = base.glass;
+      if (display || (glass && sim.options.mirrors && cameras.inside()))
+        draw.edit_materials();
+    }
     if (cameras.inside())
       draw.stage = RenderStage::Cab;
     draw.receives_headlights = false;
     const bool fitted = i >= original;
     if (fitted)
-      displays.apply(f, draw, body->info(), "substitute", body_text, {});
-    else
+      displays.apply(f, draw, body->info(), "substitute", body_text(), {});
+    else if (display)
       displays.apply(f, draw, vehicle->info(), "player", machine.string_vars,
                      scripts);
-    if (sim.options.mirrors && cameras.inside()) {
+    if (glass && sim.options.mirrors && cameras.inside()) {
       const auto &spec = sim.bus->spec();
       const auto &cameras_spec = spec.mirrors;
+      const auto project = [&](const Primitive &section) {
+        MirrorPanel panel;
+        const int size = mirror_resolution(f, draw, section,
+                                           sim.options.mirror_size, &panel);
+        if (panel.left < panel.right && panel.top < panel.bottom)
+          mirror_panels.push_back(panel);
+        return size;
+      };
       for (auto &section : draw.mesh->parts) {
         const auto &material = draw.material(section.material);
         // Another section may share a material that was already redirected
         // to a mirror earlier in this mesh. Include all sampled glass in
         // the resolution estimate without changing its established UV basis.
-        if (material.texture.generic_string().starts_with(":mirror/")) {
+        if (!material.texture.empty() &&
+            material.texture.native().front() == ':' &&
+            material.texture.generic_string().starts_with(":mirror/")) {
+          const int projected = project(section);
           if (sim.options.dynamic_mirrors) {
             const auto existing = std::find_if(
                 f.mirrors.begin(), f.mirrors.end(), [&](const auto &mirror) {
                   return mirror.texture == material.texture;
                 });
             if (existing != f.mirrors.end())
-              existing->width = existing->height = std::max(
-                  existing->width,
-                  mirror_resolution(f, draw, section, sim.options.mirror_size));
+              existing->width = existing->height =
+                  std::max(existing->width, projected);
           }
           continue;
         }
-        auto name = key(material.texture.filename().string());
-        if (name.empty())
-          name = key(material.name);
-        if (!name.starts_with("reflexion"))
-          continue;
-        for (std::size_t i = 0; i < cameras_spec.size() && i < 6; ++i) {
-          if (name != "reflexion" + std::to_string(i) + ".bmp")
-            continue;
-          const auto projected =
-              mirror_resolution(f, draw, section, sim.options.mirror_size);
+        if (const auto index = mirror_index(material);
+            index && *index < cameras_spec.size()) {
+          const auto i = *index;
+          const auto projected = project(section);
           if (!projected)
             continue;
           auto texture = ":mirror/" + std::to_string(i);
@@ -960,14 +1383,17 @@ void Presentation::player(render::Frame &f, float dt, float fraction) {
           if (existing != f.mirrors.end()) {
             existing->width = existing->height =
                 std::max(existing->width, size);
-            break;
+            continue;
           }
           auto &mirror = f.mirrors.emplace_back();
           mirror.texture = texture;
           mirror.width = mirror.height = size;
           mirror.camera = mirror_camera(mc, transform, f.camera.position);
           mirror.camera.far_plane = f.camera.far_plane;
-          break;
+          if (sim.options.mirror_range)
+            mirror.camera.far_plane =
+                std::min(mirror.camera.far_plane,
+                         static_cast<float>(sim.options.mirror_range));
         }
       }
     }
@@ -995,7 +1421,7 @@ void Presentation::player(render::Frame &f, float dt, float fraction) {
             std::find_if(choices.begin(), choices.end(), [this](const auto &t) {
               return t.name == sim.livery->name;
             });
-        assets::apply_livery(part, same == choices.end() ? *sim.livery : *same);
+        paint_cache.apply(part, same == choices.end() ? *sim.livery : *same);
       }
       auto draw = draw_instance(matrix, std::move(part));
       if (cameras.inside())
@@ -1003,7 +1429,7 @@ void Presentation::player(render::Frame &f, float dt, float fraction) {
       draw.receives_headlights = false;
       if (j >= authored)
         displays.apply(f, draw, tail_body->info(), "substitute-" + label,
-                       body_text, {});
+                       body_text(), {});
       else
         displays.apply(f, draw, trailer->info(), label, machine.string_vars,
                        scripts);
@@ -1113,6 +1539,9 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
         reusable_frame.static_prefix != static_draws.prefix)
       static_draws = {};
     f.draws = std::move(reusable_frame.draws);
+    // Keep the allocation for dense maps while dropping every old command.
+    f.ui.items = std::move(reusable_frame.ui.items);
+    f.ui.items.clear();
     if (sim.options.hidden_layers.any()) {
       // Layer filtering edits the snapshot, so a filtered prefix cannot be
       // reused when the next frame restores its original layers.
@@ -1140,6 +1569,7 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
                        sim.options.stagger_mirrors};
   f.mipmaps = sim.options.mipmaps;
   f.batch_opaque_scenery = sim.options.batch_opaque_scenery;
+  f.static_occlusion = sim.options.static_occlusion;
   f.min_object_size = sim.options.min_object_size;
   f.min_mirror_object_size = sim.options.min_mirror_object_size;
   f.mirror_min_pixels = static_cast<float>(sim.options.mirror_min_pixels);
@@ -1193,18 +1623,95 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
   // Discover mirrors first, retaining the player geometry in a small scratch
   // vector so static and traffic draws can be produced in submission order.
   player_draws.clear();
+  mirror_panels.clear();
   f.draws.swap(player_draws);
-  player(f, dt, fraction);
+  player(f, dt, fraction, reuse);
   f.draws.swap(player_draws);
   f.draws.reserve(previous_draw_count);
   for (const auto &mirror : f.mirrors)
     view_frusta.emplace_back(mirror.camera);
-  scenery(f, retained);
-  agents(f, dt, fraction);
+  std::span<const world::Agent> population = sim.landscape.traffic.agents();
+  if (fraction < 1) {
+    sim.landscape.traffic.interpolate(fraction, interpolated_traffic);
+    population = interpolated_traffic;
+  }
+  const bool parallel = reuse && population.size() >= 64 &&
+                        std::thread::hardware_concurrency() >= 4;
+  if (parallel && !road_worker) {
+    try {
+      road_worker = std::make_unique<RoadWorker>(*this);
+    } catch (const std::system_error &) {
+      // The serial path also serves small scenes and independent captures.
+    }
+  }
+  if (parallel && road_worker) {
+    RoadWorker *cars = nullptr;
+    if (population.size() >= 160 && std::thread::hardware_concurrency() >= 6) {
+      const auto n = static_cast<std::size_t>(
+          std::ranges::count(population, 0, &world::Agent::kind));
+      if (n >= 40 && population.size() - n >= 40) {
+        if (!car_worker)
+          try {
+            car_worker = std::make_unique<RoadWorker>(*this);
+          } catch (const std::system_error &) {
+            // A single road worker handles both populations.
+          }
+        cars = car_worker.get();
+      }
+    }
+    // Copy potentially throwing inputs before releasing either worker.
+    road_worker->prepare(f, dt, fraction, population,
+                         cars ? RoadBatch::Pedestrians : RoadBatch::All);
+    if (cars) {
+      cars->prepare(f, dt, fraction, population, RoadBatch::Cars);
+      cars->request.release();
+    }
+    road_worker->request.release();
+    try {
+      scenery(f, retained);
+    } catch (...) {
+      if (cars)
+        cars->wait_for_agents();
+      road_worker->wait_for_agents();
+      throw;
+    }
+    auto failure = road_worker->wait_for_agents();
+    if (cars) {
+      const auto error = cars->wait_for_agents();
+      if (!failure)
+        failure = error;
+    }
+    if (failure)
+      std::rethrow_exception(failure);
+    rail(f, dt, reuse);
+    road_worker->publish(f, cars);
+  } else {
+    scenery(f, retained);
+    rail(f, dt, reuse);
+    agents(f, dt, fraction, population, reuse);
+  }
   // Preserve existing submission order for equal-depth authored geometry.
   f.draws.insert(f.draws.end(), std::make_move_iterator(player_draws.begin()),
                  std::make_move_iterator(player_draws.end()));
   player_draws.clear();
+  if (retained && !sim.options.headless && !population.empty()) {
+    // The livery is fixed by spawn id. A file hint can precede entry into
+    // any frustum and never requires building poses or loading meshes.
+    const auto &agent = population[next_road_image++ % population.size()];
+    if (!agent.kind)
+      if (const auto *model = road_model(agent.id, false)) {
+        const auto &skins = model->liveries();
+        if (!skins.empty()) {
+          const auto &skin =
+              skins[(agent.id + sim.options.seed) % skins.size()];
+          for (const auto &[name, path] : skin.textures) {
+            if (f.upcoming.size() >= 4)
+              break;
+            f.upcoming.push_back({path, {}, false});
+          }
+        }
+      }
+  }
   if (sim.options.dynamic_mirrors) {
     std::erase_if(mirror_scales, [&](const auto &entry) {
       return std::none_of(

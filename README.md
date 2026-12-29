@@ -10,6 +10,8 @@ The engine runs natively on Linux and 64-bit Windows with SDL3 and Diligent Engi
 - **Interactive cabins** — doors, dashboard instruments, mirrors, heating, ventilation, wipers, destination displays and route computers.
 - **Transport operations** — timetables, scheduled AI buses, rail traffic, passenger boarding, ticket sales, driver duties and journey saves.
 - **World simulation** — terrain, road splines, junctions, traffic signals, pedestrians, seasonal scenery, weather, daylight and night lighting.
+- **Traffic behavior** — choose Vanilla or Adaptive car following, with speed-dependent gaps, individual braking behavior and queue control.
+- **Navigation** — live route and vehicle markers on a top-down or perspective minimap, with optional cached road tiles.
 - **Content compatibility** — native readers for OMSI 2 map, vehicle, model, sound, script, timetable and depot files.
 - **Authoring tools** — a map editor, timetable workbench, human pose inspector and script interpreter.
 - **Developer tools** — scene inspection, deterministic input replay, screenshots, performance profiling and automated regression testing.
@@ -23,7 +25,7 @@ OpenBus is under active development. Many installed OMSI 2 assets and workflows 
 - Linux or 64-bit Windows 10/11 and a compiler with C++23 standard-library support. The build selects C++26 mode automatically where supported.
 - CMake 3.20 or newer and Ninja.
 - A Vulkan graphics driver for desktop use. Linux supports X11, Wayland and offscreen rendering.
-- A C compiler, Git, Python 3 and `glslangValidator` or `glslang` for the desktop build. CMake fetches a pinned DiligentCore revision on first configuration. See the [offline build instructions](docs/build.md#diligentcore-and-shader-builds) to reuse local sources.
+- A C compiler, Git, Python 3 and `glslangValidator` or `glslang` for the desktop build. CMake fetches pinned versions of DiligentCore and Dear ImGui on first configuration. See the [offline build instructions](docs/build.md#diligentcore-and-shader-builds) to reuse local sources.
 - Development packages for SDL3, SDL3_ttf, Fontconfig and libpng. Linux also uses iconv, X11, XCB and Wayland headers.
 - A locally installed OMSI 2 content directory for driving and installed-content tests.
 
@@ -87,7 +89,13 @@ Start a reference vehicle in Grundorf:
 | F / G | Operate doors |
 | Tab | Switch camera |
 | F1 | Show controls |
+| F8 | Show driving information and the minimap |
+| F9 | Show performance counters and live mirror previews |
+| Shift + F9 | Show frame timing and vehicle diagnostics |
+| Ctrl + F9 | Pause and inspect the scene |
 | Esc | Open menu |
+
+In [Options](docs/preferences.md), choose **Graphics → Top-down roads → Baked** to reuse map tiles or **Traffic → Car following → Adaptive (IDM)** for the next journey. Both start on Vanilla. The **Mirrors** tab lets you shorten the reflected view independently of the main scene.
 
 The [player manual](docs/native.md) covers full controls, vehicle selection, service operation and journey saving.
 
@@ -99,6 +107,9 @@ The [player manual](docs/native.md) covers full controls, vehicle selection, ser
 
 # Watch a scheduled route with the automatic driver
 ./build/dev-desktop/omsi-native --autodrive --camera exterior
+
+# Drive with the navigation overlay, cached roads and Adaptive traffic
+./build/dev-desktop/omsi-native --camera cab --driving-aids --baked-minimap --traffic-model adaptive
 
 # Evaluate a script expression
 ./build/dev-desktop/omsi-core eval '6 7 *'

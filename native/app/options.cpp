@@ -172,12 +172,14 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--benchmark-report",
         "--warmup",
         "--benchmark-step",
+        "--benchmark-hz",
         "--project",
         "--timetable-project",
         "--save-weather",
         "--max-fps",
         "--max-complexity",
         "--mirror-min-pixels",
+        "--mirror-range",
         "--min-object-size",
         "--min-mirror-object-size",
         "--mirror-size",
@@ -191,6 +193,8 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--no-mipmaps",
         "--batch-opaque-scenery",
         "--no-batch-opaque-scenery",
+        "--static-occlusion",
+        "--no-static-occlusion",
         "--particle-limit",
         "--traffic-audio",
         "--no-traffic-audio",
@@ -218,6 +222,9 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--hidden",
         "--no-audio",
         "--no-ui",
+        "--driving-aids",
+        "--baked-minimap",
+        "--no-baked-minimap",
         "--no-vsync",
         "--no-shadows",
         "--no-mirrors",
@@ -451,7 +458,13 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.buses = count(100);
     else if (k == "--traffic-interval")
       o.traffic_interval = static_cast<unsigned>(parse_number(k, next(), 1, 2));
-    else if (k == "--player-script-interval")
+    else if (k == "--traffic-model") {
+      const auto model = next();
+      if (model != "vanilla" && model != "adaptive")
+        throw std::invalid_argument(
+            "--traffic-model expects vanilla or adaptive");
+      o.adaptive_traffic = model == "adaptive";
+    } else if (k == "--player-script-interval")
       o.player_script_hz = 50 / parse_number(k, next(), 1u, 2u);
     else if (k == "--player-script-hz") {
       o.player_script_hz = parse_number(k, next(), 25u, 60u);
@@ -523,7 +536,12 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.max_complexity = parse_number(k, next(), 0, 5);
     else if (k == "--mirror-min-pixels")
       o.mirror_min_pixels = parse_number(k, next(), 0, 8);
-    else if (k == "--min-object-size")
+    else if (k == "--mirror-range") {
+      o.mirror_range = parse_number(k, next(), 0, 1500);
+      if (o.mirror_range && o.mirror_range < 50)
+        throw std::invalid_argument(
+            "--mirror-range expects 0 or 50 to 1500 metres");
+    } else if (k == "--min-object-size")
       o.min_object_size = scalar(0, .2f);
     else if (k == "--min-mirror-object-size")
       o.min_mirror_object_size = scalar(0, .2f);
@@ -539,6 +557,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.minimap_3d = k == "--minimap-3d";
     else if (k == "--minimap-buildings" || k == "--no-minimap-buildings")
       o.minimap_buildings = k == "--minimap-buildings";
+    else if (k == "--baked-minimap" || k == "--no-baked-minimap")
+      o.baked_minimap = k == "--baked-minimap";
     else if (k == "--dynamic-mirrors" || k == "--no-dynamic-mirrors")
       o.dynamic_mirrors = k == "--dynamic-mirrors";
     else if (k == "--stagger-mirrors" || k == "--no-stagger-mirrors")
@@ -547,6 +567,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.mipmaps = k == "--mipmaps";
     else if (k == "--batch-opaque-scenery" || k == "--no-batch-opaque-scenery")
       o.batch_opaque_scenery = k == "--batch-opaque-scenery";
+    else if (k == "--static-occlusion" || k == "--no-static-occlusion")
+      o.static_occlusion = k == "--static-occlusion";
     else if (k == "--particle-limit")
       o.particle_limit = static_cast<int>(count(2048));
     else if (k == "--traffic-audio" || k == "--no-traffic-audio")
@@ -625,9 +647,16 @@ Options Options::parse(std::span<const std::string_view> args) {
         o.sheet = Sheet::Climate;
       else if (sheet == "weather")
         o.sheet = Sheet::Weather;
-      else if (sheet == "settings")
+      else if (sheet == "settings" || sheet == "settings-general" ||
+               sheet == "settings-mirrors" || sheet == "settings-sound" ||
+               sheet == "settings-traffic") {
         o.sheet = Sheet::Settings;
-      else if (sheet == "inspector")
+        o.settings_tab = sheet == "settings-general"   ? SettingsTab::General
+                         : sheet == "settings-mirrors" ? SettingsTab::Mirrors
+                         : sheet == "settings-sound"   ? SettingsTab::Sound
+                         : sheet == "settings-traffic" ? SettingsTab::Traffic
+                                                       : SettingsTab::Graphics;
+      } else if (sheet == "inspector")
         o.sheet = Sheet::Inspector;
       else if (sheet == "duties")
         o.sheet = Sheet::Duties;
@@ -642,7 +671,9 @@ Options Options::parse(std::span<const std::string_view> args) {
       else
         throw std::invalid_argument(
             "choose --sheet timetable, destination, report, equipment, doors, "
-            "climate, weather, maintenance, settings, save, load, drivers, "
+            "climate, weather, maintenance, settings, settings-general, "
+            "settings-mirrors, settings-sound, settings-traffic, save, load, "
+            "drivers, "
             "duties, inspector, actions, labels or pause");
     } else if (k == "--size") {
       auto size = next();
@@ -662,6 +693,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.benchmark.warmup = parse_number(k, next(), 0, 10000);
     else if (k == "--benchmark-step")
       o.benchmark.steps = parse_number(k, next(), 0, 100);
+    else if (k == "--benchmark-hz")
+      o.benchmark.display_hz = parse_number(k, next(), 1, 1000);
     else if (k == "--benchmark-csv")
       o.benchmark.csv = platform::path(next());
     else if (k == "--benchmark-report")
@@ -702,6 +735,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.mirrors = false;
     else if (k == "--no-ui")
       o.ui = false;
+    else if (k == "--driving-aids")
+      o.driving_aids = true;
     else if (k == "--no-standins")
       o.standins = false;
     else if (k == "--no-traffic")
@@ -775,6 +810,8 @@ Options Options::parse(std::span<const std::string_view> args) {
     throw std::invalid_argument(
         "settings sweep requires a visible automatic drive");
   if (o.benchmark.samples) {
+    if (o.benchmark.display_hz && o.specified.contains("--benchmark-step"))
+      throw std::invalid_argument("choose --benchmark-step or --benchmark-hz");
     if (o.explicit_frames || o.verify_trip || !o.capture.empty() ||
         o.input_setup)
       throw std::invalid_argument("--benchmark is separate from --frames, "
@@ -789,6 +826,7 @@ Options Options::parse(std::span<const std::string_view> args) {
     o.explicit_frames = true;
   } else if (o.specified.contains("--warmup") ||
              o.specified.contains("--benchmark-step") ||
+             o.specified.contains("--benchmark-hz") ||
              o.specified.contains("--benchmark-csv") ||
              o.specified.contains("--benchmark-report"))
     throw std::invalid_argument("benchmark options require --benchmark N");
@@ -962,6 +1000,11 @@ Options Options::parse(std::span<const std::string_view> args) {
           o.autodrive ? 360000 : (!resuming ? (o.inspect_frame ? 1 : 600) : 0);
     else if (o.hidden || !o.capture.empty() || !o.scene_report.empty())
       o.frames = 1;
+  }
+  if (o.benchmark.sweep_seconds || o.benchmark.samples) {
+    o.vsync = false;
+    o.max_fps = 0;
+    o.specified.insert("--max-fps");
   }
   return o;
 }
@@ -1284,8 +1327,10 @@ Presentation
   --save-slot NAME           Write a named journal to the user state directory
   --load-slot NAME           Resume a named journal (quick for the quick save)
   --sheet NAME               Open timetable, destination, report, equipment, doors,
-                             climate, weather, maintenance, settings, save, load, drivers, duties,
-                             inspector, actions, labels or pause
+                             climate, weather, maintenance, settings (graphics),
+                             settings-general, settings-mirrors, settings-sound,
+                             settings-traffic, save,
+                             load, drivers, duties, inspector, actions, labels or pause
   --terminal                 Show the live IBIS or EFAD console and printer
   --list-inputs              Enumerate SDL devices without opening a map
   --monitor-inputs           Print raw axes, buttons and hats for --frames ticks (default 500)
@@ -1304,10 +1349,11 @@ Presentation
   --temperature C            Ambient Celsius (-60 to 65)
   --cloud N --rain N         Coverage and intensity in [0,1]
   --cars N --walkers N       Traffic targets (16,24), also --no-traffic
-  --collisions               Sweep against solid scenery, traffic and parked cars
+  --collisions               Enable manual-driving body contacts with scenery and traffic
   --parking N                Fraction of parked vehicle markers used (0.65)
   --buses N                  Scheduled bus target (8, up to 100)
   --traffic-interval N       Road traffic solver interval (1=50 Hz, 2=25 Hz)
+  --traffic-model MODE       Civilian cars, vanilla (default) or adaptive (IDM)
   --player-script-hz N       Player frame scripts (25, 50 or 60 Hz, default 60)
   --player-script-interval N Legacy player rate (1=50 Hz, 2=25 Hz)
   --trains N                 Scheduled rail target (4, up to 16)
@@ -1320,6 +1366,7 @@ Presentation
   --max-fps N                Limit interactive frame rate (0 or 5 to 500)
   --max-complexity N         Maximum scenery detail level (0–4, 5=all)
   --mirror-min-pixels N      Minimum reflected object diameter (0–8 pixels)
+  --mirror-range METRES      Limit mirror distance to 50–1500 m (default 0, full distance)
   --min-object-size R        Minimum object diameter/distance ratio (0 to 0.2)
   --min-mirror-object-size R Minimum reflected object ratio (0 to 0.2)
   --mirror-size N            Maximum mirror resolution in pixels (64, 128, 256, 512 or 1024)
@@ -1329,6 +1376,7 @@ Presentation
   --stagger-mirrors / --no-stagger-mirrors  Alternate eligible mirror updates (default on)
   --mipmaps / --no-mipmaps   Generate and sample texture mipmaps (default on)
   --batch-opaque-scenery / --no-batch-opaque-scenery  Group opaque scenery geometry (default Vanilla)
+  --static-occlusion / --no-static-occlusion  Skip scenery hidden behind opaque faces (default off)
   --particle-limit N         Maximum rendered smoke and spray particles (0 to 2048)
   --no-traffic-audio         Mute nearby vehicle engines, brakes and train sounds
   --no-scenery-audio         Disable object sound sources in streamed regions
@@ -1339,7 +1387,9 @@ Presentation
   --range METRES             Scenery range (80 to 1200, default 1000)
   --volume N                 Master volume in [0,1]
   --auto-start-bus            Start new menu-selected buses with driver light
+  --driving-aids             Show speed and navigation at startup (F8, off except sweeps)
   --minimap-3d --minimap-buildings  Perspective driving map and building blocks
+  --baked-minimap            Sample cached top-down road tiles (default Vanilla)
   --cold --menu --fullscreen --no-vsync --no-audio --no-ui --no-shadows --no-mirrors
   --no-standins              Disable substitute vehicle bodies and scenery
 
@@ -1348,11 +1398,12 @@ Testing
   --compare-frames A.csv B.csv  Compare timing CSVs and verify scene counts
   --coupling N               Inspect joint N (1-based, Shift + F3 cycles)
   --frame-chart              Show live frame intervals and ignition (Shift + F9)
-  --benchmark-kowloon        Launch the ten-minute Kowloon automatic-drive sweep (first argument)
-  --benchmark-sweep SECONDS   Sweep five settings phases during a visible automatic drive
+  --benchmark-kowloon        Launch the ten-minute uncapped Kowloon automatic drive (first argument)
+  --benchmark-sweep SECONDS   Run one uncapped baseline during a visible automatic drive
   --benchmark N              Measure 1..100000 draws (CPU planner with --headless)
   --warmup N                 Unmeasured draws first (default 8, max 10000)
   --benchmark-step N         Ticks per draw including warmup (0..100, default 1)
+  --benchmark-hz N           Interpolate at a simulated display rate (1..1000 Hz)
   --benchmark-csv OUT.csv    Save per-frame times, tick and draw counts
   --benchmark-report OUT.svg Save a standalone timing chart
   --inspect-frame            Validate scene and print draw counts on the CPU

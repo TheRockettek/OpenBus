@@ -320,6 +320,9 @@ Session::Session(Options o, Progress progress)
     bus->machine().string_vars[key(livery->group)] = from_utf8(livery->name);
   }
   landscape.traffic.set_update_interval(options.traffic_interval);
+  landscape.traffic.set_model(options.adaptive_traffic
+                                  ? world::TrafficModel::Adaptive
+                                  : world::TrafficModel::Vanilla);
   step_traffic(landscape.traffic, 0, *bus);
   landscape.traffic.spawn(options.cars, options.walkers, state().position,
                           options.range);
@@ -720,6 +723,13 @@ void Session::step(vehicle::Controls c, bool automatic) {
     execute(commands[cursor++]);
   if (!commands.empty())
     c = scripted;
+  // AUTO retains the world index for road guidance but never sweeps the
+  // player body. Reinstall the configured query on manual takeover.
+  if (options.collisions && collision_bypassed != automatic) {
+    bus->set_collision_query(automatic ? vehicle::SweepQuery{}
+                                       : selection.vehicle.collision_query);
+    collision_bypassed = automatic;
+  }
   last = c;
   const auto date = state().date;
   const auto prior = state().contact;
@@ -754,8 +764,9 @@ void Session::step(vehicle::Controls c, bool automatic) {
   landscape.observer = s.position;
   if (length(s.position - stream_center) > 32) {
     stream_center = s.position;
-    landscape.stream(stream_center);
-  }
+    landscape.stream(stream_center, {}, season);
+  } else
+    landscape.anticipate(s.position, season);
   auto &traffic = landscape.traffic;
   const auto player = traffic_player(*bus);
   std::optional<world::TrafficWorker::Spawn> spawn;

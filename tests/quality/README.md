@@ -48,7 +48,7 @@ Use `--preset windows-clang-desktop` for desktop/render mutation campaigns. To r
 Run the visible desktop benchmark with installed HK West Kowloon and the Dennis_Eniro500 content.
 
 ```sh
-build/dev-desktop/omsi-native --benchmark-kowloon
+build/dev-desktop/omsi-native --benchmark-kowloon --benchmark-sweep 25
 ```
 
 The scenario starts at 13:20 from entry point 6 (Whampoa Garden Bus Terminus),
@@ -62,33 +62,22 @@ The `kowloon-cab` case in the maps suite uses the same departure, vehicle,
 and livery for fixed-view captures. Capture a matching reference for this
 scenario in a new baseline directory when comparing with earlier builds.
 
-After loading and an initial presentation, five consecutive 120-second phases
-run in the same session. Each variant begins with the baseline settings.
-
-| Phase | Configuration |
-|---|---|
-| 1 | Default (Vanilla road traffic, 50 Hz) |
-| 2 | 250 m render distance |
-| 3 | 128 px mirror maximum, every two frames |
-| 4 | Sun shadows, local lights, flares, headlight projection and ground lighting disabled |
-| 5 | Interpolated 25 Hz road traffic |
+After loading and an initial presentation, the benchmark runs the baseline settings for 600 seconds by default. `--benchmark-sweep SECONDS` selects the total duration for Kowloon or another visible automatic drive. VSync and the main frame-rate limit are disabled throughout benchmarking.
 
 Driving and settings input are ignored. Close the window to cancel or dismiss
 the final screen. The live overlay shows elapsed time and FPS, draw calls,
 triangles and resident textures alongside the regular driving aids, including
-the speed gauge and minimap. The final report shows those metrics for each
-phase and the complete run in Avg / P90 / P99 order. FPS average is measured
+the speed gauge and minimap. The final report shows those metrics for the complete run in Avg / P90 / P99 order. FPS average is measured
 throughput, and FPS percentiles rank individual frame rates in ascending order.
 Draw calls and triangles count the primary scene's material packets.
 Mirror and shadow submissions add GPU work beyond those counts. Use a scene
 report to inspect their separate packet and triangle counts.
 The terminal receives the same report. The simulation follows interactive
-fixed-tick timing, so consecutive phases can visit different scenery. Compare
+fixed-tick timing. Compare
 matching full runs on the same machine and renderer. Use the fixed-sample
 benchmark for controlled same-tick comparisons.
 
-For a short installed-content smoke run, append `--benchmark-sweep 25`. For
-a different installation append `--game-dir PATH`.
+For a different installation append `--game-dir PATH`.
 
 ## Visual coverage
 
@@ -121,6 +110,26 @@ The native profiler supplies CSV samples and SVG charts. The stress suite exerci
 python3 tests/quality/run.py benchmark-compare --binary build/dev-desktop/omsi-native --baseline build/quality/bench-1 --candidate build/quality/bench-2 --output build/quality/bench-comparison.json
 ```
 
+### UI-on driving
+
+```sh
+python3 tests/quality/run.py benchmark --suite driving --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --renderer hardware --size 1366x768 --warmup 48 --samples 600 --timeout 265 --output build/quality/drive-1
+```
+
+Repeat into another directory and use `benchmark-compare` as above. The 22 cases include five cab views with driving aids (`--case 'ui$'`) and five interpolated 120 Hz drives with baked roads and SDL dummy audio (`--case 'audio$'`). The extra Kowloon cases cover both mirrors every frame, stationary rendering, four simulation ticks per frame, top-down baked roads, 120 Hz without audio, a 1 km scenery range with separate 350 m mirror and opaque wall variants, perspective buildings, ImGui diagnostics, Adaptive traffic and display-free planning with 500 cars and 500 pedestrians requested. Use `--case` to select installed maps. Each process has its own timeout up to 300 seconds. Keep the binary, driver, renderer, affinity, seed, range, mirror schedule and sample counts identifiable.
+
+The normal reference advances one tick per frame with staggered mirrors every two frames, a 500 m range, 60 Hz player scripts, 100 cars and 100 pedestrians. `--benchmark-hz 120` advances the virtual clock at 120 presentations per second and interpolates between 50 Hz simulation states. It does not sleep. Travel at four ticks per frame with 1,530 samples after 20 warmup frames crosses the first major scenery changes on Kowloon.
+
+Read `frame_ms` for total host time, `graphics_ms` for GPU timing and `paired_frame_ms` for the host frames with available GPU results. `after_simulation_ms` subtracts simulation on each measured row, including scene construction, UI, audio when enabled, rendering and presentation in the remainder. Do not add overlapping GPU and CPU times. Review median, p95, p99, consecutive frames at or above 1 ms, worst frame identities and counts grouped by tick and mirror cadence in `results.json`. A sub-millisecond median alone is insufficient for sustained sub-millisecond delivery. Comparisons verify each CSV hash and reconstruct missing timing summaries for older references in memory.
+
+When the CSV includes presentation timings, `before_present_ms` reports host time through rendering. `paired_before_present_ms` limits that distribution to the frames with GPU measurements. `scene_to_submit_ms` also removes the simulation stage, leaving scene preparation, audio, UI and rendering. These measures isolate the cost of a long present call. Other host stages can still include GPU waits. Keep the full frame and synchronized throughput for acceptance.
+
+### Synthetic timing
+
+Run `script-benchmark` from the build root for 1,200 samples after eight warmup frames per mode. It drives 192 numeric channels and a second workload with branches, macros and callbacks. The two runs for each workload must match with indexed locals enabled and disabled. The signature and instruction count include warmup. Use `--verify` for a shorter comparison.
+
+Run `plan-benchmark` from the build root without arguments for 600 measured frames per variant. It compares the ordered main, reflected and shadow workloads of independent, retained and early shadow and mirror publication for fixed views, moving sunlight, cab sway, settling with moving vehicles, narrow and wide mirrors, interleaved moving objects, driving and streaming. Each variant must preserve exact packet distances, draw order and merged ranges. Run `native/world/traffic-benchmark` under the build root with and without `--adaptive` and `--half-rate` to measure junctions, crowded or sparse roads, a station with four buses and eight rail cars and an interchange with 32 buses and 24 rail cars. The sample covers the civilian solver after publishing the moving service footprints. Look for matching signatures between serial and parallel execution of each workload. Both executables support `--verify` for the shorter CTest checks.
+
 ## Maintaining coverage
 
 Each scenario needs a stable identifier, explicit launch parameters, a reproducible clock or seed, and a stated feature purpose. Add narrow regression assertions for defects as well as captures. Include normal and boundary inputs for parsers and scripts. Preserve fixture licenses and keep real game assets outside Git. Record failures and skipped coverage in release notes.
@@ -145,7 +154,7 @@ Open `views.html` in each output directory for full scenes, layer-off controls a
 
 A passing comparison detects changes relative to the accepted reference. Inspect the baseline for correctness before accepting it, especially genuinely hidden objects and currently substituted vehicle geometry. The synthetic display tests independently specify expected ordering and visibility, and the runner's own tests verify that malformed data, missing layers, and disappearing small subjects fail. CTest invokes the runner tests under Python optimization to prevent accidentally removing test verdicts.
 
-The renderer mutation suite builds the independent planner and display tests, then changes one rendering condition at a time in an isolated source copy. It covers reversed stage order, reversed equal-distance source order, near-first blending, sorting authored submeshes independently, ignored no-Z-write, disabled authored blend depth writes, centre-only frustum culling, disabled primary, mirror and light-volume primitive culling, forced depth writes, disabled cutouts, changed depth ties, disabled depth tests, mirror and world inversion, stale packet offsets and stale mipmap sampling. The test log records the failing CTest. The Linux display test uses offscreen software Vulkan. A fresh desktop mutation build also needs the [Diligent build dependencies](../../docs/build.md#diligentcore-and-shader-builds). Run it separately from the quick test gate.
+The renderer mutation suite builds the independent planner and display tests, then changes one rendering condition at a time in an isolated source copy. It covers reversed stage order, reversed equal-distance source order, near-first blending, delayed static groups, stale indirect texture slots, sorting authored submeshes independently, ignored no-Z-write, disabled authored blend depth writes, centre-only frustum culling, disabled primary, mirror and light-volume primitive culling, forced depth writes, disabled cutouts, changed depth ties, disabled depth tests, mirror and world inversion, stale packet offsets and stale mipmap sampling. The test log records the failing CTest. The Linux display test uses offscreen software Vulkan. A fresh desktop mutation build also needs the [Diligent build dependencies](../../docs/build.md#diligentcore-and-shader-builds). Run it separately from the quick test gate.
 
 ```sh
 python3 tests/quality/run.py mutation --suite render --output build/quality/render-mutants
@@ -156,7 +165,7 @@ The runner accepts `Diligent` and `Graphics device` adapter lines and recognizes
 
 ## Cross-subsystem mutation campaigns
 
-The catalog contains 117 curated mutations across 25 domains: ten script and terrain cases, nineteen renderer cases, 82 display-free system cases and six desktop audio and virtual-wheel cases. Each manifest group declares the exact build targets and CTest names for its mutations. Existing simulator source is copied to an isolated tree with its tests and examples; the working tree is never patched. The runner builds and verifies the selected unmodified tests first, then applies one source change, compiles the affected targets, checks the selected tests, and restores the original source bytes after every mutation. At completion it rebuilds and reruns the restored baseline. Both LF and CRLF checkouts are supported. A deliberately selected operating-system-specific mutation can be marked as a platform skip.
+The four mutation suites cover scripts and terrain, rendering, display-free systems, and desktop audio and virtual wheels. Run the catalog checks after editing the manifests. Each manifest group declares the exact build targets and CTest names for its mutations. Existing simulator source is copied to an isolated tree with its tests and examples. The runner builds and verifies the selected unmodified tests first, then applies one source change, compiles the affected targets, checks the selected tests, and restores the original source bytes after every mutation. At completion it rebuilds and reruns the restored baseline. Both LF and CRLF checkouts are supported. A deliberately selected operating-system-specific mutation can be marked as a platform skip.
 
 ```sh
 # Inventory only (no build or output directory required)

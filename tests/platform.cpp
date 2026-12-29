@@ -1,5 +1,7 @@
 #include "platform/platform.hpp"
+#include "platform/frame_thread.hpp"
 #include "platform_fixture.hpp"
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -11,6 +13,25 @@ int main() try {
     struct Cleanup { fs::path root; ~Cleanup() { std::error_code error; fs::remove_all(root, error); } } cleanup{root};
     const auto file = root / platform::path("Grün 李.txt");
     auto require = [](bool ok, const char* message) { if (!ok) throw std::runtime_error(message); };
+    {
+        using platform::CacheDomain;
+        using platform::frame_cache;
+        constexpr auto all = 0xffffffu;
+        std::array domains{CacheDomain{0xfff000,32,6},CacheDomain{0xfff,96,6}};
+        require(frame_cache(domains,all,all)==0xfff,"shared cache is selected by size");
+        require(!frame_cache(domains,0xfff,all),"explicit CPU assignment wins");
+        require(!frame_cache(domains,0xff,0xff),"incomplete cache group is skipped");
+        require(!frame_cache(std::span(domains).first(1),all,all),"one cache keeps normal scheduling");
+        std::swap(domains[0],domains[1]);
+        require(frame_cache(domains,all,all)==0xfff,"processor order is immaterial");
+        domains[0].cores=4;
+        require(!frame_cache(domains,all,all),"SMT siblings cannot replace physical cores");
+        domains[0].cores=6;
+        domains[1].bytes=96;
+        require(!frame_cache(domains,all,all),"symmetric caches keep normal scheduling");
+        platform::FrameThread headless;
+        require(!headless.active(),"worker placement requires an active desktop host");
+    }
     auto read = [&] { std::ifstream input(file, std::ios::binary); return std::string(std::istreambuf_iterator<char>(input), {}); };
     auto reject = [&](auto action) {
         try { action(); } catch (const std::exception&) { return; }
@@ -45,7 +66,7 @@ int main() try {
         lock.sync();
     }
     platform::DirectoryLock released(root, false);
-    std::cout << "Platform file, Unicode, containment and lock checks passed\n";
+    std::cout << "Platform cache, file, Unicode, containment and lock checks passed\n";
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

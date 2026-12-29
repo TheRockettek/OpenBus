@@ -34,6 +34,33 @@ struct Stop {
     const char* name;
 };
 
+void approaching_stock(const std::filesystem::path& root) {
+    app::Options options;
+    options.root=root;
+    options.headless=true;
+    options.map="Berlin-Spandau";
+    options.cars=options.walkers=0;
+    options.spawn=41; // U-Bhf. Ruhleben
+    options.range=500;
+    app::Session session(options);
+    auto& timetable=session.scheduled;
+    auto& traffic=session.landscape.traffic;
+    const auto observer=session.state().position;
+    CHECK(timetable.trains().empty() && traffic.trains().empty());
+    const auto hints=timetable.approaching_rail(observer);
+    CHECK(!hints.empty() && hints.size()<=24 && hints==timetable.approaching_rail(observer));
+    CHECK(timetable.approaching_rail(observer+Point3{100000,0,0}).empty());
+    CHECK(timetable.trains().empty() && traffic.trains().empty());
+    for(unsigned i=0;i<300 && timetable.trains().empty();++i)
+        session.step({});
+    CHECK(!timetable.trains().empty() && !traffic.trains().empty());
+    for(const auto& car:timetable.trains().front().cars) {
+        CHECK(std::ranges::contains(hints,app::RailModelFile{car.vehicle,false}));
+        for(const auto& part:car.parts)
+            CHECK(std::ranges::contains(hints,app::RailModelFile{part.vehicle,true}));
+    }
+}
+
 void visit(const std::filesystem::path& root,const Stop& stop) {
     auto options=settings(root,stop.spawn,float(stop.clock)-28);
     app::Session session(options);
@@ -114,6 +141,7 @@ void visit(const std::filesystem::path& root,const Stop& stop) {
     options.trains=0;
     session.scheduled.start(session.content,session.selection,options,session.landscape,*session.bus,0);
     CHECK(session.scheduled.trains().empty() && session.landscape.traffic.trains().empty());
+    CHECK(session.scheduled.approaching_rail(session.state().position).empty());
     if(stop.spawn==44) CHECK(session.landscape.traffic.aspect(3215389,1)==6);
     std::cout<<"  entry="<<stop.spawn<<" clock="<<app::clock_string(float(stop.clock))
              <<" station="<<stop.name<<" cars="<<stop.count<<" side="<<stop.platform
@@ -253,6 +281,7 @@ int main(int argc,char** argv) try {
         std::cerr<<"usage: rail-verify GAME_DIRECTORY [--sweep|--articulated]\n";
         return 2;
     }
+    approaching_stock(argv[1]);
     visit(argv[1],{6,18108,4,1,"RB","Grundorf"});
     visit(argv[1],{44,18076,10,-1,"RB","Falkensee"});
     visit(argv[1],{49,14616,6,-1,"S5","Spandau-Haupt"});

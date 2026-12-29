@@ -91,13 +91,15 @@ void benchmark_scene(Journey &journey) {
   render::MirrorScheduler mirrors;
   Benchmark run(o.benchmark, "CPU planner");
   run.run([&](Benchmark *bench) {
+    const auto [steps, fraction] = run.advance();
     if (!ui.frozen())
-      for (int n = 0; n < o.benchmark.steps; ++n)
+      for (int n = 0; n < steps; ++n)
         journey.step(ui.autodrive);
     ui.driver_status = ui.autodrive ? journey.driver.status() : "";
     if (bench)
       bench->simulated(sim.frame);
-    auto &frame = scene.build_reused(o.width, o.height);
+    auto &frame =
+        scene.build_reused(o.width, o.height, ui.frozen() ? 1.f : fraction);
     if (bench)
       bench->built();
     if (menu)

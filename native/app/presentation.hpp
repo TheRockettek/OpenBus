@@ -5,7 +5,8 @@
 #include "fleet.hpp"
 #include "displays.hpp"
 #include "navigation/service_day.hpp"
-#include "assets/rolling_stock.hpp"
+#include "rail_models.hpp"
+#include "assets/livery.hpp"
 #include "passengers/actors/live.hpp"
 
 #include <unordered_map>
@@ -14,9 +15,10 @@ namespace openbus::app {
 
 class Presentation {
     Session& sim;
-    Displays displays;
+    Displays displays, scenery_displays;
     navigation::Calendar calendar;
     Fleet fleet;
+    assets::LiveryCache paint_cache, car_paint;
     assets::ParticleSystem particles;
     std::shared_ptr<const assets::Model> vehicle;
     struct Section {
@@ -26,6 +28,16 @@ class Presentation {
     };
     std::vector<Section> sections;
     assets::Pose pose;
+    struct PlayerPart {
+        render::Draw draw;
+        std::string event;
+        bool display=false,glass=false;
+    };
+    assets::InstanceLayout player_layout;
+    assets::LightLayout player_lamps;
+    std::vector<PlayerPart> player_parts;
+    const assets::Livery* player_paint{};
+    std::size_t player_failures{};
     std::unique_ptr<VehicleBody> body;
     bool using_body=false,using_tail=false,hybrid=false,partial=false;
     std::vector<std::shared_ptr<const Image>> scripts;
@@ -48,8 +60,25 @@ class Presentation {
     void actor(render::Frame&,std::uint64_t id,const Mat4&,const actors::Movement&);
     const assets::Model* road_model(std::uint32_t id,bool person) const;
     std::vector<Clickable> clickable;
-    std::map<std::uint32_t,float> rail_travel;
-    std::map<fs::path,std::optional<assets::RailVisual>> rolling_stock;
+    struct RailPartView {
+        assets::RailChannels controls;
+        assets::InstanceLayout pose;
+        assets::LightLayout lamps;
+        std::vector<render::Draw> parts;
+        std::map<fs::path,std::shared_ptr<const Image>> images;
+        std::string destination;
+        std::uint32_t number{};
+    };
+    struct Coach {
+        RailPartView body;
+        std::vector<RailPartView> pieces;
+    };
+    struct Train {
+        float metres{};
+        std::vector<Coach> cars;
+    };
+    std::map<std::uint32_t,Train> rail_travel;
+    RailModels rolling_stock;
     std::map<fs::path,std::shared_ptr<const Mesh>> cash;
     mutable std::map<fs::path,render::Color> paint_colors;
     render::Color paint_color(const Material&) const;
@@ -61,24 +90,62 @@ class Presentation {
     render::Camera last_camera;
     std::vector<render::Frustum> view_frusta;
     std::size_t previous_draw_count{};
+    std::size_t next_road_image{};
     std::vector<render::Draw> player_draws;
     render::Frame reusable_frame;
     Landscape::StaticDraws static_draws;
+    // Inputs to exterior model selection, placement-specific paint and lamps.
+    // Labels and transforms are immutable within a landscape publication.
+    struct SceneryInputs {
+        const Placement* placement;
+        std::size_t lod;
+        std::uint32_t seed;
+        int phase;
+        unsigned month;
+        float streetlights,glow;
+        bool in_use,flash,roadwork;
+        bool operator==(const SceneryInputs&) const = default;
+    };
+    struct ScenerySample {
+        std::optional<SceneryInputs> inputs;
+        std::vector<render::Draw> draws;
+        std::vector<assets::Light> lamps;
+        std::map<fs::path,std::shared_ptr<const Image>> images;
+        std::size_t generation{}, offset{};
+    };
+    std::vector<ScenerySample> scenery_samples;
+    std::size_t scenery_generation{};
+    std::optional<std::size_t> sampled_revision;
     std::map<fs::path,MirrorScale> mirror_scales;
+    std::vector<MirrorPanel> mirror_panels;
     bool visible_in_views(Point3,float) const;
     std::optional<render::LayerCounts> original_layers;
     int last_frame=0;
     unsigned resets=0;
     void load_traffic();
     std::vector<world::Agent> interpolated_traffic;
-    void agents(render::Frame&,float dt,float fraction);
-    void rail(render::Frame&,float dt);
+    struct RoadVisual {
+        assets::InstanceLayout pose;
+        assets::LightLayout lamps;
+        const assets::Livery* paint{};
+        std::vector<render::Draw> draws;
+        bool visible{};
+    };
+    std::unordered_map<std::uint32_t,RoadVisual> road_visuals;
+    enum class RoadBatch { All, Cars, Pedestrians };
+    struct RoadWorker;
+    std::unique_ptr<RoadWorker> road_worker, car_worker;
+    void services(render::Frame&,float dt,float fraction,bool reuse);
+    void agents(render::Frame&,float dt,float fraction,std::span<const world::Agent>,bool reuse,
+                RoadBatch batch=RoadBatch::All);
+    void rail(render::Frame&,float dt,bool reuse);
     void scenery(render::Frame&, Landscape::StaticDraws*);
-    void player(render::Frame&,float dt,float fraction);
+    void player(render::Frame&,float dt,float fraction,bool reuse);
     render::Frame build_frame(int w,int h,float fraction,bool reuse);
 public:
     Cameras cameras;
     explicit Presentation(Session&);
+    ~Presentation();
     render::Frame build(int w,int h,float fraction=1);
     // Borrowed until the next reused build. Consumers may append UI, but the
     // draw prefix must remain intact for reuse. build() returns an owned frame.
@@ -88,6 +155,7 @@ public:
     }
     std::string pick(float ndc_x,float ndc_y) const;
     std::size_t interaction_count() const {return clickable.size();}
+    std::span<const MirrorPanel> visible_glass() const {return mirror_panels;}
     actors::CacheInfo actor_cache() const {return actors_live.info();}
     void report_actors(std::ostream&) const;
     bool substitute() const {return using_body || using_tail;}

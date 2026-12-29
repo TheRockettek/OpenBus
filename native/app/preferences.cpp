@@ -33,8 +33,8 @@ constexpr Preference fields[] = {
      "Absolute refresh cap per mirror. Zero is unlimited.", display,
      &O::mirror_fps, 0, 500, 1},
     {"dynamic-mirrors", "Dynamic mirror resolution",
-     "Choose a smaller target when the projected glass needs fewer pixels.",
-     display, &O::dynamic_mirrors, 0, 1, 1},
+     "Reduce mirror resolution when the glass covers fewer pixels.", display,
+     &O::dynamic_mirrors, 0, 1, 1},
     {"stagger-mirrors", "Stagger mirror updates",
      "Alternate eligible updates across frames when using a multi-frame "
      "interval.",
@@ -60,23 +60,20 @@ constexpr Preference fields[] = {
      "places.",
      sound, &O::scenery_audio, 0, 1, 1},
     {"ai-script-interval", "Vehicle script rate",
-     "Sound-only script interval outside the near range. Motion and controls "
-     "keep their simulation cadence.",
-     sound, &O::ai_script_interval, 1, 5, 1},
+     "Update rate for distant vehicle audio scripts.", sound,
+     &O::ai_script_interval, 1, 5, 1},
     {"ai-script-near", "Vehicle script near range",
-     "Run audible vehicle scripts at 50 Hz within this distance from the "
-     "listener. Zero disables the near zone.",
-     sound, &O::ai_script_near, 0, 65, 5},
+     "Run nearby vehicle audio at 50 Hz within this range.", sound,
+     &O::ai_script_near, 0, 65, 5},
     {"scenery-script-interval", "Scenery script rate",
-     "Interval for distant sound-only scenery controllers. Visual animation is "
-     "independent.",
-     sound, &O::scenery_script_interval, 1, 5, 1},
+     "Update rate for distant scenery audio scripts.", sound,
+     &O::scenery_script_interval, 1, 5, 1},
     {"scenery-script-near", "Scenery script near range",
-     "Run audible scenery scripts at 50 Hz within this distance from the "
-     "listener. Zero disables the near zone.",
-     sound, &O::scenery_script_near, 0, 360, 5},
+     "Run nearby scenery audio at 50 Hz within this range.", sound,
+     &O::scenery_script_near, 0, 360, 5},
     {"range", "View distance",
-     "How far to stream map tiles. A long range requires more memory.",
+     "Distance for streaming terrain and scenery. Larger values use more "
+     "memory.",
      simulation, &O::range, 80, 1200, 50},
     {"min-object-size", "Minimum object size",
      "Cull small objects by their diameter-to-distance ratio.", display,
@@ -85,11 +82,15 @@ constexpr Preference fields[] = {
      "Cull small reflected objects independently of the main view.", display,
      &O::min_mirror_object_size, 0, .2f, .002},
     {"max-complexity", "Scenery complexity",
-     "Show authored scenery up to this level; 5 shows all levels.", display,
-     &O::max_complexity, 0, 5, 1},
+     "Show authored scenery up to this level. Level 5 shows everything.",
+     display, &O::max_complexity, 0, 5, 1},
     {"mirror-min-pixels", "Mirror pixel culling",
      "Omit reflected objects smaller than this many target pixels.", display,
      &O::mirror_min_pixels, 0, 8, 1},
+    {"mirror-range", "Mirror distance",
+     "Limit how far you can see in mirrors. Shorter distances reduce rendering "
+     "work.",
+     display, &O::mirror_range, 0, 1500, 50},
     {"cars", "Road traffic",
      "Target number of moving cars near the player. Requires suitable lanes.",
      simulation, &O::cars, 0, 500, 5},
@@ -100,8 +101,11 @@ constexpr Preference fields[] = {
      "Upper limit for road services selected from the active timetable.",
      simulation, &O::buses, 0, 100, 2},
     {"traffic-interval", "Traffic update interval",
-     "Road traffic solver: 1 = 50 Hz, 2 = 25 Hz with interpolated motion.",
-     simulation, &O::traffic_interval, 1, 2, 1},
+     "Choose 50 Hz or 25 Hz with motion interpolation.", simulation,
+     &O::traffic_interval, 1, 2, 1},
+    {"traffic-model", "Car following",
+     "Adaptive cars vary their spacing, braking and reaction time.", simulation,
+     &O::adaptive_traffic, 0, 1, 1},
     {"trains", "Train formations",
      "Maximum number of active scheduled formations, including freight.",
      simulation, &O::trains, 0, 16, 1},
@@ -109,8 +113,9 @@ constexpr Preference fields[] = {
      "Share of eligible parking positions that should have a vehicle.",
      simulation, &O::parking, 0, 1, .05},
     {"collisions", "Solid contacts",
-     "Sweep against eligible traffic and nearby scenery. Surface contact stays "
-     "on.",
+     "Manual driving sweeps against eligible scenery and traffic. AUTO "
+     "bypasses "
+     "body contacts. Road surfaces stay active.",
      simulation, &O::collisions, 0, 1, 1},
     {"ticket-mode", "Ticket selling",
      "Select the sale workflow. Manual fare assistance is a separate switch.",
@@ -134,9 +139,17 @@ constexpr Preference fields[] = {
     {"minimap-buildings", "Minimap buildings",
      "Show simplified blocks for classified buildings in perspective mode.",
      display, &O::minimap_buildings, 0, 1, 1},
+    {"baked-minimap", "Top-down roads",
+     "Cache roads in a rotating map tile. Edges may look softer. Routes and "
+     "stops stay live.",
+     display, &O::baked_minimap, 0, 1, 1},
     {"batch-opaque-scenery", "Scenery renderer",
      "Batch opaque geometry. Overlapping equal-depth surfaces may change.",
      display, &O::batch_opaque_scenery, 0, 1, 1},
+    {"static-occlusion", "Scenery occlusion",
+     "Use nearby solid walls to skip hidden scenery. Performance varies by "
+     "map.",
+     display, &O::static_occlusion, 0, 1, 1},
 };
 const Preference &field(std::string_view name) {
   for (const auto &f : fields)
@@ -187,6 +200,7 @@ void Preference::set(Options &o, double value) const {
       (!std::holds_alternative<float Options::*>(member) &&
        value != std::trunc(value)) ||
       (name == "max-fps" && value > 0 && value < 5) ||
+      (name == "mirror-range" && value > 0 && value < 50) ||
       (name == "mirror-size" &&
        (static_cast<int>(value) & (static_cast<int>(value) - 1))))
     throw std::invalid_argument("out-of-range value for " + std::string(name));
@@ -213,7 +227,8 @@ void Preference::change(Options &o, int direction) const {
     next *= direction < 0 ? .5 : 2;
   else {
     next += step * direction;
-    if (name == "max-fps" && next < 5)
+    if ((name == "max-fps" && next < 5) ||
+        (name == "mirror-range" && next < 50))
       next = 0;
     if (std::abs(next) < .000001)
       next = 0;
@@ -221,8 +236,14 @@ void Preference::change(Options &o, int direction) const {
   set(o, std::clamp(next, minimum, maximum));
 }
 std::string Preference::display(const Options &o) const {
+  if (name == "baked-minimap")
+    return o.baked_minimap ? "Baked" : "Vanilla";
+  if (name == "static-occlusion")
+    return o.static_occlusion ? "Opaque walls" : "Vanilla";
   if (name == "batch-opaque-scenery")
     return o.batch_opaque_scenery ? "Batched opaque" : "Vanilla";
+  if (name == "traffic-model")
+    return o.adaptive_traffic ? "Adaptive (IDM)" : "Vanilla";
   if (std::holds_alternative<bool Options::*>(member))
     return get(o) > 0 ? "On" : "Off";
   if (name == "ticket-mode") {
@@ -250,6 +271,9 @@ std::string Preference::display(const Options &o) const {
     return "All";
   if (name == "mirror-min-pixels")
     return std::to_string(o.mirror_min_pixels) + " px";
+  if (name == "mirror-range")
+    return o.mirror_range ? std::to_string(o.mirror_range) + " m"
+                          : "Full distance";
   if (name == "min-object-size" || name == "min-mirror-object-size") {
     std::ostringstream out;
     out << std::fixed << std::setprecision(3) << get(o);

@@ -13,25 +13,43 @@ if(NOT OPENBUS_GLSLANG_VALIDATOR)
     message(FATAL_ERROR "A host glslangValidator is required to compile shaders. With vcpkg, install glslang[tools] for the host triplet, or set OPENBUS_GLSLANG_VALIDATOR to the executable path.")
 endif()
 set(shader_headers)
-foreach(program surface shadow sky stars particle flare weather overlay)
+set(openbus_texture_slots 512)
+set(openbus_packet_bits 18)
+foreach(program surface shadow sky stars particle flare weather overlay ui_mesh indirect_surface indirect_shadow)
     foreach(stage vert frag)
-        set(source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${program}.${stage}")
+        string(REGEX REPLACE "^indirect_" "" base "${program}")
+        set(source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${base}.${stage}")
+        set(definitions)
+        if(program MATCHES "^indirect_")
+            list(APPEND definitions --target-env vulkan1.1 "-DOPENBUS_TEXTURE_SLOTS=${openbus_texture_slots}")
+            if(program STREQUAL "indirect_surface")
+                list(APPEND definitions "-DOPENBUS_PACKET_BITS=${openbus_packet_bits}")
+            endif()
+            if(stage STREQUAL "vert")
+                list(APPEND definitions -DOPENBUS_VERTEX=1)
+            endif()
+        endif()
         set(header "${CMAKE_CURRENT_BINARY_DIR}/${program}.${stage}.h")
         add_custom_command(OUTPUT "${header}"
-            COMMAND "${OPENBUS_GLSLANG_VALIDATOR}" -V --vn "${program}_${stage}"
+            COMMAND "${OPENBUS_GLSLANG_VALIDATOR}" -V ${definitions} --vn "${program}_${stage}"
                     --depfile "${header}.d" -o "${header}" "${source}"
             DEPENDS "${source}" DEPFILE "${header}.d" VERBATIM)
         list(APPEND shader_headers "${header}")
     endforeach()
 endforeach()
 
-add_library(omsi_graphics device.cpp resources.cpp pipelines.cpp context.cpp
+add_library(omsi_graphics device.cpp resources.cpp pipelines.cpp context.cpp indirect.cpp
     ../../platform/diligent_desktop.cpp ${shader_headers})
+target_compile_definitions(omsi_graphics PRIVATE OPENBUS_TEXTURE_SLOTS=${openbus_texture_slots}
+    OPENBUS_PACKET_BITS=${openbus_packet_bits})
 target_include_directories(omsi_graphics PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(omsi_graphics PUBLIC omsi_render PkgConfig::SDL3
-    PRIVATE PkgConfig::DESKTOP Threads::Threads Diligent-GraphicsEngineVk-static Diligent-Common)
+    PRIVATE PkgConfig::DESKTOP Threads::Threads Diligent-GraphicsEngineVk-static Diligent-Common
+    Vulkan::Headers volk::volk)
 # Treat dependency interface headers as external when compiling our provider.
 # Diligent's own compilation still retains its upstream diagnostics.
 target_include_directories(omsi_graphics SYSTEM PRIVATE
+    "$<TARGET_PROPERTY:Vulkan::Headers,INTERFACE_INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:volk::volk,INTERFACE_INCLUDE_DIRECTORIES>"
     "$<TARGET_PROPERTY:Diligent-GraphicsEngineVk-static,INTERFACE_INCLUDE_DIRECTORIES>"
     "$<TARGET_PROPERTY:Diligent-Common,INTERFACE_INCLUDE_DIRECTORIES>")

@@ -682,6 +682,26 @@
       "frames": 2
     },
     {
+      "id": "ui-settings-general",
+      "args": ["--camera", "cab", "--sheet", "settings-general"],
+      "frames": 2
+    },
+    {
+      "id": "ui-settings-mirrors",
+      "args": ["--camera", "cab", "--sheet", "settings-mirrors"],
+      "frames": 2
+    },
+    {
+      "id": "ui-settings-sound",
+      "args": ["--camera", "cab", "--sheet", "settings-sound"],
+      "frames": 2
+    },
+    {
+      "id": "ui-settings-traffic",
+      "args": ["--camera", "cab", "--sheet", "settings-traffic", "--traffic-model", "adaptive"],
+      "frames": 2
+    },
+    {
       "id": "ui-drivers",
       "args": [
         "--camera",
@@ -967,6 +987,119 @@
         "--no-ui"
       ],
       "frames": 2
+    }
+  ],
+  "driving": [
+    {
+      "id": "kowloon-ui",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20"]
+    },
+    {
+      "id": "kowloon-ui-baked",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--baked-minimap"]
+    },
+    {
+      "id": "kowloon-travel",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--benchmark-step", "4", "--baked-minimap"]
+    },
+    {
+      "id": "kowloon-stationary",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--benchmark-step", "0", "--baked-minimap"]
+    },
+    {
+      "id": "kowloon-120hz",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--benchmark-hz", "120", "--baked-minimap"]
+    },
+    {
+      "id": "kowloon-both-mirrors",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--mirror-interval", "1"]
+    },
+    {
+      "id": "kowloon-audio",
+      "map_case": "kowloon-cab",
+      "audio": true,
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--benchmark-hz", "120", "--baked-minimap"]
+    },
+    {
+      "id": "kowloon-diagnostics",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--diagnostics", "--frame-chart", "--baked-minimap"]
+    },
+    {
+      "id": "kowloon-adaptive",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--traffic-model", "adaptive", "--baked-minimap"]
+    },
+    {
+      "id": "grundorf-ui",
+      "args": ["--map", "Grundorf", "--camera", "cab"]
+    },
+    {
+      "id": "berlin-ui",
+      "args": ["--map", "Berlin-Spandau", "--camera", "cab"]
+    },
+    {
+      "id": "porto-ui",
+      "args": ["--map", "Grande Porto 2022", "--time", "06:00", "--camera", "cab"]
+    },
+    {
+      "id": "london-ui",
+      "args": ["--map", "London", "--spawn", "0", "--time", "12:30", "--camera", "cab"]
+    },
+    {
+      "id": "kowloon-1000m",
+      "map_case": "kowloon-cab",
+      "audio": true,
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--benchmark-hz", "120", "--baked-minimap", "--range", "1000"]
+    },
+    {
+      "id": "kowloon-occlusion",
+      "map_case": "kowloon-cab",
+      "audio": true,
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--benchmark-hz", "120", "--baked-minimap", "--range", "1000", "--static-occlusion"]
+    },
+    {
+      "id": "kowloon-short-mirrors",
+      "map_case": "kowloon-cab",
+      "audio": true,
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--benchmark-hz", "120", "--baked-minimap", "--range", "1000", "--mirror-range", "350"]
+    },
+    {
+      "id": "kowloon-perspective",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--minimap-3d", "--minimap-buildings"]
+    },
+    {
+      "id": "kowloon-crowd",
+      "map_case": "kowloon-cab",
+      "cpu": true,
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--benchmark-step", "4", "--baked-minimap", "--cars", "500", "--walkers", "500"]
+    },
+    {
+      "id": "grundorf-audio",
+      "audio": true,
+      "args": ["--map", "Grundorf", "--camera", "cab", "--benchmark-hz", "120", "--baked-minimap"]
+    },
+    {
+      "id": "berlin-audio",
+      "audio": true,
+      "args": ["--map", "Berlin-Spandau", "--camera", "cab", "--benchmark-hz", "120", "--baked-minimap"]
+    },
+    {
+      "id": "porto-audio",
+      "audio": true,
+      "args": ["--map", "Grande Porto 2022", "--time", "06:00", "--camera", "cab", "--benchmark-hz", "120", "--baked-minimap"]
+    },
+    {
+      "id": "london-audio",
+      "audio": true,
+      "args": ["--map", "London", "--spawn", "0", "--time", "12:30", "--camera", "cab", "--benchmark-hz", "120", "--baked-minimap"]
     }
   ],
   "benchmark": [

@@ -75,6 +75,10 @@ Player::~Player() = default;
 void Player::configure(const SceneConfig &config) {
   impl_->mixer.configure(config);
 }
+void Player::prefetch_profile(const std::filesystem::path &vehicle,
+                              ScriptPolicy policy) {
+  impl_->mixer.prefetch_profile(vehicle, policy);
+}
 std::uint16_t Player::profile(const std::filesystem::path &vehicle,
                               ScriptPolicy policy) {
   return impl_->mixer.profile(vehicle, policy);

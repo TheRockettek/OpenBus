@@ -3,6 +3,8 @@ import csv
 import json
 from pathlib import Path
 
+from outputs import protected_output
+
 
 def test_reports(run, metrics, require, out: Path, game: Path, desktop: bool):
     info = list(csv.DictReader(run("--list-layers").splitlines(), delimiter="\t"))
@@ -24,7 +26,7 @@ def test_reports(run, metrics, require, out: Path, game: Path, desktop: bool):
     def read(path, tick):
         raw = path.read_bytes()
         require(str(game).encode() not in raw, "content root leaked into report")
-        require(path.stat().st_mode & 0o077 == 0, "scene report permissions")
+        require(protected_output(path), "scene report permissions")
         result = json.loads(raw)
         require(result["schema"] == "omsi-native-scene/v1" and result["tick"] == tick, "report header")
         require(len(result["tables"]) == 15, "scene inventory")

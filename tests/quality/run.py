@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+import heapq
 import html
 import json
 import math
@@ -101,7 +102,18 @@ def data_tests(core):
 
 
 def selected(args, key):
-    cases = view_cases() if key == "views" else read_json(HERE / "scenarios.json")[key]
+    if key == "views":
+        cases = view_cases()
+    else:
+        manifest = read_json(HERE / "scenarios.json")
+        cases = manifest[key]
+        if key == "driving":
+            # Reuse the exact installed vehicle, livery and departure in
+            # the capture manifest. Save resolved arguments in each run.
+            maps = {case["id"]: case["args"] for case in manifest["maps"]}
+            for case in cases:
+                if "map_case" in case:
+                    case["args"] = [a for a in maps[case["map_case"]] if a != "--no-ui"] + case["args"]
     if args.case:
         names = {case["id"] for case in cases if any(re.search(pattern, case["id"]) for pattern in args.case)}
         for case in cases:
@@ -132,6 +144,7 @@ def selected(args, key):
 
 def environment(output, renderer):
     env = dict(os.environ, SDL_AUDIO_DRIVER="dummy",
+               OPENBUS_STEAM_API_PATH=str(output / "disabled-steam-api"),
                XDG_CONFIG_HOME=str(output / "config"), XDG_DATA_HOME=str(output / "data"),
                XDG_CACHE_HOME=str(output / "cache"), XDG_STATE_HOME=str(output / "state"))
     if os.name != "nt":
@@ -285,15 +298,110 @@ def reference_render_flags(help_text):
     return flags
 
 
+def driving_flags():
+    # Use a frame-based schedule so slower runs do identical reflected work.
+    return ["--range", "500", "--mirror-interval", "2", "--mirror-fps", "0",
+            "--stagger-mirrors", "--player-script-hz", "60", "--driving-aids",
+            "--cars", "100", "--walkers", "100"]
+
+
+def sample_summary(samples, driving=False, audio=False):
+    """Report the GPU and its corresponding host samples without shifting late queries."""
+    check(samples, "Empty benchmark")
+
+    def distribution(rows, field):
+        values = sorted(float(sample[field]) for sample in rows)
+        check(all(math.isfinite(v) and v >= 0 for v in values), f"Invalid {field}")
+        return {"samples": len(values), "median": statistics.median(values),
+                "p95": values[math.ceil(len(values)*.95)-1],
+                "p99": values[math.ceil(len(values)*.99)-1], "max": values[-1]}
+
+    result = {field: distribution(samples, field) for field in
+              ("frame_ms", "simulation_ms", "scene_ms", "render_ms", "triangles", "calls")}
+    for field in ("audio_ms", "ui_ms", "present_ms", "mirrors", "mirror_triangles", "overlays"):
+        if all(sample.get(field) for sample in samples):
+            result[field] = distribution(samples, field)
+    if audio:
+        check("audio_ms" in result, "Requested audio stage was not measured on every sample")
+    timed = [row for row in samples if row.get("graphics_ms")]
+    if timed:
+        result["graphics_ms"] = distribution(timed, "graphics_ms")
+        result["paired_frame_ms"] = distribution(timed, "frame_ms")
+    # Derive durations on the same row. Subtracting percentiles would mix
+    # unrelated frames. This includes audio, UI and present when enabled.
+    # Preserve the CSV's six decimal places, particularly at exactly 1 ms.
+    after = [{"time": round(float(row["frame_ms"]) - float(row["simulation_ms"]), 6)}
+             for row in samples]
+    result["after_simulation_ms"] = distribution(after, "time")
+    result["after_simulation_under_1ms"] = sum(row["time"] < 1 for row in after)
+    if "present_ms" in result:
+        # Present can absorb queue backpressure. Separate it for diagnosis
+        # while keeping the full host frame and drained throughput as gates.
+        submission = [{"host": round(float(row["frame_ms"]) - float(row["present_ms"]), 6),
+                       "scene": round(post["time"] - float(row["present_ms"]), 6)}
+                      for row, post in zip(samples, after)]
+        result["before_present_ms"] = distribution(submission, "host")
+        result["scene_to_submit_ms"] = distribution(submission, "scene")
+        if timed:
+            paired = [elapsed for row, elapsed in zip(samples, submission) if row.get("graphics_ms")]
+            result["paired_before_present_ms"] = distribution(paired, "host")
+    longest = consecutive = 0
+    for row in samples:
+        consecutive = consecutive + 1 if float(row["frame_ms"]) >= 1 else 0
+        longest = max(longest, consecutive)
+    result["longest_run_at_least_1ms"] = longest
+    stages = ("simulation_ms", "scene_ms", "audio_ms", "ui_ms", "render_ms", "present_ms")
+    result["slowest_frames"] = []
+    for ordinal, row in heapq.nlargest(5, enumerate(samples, 1), key=lambda item: float(item[1]["frame_ms"])):
+        measurements = {name: float(row[name]) for name in stages if row.get(name)}
+        result["slowest_frames"].append({
+            "sample": int(row.get("sample", ordinal)),
+            **{name: int(row[name]) for name in ("tick", "mirrors", "triangles", "mirror_triangles")
+               if name in row},
+            "frame_ms": float(row["frame_ms"]),
+            "graphics_ms": float(row["graphics_ms"]) if row.get("graphics_ms") else None,
+            "largest_host_stage": max(measurements, key=measurements.get), **measurements})
+    if all("tick" in row for row in samples):
+        # There is no CSV sample immediately before the first measured frame.
+        same, advanced, workloads = [], [], {}
+        for previous, row in zip(samples, samples[1:]):
+            delta = int(row["tick"]) - int(previous["tick"])
+            check(delta >= 0, "Simulation tick went backwards")
+            (advanced if delta else same).append(row)
+            if "mirrors" in row:
+                workloads.setdefault((delta, int(row["mirrors"])), []).append(row)
+        for key, rows in (("same_tick_frame_ms", same), ("advancing_frame_ms", advanced)):
+            if rows:
+                result[key] = distribution(rows, "frame_ms")
+        # Group frames with identical tick and reflection cadence. A fast
+        # skipped view must not conceal a costly simulation or mirror update.
+        result["cadence"] = [
+            {"steps": steps, "mirrors": mirrors, "frame_ms": distribution(rows, "frame_ms"),
+             "under_1ms": sum(float(row["frame_ms"]) < 1 for row in rows)}
+            for (steps, mirrors), rows in sorted(workloads.items())
+        ]
+    if driving:
+        check("ui_ms" in result and all(int(row["overlays"]) > 0 for row in samples),
+              "Driving aids did not render on every sample")
+        check("mirror_triangles" in result and result["mirror_triangles"]["max"] > 0,
+              "No measured mirror workload")
+    result["frames_under_1ms"] = sum(float(row["frame_ms"]) < 1 for row in samples)
+    return result
+
+
 def run_cases(args, cases, output, benchmark=False):
     output.mkdir(parents=True, exist_ok=False)
     env = environment(output, args.renderer)
-    reference_flags = reference_render_flags(required([args.binary, "--help"], env=env).stdout)
+    driving = benchmark and args.suite == "driving"
+    reference_flags = (driving_flags() if driving else
+                       reference_render_flags(required([args.binary, "--help"], env=env).stdout))
     metadata = {"binary": str(args.binary), "sha256": digest(args.binary),
                 "game_dir": str(args.game_dir), "renderer": args.renderer,
                 "cases": cases, "reference_flags": reference_flags,
                 "size": args.size, "samples": args.samples,
-                "warmup": args.warmup, "platform": platform.platform(), "machine": platform.machine()}
+                "warmup": args.warmup, "platform": platform.platform(), "machine": platform.machine(),
+                "processor": platform.processor(), "logical_cpus": os.cpu_count(),
+                "submission_override": env.get("OPENBUS_VULKAN_INDIRECT")}
     if any("control" in case for case in cases):
         metadata["content_signature"] = content_signature(args.game_dir)
     write_json(output / "manifest.json", metadata)
@@ -301,7 +409,7 @@ def run_cases(args, cases, output, benchmark=False):
     for case in cases:
         name = case["id"]
         command = [args.binary, "--game-dir", args.game_dir, "--seed", "17",
-                   "--size", args.size, "--no-audio", "--no-vsync",
+                   "--size", args.size, *([] if case.get("audio") else ["--no-audio"]), "--no-vsync",
                    "--controls", "none", *reference_flags, *case["args"]]
         if benchmark:
             command += ["--headless" if case.get("cpu") else "--hidden",
@@ -330,16 +438,11 @@ def run_cases(args, cases, output, benchmark=False):
                     raise ValueError(f"Expected {metric} >= {minimum}")
                 row[metric] = int(match[1])
             if benchmark:
-                with artifact.open() as stream:
+                with artifact.open(encoding="utf-8", newline="") as stream:
                     samples = list(csv.DictReader(stream))
                 if len(samples) != args.samples:
                     raise ValueError("Wrong benchmark sample count")
-                for field in ("frame_ms", "simulation_ms", "scene_ms", "render_ms", "triangles", "calls"):
-                    values = sorted(float(sample[field]) for sample in samples)
-                    if not all(math.isfinite(value) and value >= 0 for value in values):
-                        raise ValueError(f"Invalid {field}")
-                    row[field] = {"median": statistics.median(values),
-                                  "p95": values[math.ceil(len(values)*.95)-1]}
+                row.update(sample_summary(samples, driving, case.get("audio", False)))
                 row.update(throughput(log))
             else:
                 row["scene_sha256"] = digest(output / (name + ".json"))
@@ -472,8 +575,9 @@ def benchmark_compare(args):
         if not (path / "complete").is_file():
             raise ValueError(f"Incomplete benchmark: {path}")
     old_meta, new_meta = (read_json(path / "manifest.json") for path in (before, after))
-    for field in ("game_dir", "renderer", "cases", "size", "samples", "warmup"):
-        if old_meta[field] != new_meta[field]:
+    for field in ("game_dir", "renderer", "cases", "size", "samples", "warmup",
+                  "platform", "machine", "processor", "logical_cpus", "reference_flags"):
+        if field in old_meta and field in new_meta and old_meta[field] != new_meta[field]:
             raise ValueError(f"Benchmark settings differ: {field}")
     old_rows = {row["id"]: row for row in read_json(before / "results.json")}
     new_rows = {row["id"]: row for row in read_json(after / "results.json")}
@@ -481,9 +585,14 @@ def benchmark_compare(args):
     for case in old_meta["cases"]:
         name = case["id"]
         old, new = old_rows[name], new_rows[name]
+        check(old.get("device") == new.get("device"), f"Different graphics devices for {name}")
         for directory, row in ((before, old), (after, new)):
             if digest(directory / (name + ".csv")) != row["sha256"]:
                 raise ValueError(f"Benchmark CSV changed: {name}")
+            # Reconstruct newer measures without modifying an older baseline.
+            if "after_simulation_ms" not in row or "before_present_ms" not in row:
+                with (directory / (name + ".csv")).open(encoding="utf-8", newline="") as stream:
+                    row.update(sample_summary(list(csv.DictReader(stream))))
             if "throughput_fps" not in row:
                 row.update(throughput((directory / (name + ".log")).read_text(encoding="utf-8")))
         # Native count comparison uses all sampled frames, including tick and draw counts.
@@ -492,21 +601,31 @@ def benchmark_compare(args):
         if counts.returncode not in (0, 2):
             raise RuntimeError(counts.stdout + counts.stderr)
         timings = {}
-        for field in ("frame_ms", "simulation_ms", "scene_ms", "render_ms"):
+        for field in ("frame_ms", "after_simulation_ms", "before_present_ms",
+                      "scene_to_submit_ms", "paired_before_present_ms",
+                      "simulation_ms", "scene_ms", "audio_ms", "ui_ms", "render_ms",
+                      "present_ms", "graphics_ms", "paired_frame_ms", "same_tick_frame_ms",
+                      "advancing_frame_ms"):
+            if field not in old or field not in new:
+                continue
             timings[field] = {}
-            for statistic in ("median", "p95"):
+            for statistic in ("median", "p95", "p99"):
+                if statistic not in old[field] or statistic not in new[field]:
+                    continue
                 a, b = old[field][statistic], new[field][statistic]
                 timings[field][statistic] = {"baseline": a, "candidate": b,
                     "percent_change": 100 * (b-a)/a if a else None}
         ratio = timings["frame_ms"]["p95"]["percent_change"]
         a, b = old["throughput_fps"], new["throughput_fps"]
         timings["throughput_fps"] = {"baseline": a, "candidate": b, "percent_change": 100 * (b-a)/a}
+        for key in ("frames_under_1ms", "after_simulation_under_1ms", "longest_run_at_least_1ms"):
+            timings[key] = {"baseline": old[key], "candidate": new[key]}
         passed = counts.returncode == 0 and ratio is not None and ratio <= args.max_regression
         comparisons.append({"id": name, "pass": passed, "counts_match": counts.returncode == 0,
                             "timings": timings})
         print(f"{name}: {'pass' if passed else 'review'} p95 change {ratio}")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("x") as stream:
+    with args.output.open("x", encoding="utf-8") as stream:
         json.dump(comparisons, stream, indent=2)
     if not all(row["pass"] for row in comparisons):
         raise RuntimeError("Benchmark workload or frame-time regression")
@@ -544,6 +663,8 @@ def main():
                        help="Use saved situations from this directory inside the game root")
         if mode != "benchmark":
             p.add_argument("--suite", choices=("visual", "extended", "views", "maps"), default="visual")
+        else:
+            p.add_argument("--suite", choices=("benchmark", "driving"), default="benchmark")
         p.add_argument("--size", default="640x360")
         p.add_argument("--renderer", choices=("software", "hardware"), default="hardware" if os.name == "nt" else "software")
         p.add_argument("--timeout", type=int, default=180)
@@ -557,6 +678,8 @@ def main():
             p.add_argument("--allow-device-change", action="store_true",
                            help="deliberately compare across graphics devices or providers on the same platform")
     args = parser.parse_args()
+    if args.mode == "benchmark" and not 1 <= args.timeout <= 300:
+        parser.error("Per-run benchmark timeout must be between 1 and 300 seconds")
     if args.mode == "compare":
         strict = args.suite == "views"
         for name, default in (("pixel_delta", 8), ("changed_fraction", .005), ("mean_delta", .25)):
@@ -576,7 +699,7 @@ def main():
         args.output = args.output.resolve()
         if args.output.is_relative_to(args.game_dir):
             parser.error("Output must be outside installed game content")
-        cases = selected(args, "benchmark" if args.mode == "benchmark" else args.suite)
+        cases = selected(args, args.suite)
         if args.mode == "compare":
             compare(args, cases)
         else:

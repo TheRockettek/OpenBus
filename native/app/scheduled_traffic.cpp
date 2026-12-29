@@ -660,10 +660,8 @@ struct ScheduledTraffic::Data : TimetableRoutes {
              const world::Traffic &traffic, float padding) const {
     if (player_overlap(own, observer, traffic, padding))
       return false;
-    for (const auto &agent : traffic.agents()) {
-      if (world::footprints_overlap(own, agent, padding))
-        return false;
-    }
+    if (traffic.overlaps_population(own, padding))
+      return false;
     for (const auto &train : traffic.trains())
       if (world::footprints_overlap(own, train, padding))
         return false;
@@ -1126,6 +1124,10 @@ const std::vector<ScheduledBus> &ScheduledTraffic::buses() const {
 }
 const std::vector<ScheduledTrain> &ScheduledTraffic::trains() const {
   return data->rail.trains();
+}
+std::vector<RailModelFile>
+ScheduledTraffic::approaching_rail(Point3 observer) const {
+  return data->rail.approaching(observer);
 }
 const std::vector<std::string> &ScheduledTraffic::warnings() const {
   return data->warnings;

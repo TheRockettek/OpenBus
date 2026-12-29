@@ -4,12 +4,16 @@ A frame is a view of the simulation at a particular tick. A tick advances the ve
 
 Use the live display for a quick check. Use the fixed sequence for a repeatable test. For geometry and pass conventions read the [renderer contract](rendering.md). For service completion and passenger accounting use [the route checks](validation.md).
 
+See [Performance investigations](performance-investigations.md) for the five-map comparison, remaining CPU costs and proposed follow-up experiments.
+
 ## Watch the running desktop
 
 - **F9** switches on the current FPS estimate, draw counters and available mirror previews. In the interactive loop, the host smooths instantaneous FPS over successive frames. Counters describe the last render. Preview images add interface work.
 - **Shift + F9** opens a separate graph without pausing the bus. The shortcut works while driving with no other panel active. Either overlay works with the normal HUD off. Use `--diagnostics` or `--frame-chart` to select one at startup.
-- The interval graph retains up to 120 start-to-start times in milliseconds. The newest bar is at the right. Two grid lines mark 60 and 30 frames per second. Amber means an interval longer than 1/30 s. The vertical range is at least 40 ms and expands to the next 10 ms above or equal to the 95th percentile. Tall spikes stop at the top. The **Peak** value still includes the full interval.
-- P50, P95, the maximum and the observation count cover the same rolling window. Intervals include waits, the frame limiter, synchronization, input handling, earlier drawing and any simulation ticks between views. Minimizing the window breaks the interval, and the next frame restarts the clock. A single hidden capture can show “Waiting for a second frame” because a usual hidden run draws its final state only.
+- Built-in desktops create a read-only Dear ImGui overlay on first use. SDL still handles driving input. **Ctrl + F9** opens the separate paused [scene inspector](inspector.md). Builds configured with `OPENBUS_ENABLE_IMGUI=OFF` retain the original diagnostic overlay.
+- The interval graph retains up to 120 start-to-start times in milliseconds. The newest bar is at the right. The ImGui graph scales to 1.25 times P95 rounded up to a whole millisecond, with a minimum range of 1 ms. Guides mark 1 ms, 60 Hz and 30 Hz when they fit. Amber means an interval longer than 1/30 s. Tall spikes stop at the top. **Peak** still counts the full interval.
+- P50, P95, the maximum and the observation count cover the same rolling window. Intervals include waits, frame limiting, synchronization, input, drawing and simulation between views. Minimizing the window breaks the interval. For a hidden capture use `--frame-chart --frames 121` to populate the history before the final picture.
+- **Host** runs from the sampled frame start through present. **GPU** measures rendering through command submission on the graphics timeline. The overlay shows the newest completed pair, which can be several frames old. It skips a measurement if the query slots are busy. A dash indicates missing timing data. Fixed benchmarks own their own queries, so use their CSV for matched samples.
 - The last two rows are vehicle data. The engine label follows a requested start, starter contact, stopping, running or power state. Delay is the elapsed time before the starter contact, latched when the edge is sent. It is distinct from engine spin-up time. Air 1 and 2 are the observed reservoir values in bar. A dash means the corresponding script value was absent. Air pressure, spring brakes and electrical interlocks can affect whether a bus can move after it starts. Use the [bus guide](vehicle.md) for the model controls.
 - For an unattended check, read `ignition_power`, `starting`, `stopping`, `cranking`, `key_time_s`, `starter_delay_s`, `tank_1_bar` and `tank_2_bar` at shutdown. A reservoir value of −1 means unavailable. These are observations of script state. The time channel in a native save remains the fixed simulation clock.
 
@@ -56,6 +60,20 @@ For a longer run, warm the vehicle or reach a specific stop before measuring. Th
 
 The fixed test repeats scene construction and rendering at the same simulation tick. It can still allocate resources or update a diagnostic overlay. The moving sequence applies 136 more ticks to the saved drive. A menu or paused sheet deliberately holds simulation time. Interactive startup does not create a journey until the selected service or situation is accepted. Static interactive menus block on SDL events and redraw when needed. Finite capture and benchmark modes retain scene construction and diagnostics for repeatable comparisons. To profile idle menus, use the interactive launch (without a frame count or benchmark), hold the menu for a measured interval, and close it normally so the trace is written. Compare actual render calls, startup latency, idle process CPU time and resident memory over matching intervals. A sound callback runs on its own clock. Prefer `--no-audio` for repeatable graphics comparisons. To investigate audio costs explicitly, enable audio on both desktop runs and keep the output driver, mix format, voice settings and listener position the same.
 
+### Compare with the driving display visible
+
+Use the [driving suite](../tests/quality/README.md) for the same matrix on Kowloon, Grundorf, Berlin, Porto and London. Use a new directory for each build and keep each simulator process under five minutes. For example, on Windows with the content directory in `OPENBUS_DIR`:
+
+```powershell
+python tests/quality/run.py benchmark --suite driving --case 'ui$' --binary build/windows-clang-desktop/omsi-native.exe --game-dir "$env:OPENBUS_DIR" --renderer hardware --size 1366x768 --warmup 48 --samples 600 --timeout 265 --output build/quality/ui-a
+```
+
+The UI cases advance one tick per presentation with staggered mirrors. Select `--case 'audio$'` for interpolated 120 Hz driving with cached roads and dummy audio. Keep projection, traffic counts, audio, mirror range, cadence and resolution fixed between builds. Check each frame's primary and reflected workload. For periodic traces choose a sample interval that visits both odd and even frames, such as 7 with two-frame mirrors.
+
+For an on-screen drive, put `--benchmark-kowloon` first and use `--benchmark-sweep 60` to override the launcher's ten-minute duration. The visible benchmark runs one uncapped automatic 8A drive at the selected settings. It shows averages, P90 and P99 for FPS and scene counts until the window closes. Use sampled runs for millisecond timings and synchronized throughput.
+
+On Windows, the desktop host and frame workers can share the larger L3 cache on processors with unequal cache sizes. The preference needs one processor group, at least six physical cores on the larger cache, a 2× size difference, and no competing affinity, CPU set or reserved core restrictions. It uses [Windows thread CPU sets](https://learn.microsoft.com/en-us/windows/win32/procthread/cpu-sets) and releases the selection when the worker exits. Use `--verbose` to check selection or set `OPENBUS_FRAME_CACHE=0` before launch to compare with normal scheduling. Record the choice along with any process affinity.
+
 ## Controls and output files
 
 | Flag | Meaning |
@@ -63,6 +81,7 @@ The fixed test repeats scene construction and rendering at the same simulation t
 | `--benchmark N` | Measure 1 through 100,000 complete draws. End at the requested count, even with the automatic driver. The interactive frame limiter and requested vsync are disabled for this mode |
 | `--warmup N` | Produce 0 through 10,000 unmeasured draws first. Default 8. Use zero to include first-use costs after session construction |
 | `--benchmark-step N` | Apply 0 through 100 simulation ticks per draw, default 1. Applies during warmup too. A frozen panel blocks simulation |
+| `--benchmark-hz N` | Simulate 1–1,000 presentations per second without sleeping. Interpolate between completed poses after advancing the 50 Hz accumulator. Warmup contributes to phase. Choose either this flag or `--benchmark-step` |
 | `--headless` | Use the CPU planner. `--inspect-frame` additionally constructs and validates a final frame outside the timer |
 | `--hidden` | Use a hidden desktop window. SDL video and a working graphics backend are still required |
 | `--benchmark-csv FILE.csv` | Save one row per measured frame, plus a header |
@@ -80,6 +99,7 @@ The host uses a monotonic clock. Times are written in milliseconds with six deci
 | Value | Interval or count |
 |---|---|
 | `benchmark_frames`, `warmup`, `steps` | Recorded draws, excluded draws and requested ticks per draw |
+| `display_hz` | Virtual presentation frequency when selected. Use differences in the tick column to see which samples include simulation work |
 | `timing` | `planner` for CPU draw lists or `desktop` for the selected provider |
 | `synchronized` | 1 for the CPU run or a device that drained before and after measurement. A provider with no idle-wait operation reports 0 |
 | `wall_ms` | Measured loop wall time, including host overhead between samples and the final device drain where available |

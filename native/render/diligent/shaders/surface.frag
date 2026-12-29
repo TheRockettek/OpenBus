@@ -2,6 +2,22 @@
 #extension GL_GOOGLE_include_directive : require
 #include "surface.glsl"
 #include "addressing.glsl"
+#ifdef OPENBUS_TEXTURE_SLOTS
+#define albedo images[nonuniformEXT(packetIndex >> OPENBUS_PACKET_BITS)]
+layout(binding=3) uniform sampler2DShadow shadowMap;
+#define nightMap packetImage(2)
+#define lightMap packetImage(3)
+#define reflectMap packetImage(4)
+#define reflectMask packetImage(5)
+#define alphaMap packetImage(6)
+#define bumpMap packetImage(7)
+#define coverage packetImage(8)
+#define detailMap packetImage(9)
+#define groundMap packetImage(10)
+#define lightMap1 packetImage(11)
+#define lightMap2 packetImage(12)
+#define lightMap3 packetImage(13)
+#else
 layout(binding=2) uniform sampler2D albedo;
 layout(binding=3) uniform sampler2DShadow shadowMap;
 layout(binding=4) uniform sampler2D nightMap;
@@ -16,13 +32,14 @@ layout(binding=12) uniform sampler2D groundMap;
 layout(binding=13) uniform sampler2D lightMap1;
 layout(binding=14) uniform sampler2D lightMap2;
 layout(binding=15) uniform sampler2D lightMap3;
+#endif
 layout(location=0) in vec3 P;
 layout(location=1) in vec3 N;
 layout(location=2) in vec3 lightSpace;
 layout(location=3) in vec2 uv;
 layout(location=0) out vec4 color;
 float contactTransmission(vec3 n) {
-    if(!ground || n.y<=.2) return 1.;
+    if(!params.ground || n.y<=.2) return 1.;
     float occluded=0.;
     for(int i=0;i<contactCount;++i) {
         vec3 p=P-contactCenter[i].xyz;
@@ -52,22 +69,22 @@ float occlusion(float cosine){
     return mix(value/9.,1.,fade);
 }
 void main() {
-    vec2 t=uv*repeats.x;
+    vec2 t=uv*params.repeats.x;
     vec4 texel=materialSample(albedo,t);
-    float alpha=diffuse.a*texel.a;
+    float alpha=params.diffuse.a*texel.a;
     // The explicit transparency map replaces albedo alpha. Several car
     // paints use the albedo channel solely for reflection strength.
-    if((layers & 16)!=0) alpha=diffuse.a*materialSample(alphaMap,t).a;
+    if((params.layers & 16)!=0) alpha=params.diffuse.a*materialSample(alphaMap,t).a;
     // Tile stage 3 selects the paint mask's alpha independently of both
     // RGB textures, including their unused or transparent alpha channels.
-    if((layers & 64)!=0) alpha=diffuse.a*texture(coverage,uv).a;
-    if(cutout ? alpha<=alphaReference : (blending && alpha<.003)) discard;
+    if((params.layers & 64)!=0) alpha=params.diffuse.a*texture(coverage,uv).a;
+    if(params.cutout ? alpha<=params.alphaReference : (params.blending && alpha<.003)) discard;
     vec3 n=dot(N,N)>.00001 ? normalize(N):vec3(0,1,0);
     vec3 V=-P;
     float distanceToEye=length(V);
     V/=max(distanceToEye,.0001);
-    if(twoSided && dot(n,V)<0.) n=-n;
-    if((layers & 32)!=0) {
+    if(params.twoSided && dot(n,V)<0.) n=-n;
+    if((params.layers & 32)!=0) {
         // Reconstruct the tangent frame in upward screen Y.
         vec3 e1=dFdx(P),e2=dFdy(P);
         vec2 t1=dFdx(t),t2=dFdy(t);
@@ -75,12 +92,12 @@ void main() {
         vec3 b=cross(e2,n)*t1.y+cross(n,e1)*t2.y;
         float m=inversesqrt(max(1.e-8,max(dot(s,s),dot(b,b))));
         vec3 perturb=materialSample(bumpMap,t).rgb*2.-1.;
-        n=normalize(n+(perturb.x*s+perturb.y*b)*m*bump);
+        n=normalize(n+(perturb.x*s+perturb.y*b)*m*params.bump);
     }
-    vec3 base=texel.rgb*diffuse.rgb;
-    if((layers & 128)!=0) {
+    vec3 base=texel.rgb*params.diffuse.rgb;
+    if((params.layers & 128)!=0) {
         // Recovered terrain stages 1 and 2 both use D3DTOP_MODULATE.
-        base*=texture(detailMap,uv*repeats.y).rgb;
+        base*=texture(detailMap,uv*params.repeats.y).rgb;
     }
     float incidence=max(dot(n,sun),0.);
     float shade=incidence>0. ? occlusion(incidence):1.;
@@ -89,7 +106,7 @@ void main() {
     vec3 direct=sunlight*(shade*incidence)*mix(.34,1.,transmission);
     vec3 lightDir=P-lampPosition;
     float r=length(lightDir);
-    if(receiveLamp && headlights>0. && r<lampRange) {
+    if(params.receiveLamp && headlights>0. && r<lampRange) {
         lightDir/=max(.03,r);
         float cone=smoothstep(lampOuter,lampInner,dot(lightDir,lampDirection))*
                    (1.-smoothstep(.04,.19,lightDir.y));
@@ -98,17 +115,17 @@ void main() {
     }
     // Legacy terrain irradiance spans a three-tile square. The centre
     // third covers the owner. Junctions and splines can cross its seams.
-    bool useGround=(layers & 1024)!=0;
+    bool useGround=(params.layers & 1024)!=0;
     if(useGround) {
-        vec2 tile=(P.xz-groundRegion.xy)*groundRegion.z;
+        vec2 tile=(P.xz-params.groundRegion.xy)*params.groundRegion.z;
         vec2 coord=vec2(tile.x+1.,2.-tile.y)/3.;
         useGround=all(greaterThanEqual(coord,vec2(0))) && all(lessThanEqual(coord,vec2(1)));
         coord+=.5/vec2(textureSize(groundMap,0));
         vec3 irradiance=texture(groundMap,coord).rgb;
-        if(useGround) fill+=irradiance*groundRegion.w*(.35+.65*max(0.,n.y))*transmission;
+        if(useGround) fill+=irradiance*params.groundRegion.w*(.35+.65*max(0.,n.y))*transmission;
     }
     for(int k=0;k<lightCount;++k) {
-        if((!receiveMap || useGround) && lightColor[k].w>.5) continue;
+        if((!params.receiveMap || useGround) && lightColor[k].w>.5) continue;
         vec3 toward=lightPosition[k].xyz-P;
         float d2=dot(toward,toward);
         float reach=lightPosition[k].w;
@@ -117,35 +134,35 @@ void main() {
         float cosine=max(dot(n,toward*inversesqrt(max(d2,.0001))),0.);
         direct+=lightColor[k].rgb*(.35+.65*cosine)*falloff*falloff;
     }
-    float shine=pow(max(0.,dot(n,normalize(V+sun))),clamp(power,2.,160.));
+    float shine=pow(max(0.,dot(n,normalize(V+sun))),clamp(params.power,2.,160.));
     // Fixed-function lights and the baked lamp map were multiplied into
     // display RGB. Convert the sum once before applying it to linear albedo.
     vec3 irradiance=fill+direct;
     // TMaterialMan 007fe81d. ADDSMOOTH combines each enabled map
     // with diffuse light in display space before albedo modulation.
-    if((layers & (2|4096|8192|16384))!=0) {
+    if((params.layers & (2|4096|8192|16384))!=0) {
         vec3 lit=clamp(irradiance,0.,1.);
         if(!displayLighting) lit=pow(lit,vec3(1./2.2));
-        if((layers & 2)!=0) lit+=materialSample(lightMap,t).rgb*(1.-lit);
-        if((layers & 4096)!=0) lit+=materialSample(lightMap1,t).rgb*(1.-lit);
-        if((layers & 8192)!=0) lit+=materialSample(lightMap2,t).rgb*(1.-lit);
-        if((layers & 16384)!=0) lit+=materialSample(lightMap3,t).rgb*(1.-lit);
+        if((params.layers & 2)!=0) lit+=materialSample(lightMap,t).rgb*(1.-lit);
+        if((params.layers & 4096)!=0) lit+=materialSample(lightMap1,t).rgb*(1.-lit);
+        if((params.layers & 8192)!=0) lit+=materialSample(lightMap2,t).rgb*(1.-lit);
+        if((params.layers & 16384)!=0) lit+=materialSample(lightMap3,t).rgb*(1.-lit);
         irradiance=pow(lit,vec3(2.2));
     } else if(displayLighting) irradiance=pow(clamp(irradiance,0.,1.),vec3(2.2));
-    vec3 rgb=base*irradiance+texel.rgb*emissive;
-    if(power>.1) rgb+=min(specular,vec3(.7))*shine*direct;
-    if((layers & 512)!=0) rgb=max(rgb,texel.rgb*.59);
-    if((layers & 256)!=0) rgb=texel.rgb*.92;
-    if((layers & 1)!=0) rgb+=materialSample(nightMap,t).rgb;
-    if((layers & 4)!=0) {
+    vec3 rgb=base*irradiance+texel.rgb*params.emissive;
+    if(params.power>.1) rgb+=min(params.specular,vec3(.7))*shine*direct;
+    if((params.layers & 512)!=0) rgb=max(rgb,texel.rgb*.59);
+    if((params.layers & 256)!=0) rgb=texel.rgb*.92;
+    if((params.layers & 1)!=0) rgb+=materialSample(nightMap,t).rgb;
+    if((params.layers & 4)!=0) {
         vec3 reflected=reflect(-V,n);
         vec2 coord=vec2(atan(reflected.x,reflected.z)/6.283185+.5, .5-asin(clamp(reflected.y,-1.,1.))/3.141593);
         float rim=pow(1.-clamp(dot(V,n),0.,1.),4.);
         // Large authored coefficients on paint carry a gloss mask in the
         // albedo alpha. Keep the direct light and darken reflections at night.
-        float mask=(layers & 8)!=0 ? materialSample(reflectMask,t).r:1.;
-        if(reflection>1.) mask*=texel.a;
-        float weight=clamp(reflection*mask*.23,0.,.23)*(.60+1.2*rim);
+        float mask=(params.layers & 8)!=0 ? materialSample(reflectMask,t).r:1.;
+        if(params.reflection>1.) mask*=texel.a;
+        float weight=clamp(params.reflection*mask*.23,0.,.23)*(.60+1.2*rim);
         vec3 environment=materialSample(reflectMap,coord).rgb*clamp(ambient*1.8,0.,1.);
         rgb=mix(rgb,environment,weight);
     }
@@ -154,5 +171,5 @@ void main() {
     float haze=distanceToEye*fog;
     vec3 fogColor=displayLighting?pow(clamp(ambient+.5*(overhead+sunlight),0.,1.),vec3(2.2)):horizon;
     rgb=mix(fogColor,rgb,exp(-haze*haze));
-    color=vec4(pow(max(vec3(0),rgb),vec3(1./2.2)),blending ? alpha:1.);
+    color=vec4(pow(max(vec3(0),rgb),vec3(1./2.2)),params.blending ? alpha:1.);
 }

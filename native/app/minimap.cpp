@@ -1,0 +1,489 @@
+#include "minimap.hpp"
+#include "canvas.hpp"
+#include "presentation.hpp"
+
+#include <cmath>
+#include <future>
+
+namespace openbus::app {
+namespace {
+using render::rgb;
+constexpr auto ink = rgb(0x10202a), white = rgb(0xf5f8f3);
+constexpr std::array<unsigned, 4> colors{0xffffff, 0xfaf1d5, 0xf8d78d,
+                                         0xffb969};
+constexpr unsigned outline = 0xb3bec8, background = 0xe2e8ec;
+constexpr float tile_metres = 512;
+constexpr float tile_step = 128;
+constexpr int tile_size = 1024;
+constexpr float pixels_per_metre = tile_size / tile_metres;
+constexpr auto tile_name = ":map/roads";
+
+float road_width(std::size_t tier) {
+  return 4.f + static_cast<float>(tier) * 1.2f;
+}
+
+std::size_t road_tier(const world::Path &p) {
+  float speed = 0;
+  for (const auto &rule : p.rules)
+    if (rule.type == "speedlimit" && rule.value > 0)
+      speed = rule.value;
+  // Width and spline context classify roads without an explicit limit.
+  return speed >= 80    ? 3
+         : speed >= 50  ? 2
+         : speed >= 30  ? 1
+         : speed > 0    ? 0
+         : p.width >= 5 ? 2
+         : p.spline     ? 1
+                        : 0;
+}
+
+using Pixel = std::array<std::uint8_t, 4>;
+constexpr Pixel pixel(unsigned color) {
+  return {static_cast<std::uint8_t>(color >> 16),
+          static_cast<std::uint8_t>(color >> 8),
+          static_cast<std::uint8_t>(color), 255};
+}
+
+// Rasterize a round-ended stroke in the tile, clipped before indexing. Round
+// caps close seams between short curved spline segments at oblique headings.
+void stroke(Image &image, Point3 a, Point3 b, float radius, Pixel color) {
+  const auto delta = b - a;
+  const float square = delta.x * delta.x + delta.z * delta.z;
+  if (!(square > 0))
+    return;
+  const auto limit = [](float edge) {
+    return static_cast<int>(
+        std::clamp(edge, 0.f, static_cast<float>(tile_size)));
+  };
+  const auto left = limit(std::min(a.x, b.x) - radius);
+  const auto right = limit(std::max(a.x, b.x) + radius + 1);
+  const auto top = limit(std::min(a.z, b.z) - radius);
+  const auto bottom = limit(std::max(a.z, b.z) + radius + 1);
+  const auto inverse = 1.f / square;
+  for (int row = top; row < bottom; ++row) {
+    const float z = static_cast<float>(row) + .5f - a.z;
+    int first = left, last = right;
+    // Limit diagonal segments to the strip that can reach this scanline.
+    if (std::abs(delta.z) >= 1) {
+      const float slope = delta.x / delta.z;
+      const float axis = a.x + z * slope;
+      const float width = radius * (1 + std::abs(slope)) + 1;
+      first = std::max(first, limit(axis - width));
+      last = std::min(last, limit(axis + width + 1));
+    }
+    for (int col = first; col < last; ++col) {
+      const float x = static_cast<float>(col) + .5f - a.x;
+      const float t =
+          std::clamp((x * delta.x + z * delta.z) * inverse, 0.f, 1.f);
+      const float dx = x - t * delta.x, dz = z - t * delta.z;
+      if (dx * dx + dz * dz <= radius * radius)
+        std::copy(color.begin(), color.end(),
+                  image.rgba.data() + 4 * (row * tile_size + col));
+    }
+  }
+}
+} // namespace
+
+void Minimap::prepare(const Session &sim) {
+  points.clear();
+  for (auto &tier : roads)
+    tier.clear();
+  for (const auto &[id, region] : sim.landscape.loaded)
+    for (const auto &p : region.tile.paths) {
+      if (p.kind != 0 || p.points.size() < 2)
+        continue;
+      const auto start = region.origin + p.points.front();
+      Path path{points.size(), p.points.size(), start.x,
+                start.z,       start.x,         start.z};
+      for (const auto &point : p.points) {
+        const auto v = region.origin + point;
+        path.include(v);
+        points.push_back(v);
+      }
+      roads[road_tier(p)].push_back(path);
+    }
+  revision = sim.landscape.revision;
+}
+
+void Minimap::prepare_route(const Route &route) {
+  // Long legs can cross the map several times. Adjacent stretches share
+  // exactly one endpoint, so each segment is still clipped at most once.
+  constexpr std::size_t stride = 32;
+  stretches.clear();
+  for (std::size_t i = 0; i < route.lines.size(); ++i) {
+    const auto &line = route.lines[i];
+    for (std::size_t first = 0; first + 1 < line.size(); first += stride) {
+      const auto start = line[first];
+      Path path{first,   std::min(stride + 1, line.size() - first),
+                start.x, start.z,
+                start.x, start.z};
+      for (std::size_t j = 1; j < path.count; ++j)
+        path.include(line[first + j]);
+      stretches.push_back({i, path});
+    }
+  }
+  line_revision = route.line_revision;
+}
+
+struct Minimap::Tile {
+  struct Stroke {
+    Point3 from, to;
+    float radius;
+    Pixel color;
+    bool operator==(const Stroke &) const = default;
+  };
+  Point3 center;
+  std::size_t revision;
+  std::vector<Stroke> strokes;
+  std::shared_ptr<const Image> image;
+  std::future<std::shared_ptr<const Image>> pending;
+
+  OPENBUS_TRACE_BOUNDARY static std::shared_ptr<const Image>
+  bake(std::span<const Stroke> lines) {
+    auto bitmap = std::make_shared<Image>();
+    bitmap->width = bitmap->height = tile_size;
+    bitmap->rgba.resize(tile_size * tile_size * 4);
+    const auto fill = pixel(background);
+    for (std::size_t i = 0; i < bitmap->rgba.size(); i += 4)
+      std::copy(fill.begin(), fill.end(), bitmap->rgba.data() + i);
+    for (const auto &s : lines)
+      stroke(*bitmap, s.from, s.to, s.radius, s.color);
+    return bitmap;
+  }
+};
+
+std::shared_ptr<Minimap::Tile> Minimap::make_tile(Point3 center,
+                                                  bool prepare_next) const {
+  auto result = std::make_shared<Tile>();
+  result->center = center;
+  result->revision = *revision;
+  const auto project = [center](Point3 point) {
+    const auto d = (point - center) * pixels_per_metre;
+    return Point3{tile_size * .5f + d.x, 0, tile_size * .5f - d.z};
+  };
+  for (std::size_t tier = 0; tier < roads.size(); ++tier)
+    for (bool border : {true, false}) {
+      const float width = road_width(tier) + (border ? 1.2f : 0);
+      const float radius = width * pixels_per_metre / (2.f * .74f);
+      const auto color = pixel(border ? outline : colors[tier]);
+      for (const auto &path : roads[tier]) {
+        if (path.outside(center, tile_metres * .5f + radius / pixels_per_metre))
+          continue;
+        auto previous = project(points[path.first]);
+        for (std::size_t i = 1; i < path.count; ++i) {
+          const auto next = project(points[path.first + i]);
+          result->strokes.push_back({previous, next, radius, color});
+          previous = next;
+        }
+      }
+    }
+  if (prepare_next) {
+    // The worker owns its stroke list, independent of the live landscape.
+    try {
+      result->pending =
+          std::async(std::launch::async, Tile::bake, result->strokes);
+    } catch (const std::system_error &) {
+      // A host without spare workers can bake the tile on demand.
+    }
+  }
+  return result;
+}
+
+void Minimap::select_tile(Point3 position) {
+  // Fixed centres make rasterization independent of frame rate and heading.
+  // A 64 m offset plus the complete projected map fits inside the 256 m half.
+  const auto snap = [](float v) {
+    return std::round(v / tile_step) * tile_step;
+  };
+  const Point3 center{snap(position.x), 0, snap(position.z)};
+  if (next_tile && next_tile->center == center)
+    tile.swap(next_tile);
+  if (!tile || tile->center != center || tile->revision != *revision) {
+    auto candidate = make_tile(center, false);
+    if (tile && tile->center == center && tile->strokes == candidate->strokes)
+      tile->revision = *revision;
+    else
+      tile = std::move(candidate);
+  }
+  if (tile->pending.valid())
+    tile->image = tile->pending.get();
+  if (!tile->image)
+    tile->image = Tile::bake(tile->strokes);
+
+  // Prepare the adjacent tile while there are still 16 metres to the edge.
+  const auto delta = position - center;
+  const auto ax = std::abs(delta.x), az = std::abs(delta.z);
+  if (std::max(ax, az) < 48)
+    return;
+  auto next = center;
+  if (ax >= az)
+    next.x += std::copysign(tile_step, delta.x);
+  else
+    next.z += std::copysign(tile_step, delta.z);
+  if (next_tile && (next_tile->center == next ||
+                    (next_tile->pending.valid() &&
+                     next_tile->pending.wait_for(std::chrono::seconds(0)) !=
+                         std::future_status::ready)))
+    return;
+  next_tile = make_tile(next, true);
+}
+
+void Minimap::draw(render::Frame &frame, const Session &sim,
+                   const Presentation &scene) {
+  Canvas c(frame);
+  if (revision != sim.landscape.revision)
+    prepare(sim);
+  const auto &state = sim.state();
+  const float x = c.w - 199, y = c.h - 199, m = x + 88, n = y + 88;
+  const bool perspective = sim.options.minimap_3d;
+  constexpr auto ground = rgb(background);
+  c.box(x, y, 176, 176, perspective ? rgb(0xb2d5ed) : ground, 12);
+  if (perspective) {
+    c.box(x, y + 47, 176, 129, ground, 12);
+    c.box(x, y + 47, 176, 20, ground);
+  }
+  const auto forward = state.transform().vector({0, 0, 1});
+  const auto direction = [&](Point3 v) OPENBUS_TRACE_LEAF {
+    return Point3{v.x * forward.z - v.z * forward.x, 0,
+                  -(v.z * forward.z + v.x * forward.x)};
+  };
+  const auto project = [&](Point3 p) OPENBUS_TRACE_LEAF {
+    const auto local = direction(p - state.position);
+    if (!perspective)
+      return local * .74f;
+    // Virtual camera behind the bus, pitched towards the road.
+    const float depth = std::max(5.f, 58.f - local.z);
+    return Point3{local.x * 85.f / depth, 0,
+                  -41.f +
+                      (59.f * 58.f - (p.y - state.position.y) * 85.f) / depth};
+  };
+  const auto inside = [](Point3 p) OPENBUS_TRACE_LEAF {
+    return std::abs(p.x) < 67 && std::abs(p.z) < 67;
+  };
+  // The top-down square has a half-diagonal of about 149 m at a
+  // horizontal unit heading. Reject paths whose actual bounds miss a
+  // slightly larger square, including paths extending outside their tile.
+  const float extent =
+      160.f / std::max(.000001f, std::hypot(forward.x, forward.z));
+  // Clip segments at the map border, including roads crossing the entire view.
+  const auto clip_path =
+      [&](std::span<const Point3> line,
+          std::vector<Segment> &segments) OPENBUS_TRACE_LEAF {
+        if (line.size() < 2)
+          return;
+        auto previous = line.front();
+        for (std::size_t i = 1; i < line.size(); ++i) {
+          auto start = previous, end = line[i];
+          previous = end;
+          if (perspective) {
+            const float near = 53.f;
+            const float da = direction(start - state.position).z;
+            const float db = direction(end - state.position).z;
+            if (da >= near && db >= near)
+              continue;
+            if (da >= near)
+              start += (end - start) * ((da - near) / (da - db));
+            else if (db >= near)
+              end = start + (end - start) * ((near - da) / (db - da));
+          }
+          const auto a = project(start), b = project(end);
+          const auto d = b - a;
+          float lo = 0, hi = 1;
+          const auto clip = [&](float p, float q) OPENBUS_TRACE_LEAF {
+            if (std::abs(p) < 1e-6f)
+              return q >= 0;
+            if (p < 0)
+              lo = std::max(lo, q / p);
+            else
+              hi = std::min(hi, q / p);
+            return lo <= hi;
+          };
+          if (clip(-d.x, a.x + 78) && clip(d.x, 78 - a.x) &&
+              clip(-d.z, a.z + 78) && clip(d.z, 78 - a.z)) {
+            const auto from = a + d * lo, to = a + d * hi;
+            const float scale =
+                perspective
+                    ? std::clamp(
+                          58.f / std::max(5.f,
+                                          58.f - direction((start + end) * .5f -
+                                                           state.position)
+                                                     .z),
+                          .15f, 1.3f)
+                    : 1.f;
+            segments.push_back({from, to, scale});
+          }
+        }
+      };
+  const auto draw_segments = [&](std::span<const Segment> segments,
+                                 render::Color color, float thickness) {
+    for (const auto &segment : segments)
+      c.line(m + segment.from.x, n + segment.from.z, m + segment.to.x,
+             n + segment.to.z, color, thickness * segment.scale);
+  };
+  // Near-vertical vehicle poses can require a window larger than the tile.
+  // In that case the original clipped geometry still covers the full view.
+  if (!perspective && sim.options.baked_minimap && extent <= 176.f) {
+    select_tile(state.position);
+    const auto offset = state.position - tile->center;
+    const float factor =
+        156.f /
+        (tile_metres * .74f * (forward.x * forward.x + forward.z * forward.z));
+    frame.images[tile_name] = tile->image;
+    c.out.tile((m - 78) * c.scale, (n - 78) * c.scale, 156 * c.scale, tile_name,
+               {.5f + offset.x / tile_metres, .5f - offset.z / tile_metres,
+                forward.z * factor, forward.x * factor});
+  } else {
+    for (std::size_t tier = 0; tier < roads.size(); ++tier) {
+      projected.clear();
+      for (const auto &path : roads[tier])
+        if (perspective || !path.outside(state.position, extent))
+          clip_path(std::span(points).subspan(path.first, path.count),
+                    projected);
+      // Preserve layer order. Each clipped segment is used for both strokes.
+      draw_segments(projected, rgb(outline), road_width(tier) + 1.2f);
+      draw_segments(projected, rgb(colors[tier]), road_width(tier));
+    }
+  }
+  if (perspective && sim.options.minimap_buildings) {
+    struct Face {
+      std::array<Point3, 4> points;
+      float depth;
+      render::Color color;
+    };
+    std::vector<Face> faces;
+    constexpr std::array<std::array<unsigned, 4>, 5> sides{
+        {{0, 2, 6, 4}, {1, 5, 7, 3}, {0, 1, 3, 2}, {4, 6, 7, 5}, {2, 3, 7, 6}}};
+    for (const auto &[id, region] : sim.landscape.loaded)
+      for (const auto &building : region.buildings) {
+        std::array<Point3, 8> corners;
+        std::array<float, 8> depths;
+        bool visible = true;
+        float left = 78, right = -78, top = 78, bottom = -78;
+        for (unsigned i = 0; i < corners.size(); ++i) {
+          const auto lo = building.minimum, hi = building.maximum;
+          const auto world = building.pose.point(
+              {i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z});
+          corners[i] = project(world);
+          depths[i] = direction(world - state.position).z;
+          visible &= depths[i] < 53;
+          left = std::min(left, corners[i].x);
+          right = std::max(right, corners[i].x);
+          top = std::min(top, corners[i].z);
+          bottom = std::max(bottom, corners[i].z);
+        }
+        if (!visible || left >= 78 || right <= -78 || top >= 78 ||
+            bottom <= -78)
+          continue;
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+          Face face{{},
+                    0,
+                    i == 4  ? rgb(0xc4c9ce)
+                    : i < 2 ? rgb(0x9daab4)
+                            : rgb(0xb0bbc4)};
+          for (std::size_t j = 0; j < 4; ++j) {
+            const auto index = sides[i][j];
+            face.points[j] = corners[index];
+            face.depth += depths[index];
+          }
+          faces.push_back(face);
+        }
+      }
+    // Paint farther faces first, keeping route cues and bus icons above them.
+    std::stable_sort(
+        faces.begin(), faces.end(),
+        [](const auto &a, const auto &b) { return a.depth < b.depth; });
+    for (const auto &face : faces) {
+      // Clip the projected face to the map rectangle, preserving buildings
+      // that intersect the edge of the view.
+      std::vector<Point3> polygon(face.points.begin(), face.points.end());
+      for (const auto axis : {Point3{1, 0, 0}, Point3{-1, 0, 0},
+                              Point3{0, 0, 1}, Point3{0, 0, -1}}) {
+        if (polygon.empty())
+          break;
+        std::vector<Point3> clipped;
+        auto a = polygon.back();
+        for (const auto b : polygon) {
+          const float da = dot(a, axis) - 78, db = dot(b, axis) - 78;
+          if ((da <= 0) != (db <= 0))
+            clipped.push_back(a + (b - a) * (da / (da - db)));
+          if (db <= 0)
+            clipped.push_back(b);
+          a = b;
+        }
+        polygon = std::move(clipped);
+      }
+      for (auto &point : polygon)
+        point = (point + Point3{m, 0, n}) * c.scale;
+      for (std::size_t i = 2; i < polygon.size(); ++i)
+        c.out.triangle(polygon[0], polygon[i - 1], polygon[i], face.color);
+    }
+  }
+  projected.clear();
+  if (perspective) {
+    for (const auto &path : sim.route.lines)
+      clip_path(path, projected);
+  } else {
+    if (line_revision != sim.route.line_revision)
+      prepare_route(sim.route);
+    for (const auto &[line, path] : stretches)
+      if (!path.outside(state.position, extent))
+        clip_path(
+            std::span(sim.route.lines[line]).subspan(path.first, path.count),
+            projected);
+  }
+  draw_segments(projected, rgb(0x497cfe), 3.2f);
+  for (const auto &stop : sim.route.stands) {
+    if (!stop.located)
+      continue;
+    auto p = project(stop.position);
+    if (!inside(p))
+      continue;
+    const float size = &stop == sim.route.current() ? 5.f : 3.f;
+    c.box(m + p.x - size, n + p.z - size, size * 2, size * 2, rgb(0x3266d8),
+          size);
+    c.box(m + p.x - 2, n + p.z - 2, 4, 4, white, 2);
+  }
+  const auto marker = [&](const Mat4 &pose, const std::string &line,
+                          render::Color color) {
+    const auto p = project(pose.point({}));
+    if ((perspective && direction(pose.point({}) - state.position).z >= 53) ||
+        !inside(p))
+      return;
+    const auto forward_point = project(pose.point({0, 0, 5}));
+    const auto facing = normalized(forward_point - p, {0, 0, -1});
+    const float w = 14, h = 24;
+    const float px = m + p.x, py = n + p.z;
+    const auto end = facing * (h * .5f);
+    const auto side = Point3{-facing.z, 0, facing.x} * 3;
+    c.line(px - end.x, py - end.z, px + end.x, py + end.z, ink, w);
+    c.line(px - end.x + facing.x, py - end.z + facing.z, px + end.x - facing.x,
+           py + end.z - facing.z, color, w - 2);
+    const auto tip = end + facing * 5;
+    for (float sign : {-1.f, 1.f}) {
+      c.line(px + end.x + sign * side.x, py + end.z + sign * side.z, px + tip.x,
+             py + tip.z, ink, 3);
+      c.line(px + end.x + sign * side.x, py + end.z + sign * side.z, px + tip.x,
+             py + tip.z, white, 1.8f);
+    }
+    if (!line.empty()) {
+      const float rotation = std::atan2(facing.z, facing.x);
+      for (auto shift : {Point3{-1, 0, 0}, Point3{1, 0, 0}, Point3{0, 0, -1},
+                         Point3{0, 0, 1}})
+        c.out.text((px - h / 2 + shift.x) * c.scale,
+                   (py - 6 + shift.z) * c.scale, 10 * c.scale, line, white,
+                   h * c.scale, render::Overlay::Align::Center, rotation);
+      c.out.text((px - h / 2) * c.scale, (py - 6) * c.scale, 10 * c.scale, line,
+                 ink, h * c.scale, render::Overlay::Align::Center, rotation);
+    }
+  };
+  for (const auto &bus : sim.scheduled.buses())
+    if (inside(project(bus.transform.point({}))))
+      marker(bus.transform, bus.line, scene.service_color(bus.id));
+  marker(state.transform(), state.line, scene.player_color());
+  if (perspective)
+    return;
+  c.box(x + 8, y + 142, 160, 25, rgb(0xe2e8ec), 4);
+  c.text(x + 13, y + 148, 11, "100 m", rgb(0x455768));
+  c.line(x + 83, y + 156, x + 157, y + 156, rgb(0x455768), 1.5f);
+}
+} // namespace openbus::app

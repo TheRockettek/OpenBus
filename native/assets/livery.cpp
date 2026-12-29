@@ -1,3 +1,4 @@
+#include "livery.hpp"
 #include "model.hpp"
 
 #include <algorithm>
@@ -166,30 +167,71 @@ void Model::apply_scenery_textures(std::span<Instance> parts,
   }
 }
 
-void apply_livery(Instance &instance, const Livery &livery) {
-  if (!instance.mesh || livery.textures.empty())
-    return;
-  const auto &originals = instance.mesh->materials;
+namespace {
+void replacements(const Mesh &mesh, const Livery &livery, auto replace) {
+  const auto &originals = mesh.materials;
   for (std::size_t i = 0; i < originals.size(); ++i) {
     const auto &m = originals[i];
     const auto it = livery.textures.find(key(m.name));
     const auto *texture =
         it != livery.textures.end() ? &it->second : matching(livery, m.texture);
-    if (!texture)
-      continue;
-    if (instance.materials.empty())
-      instance.materials = originals;
-    instance.materials.at(i).texture = *texture;
+    if (texture)
+      replace(i, texture);
   }
+}
+
+void replace_channels(Instance &instance, auto match) {
   for (auto &b : instance.bindings) {
     for (auto *path : {&b.light_map, &b.night_map, &b.environment,
                        &b.environment_mask, &b.bump_map, &b.transparency})
-      if (const auto *texture = matching(livery, *path))
+      if (const auto *texture = match(*path))
         *path = *texture;
     for (auto &path : b.extra_light_maps)
-      if (const auto *texture = matching(livery, path))
+      if (const auto *texture = match(path))
         path = *texture;
   }
+}
+} // namespace
+
+void apply_livery(Instance &instance, const Livery &livery) {
+  if (!instance.mesh || livery.textures.empty())
+    return;
+  replacements(*instance.mesh, livery,
+               [&](std::size_t i, const fs::path *texture) {
+                 if (instance.materials.empty())
+                   instance.materials = instance.mesh->materials;
+                 instance.materials.at(i).texture = *texture;
+               });
+  replace_channels(
+      instance, [&](const fs::path &path) { return matching(livery, path); });
+}
+
+void LiveryCache::apply(Instance &instance, const Livery &livery) {
+  if (!instance.mesh || livery.textures.empty())
+    return;
+  auto &paint = paints[&livery];
+  auto &mesh = paint.meshes[instance.mesh.get()];
+  if (mesh.owner.expired()) {
+    mesh.changes.clear();
+    replacements(*instance.mesh, livery,
+                 [&](std::size_t i, const Path *texture) {
+                   mesh.changes.emplace_back(i, texture);
+                 });
+    mesh.owner = instance.mesh;
+  }
+  if (!mesh.changes.empty() && instance.materials.empty())
+    instance.materials = instance.mesh->materials;
+  for (const auto &[index, texture] : mesh.changes)
+    instance.materials.at(index).texture = *texture;
+  // Light channels can change independently every tick. Cache the result of
+  // the filename and DDS stem search, never the animated channel selection.
+  replace_channels(instance, [&](const Path &path) -> const Path * {
+    if (path.empty())
+      return nullptr;
+    if (auto it = paint.channels.find(path); it != paint.channels.end())
+      return it->second;
+    return paint.channels.emplace(path, matching(livery, path)).first->second;
+  });
 }
 
 } // namespace openbus::assets

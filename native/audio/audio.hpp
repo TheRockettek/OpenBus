@@ -96,6 +96,7 @@ struct Stats {
     std::size_t bytes = 0;    // decoded sample storage
     std::uint64_t frames = 0; // mixed stereo sample frames
     std::size_t profiles=0, profile_errors=0, rail_nearby=0;
+    std::size_t profiles_prefetched=0;
     std::size_t scripted_nearby=0, traffic_script_errors=0, traffic_active=0;
     std::size_t walkers_nearby=0, outdoor_steps=0;
     std::size_t ambient_profiles=0, ambient_errors=0, ambient_skipped=0;
@@ -117,6 +118,8 @@ public:
     Mixer& operator=(const Mixer&) = delete;
 
     void configure(const SceneConfig&);
+    // Nonblocking hint. True once a result is cached or ready for profile().
+    bool prefetch_profile(const std::filesystem::path&,ScriptPolicy=ScriptPolicy::Installed);
     std::uint16_t profile(const std::filesystem::path& vehicle,ScriptPolicy=ScriptPolicy::Installed);
     std::uint16_t ambience(const std::filesystem::path& object,ScriptPolicy=ScriptPolicy::Installed);
     int ambience_mode(std::uint16_t profile) const;
@@ -140,6 +143,7 @@ public:
     Player& operator=(const Player&) = delete;
 
     void configure(const SceneConfig&);
+    void prefetch_profile(const std::filesystem::path&,ScriptPolicy=ScriptPolicy::Installed);
     std::uint16_t profile(const std::filesystem::path& vehicle,ScriptPolicy=ScriptPolicy::Installed);
     std::uint16_t ambience(const std::filesystem::path& object,ScriptPolicy=ScriptPolicy::Installed);
     int ambience_mode(std::uint16_t profile) const;

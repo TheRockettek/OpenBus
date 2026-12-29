@@ -1,9 +1,12 @@
 #include "plan.hpp"
+#include "platform/frame_thread.hpp"
 #include "platform/trace_detail.hpp"
 
+#include <atomic>
 #include <bit>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <ranges>
 #include <semaphore>
 #include <set>
@@ -16,20 +19,96 @@
 namespace openbus::render {
 namespace {
 constexpr float primary_refine_radius = 20.f;
+constexpr float caster_distance = 118.f;
+constexpr auto dynamic_materials = std::numeric_limits<std::uint32_t>::max();
+
+// Two close views can only disagree on visibility near a clip plane.
+// Use the actual view matrices, including translation, to cover roll and
+// nearly vertical views. Other projections retain the full comparison.
+bool same_projection(const Camera &a, const Camera &b) {
+  return a.vertical_fov == b.vertical_fov && a.aspect == b.aspect &&
+         a.near_plane == b.near_plane && a.far_plane == b.far_plane &&
+         a.vertical_fov <= 150 && a.aspect <= 4;
+}
+bool small_view_change(const Camera &a, const Camera &b) {
+  if (!same_projection(a, b))
+    return false;
+  const auto x = a.view(), y = b.view();
+  for (unsigned i = 0; i < 12; ++i)
+    if (std::abs(x.m[i] - y.m[i]) > .00001f)
+      return false;
+  for (unsigned i = 12; i < 15; ++i)
+    if (std::abs(x.m[i]) > 16384 || std::abs(x.m[i] - y.m[i]) > .125f)
+      return false;
+  return true;
+}
+
+bool within_candidate_view(const Camera &a, const Camera &b) {
+  if (!same_projection(a, b) || length(a.position - b.position) > 6)
+    return false;
+  const auto x = a.view(), y = b.view();
+  for (unsigned i = 0; i < 3; ++i) {
+    const Point3 axis{x.m[i] - y.m[i], x.m[4 + i] - y.m[4 + i],
+                      x.m[8 + i] - y.m[8 + i]};
+    if (dot(axis, axis) > .04f * .04f)
+      return false;
+  }
+  return true;
+}
+bool bounded_sphere(Bounds b) {
+  return std::abs(b.center.x) <= 16384 && std::abs(b.center.y) <= 16384 &&
+         std::abs(b.center.z) <= 16384 && b.radius <= 16384;
+}
+
+// For bounded coordinates the change in each camera-space component is
+// at most 3 * 16384 * 1e-5 + .125 before rounding. Even a side plane mixes
+// at most two such components with unit normal. Allow two metres, including
+// float evaluation error. Larger coordinates are always retested.
+bool near_boundary(const Frustum &view, Bounds b) {
+  if (!bounded_sphere(b))
+    return true;
+  if (!view.visible(b.center, b.radius + 2))
+    return false;
+  const float inset =
+      b.radius < primary_refine_radius ? b.radius - 2 : -b.radius - 2.05f;
+  return !view.visible(b.center, inset);
+}
+
+OPENBUS_TRACE_LEAF bool blended(const Material &m) {
+  return m.blend || (m.diffuse[3] < .999f && !m.alpha_test);
+}
+
+OPENBUS_TRACE_LEAF bool generated(const Material &m) {
+  return !m.texture.empty() && m.texture.native().front() == ':';
+}
+
+OPENBUS_TRACE_LEAF bool same_material(const Packet &a, const Packet &b) {
+  if (a.part->material == b.part->material)
+    return true;
+  if (a.material() != b.material())
+    return false;
+  const auto &left = a.layers();
+  const auto &right = b.layers();
+  return &left == &right || left == right;
+}
 // Light clip space spans [-1,1] on all axes. Leave a texel of margin
 // for projection rounding and the shadow map's depth bias.
 OPENBUS_TRACE_LEAF bool shadow_visible(Point3 center, Point3 half,
                                        const Mat4 &light) {
   const auto p = light.point(center);
-  const auto x = light.vector({half.x, 0, 0});
-  const auto y = light.vector({0, half.y, 0});
-  const auto z = light.vector({0, 0, half.z});
   constexpr float edge = 1.f + 2.f / shadow_extent;
-  return std::abs(p.x) <=
-             edge + std::abs(x.x) + std::abs(y.x) + std::abs(z.x) &&
-         std::abs(p.y) <=
-             edge + std::abs(x.y) + std::abs(y.y) + std::abs(z.y) &&
-         std::abs(p.z) <= edge + std::abs(x.z) + std::abs(y.z) + std::abs(z.z);
+  const auto extent = [&](std::size_t row) {
+    return edge + std::abs(light.m[row] * half.x) +
+           std::abs(light.m[4 + row] * half.y) +
+           std::abs(light.m[8 + row] * half.z);
+  };
+  return std::abs(p.x) <= extent(0) && std::abs(p.y) <= extent(1) &&
+         std::abs(p.z) <= extent(2);
+}
+OPENBUS_TRACE_LEAF bool shadow_candidate(Bounds b, float distance,
+                                         const Mat4 &light) {
+  return distance <= caster_distance + b.radius &&
+         shadow_visible(b.center, {b.radius, b.radius, b.radius}, light);
 }
 OPENBUS_TRACE_LEAF void require(bool holds, const char *what) {
   if (!holds)
@@ -107,13 +186,7 @@ void validate_frame(const Frame &f) {
     check_camera(mirror.camera);
     require(!mirror.texture.empty() && mirror.width > 0 && mirror.height > 0,
             "invalid mirror target");
-    require(names.insert(mirror.texture).second &&
-                !f.images.contains(mirror.texture),
-            "duplicate mirror or image target");
-  }
-  for (const auto &[path, ptr] : f.images) {
-    require(ptr && !path.empty(), "invalid generated image");
-    validate(*ptr);
+    require(names.insert(mirror.texture).second, "duplicate mirror target");
   }
   for (const auto &p : f.particles)
     require(finite(p.position) && finite(p.color) && finite(p.radius) &&
@@ -154,28 +227,23 @@ Stats Plan::stats() const {
   return s;
 }
 
-// Each worker owns its sorting storage. The caller publishes immutable
-// frame and bound data before starting any view, then joins all work before
-// returning the borrowed plan. Only the primary view writes shadow casters.
+// Start only after publishing immutable draw data. Join every task, including
+// the failure path, before its borrowed frame or captured context can expire.
 struct Planner::Worker {
-  Planner &owner;
-  Scratch scratch;
   std::binary_semaphore request{0}, complete{0};
-  const Frame *frame{};
-  ViewPlan *plan{};
-  std::size_t index{};
-  bool stopping = false;
+  std::function<void()> task;
   std::exception_ptr failure;
   std::jthread thread;
 
-  explicit Worker(Planner &planner)
-      : owner(planner), thread([this] {
+  Worker()
+      : thread([this] {
+          platform::FrameThread placement;
           for (;;) {
             request.acquire();
-            if (stopping)
+            if (!task)
               return;
             try {
-              owner.mirror_view(*frame, index, *plan, scratch);
+              task();
             } catch (...) {
               failure = std::current_exception();
             }
@@ -183,34 +251,86 @@ struct Planner::Worker {
           }
         }) {}
   ~Worker() {
-    stopping = true;
+    task = {};
     request.release();
     thread.join();
   }
-  void begin(const Frame &f, std::size_t i, ViewPlan &target) {
-    frame = &f;
-    index = i;
-    plan = &target;
+  void begin(std::function<void()> work) {
+    task = std::move(work);
     failure = {};
     request.release();
   }
   OPENBUS_TRACE_BOUNDARY std::exception_ptr wait_for_view() {
     complete.acquire();
+    task = {};
     return failure;
   }
 };
 
+void Planner::WorkList::append(const WorkList &tail) {
+  const auto offset = submissions.size();
+  submissions.insert(submissions.end(), tail.submissions.begin(),
+                     tail.submissions.end());
+  for (std::size_t stage = 0; stage < groups.size(); ++stage) {
+    auto &out = groups[stage];
+    const auto &in = tail.groups[stage];
+    if (out.size() + in.size() > out.capacity())
+      out.reserve(std::max(out.size() + in.size(), out.capacity() * 2));
+    for (auto group : in) {
+      group.first += offset;
+      out.push_back(group);
+    }
+  }
+}
+
 Planner::Planner() = default;
 Planner::~Planner() = default;
 
+OPENBUS_TRACE_LEAF void
+Planner::Entry::append_materials(const Draw &draw,
+                                 std::vector<MaterialUse> &out) {
+  const auto &sections = draw.mesh->parts;
+  const auto &shared = draw.shared_materials;
+  const bool plain = !shared && draw.overrides.empty() && draw.bindings.empty();
+  // A streamed revision changes the ordering of draws, but most meshes and
+  // their immutable materials survive. Copy results into plan-owned storage
+  // so a second placement can safely select another paint for the same mesh.
+  if (!uses.empty() && (plain ? original : shared && frozen.lock() == shared)) {
+    out.insert(out.end(), uses.begin(), uses.end());
+    return;
+  }
+  const auto start = out.size();
+  for (std::size_t i = 0; i < sections.size(); ++i) {
+    const Packet next{&draw, &sections[i], 0};
+    const auto &m = next.material();
+    auto preceding = Match::Unknown;
+    if (i && !blended(m)) {
+      const Packet prev{&draw, &sections[i - 1], 0};
+      preceding = same_material(prev, next) ? Match::Equal : Match::Different;
+    }
+    out.push_back({preceding, blended(m), generated(m)});
+  }
+  if (plain || shared) {
+    uses.assign(out.begin() + static_cast<std::ptrdiff_t>(start), out.end());
+    original = plain;
+    frozen = shared;
+  }
+}
+
 void Planner::reset() {
   cache.clear();
+  sweeps = 0;
   result = {};
   batches.clear();
   world.clear();
+  materials.clear();
   prepared_prefix.reset();
+  occlusion.reset();
   prefix_mirrors = prefix_shadows = false;
   scratch = {};
+  mirror_scratch.clear();
+  shadow_range = {};
+  shadow_worker.reset();
   for (auto &worker : workers)
     worker.reset();
 }
@@ -218,10 +338,13 @@ void Planner::reset() {
 // Resolve geometry and transform its bounds once, then reuse those entries
 // for the primary view and every due mirror.
 void Planner::prepare_draws(const Frame &f, bool prepare_mirrors) {
-  // Pointer reuse is legal between frames. Discard expired owners before
-  // using raw pointers as lookup keys.
-  std::erase_if(cache,
-                [](const auto &item) { return item.second.owner.expired(); });
+  // Validate potentially recycled addresses on every lookup. Reclaim other
+  // expired entries periodically, avoiding a scan of all the static meshes.
+  if (++sweeps == 32) {
+    std::erase_if(cache,
+                  [](const auto &item) { return item.second.owner.expired(); });
+    sweeps = 0;
+  }
   // The presentation-owned prefix keeps both transforms and mesh ownership
   // stable. A new prefix, independent frame or newly needed primitive bounds
   // must go through full validation and preparation again.
@@ -235,8 +358,10 @@ void Planner::prepare_draws(const Frame &f, bool prepare_mirrors) {
                      (!f.environment.shadows || prefix_shadows);
   if (reuse)
     world.resize(prefix->count);
-  else
+  else {
     world.clear();
+    materials.clear();
+  }
   world.reserve(f.draws.size());
   for (const auto &draw : std::span(f.draws).subspan(world.size())) {
     require(bool(draw.mesh), "missing draw geometry");
@@ -247,13 +372,17 @@ void Planner::prepare_draws(const Frame &f, bool prepare_mirrors) {
                   finite(light->width) && light->width >= 1.f,
               "invalid ground-light region");
     auto it = cache.find(draw.mesh.get());
+    if (it != cache.end() && it->second.owner.expired()) {
+      cache.erase(it);
+      it = cache.end();
+    }
     if (it == cache.end()) {
       validate(*draw.mesh);
       for (const auto &material : draw.mesh->materials)
         check_material(material);
       it = cache
                .emplace(draw.mesh.get(),
-                        Entry{draw.mesh, bounds(*draw.mesh), {}})
+                        Entry{draw.mesh, bounds(*draw.mesh), {}, {}, {}})
                .first;
     }
     const auto size = draw.mesh->materials.size();
@@ -302,15 +431,52 @@ void Planner::prepare_draws(const Frame &f, bool prepare_mirrors) {
         parts.push_back({(lo + hi) * .5f, half, length(half)});
       }
     }
-    world.push_back({b, &it->second});
+    auto offset = dynamic_materials;
+    if (prefix && world.size() < prefix->count &&
+        draw.mesh->parts.size() <= dynamic_materials - materials.size()) {
+      offset = static_cast<std::uint32_t>(materials.size());
+      it->second.append_materials(draw, materials);
+    }
+    const bool size_culling = !draw.ground && draw.stage != RenderStage::Cab &&
+                              draw.stage > RenderStage::Surface;
+    world.push_back({b, &it->second, offset, size_culling, draw.casts_shadow});
   }
   prepared_prefix = std::move(prefix);
+  if (!prepared_prefix || !f.static_occlusion)
+    occlusion.reset();
+  else if (!occlusion || occlusion->prefix != prepared_prefix) {
+    auto geometry = std::make_unique<Occlusion>();
+    geometry->prefix = prepared_prefix;
+    for (std::size_t i = 0; i < prepared_prefix->count; ++i) {
+      auto &mesh = *world[i].mesh;
+      geometry->add(f.draws[i], world[i].sphere, mesh.local.radius, mesh.walls);
+    }
+    occlusion = std::move(geometry);
+  }
   prefix_mirrors = prepare_mirrors || (reuse && prefix_mirrors);
   prefix_shadows = f.environment.shadows || (reuse && prefix_shadows);
 }
 
+void Planner::validate_images(const Frame &f) {
+  for (const auto &mirror : f.mirrors)
+    require(!f.images.contains(mirror.texture),
+            "duplicate mirror or image target");
+  for (const auto &[path, ptr] : f.images) {
+    require(ptr && !path.empty(), "invalid generated image");
+    validate(*ptr);
+  }
+}
+
 const Plan &Planner::prepare(const Frame &f,
                              std::span<const std::uint8_t> mirror_updates) {
+  validate_images(f);
+  return prepare_world(f, mirror_updates);
+}
+
+const Plan &Planner::prepare_world(const Frame &f,
+                                   std::span<const std::uint8_t> mirror_updates,
+                                   const ShadowReady &shadow_ready,
+                                   const MirrorsReady &mirrors_ready) {
   require(mirror_updates.empty() || mirror_updates.size() == f.mirrors.size(),
           "invalid mirror update mask");
   const bool prepare_mirrors =
@@ -320,14 +486,39 @@ const Plan &Planner::prepare(const Frame &f,
                    [](auto update) { return update != 0; }));
   validate_frame(f);
   prepare_draws(f, prepare_mirrors);
-  result.casters.clear();
   result.mirrors.resize(f.mirrors.size());
+  mirror_scratch.resize(f.mirrors.size());
   batches.resize(f.mirrors.size() + 1);
   const bool parallel =
       f.draws.size() >= 1500 && std::thread::hardware_concurrency() >= 3;
   std::size_t running = 0;
+  // The depth pass can be consumed immediately on the device thread.
+  // For larger worlds, overlap the light frustum with both colour views.
+  // A moving sun must not invalidate a stationary colour view when a
+  // planner-only consumer does not request early publication.
+  const bool early =
+      (shadow_ready || (prepared_prefix && prepared_prefix->count >= 1500)) &&
+      f.environment.shadows && f.draws.size() >= 2000 &&
+      std::thread::hardware_concurrency() >= 6;
+  if (early && !shadow_worker) {
+    try {
+      shadow_worker = std::make_unique<Worker>();
+    } catch (const std::system_error &) {
+      // The primary view also supports collecting the same packets inline.
+    }
+  }
+  const bool split = early && shadow_worker;
+  if (split)
+    shadow_worker->begin([&] { shadow_view(f, shadow_ready); });
   // Start up to two due mirror plans, then prepare the main view on the
   // calling thread. Small frames keep the cheaper serial path.
+  // The last completed view acquires all earlier writes, including cleared
+  // entries for skipped views. Failure leaves the range unpublished.
+  std::atomic<std::size_t> pending{f.mirrors.size()};
+  const auto finish_mirror = [&] {
+    if (mirrors_ready && pending.fetch_sub(1, std::memory_order_acq_rel) == 1)
+      mirrors_ready(result.mirrors);
+  };
   std::exception_ptr failure;
   try {
     for (std::size_t i = 0; i < f.mirrors.size(); ++i) {
@@ -337,29 +528,39 @@ const Plan &Planner::prepare(const Frame &f,
           auto &worker = workers[running];
           if (!worker)
             try {
-              worker = std::make_unique<Worker>(*this);
+              worker = std::make_unique<Worker>();
             } catch (const std::system_error &) {
               // Limited hosts can still prepare the same view locally.
             }
           if (worker) {
-            worker->begin(f, i, mirror);
+            worker->begin([&, i] {
+              mirror_view(f, i, result.mirrors[i], mirror_scratch[i]);
+              finish_mirror();
+            });
             ++running;
             continue;
           }
         }
-        mirror_view(f, i, mirror, scratch);
+        mirror_view(f, i, mirror, mirror_scratch[i]);
       } else {
         mirror.opaque.clear();
         mirror.transparent.clear();
         mirror.passes.clear();
         mirror.particles.clear();
-        mirror.visible = mirror.culled = mirror.triangles = 0;
+        mirror.visible = mirror.culled = mirror.triangles = mirror.occluded = 0;
         mirror.updated = false;
+        mirror.planning = {};
       }
+      finish_mirror();
     }
-    primary_view(f);
+    primary_view(f, split ? nullptr : &shadow_ready);
   } catch (...) {
     failure = std::current_exception();
+  }
+  if (split) {
+    const auto error = shadow_worker->wait_for_view();
+    if (!failure)
+      failure = error;
   }
   for (std::size_t i = 0; i < running; ++i) {
     const auto error = workers[i]->wait_for_view();
@@ -371,8 +572,69 @@ const Plan &Planner::prepare(const Frame &f,
   return result;
 }
 
-void Planner::primary_view(const Frame &f) {
-  view(f, f.camera, result.main, false, f.height, scratch, batches[0]);
+void Planner::append_caster(const Packet &packet, const PartBounds &box,
+                            const Mat4 &local_light) {
+  if (shadow_visible(box.center, box.half, local_light))
+    result.casters.push_back(packet);
+}
+
+void Planner::shadow_view(const Frame &f, const ShadowReady &ready) {
+  const auto light = sun_matrix(f);
+  result.casters.clear();
+  const auto collect = [&](std::size_t i) {
+    const auto &prepared = world[i];
+    if (!prepared.casts_shadow)
+      return;
+    const auto b = prepared.sphere;
+    const float distance = length(b.center - f.camera.position);
+    if (!shadow_candidate(b, distance, light))
+      return;
+    const auto &draw = f.draws[i];
+    const auto local_light = light * draw.world;
+    const auto *uses = prepared.materials == dynamic_materials
+                           ? nullptr
+                           : materials.data() + prepared.materials;
+    for (std::size_t j = 0; j < draw.mesh->parts.size(); ++j) {
+      const auto &part = draw.mesh->parts[j];
+      const Packet sub{&draw, &part, distance};
+      if (!part.index_count || (uses ? uses[j].blend : blended(sub.material())))
+        continue;
+      append_caster(sub, prepared.mesh->parts[j], local_light);
+    }
+  };
+  // Only immutable draws can enter this index. Keep 32 m of travel in
+  // reserve and rebuild after 24 m. The exact current distance, light
+  // projection and per-part tests still run for every possible caster.
+  const auto fixed = prepared_prefix ? prepared_prefix->count : 0;
+  if (fixed) {
+    auto &range = shadow_range;
+    if (range.prefix != prepared_prefix ||
+        length(f.camera.position - range.anchor) > 24) {
+      range.prefix.reset();
+      range.anchor = f.camera.position;
+      range.candidates.clear();
+      for (std::size_t i = 0; i < fixed; ++i) {
+        const auto &draw = world[i];
+        const auto &b = draw.sphere;
+        if (draw.casts_shadow &&
+            length(b.center - range.anchor) <=
+                caster_distance + 32.f + b.radius * 1.00001f)
+          range.candidates.push_back(i);
+      }
+      range.prefix = prepared_prefix;
+    }
+    for (const auto i : range.candidates)
+      collect(i);
+  }
+  for (std::size_t i = fixed; i < world.size(); ++i)
+    collect(i);
+  if (ready)
+    ready(result.casters);
+}
+
+void Planner::primary_view(const Frame &f, const ShadowReady *shadow_ready) {
+  view(f, f.camera, result.main, false, f.height, scratch, batches[0],
+       shadow_ready);
 }
 
 void Planner::mirror_view(const Frame &f, std::size_t i, ViewPlan &plan,
@@ -386,13 +648,15 @@ void Planner::mirror_view(const Frame &f, std::size_t i, ViewPlan &plan,
 OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
                                       ViewPlan &plan, bool secondary,
                                       int view_height, Scratch &work,
-                                      std::vector<Primitive> &ranges) {
+                                      std::vector<Primitive> &ranges,
+                                      const ShadowReady *shadow_ready) {
   auto &submissions = work.submissions;
-  for (auto &groups : work.groups)
-    groups.clear();
   const Frustum frustum(camera);
-  const auto light =
-      !secondary && f.environment.shadows ? sun_matrix(f) : Mat4{};
+  // A non-null pointer gives this view exclusive ownership of the caster
+  // list, including clearing it when shadows are disabled. The callback
+  // itself is optional for synchronous consumers.
+  const bool shadows = shadow_ready && f.environment.shadows;
+  const auto light = shadows ? sun_matrix(f) : Mat4{};
   const float pixel_ratio =
       2 * std::tan(camera.vertical_fov * std::numbers::pi_v<float> / 360.f) /
       static_cast<float>(view_height);
@@ -401,11 +665,11 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
                                   : f.min_object_size;
   const auto forward = normalized(camera.forward);
   plan.updated = true;
+  plan.planning = {};
   plan.opaque.clear();
   plan.transparent.clear();
   plan.passes.clear();
-  submissions.clear();
-  plan.visible = plan.culled = plan.triangles = 0;
+  plan.visible = plan.culled = plan.triangles = plan.occluded = 0;
   plan.particles.clear();
   for (const auto &p : f.particles) {
     if (p.opacity <= 0 || p.radius <= 0)
@@ -418,121 +682,515 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
                      return dot(a->position, camera.forward) >
                             dot(b->position, camera.forward);
                    });
-  for (std::size_t i = 0; i < f.draws.size(); ++i) {
-    const auto &draw = f.draws[i];
-    const auto &prepared = world[i];
-    const auto b = prepared.sphere;
-    // Use a conservative near edge of the bound; preserve ground and cab
-    // geometry.
-    const bool size_culling = minimum > 0 && !draw.ground &&
-                              draw.stage != RenderStage::Cab &&
-                              draw.stage > RenderStage::Surface;
+  // Rotation preserves distances and ordering. Tiny translations can retain
+  // visibility too, but must refresh distances and the affected sort keys.
+  const auto on_screen = [&](const Frustum &view, Point3 axis, Bounds b,
+                             bool size_culling) {
     const bool small =
         size_culling &&
         2 * b.radius <
-            minimum * std::max(0.f, dot(b.center - camera.position, forward) -
-                                        b.radius);
-    const bool visible = !small && frustum.visible(b.center, b.radius);
-    const bool may_cast =
-        !secondary && f.environment.shadows && draw.casts_shadow;
-    if (visible)
-      ++plan.visible;
-    else
-      ++plan.culled;
-    if (!visible && !may_cast)
-      continue;
-    // Distance affects shadow range and packet order, so rejected mirror
-    // draws need no square root or mesh-cache lookup.
-    const float distance = length(b.center - camera.position);
-    const bool cast =
-        may_cast && distance <= 118 + b.radius &&
-        shadow_visible(b.center, {b.radius, b.radius, b.radius}, light);
-    if (!visible && !cast)
-      continue;
-    const float model_distance =
-        visible && draw.model_origin
-            ? length(*draw.model_origin - camera.position)
-            : 0;
-    // Even a single long road segment can have a sphere spanning an entire
-    // street. Test the tighter box independently of shadow visibility.
-    const bool refine_primary =
-        !secondary && visible && b.radius >= primary_refine_radius;
-    const auto *part_bounds =
-        secondary || refine_primary ? &prepared.mesh->parts : nullptr;
-    const auto local_view =
-        part_bounds ? frustum.local_view(draw.world) : Mat4{};
-    const auto local_light = cast ? light * draw.world : Mat4{};
-    // Reuse the conservative transform scale already computed for the draw.
-    // Tiny submeshes on a large object can disappear in a low-resolution
-    // mirror.
-    const float scale =
-        size_culling && part_bounds && prepared.mesh->local.radius > 0
-            ? b.radius / prepared.mesh->local.radius
-            : 1.f;
-    const auto small_part = [&](const PartBounds &box) {
-      if (!size_culling)
+            minimum *
+                std::max(0.f, dot(b.center - camera.position, axis) - b.radius);
+    return !small && view.visible(b.center, b.radius);
+  };
+  const auto included = [&](const Frustum &view, const PartBounds &box,
+                            const Mat4 &local, bool contained,
+                            bool size_culling, float scale) {
+    if (!contained && !view.visible_box(box.center, box.half, local))
+      return false;
+    if (!size_culling)
+      return true;
+    const float radius = box.radius * scale;
+    const float depth = local.point(box.center).z;
+    return !(2 * radius < minimum * std::max(0.f, depth - radius));
+  };
+  auto &saved = work.saved;
+  const auto prefix_count = prepared_prefix ? prepared_prefix->count : 0;
+  const auto same_visibility = [&] {
+    if (occlusion || saved.submissions < 512)
+      return false;
+    const bool moved = camera.position != saved.camera.position;
+    const bool nearby =
+        !secondary && minimum == 0 && small_view_change(saved.camera, camera);
+    if (moved && (!nearby || shadows))
+      return false;
+    const Frustum prior(saved.camera);
+    const auto prior_forward = normalized(saved.camera.forward);
+    const auto unchanged = [&](std::size_t i) {
+      const auto &prepared = world[i];
+      const auto b = prepared.sphere;
+      const bool cull = minimum > 0 && prepared.size_culling;
+      const bool visible = on_screen(frustum, forward, b, cull);
+      if (visible != on_screen(prior, prior_forward, b, cull))
         return false;
-      const float radius = box.radius * scale;
-      const float depth = local_view.point(box.center).z;
-      return 2 * radius < minimum * std::max(0.f, depth - radius);
+      if (!visible || (!secondary && b.radius < primary_refine_radius))
+        return true;
+      const bool contained = frustum.visible(b.center, -b.radius - .05f);
+      const bool was_contained = prior.visible(b.center, -b.radius - .05f);
+      if (contained && was_contained && !cull)
+        return true;
+      const auto &transform = f.draws[i].world;
+      const auto local = frustum.local_view(transform);
+      const auto before = prior.local_view(transform);
+      const float scale = cull && prepared.mesh->local.radius > 0
+                              ? b.radius / prepared.mesh->local.radius
+                              : 1.f;
+      for (const auto &box : prepared.mesh->parts)
+        if (included(frustum, box, local, contained, cull, scale) !=
+            included(prior, box, before, was_contained, cull, scale))
+          return false;
+      return true;
     };
-    for (std::size_t part_index = 0; part_index < draw.mesh->parts.size();
-         ++part_index) {
-      const auto &part = draw.mesh->parts[part_index];
-      if (secondary) {
-        if (!part.index_count)
-          continue;
-        const auto &box = (*part_bounds)[part_index];
-        if (!frustum.visible_box(box.center, box.half, local_view) ||
-            small_part(box))
-          continue;
+    // Tiny rotations from cab suspension are frequent even with the parking
+    // brake on. Build a short exact-test list only after such a reuse.
+    if (nearby) {
+      auto &edge = work.boundary;
+      if (edge.prefix != prepared_prefix ||
+          !small_view_change(edge.camera, saved.camera) ||
+          !small_view_change(edge.camera, camera)) {
+        edge.prefix.reset();
+        edge.camera = saved.camera;
+        edge.draws.clear();
+        for (std::size_t i = 0; i < prefix_count; ++i)
+          if (near_boundary(prior, world[i].sphere))
+            edge.draws.push_back(i);
+        edge.prefix = prepared_prefix;
       }
-      const Packet sub{&draw, &part, distance};
-      const auto &m = sub.material();
-      if (secondary && std::any_of(f.mirrors.begin(), f.mirrors.end(),
-                                   [&](const auto &mirror) {
-                                     return mirror.texture == m.texture;
-                                   }))
-        continue;
-      const bool blend = m.blend || (m.diffuse[3] < .999f && !m.alpha_test);
-      if (cast && !blend && part.index_count) {
-        const auto &box = prepared.mesh->parts[part_index];
-        if (shadow_visible(box.center, box.half, local_light))
-          result.casters.push_back(sub);
-      }
-      if (!visible)
-        continue;
-      if (refine_primary) {
-        if (!part.index_count)
-          continue;
-        const auto &box = (*part_bounds)[part_index];
-        if (!frustum.visible_box(box.center, box.half, local_view) ||
-            small_part(box))
-          continue;
-      }
-      // Authored models can deliberately alternate glass, an opaque
-      // [matl_noZwrite] panel and a registration label. Preserve that
-      // sequence even when the animated parts have different bounds.
-      const float order = draw.model_origin ? model_distance
-                          : !blend ? std::numeric_limits<float>::infinity()
-                          : draw.stage == RenderStage::Terrain ? 0
-                                                               : distance;
-      auto &groups = work.groups.at(static_cast<std::size_t>(draw.stage));
-      if (groups.empty() || groups.back().order != order ||
-          groups.back().first + groups.back().count != submissions.size())
-        groups.push_back({draw.stage, order, submissions.size(), 0});
-      ++groups.back().count;
-      submissions.push_back({sub, blend});
-      plan.triangles += part.index_count / 3;
+      return std::ranges::all_of(edge.draws, unchanged);
     }
+    for (std::size_t i = 0; i < prefix_count; ++i)
+      if (!unchanged(i))
+        return false;
+    return true;
+  };
+  const bool same_prefix = prepared_prefix && saved.prefix == prepared_prefix;
+  const bool reuse =
+      same_prefix && saved.minimum == minimum &&
+      saved.occlusion == f.static_occlusion && saved.shadows == shadows &&
+      (!shadows || saved.light.m == light.m) &&
+      (!secondary || std::ranges::equal(saved.targets, f.mirrors, {}, {},
+                                        &Mirror::texture)) &&
+      (saved.camera == camera || same_visibility());
+  for (auto &groups : work.groups)
+    groups.clear();
+  if (reuse) {
+    submissions.resize(saved.submissions);
+    plan.visible = saved.visible;
+    plan.culled = saved.culled;
+    plan.triangles = saved.triangles;
+    plan.occluded = saved.occluded;
+    if (shadow_ready)
+      result.casters.resize(saved.casters);
+  } else {
+    saved.prefix.reset();
+    work.ordered.valid = false;
+    submissions.clear();
+    if (shadow_ready)
+      result.casters.clear();
   }
-  order_packets(plan, work, ranges);
+  const bool reserved_targets =
+      secondary && std::ranges::all_of(f.mirrors, [](const Mirror &m) {
+        return !m.texture.empty() && m.texture.native().front() == ':';
+      });
+  const auto hidden = occlusion && !reuse && (!secondary || reserved_targets)
+                          ? occlusion->test(camera, minimum, work.mask)
+                          : std::span<const std::uint8_t>{};
+  const auto order_key = [](const Draw &draw, bool blend, float distance,
+                            float model_distance) {
+    // Authored models can deliberately alternate glass, an opaque
+    // [matl_noZwrite] panel and a registration label. Preserve that
+    // sequence even when the animated parts have different bounds.
+    if (draw.model_origin)
+      return model_distance;
+    if (!blend)
+      return std::numeric_limits<float>::infinity();
+    return draw.stage == RenderStage::Terrain ? 0.f : distance;
+  };
+  const auto group = [&](WorkList &out, std::size_t index, const Draw &draw,
+                         bool blend, float distance, float model_distance) {
+    const auto order = order_key(draw, blend, distance, model_distance);
+    auto &groups = out.groups.at(static_cast<std::size_t>(draw.stage));
+    if (groups.empty() || groups.back().order != order ||
+        groups.back().count == std::numeric_limits<std::uint32_t>::max() ||
+        groups.back().first + groups.back().count != index)
+      groups.push_back({order, 0, index});
+    ++groups.back().count;
+  };
+  const auto collect = [&](std::size_t first_draw, std::size_t end,
+                           WorkList &out, ViewPlan &totals,
+                           std::span<const std::size_t> selected = {}) {
+    for (std::size_t j = first_draw; j < end; ++j) {
+      const auto i = selected.empty() ? j : selected[j];
+      const auto &prepared = world[i];
+      const auto b = prepared.sphere;
+      // Use a conservative near edge of the bound; preserve ground and cab
+      // geometry.
+      const bool size_culling = minimum > 0 && prepared.size_culling;
+      bool visible = on_screen(frustum, forward, b, size_culling);
+      if (visible && i < hidden.size() && hidden[i]) {
+        visible = false;
+        ++totals.occluded;
+      }
+      const bool may_cast = shadows && prepared.casts_shadow;
+      if (visible)
+        ++totals.visible;
+      else
+        ++totals.culled;
+      if (!visible && !may_cast)
+        continue;
+      // Distance affects shadow range and packet order, so rejected mirror
+      // draws need no square root or mesh-cache lookup.
+      const float distance = length(b.center - camera.position);
+      const bool cast = may_cast && shadow_candidate(b, distance, light);
+      if (!visible && !cast)
+        continue;
+      const auto &draw = f.draws[i];
+      const float model_distance =
+          visible && draw.model_origin
+              ? length(*draw.model_origin - camera.position)
+              : 0;
+      // Even a single long road segment can have a sphere spanning an entire
+      // street. Test the tighter box independently of shadow visibility.
+      const bool refine_primary =
+          !secondary && visible && b.radius >= primary_refine_radius;
+      const auto *part_bounds =
+          secondary || refine_primary ? &prepared.mesh->parts : nullptr;
+      // Test the centre against the frustum inset by the enclosing radius.
+      // Parts entirely inside still need the per-part size and glass tests.
+      const bool contained =
+          part_bounds && frustum.visible(b.center, -b.radius - .05f);
+      const auto local_view = part_bounds && (!contained || size_culling)
+                                  ? frustum.local_view(draw.world)
+                                  : Mat4{};
+      const auto local_light = cast ? light * draw.world : Mat4{};
+      // Reuse the conservative transform scale already computed for the draw.
+      // Tiny submeshes on a large object can disappear in a low-resolution
+      // mirror.
+      const float scale =
+          size_culling && part_bounds && prepared.mesh->local.radius > 0
+              ? b.radius / prepared.mesh->local.radius
+              : 1.f;
+      const auto *uses = prepared.materials == dynamic_materials
+                             ? nullptr
+                             : materials.data() + prepared.materials;
+      std::size_t adjacent = draw.mesh->parts.size();
+      for (std::size_t part_index = 0; part_index < draw.mesh->parts.size();
+           ++part_index) {
+        const auto &part = draw.mesh->parts[part_index];
+        if (secondary) {
+          if (!part.index_count)
+            continue;
+          const auto &box = (*part_bounds)[part_index];
+          if (!included(frustum, box, local_view, contained, size_culling,
+                        scale))
+            continue;
+        }
+        const Packet sub{&draw, &part, distance,
+                         uses ? prepared.materials +
+                                    static_cast<std::uint32_t>(part_index)
+                              : dynamic_materials};
+        const auto *use = uses ? uses + part_index : nullptr;
+        if (secondary &&
+            (!reserved_targets ||
+             (use ? use->generated : generated(sub.material()))) &&
+            std::ranges::any_of(f.mirrors, [&](const auto &mirror) {
+              return mirror.texture == sub.material().texture;
+            }))
+          continue;
+        const bool blend = use ? use->blend : blended(sub.material());
+        if (cast && !blend && part.index_count)
+          append_caster(sub, prepared.mesh->parts[part_index], local_light);
+        if (!visible)
+          continue;
+        if (refine_primary) {
+          if (!part.index_count)
+            continue;
+          const auto &box = (*part_bounds)[part_index];
+          if (!included(frustum, box, local_view, contained, size_culling,
+                        scale))
+            continue;
+        }
+        // Adjacent identical opaque parts of this draw have one order key.
+        // Fold after visibility and caster decisions, before storing them.
+        totals.triangles += part.index_count / 3;
+        if (use && use->preceding == Match::Equal && adjacent == part_index &&
+            (draw.source.layer == Layer::Roads ||
+             draw.source.layer == Layer::Scenery)) {
+          auto &previous = out.submissions.back();
+          const auto first = previous.packet.part->first_index;
+          if (part.first_index >= first &&
+              part.first_index - first == previous.indices &&
+              part.index_count <= 0x7fffffffu - previous.indices) {
+            previous.indices += part.index_count;
+            previous.combined = true;
+            ++adjacent;
+            continue;
+          }
+        }
+        adjacent = part_index + 1;
+        group(out, out.submissions.size(), draw, blend, distance,
+              model_distance);
+        out.submissions.push_back({sub, blend,
+                                   use ? use->preceding : Match::Unknown, false,
+                                   part.index_count});
+      }
+    }
+  };
+  const auto update_order = [&] {
+    if (!saved.sorted || !work.ordered.valid)
+      return false;
+    const auto distance = [&](const Draw &draw) {
+      const auto i = static_cast<std::size_t>(&draw - f.draws.data());
+      return length(world[i].sphere.center - camera.position);
+    };
+    const auto key = [&](const Submission &sub) {
+      const auto &draw = *sub.packet.draw;
+      return order_key(
+          draw, sub.blend, distance(draw),
+          draw.model_origin ? length(*draw.model_origin - camera.position) : 0);
+    };
+    // Small changes of eye height often keep the exact sorted permutation.
+    // Check every old tie as well as the order between consecutive groups.
+    // A failure replaces the partial keys with a fresh grouping below.
+    for (auto &stage : saved.groups) {
+      const Group *prior = nullptr;
+      for (auto &g : stage) {
+        g.order = key(submissions[g.first]);
+        if (prior && (g.order > prior->order ||
+                      (g.order == prior->order && g.first < prior->first)))
+          return false;
+        for (std::size_t i = g.first + 1; i < g.first + g.count; ++i)
+          if (g.order != key(submissions[i]))
+            return false;
+        prior = &g;
+      }
+    }
+    // The materialized arrays own the static packets used until the next
+    // regroup. Always update geometric distance, even for authored ties.
+    auto &view = work.ordered.view;
+    for (auto *list : {&view.opaque, &view.transparent})
+      for (auto &packet : *list)
+        packet.distance = distance(*packet.draw);
+    saved.camera = camera;
+    return true;
+  };
+  const bool relocate =
+      reuse && camera.position != saved.camera.position && !update_order();
+  plan.planning.reused_visibility = reuse;
+  plan.planning.reused_order = reuse && !relocate && saved.sorted;
+  if (relocate) {
+    // The same primitives survived culling. A change of origin still
+    // requires exact distances and fresh order keys, even at a near tie.
+    saved.prefix.reset();
+    work.ordered.valid = false;
+    for (std::size_t i = 0; i < submissions.size();) {
+      const auto *draw = submissions[i].packet.draw;
+      const auto index = static_cast<std::size_t>(draw - f.draws.data());
+      const auto distance =
+          length(world[index].sphere.center - camera.position);
+      const auto model_distance =
+          draw->model_origin ? length(*draw->model_origin - camera.position)
+                             : 0;
+      do {
+        auto &sub = submissions[i];
+        sub.packet.distance = distance;
+        group(work, i, *draw, sub.blend, distance, model_distance);
+        ++i;
+      } while (i < submissions.size() && submissions[i].packet.draw == draw);
+    }
+  } else if (!reuse && prefix_count) {
+    // A moving mirror often sees only a small fraction of the map. For
+    // each axis, translation and rotation move a centre by at most
+    // 6 + .04 * distance. Double that for side planes and add two metres
+    // for rounding. Survivors still receive all current visibility tests.
+    std::span<const std::size_t> selected;
+    auto draw_count = prefix_count;
+    if (!shadows && same_prefix && prefix_count >= 1200 &&
+        saved.visible < prefix_count / 6 && camera.vertical_fov <= 150 &&
+        camera.aspect <= 4 && bounded_sphere({camera.position, 0})) {
+      auto &set = work.candidates;
+      if (set.prefix != prepared_prefix ||
+          !within_candidate_view(set.camera, camera)) {
+        set.prefix.reset();
+        set.draws.clear();
+        set.camera = camera;
+        for (std::size_t i = 0; i < prefix_count; ++i) {
+          const auto b = world[i].sphere;
+          if (!bounded_sphere(b) ||
+              frustum.visible(b.center,
+                              b.radius + 14 +
+                                  .08f * length(b.center - camera.position)))
+            set.draws.push_back(i);
+        }
+        set.prefix = prepared_prefix;
+      }
+      selected = set.draws;
+      draw_count = selected.size();
+      plan.culled += prefix_count - draw_count;
+    }
+    plan.planning.candidates = draw_count;
+    plan.planning.partitions = 1;
+    // On a busy moving view, test disjoint draw intervals in parallel.
+    // Split only between draws, then restore submission order before sort.
+    const bool busy =
+        !shadows && draw_count >= 1500 && saved.submissions >= 3000 &&
+        std::thread::hardware_concurrency() >= 8 && f.mirrors.size() <= 3;
+    if (busy) {
+      const std::size_t maximum =
+          std::thread::hardware_concurrency() >= 12 ? 3 : 1;
+      const auto count = std::min(maximum, saved.submissions / 2600);
+      auto &parts = work.partitions;
+      std::size_t available = 0;
+      for (; available < count; ++available) {
+        if (parts[available])
+          continue;
+        try {
+          auto part = std::make_unique<Partition>();
+          part->worker = std::make_unique<Worker>();
+          parts[available] = std::move(part);
+        } catch (const std::system_error &) {
+          break;
+        }
+      }
+      // Nearby tiles can fill a whole interval with visible models while
+      // other intervals only reject spheres. Balance contiguous chunks by
+      // the last view's visibility and section counts, keeping source order.
+      constexpr std::size_t chunk = 128;
+      const auto chunks = (draw_count + chunk - 1) / chunk;
+      auto &costs = work.costs;
+      if (!same_prefix || costs.size() != chunks)
+        costs.assign(chunks, chunk);
+      std::array<std::size_t, std::tuple_size_v<decltype(work.partitions)> + 2>
+          cuts{};
+      cuts[available + 1] = chunks;
+      const auto total =
+          std::accumulate(costs.begin(), costs.end(), std::size_t{});
+      std::size_t at = 0, done = 0;
+      for (std::size_t i = 1; i <= available; ++i) {
+        const auto target = total * i / (available + 1);
+        do {
+          done += costs[at++];
+        } while (at < chunks - (available + 1 - i) &&
+                 done + costs[at] / 2 < target);
+        cuts[i] = at;
+      }
+      const auto interval = [&](std::size_t n, WorkList &out,
+                                ViewPlan &counts) {
+        for (auto block = cuts[n]; block < cuts[n + 1]; ++block) {
+          const auto first = block * chunk;
+          const auto end = std::min(draw_count, first + chunk);
+          const auto before = out.submissions.size();
+          const auto seen = counts.visible;
+          collect(first, end, out, counts, selected);
+          costs[block] = end - first + 5 * (counts.visible - seen) +
+                         2 * (out.submissions.size() - before);
+        }
+      };
+      std::size_t active = 0;
+      std::exception_ptr failure;
+      try {
+        for (; active < available; ++active)
+          parts[active]->worker->begin([&, n = active] {
+            auto &part = *parts[n];
+            part.counts.visible = part.counts.culled = part.counts.triangles =
+                0;
+            part.counts.occluded = 0;
+            part.tail.submissions.clear();
+            for (auto &g : part.tail.groups)
+              g.clear();
+            interval(n + 1, part.tail, part.counts);
+          });
+        interval(0, work, plan);
+      } catch (...) {
+        failure = std::current_exception();
+      }
+      for (std::size_t j = 0; j < active; ++j) {
+        const auto error = parts[j]->worker->wait_for_view();
+        if (!failure)
+          failure = error;
+      }
+      if (failure)
+        std::rethrow_exception(failure);
+      plan.planning.partitions += active;
+      for (std::size_t j = 0; j < active; ++j) {
+        auto &part = *parts[j];
+        work.append(part.tail);
+        plan.visible += part.counts.visible;
+        plan.culled += part.counts.culled;
+        plan.triangles += part.counts.triangles;
+        plan.occluded += part.counts.occluded;
+      }
+    } else
+      collect(0, draw_count, work, plan, selected);
+  }
+  if ((!reuse || relocate) && prefix_count) {
+    saved.camera = camera;
+    saved.minimum = minimum;
+    saved.shadows = shadows;
+    saved.occlusion = f.static_occlusion;
+    saved.light = light;
+    saved.visible = plan.visible;
+    saved.culled = plan.culled;
+    saved.triangles = plan.triangles;
+    saved.occluded = plan.occluded;
+    saved.submissions = submissions.size();
+    saved.groups = work.groups;
+    saved.sorted = false;
+    if (!secondary)
+      saved.casters = shadow_ready ? result.casters.size() : 0;
+    else {
+      saved.targets.resize(f.mirrors.size());
+      for (std::size_t j = 0; j < f.mirrors.size(); ++j)
+        saved.targets[j] = f.mirrors[j].texture;
+    }
+    saved.prefix = prepared_prefix;
+  }
+  collect(prefix_count, f.draws.size(), work, plan);
+  if (shadow_ready && *shadow_ready)
+    (*shadow_ready)(result.casters);
+  order_packets(plan, work, ranges, reuse && !relocate);
   if (f.batch_opaque_scenery)
     batch_scenery(plan, work);
 }
 
+// Copy an interval of already resolved geometry. A live group can interrupt
+// an opaque or blended pass at either end, so rebuild the pass boundaries.
+void Planner::OrderedPrefix::append(ViewPlan &out, Cursor &begin,
+                                    Cursor end) const {
+  // Copy each packet array once even for a street with many alternating
+  // glass and opaque materials. A cut can land inside either end pass.
+  const auto copy = [](auto &dst, const auto &src, auto first, auto last) {
+    const auto base = dst.size();
+    if (first != last) {
+      const auto slice = std::span(src).subspan(first, last - first);
+      dst.insert(dst.end(), slice.begin(), slice.end());
+    }
+    return base;
+  };
+  const auto opaque = copy(out.opaque, view.opaque, begin.opaque, end.opaque);
+  const auto transparent = copy(out.transparent, view.transparent,
+                                begin.transparent, end.transparent);
+  for (auto i = begin.passes ? begin.passes - 1 : 0; i < end.passes; ++i) {
+    const auto &pass = view.passes[i];
+    const auto start = pass.blend ? begin.transparent : begin.opaque;
+    const auto limit = pass.blend ? end.transparent : end.opaque;
+    const auto first = std::max(start, pass.first);
+    const auto last = std::min(limit, pass.first + pass.count);
+    if (last <= first)
+      continue;
+    if (out.passes.empty() || out.passes.back().stage != pass.stage ||
+        out.passes.back().blend != pass.blend) {
+      const auto offset = (pass.blend ? transparent : opaque) + (first - start);
+      out.passes.push_back({pass.stage, pass.blend, offset, last - first});
+    } else {
+      out.passes.back().count += last - first;
+    }
+  }
+  begin = end;
+}
+
 void Planner::order_packets(ViewPlan &plan, Scratch &work,
-                            std::vector<Primitive> &ranges) {
+                            std::vector<Primitive> &ranges, bool reuse) {
   const auto &submissions = work.submissions;
   // Complete each map priority before beginning the next, including its
   // blended materials. A late coverage mask can overwrite a nearer opaque
@@ -545,15 +1203,16 @@ void Planner::order_packets(ViewPlan &plan, Scratch &work,
       return a.order > b.order;
     return a.first < b.first;
   };
-  // Each new range consumes at least two submissions. Reserve before
+  // Each submission can carry one combined range. Reserve before
   // publishing pointers so growth cannot invalidate earlier packets.
   ranges.clear();
-  ranges.reserve(submissions.size() / 2);
+  ranges.reserve(submissions.size());
+  const Primitive *previous_end = nullptr;
   // Stages have a fixed small domain. Sort only within each stage, and
   // skip sorting when the authored sequence is already in order.
-  for (auto &groups : work.groups) {
+  const auto sort = [&](std::vector<Group> &groups) {
     if (!std::is_sorted(groups.begin(), groups.end(), precedes)) {
-      if (groups.size() < 512)
+      if (groups.size() < 192 || groups.size() > UINT32_MAX)
         std::sort(groups.begin(), groups.end(), precedes);
       else {
         // Distances are nonnegative IEEE floats (including +infinity for
@@ -561,17 +1220,24 @@ void Planner::order_packets(ViewPlan &plan, Scratch &work,
         // front. Stable byte passes preserve the original sequence at ties.
         static_assert(sizeof(float) == sizeof(std::uint32_t) &&
                       std::numeric_limits<float>::is_iec559);
+        const auto key = [](const Group &group) {
+          // Ignore the sign of zero, the only possible signed distance.
+          return ~std::bit_cast<std::uint32_t>(group.order) & 0x7fffffffu;
+        };
+        const auto first = key(groups.front());
+        std::uint32_t changes = 0;
+        std::array<std::array<std::uint32_t, 256>, 4> histogram{};
+        for (const auto &group : groups) {
+          const auto bits = key(group);
+          changes |= bits ^ first;
+          for (unsigned i = 0; i < 4; ++i)
+            ++histogram[i][(bits >> (i * 8)) & 255u];
+        }
         for (unsigned shift = 0; shift < 32; shift += 8) {
-          const auto digit = [shift](const Group &group) {
-            const float distance = group.order == 0 ? 0.f : group.order;
-            return (~std::bit_cast<std::uint32_t>(distance) >> shift) & 255u;
-          };
-          std::array<std::size_t, 256> positions{};
-          for (const auto &group : groups)
-            ++positions[digit(group)];
-          if (std::ranges::find(positions, groups.size()) != positions.end())
+          auto &positions = histogram[shift / 8];
+          if (!((changes >> shift) & 255u))
             continue;
-          std::size_t offset = 0;
+          std::uint32_t offset = 0;
           for (auto &position : positions) {
             const auto count = position;
             position = offset;
@@ -580,45 +1246,133 @@ void Planner::order_packets(ViewPlan &plan, Scratch &work,
           auto &sorted = work.sorted_groups;
           sorted.resize(groups.size());
           for (const auto &group : groups)
-            sorted[positions[digit(group)]++] = group;
+            sorted[positions[(key(group) >> shift) & 255u]++] = group;
           groups.swap(sorted);
         }
       }
     }
-    for (const auto &group : groups)
-      for (const auto &sub :
-           std::span(submissions).subspan(group.first, group.count)) {
-        auto &list = sub.blend ? plan.transparent : plan.opaque;
-        if (plan.passes.empty() || plan.passes.back().stage != group.stage ||
-            plan.passes.back().blend != sub.blend)
-          plan.passes.push_back({group.stage, sub.blend, list.size(), 0});
-        // Merge only after per-part visibility and pass ordering. A skipped
-        // index range, material override or blend transition breaks the run.
-        const auto &next = sub.packet;
-        const auto layer = next.draw->source.layer;
-        if (!sub.blend && plan.passes.back().count &&
-            (layer == Layer::Roads || layer == Layer::Scenery) &&
-            list.back().draw == next.draw) {
-          auto &prev = list.back();
-          const auto &a = *prev.part;
-          const auto &b = *next.part;
-          if (a.first_index <= b.first_index &&
-              b.first_index - a.first_index == a.index_count &&
-              b.index_count <= 0x7fffffffu - a.index_count &&
-              (a.material == b.material ||
-               (prev.material() == next.material() &&
-                prev.layers() == next.layers()))) {
-            if (ranges.empty() || prev.part != &ranges.back()) {
-              ranges.push_back(a);
-              prev.part = &ranges.back();
-            }
-            ranges.back().index_count += b.index_count;
-            continue;
+  };
+  const auto emit = [&](ViewPlan &output, std::vector<Primitive> &merged_parts,
+                        RenderStage stage, const Group &group) {
+    for (const auto &sub :
+         std::span(submissions).subspan(group.first, group.count)) {
+      auto &list = sub.blend ? output.transparent : output.opaque;
+      if (output.passes.empty() || output.passes.back().stage != stage ||
+          output.passes.back().blend != sub.blend)
+        output.passes.push_back({stage, sub.blend, list.size(), 0});
+      // A dynamic draw or a gap in section identities can still have
+      // contiguous indices. Resolve these matches in final pass order.
+      const auto &next = sub.packet;
+      // Test against the original section even when the previous packet
+      // now points into merged storage. Culling can skip sections.
+      const auto match =
+          previous_end == next.part ? sub.preceding : Match::Unknown;
+      // Sorted submissions often reference widely separated models. Use
+      // their compact metadata before touching a draw or mesh again.
+      previous_end = sub.combined ? nullptr : next.part + 1;
+      if (!sub.blend && match != Match::Different &&
+          output.passes.back().count && list.back().draw == next.draw &&
+          (next.draw->source.layer == Layer::Roads ||
+           next.draw->source.layer == Layer::Scenery)) {
+        auto &prev = list.back();
+        const auto &a = *prev.part;
+        const auto &b = *next.part;
+        if (a.first_index <= b.first_index &&
+            b.first_index - a.first_index == a.index_count &&
+            sub.indices <= 0x7fffffffu - a.index_count &&
+            (match == Match::Equal ||
+             (match == Match::Unknown && same_material(prev, next)))) {
+          if (merged_parts.empty() || prev.part != &merged_parts.back()) {
+            merged_parts.push_back(a);
+            prev.part = &merged_parts.back();
           }
+          merged_parts.back().index_count += sub.indices;
+          continue;
         }
-        list.push_back(next);
-        ++plan.passes.back().count;
       }
+      list.push_back(next);
+      if (sub.combined) {
+        merged_parts.push_back(*next.part);
+        merged_parts.back().index_count = sub.indices;
+        list.back().part = &merged_parts.back();
+      }
+      ++output.passes.back().count;
+    }
+  };
+  // Sort cached groups lazily, only when visibility and distances recur.
+  // At equal distance, the original submission index breaks the tie.
+  auto &saved = work.saved;
+  const bool materialize = reuse && saved.sorted && saved.submissions >= 512;
+  plan.planning.copied_packets = materialize;
+  if (reuse && !saved.sorted) {
+    for (auto &groups : saved.groups)
+      sort(groups);
+    saved.sorted = true;
+  }
+  // Only materialize a dense view once it has reused the sorted prefix.
+  // Moving cameras retain the single collect-and-sort path. A moving group
+  // at equal distance follows every corresponding static group by source.
+  auto &fixed = work.ordered;
+  if (materialize && !fixed.valid) {
+    fixed.ranges.clear();
+    fixed.ranges.reserve(saved.submissions);
+    fixed.view.passes.clear();
+    fixed.view.opaque.clear();
+    fixed.view.transparent.clear();
+    for (std::size_t i = 0; i < saved.groups.size(); ++i) {
+      auto &ends = fixed.ends[i];
+      ends.clear();
+      ends.reserve(saved.groups[i].size());
+      for (const auto &group : saved.groups[i]) {
+        emit(fixed.view, fixed.ranges, static_cast<RenderStage>(i), group);
+        ends.push_back({fixed.view.opaque.size(), fixed.view.transparent.size(),
+                        fixed.view.passes.size()});
+      }
+    }
+    previous_end = nullptr;
+    fixed.valid = true;
+  }
+  OrderedPrefix::Cursor cursor;
+  for (std::size_t i = 0; i < work.groups.size(); ++i) {
+    auto &groups = work.groups[i];
+    const auto stage = static_cast<RenderStage>(i);
+    plan.planning.groups +=
+        groups.size() + (reuse ? saved.groups[i].size() : 0);
+    sort(groups);
+    if (materialize && !saved.groups[i].empty()) {
+      const auto &prefix = saved.groups[i];
+      auto at = prefix.begin();
+      const auto copy_to = [&](auto end) {
+        if (at != end) {
+          const auto last = static_cast<std::size_t>(end - prefix.begin() - 1);
+          fixed.append(plan, cursor, fixed.ends[i][last]);
+          previous_end = nullptr;
+          at = end;
+        }
+      };
+      for (const auto &group : groups) {
+        if (at != prefix.end() && precedes(*at, group))
+          copy_to(std::lower_bound(at, prefix.end(), group, precedes));
+        emit(plan, ranges, stage, group);
+      }
+      copy_to(prefix.end());
+      continue;
+    }
+    std::span<const Group> ordered = groups;
+    if (reuse && !saved.groups[i].empty()) {
+      const auto &prefix = saved.groups[i];
+      if (groups.empty())
+        ordered = prefix;
+      else {
+        auto &merged = work.sorted_groups;
+        merged.resize(prefix.size() + groups.size());
+        std::merge(prefix.begin(), prefix.end(), groups.begin(), groups.end(),
+                   merged.begin(), precedes);
+        ordered = merged;
+      }
+    }
+    for (const auto &group : ordered)
+      emit(plan, ranges, stage, group);
   }
 }
 
@@ -750,6 +1504,28 @@ Mat4 sun_matrix(const Frame &f, bool zero_to_one, int resolution) {
   return result;
 }
 
+void OverlayMesh::validate(int width, int height) const {
+  require(vertices.size() <= std::numeric_limits<std::uint32_t>::max() &&
+              indices.size() <= std::numeric_limits<std::uint32_t>::max(),
+          "UI geometry exceeds 32-bit address range");
+  for (const auto &v : vertices)
+    require(finite(v.x) && finite(v.y) && finite(v.u) && finite(v.v),
+            "nonfinite UI vertex");
+  for (auto index : indices)
+    require(index < vertices.size(), "invalid UI vertex index");
+  for (const auto &batch : batches) {
+    require(!batch.atlas || batch.image.empty(), "ambiguous UI texture");
+    require(batch.first <= indices.size() && batch.count > 0 &&
+                batch.count % 3 == 0 &&
+                batch.count <= indices.size() - batch.first,
+            "invalid UI triangle range");
+    require(batch.left >= 0 && batch.top >= 0 && batch.right <= width &&
+                batch.bottom <= height && batch.right > batch.left &&
+                batch.bottom > batch.top,
+            "invalid UI scissor");
+  }
+}
+
 Report inspect(const Frame &f, const Plan &plan) {
   const auto &e = f.environment;
   require(finite(e.sun) && finite(e.light) && finite(e.ambient) &&
@@ -788,10 +1564,19 @@ Report inspect(const Frame &f, const Plan &plan) {
   path(e.cloud_texture);
   if (e.rain > .001f)
     path(e.precipitation_texture);
+  if (f.ui.mesh) {
+    f.ui.mesh->validate(f.width, f.height);
+    for (const auto &batch : f.ui.mesh->batches) {
+      if (batch.atlas && images.insert(batch.atlas.get()).second)
+        validate(*batch.atlas);
+      path(batch.image);
+    }
+  }
   for (const auto &item : f.ui.items) {
     require(finite(item.color) && finite(item.x) && finite(item.y) &&
                 finite(item.w) && finite(item.h) && finite(item.weight) &&
-                finite(item.rotation) && finite(item.third),
+                finite(item.rotation) && finite(item.third) &&
+                finite(item.tile_uv),
             "nonfinite overlay");
     if (item.kind == Overlay::Kind::Picture)
       path(item.texture);

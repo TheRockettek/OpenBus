@@ -257,7 +257,8 @@ Imported read_o3d(const fs::path &path) {
   Reader prefix{Bytes(header).first(static_cast<std::size_t>(file.gcount()))};
   check_header(prefix);
 
-  const auto buffer = bytes(path);
+  const FileInput input(path);
+  const auto buffer = input.bytes();
   Reader r{buffer};
   const auto header_info = check_header(r);
   const bool wide = buffer[2] >= 3;

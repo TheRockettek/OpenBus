@@ -1,8 +1,12 @@
 #include "audio/audio.hpp"
 #include "benchmark.hpp"
 #include "canvas.hpp"
+#ifdef OPENBUS_IMGUI
+#include "debug_view.hpp"
+#endif
 #include "input.hpp"
 #include "journey.hpp"
+#include "platform/frame_thread.hpp"
 #include "platform/platform.hpp"
 #include "platform/trace_frame.hpp"
 #include "render/backend.hpp"
@@ -375,6 +379,7 @@ struct Ride {
   Input input;
   std::unique_ptr<audio::Player> sound;
   SceneryAudio scenery;
+  int last_profile_scan = -1;
   std::vector<audio::Mobile> nearby;
   std::vector<audio::Walker> walkers;
   std::vector<Mat4> extra_sections;
@@ -383,6 +388,9 @@ struct Ride {
   SDL_Window *window;
   std::optional<assets::Season> loaded_season;
   std::optional<render::Frame> frozen_frame;
+#ifdef OPENBUS_IMGUI
+  std::unique_ptr<DebugView> debug;
+#endif
   std::string sweep_phase, sweep_metrics_text;
 
   bool static_menu() const {
@@ -575,16 +583,25 @@ struct Ride {
     ui.driver_status = ui.autodrive ? journey.driver.status() : "";
   }
   void render_frame(render::Device &device, bool final,
-                    Benchmark *bench = nullptr, float fraction = 1) {
+                    Benchmark *bench = nullptr, float fraction = 1,
+                    [[maybe_unused]] std::uint64_t start_ns = 0) {
     int w = 0, h = 0;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w < 1 || h < 1)
       throw std::runtime_error("drawable size unavailable");
     ui.timings.observe(SDL_GetTicksNS());
-    if (loaded_season && *loaded_season != sim.season) {
-      device.reset_cache();
-      frozen_frame.reset();
+    if (loaded_season != sim.season) {
+      if (loaded_season) {
+        device.reset_cache();
+        frozen_frame.reset();
+      }
+      // The next ride can replace this one before background reads finish.
+      device.set_image_residency(sim.landscape.image_residency(sim.season));
+      device.set_image_read_ahead([library = sim.library, season = sim.season](
+                                      const auto &file) mutable {
+        return library.image(file, season);
+      });
+      loaded_season = sim.season;
     }
-    loaded_season = sim.season;
     const bool cache = static_menu() && !final && !bench && !sim.options.frames;
     const bool reuse = cache && frozen_frame && frozen_frame->width == w &&
                        frozen_frame->height == h;
@@ -606,8 +623,13 @@ struct Ride {
         frozen_frame.emplace(std::move(fresh));
     }
     auto &frame = cache ? *frozen_frame : *active;
+    frame.ui.mesh.reset();
     if (reuse)
       frame.ui.items.clear();
+    const auto preparation = device.prepare_world(
+        frame, !cache && !final && !chooser && !ui.frozen() &&
+                   (sound || (sim.options.ui && ui.aids) || ui.stats ||
+                    ui.timings.visible));
     if (bench)
       bench->built();
     if (sound && ui.frozen()) {
@@ -617,11 +639,11 @@ struct Ride {
       const auto *trailer = sim.bus->trailer();
       const auto pos = local_listener(head, frame.camera.position);
       const auto listener = head.point(pos);
-      const auto audible = [&](const Mat4 &pose) {
-        const auto delta = pose.point({}) - listener;
-        return dot(delta, delta) <
-               audio::mobile_audible_distance * audio::mobile_audible_distance;
-      };
+      const bool scan = last_profile_scan < 0 ||
+                        sim.frame < last_profile_scan ||
+                        sim.frame - last_profile_scan >= 8;
+      if (scan)
+        last_profile_scan = sim.frame;
       nearby.clear();
       walkers.clear();
       if (sim.cabin)
@@ -629,36 +651,48 @@ struct Ride {
           if (rider.walking)
             walkers.push_back({(std::uint64_t{1} << 63) | rider.id,
                                rider.position, rider.cycle});
-      auto profile = [&](const fs::path &file) {
-        return file.empty()
-                   ? std::uint16_t{}
-                   : sound->profile(file, sim.options.strict_scripts
-                                              ? ScriptPolicy::Strict
-                                              : ScriptPolicy::Installed);
+      // Hint at approaching sources a few times a second. Never assign an
+      // actor, profile ID or voice before the original audible boundary.
+      const auto policy = sim.options.strict_scripts ? ScriptPolicy::Strict
+                                                     : ScriptPolicy::Installed;
+      const auto profile = [&](const Mat4 &pose,
+                               auto source) -> std::optional<std::uint16_t> {
+        const auto delta = pose.point({}) - listener;
+        const auto squared = dot(delta, delta);
+        constexpr auto audible = audio::mobile_audible_distance;
+        if (squared < audible * audible)
+          return sound->profile(source(), policy);
+        if (scan && squared < 150.f * 150.f)
+          sound->prefetch_profile(source(), policy);
+        return {};
       };
-      for (const auto &a : sim.landscape.traffic.agents())
-        if (a.kind == 0 && sim.options.traffic_audio && audible(a.transform))
-          nearby.push_back({a.id, false, a.transform, a.speed, 0, a.stopped,
-                            profile(scene.road_source(a.id, false)), false,
-                            false, a.horn_distance, a.priority_warning,
-                            a.blinker});
-        else if (a.kind == 1)
+      for (const auto &a : sim.landscape.traffic.agents()) {
+        if (a.kind == 0 && sim.options.traffic_audio) {
+          if (const auto id = profile(
+                  a.transform, [&] { return scene.road_source(a.id, false); }))
+            nearby.push_back({a.id, false, a.transform, a.speed, 0, a.stopped,
+                              *id, false, false, a.horn_distance,
+                              a.priority_warning, a.blinker});
+        } else if (a.kind == 1)
           walkers.push_back({a.id, a.transform.point({})});
+      }
       if (sim.options.traffic_audio)
         for (const auto &bus : sim.scheduled.buses())
-          if (audible(bus.transform))
+          if (const auto id = profile(bus.transform, [&] {
+                return scene.road_source(bus.id, true);
+              }))
             nearby.push_back({bus.id, true, bus.transform, bus.speed, bus.doors,
-                              bus.braking,
-                              profile(scene.road_source(bus.id, true))});
+                              bus.braking, *id});
       // RailTimetable reserves 128 consecutive identifiers per consist.
       if (sim.options.traffic_audio)
         for (const auto &train : sim.scheduled.trains()) {
           auto id = train.id;
           for (const auto &car : train.cars) {
-            if (audible(car.transform))
+            if (const auto sound_id =
+                    profile(car.transform,
+                            [&]() -> const auto & { return car.vehicle; }))
               nearby.push_back({id, false, car.transform, train.speed,
-                                train.doors, train.braking,
-                                profile(car.vehicle), true,
+                                train.doors, train.braking, *sound_id, true,
                                 (train.platform < 0) != car.reversed});
             ++id;
           }
@@ -687,6 +721,10 @@ struct Ride {
       ui.inspector.sound(sound->stats());
     if (bench)
       bench->mixed(bool(sound));
+    bool captured_world = false;
+#ifdef OPENBUS_IMGUI
+    bool measure = false;
+#endif
     if (chooser && chooser->home()) {
       chooser->draw(frame);
       if (ui.drivers.open() || ui.settings.open())
@@ -696,24 +734,53 @@ struct Ride {
     else if (ui.configuring)
       input.draw_setup(frame);
     else {
-      if (final && ui.stats && !ui.last.calls)
-        ui.last = device.render(frame);
-      ui.draw(frame, sim, scene);
+      if (final && ui.stats && !ui.last.calls) {
+        // A single diagnostic capture needs real view counters. Reuse
+        // this world for the overlay so mirror cadence only advances once.
+        ui.last = device.render_frozen(frame, false);
+        captured_world = true;
+      }
+      bool external = false;
+#ifdef OPENBUS_IMGUI
+      external = (ui.stats || ui.timings.visible) && !ui.modal() &&
+                 !ui.live_panel() && !ui.coupling && !ui.manual_sale(sim);
+#endif
+      ui.draw(frame, sim, scene, external);
+#ifdef OPENBUS_IMGUI
+      if (external) {
+        if (!debug)
+          debug = std::make_unique<DebugView>();
+        debug->draw(frame,
+                    {ui.timings, ui.last, ui.stats, ui.fps, sim.frame,
+                     sim.landscape.traffic.agents().size(),
+                     EngineReadings::from(sim), !sim.route.services.empty()});
+        measure = start_ns && !bench && !captured_world && ui.timings.visible;
+      }
+#endif
     }
     if (!sweep_phase.empty()) {
       Canvas c(frame);
       // Leave the speed, minimap, route status and bottom-centre hints visible.
       const float x = c.w / 2 - 210, y = c.h - 120;
-      c.box(x, y, 420, 48, render::rgb(0x101c28, .9f), 6);
-      c.text(x + 12, y + 4, 15, sweep_phase, render::rgb(0xffffff), 396);
-      c.text(x + 12, y + 25, 13, sweep_metrics_text, render::rgb(0xffffff),
-             396);
+      c.box(x, y, 420, 48, theme::hud);
+      c.text(x + 12, y + 4, 15, sweep_phase, theme::text, 396);
+      c.text(x + 12, y + 25, 13, sweep_metrics_text, theme::text, 396);
     }
     if (final)
       write_scene_report(sim, scene, frame, sound ? &sound->stats() : nullptr);
     if (bench)
       bench->prepared(frame);
-    ui.last = cache ? device.render_frozen(frame, reuse) : device.render(frame);
+#ifdef OPENBUS_IMGUI
+    if (measure)
+      debug->begin(device, start_ns);
+#endif
+    ui.last = cache || captured_world
+                  ? device.render_frozen(frame, reuse || captured_world)
+                  : device.render(frame);
+#ifdef OPENBUS_IMGUI
+    if (measure)
+      debug->submitted();
+#endif
     if (bench)
       bench->rendered(ui.last);
     if (final && !sim.options.capture.empty()) {
@@ -723,6 +790,10 @@ struct Ride {
                 << w << " x " << h << ")\n";
     }
     device.present();
+#ifdef OPENBUS_IMGUI
+    if (measure)
+      debug->presented(SDL_GetTicksNS());
+#endif
   }
   void report() const {
     const auto &r = ui.last;
@@ -753,6 +824,7 @@ struct Ride {
                 << " trailer_nodes=" << a.trailer_nodes
                 << " traffic_nodes=" << a.traffic_nodes
                 << " nearby=" << a.nearby << " audio_profiles=" << a.profiles
+                << " audio_prefetched=" << a.profiles_prefetched
                 << " profile_errors=" << a.profile_errors
                 << " rail_nearby=" << a.rail_nearby
                 << " scripted_nearby=" << a.scripted_nearby
@@ -882,13 +954,9 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
   return {};
 }
 
-// Measure complete presented-frame intervals, including input polling and
-// vsync.
+// Measure complete presented-frame intervals, including input and presentation.
 using SweepSample = std::array<double, 4>;
 using SweepRows = std::vector<SweepSample>;
-constexpr std::array<std::string_view, 5> sweep_names{
-    "Default (traffic 50 Hz)", "Range 250m", "Mirrors 128px / 2 frames",
-    "Reduced lighting", "Road traffic 25 Hz interpolated"};
 constexpr std::array<std::string_view, 4> sweep_metrics{
     "FPS", "Draw calls", "Triangles", "Textures"};
 
@@ -928,15 +996,13 @@ std::string sweep_stats(const SweepRows &rows, std::size_t metric) {
 void settings_sweep(Ride &ride, render::Device &device, SDL_Window *window) {
   using Clock = std::chrono::steady_clock;
   auto &options = ride.sim.options;
-  const auto defaults = options;
-  std::array<SweepRows, sweep_names.size() + 1> rows;
+  SweepRows rows;
   const double duration = options.benchmark.sweep_seconds;
   double accumulator = 0;
   // Finish an initial draw before starting the wall-clock measurement.
   ride.render_frame(device, false);
   const auto start = Clock::now();
   auto last = start;
-  std::size_t active = sweep_names.size();
   SweepSample latest{};
   double next_overlay = 0;
   while (true) {
@@ -946,38 +1012,10 @@ void settings_sweep(Ride &ride, render::Device &device, SDL_Window *window) {
     while (SDL_PollEvent(&event))
       if (event.type == SDL_EVENT_QUIT ||
           event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
-        throw std::runtime_error("settings sweep cancelled");
+        throw std::runtime_error("driving benchmark cancelled");
     const double elapsed = std::chrono::duration<double>(now - start).count();
     if (elapsed >= duration)
       break;
-    const auto phase = std::min(
-        sweep_names.size() - 1,
-        static_cast<std::size_t>(elapsed * sweep_names.size() / duration));
-    if (phase != active) {
-      active = phase;
-      next_overlay = elapsed;
-      // Restore the baseline before changing one setting group.
-      options.range = defaults.range;
-      options.mirror_size = defaults.mirror_size;
-      options.mirror_interval = defaults.mirror_interval;
-      options.shadows = defaults.shadows;
-      options.hidden_layers = defaults.hidden_layers;
-      options.traffic_interval = defaults.traffic_interval;
-      if (phase == 1)
-        options.range = 250;
-      else if (phase == 2) {
-        options.mirror_size = 128;
-        options.mirror_interval = 2;
-      } else if (phase == 3) {
-        options.shadows = false;
-        options.hidden_layers |=
-            render::parse_layers("lights,flares,headlights,ground-lights");
-      } else if (phase == 4)
-        options.traffic_interval = 2;
-      ride.sim.landscape.traffic.set_update_interval(options.traffic_interval);
-      std::cout << "Sweep phase " << phase + 1 << ": " << sweep_names[phase]
-                << std::endl;
-    }
     accumulator += std::chrono::duration<double>(now - last).count();
     last = now;
     // Match interactive fixed-tick timing, including its catch-up bound.
@@ -988,7 +1026,7 @@ void settings_sweep(Ride &ride, render::Device &device, SDL_Window *window) {
     }
     if (elapsed >= next_overlay) {
       next_overlay = elapsed + .5;
-      ride.sweep_phase = std::string(sweep_names[phase]) + " | " +
+      ride.sweep_phase = "Baseline | " +
                          std::to_string(static_cast<int>(elapsed)) + "/" +
                          std::to_string(static_cast<int>(duration)) + "s";
       ride.sweep_metrics_text = "FPS " + sweep_number(latest[0]) + " | Draws " +
@@ -999,36 +1037,22 @@ void settings_sweep(Ride &ride, render::Device &device, SDL_Window *window) {
     ride.render_frame(
         device, false, nullptr,
         std::clamp(static_cast<float>(accumulator / .02), 0.f, .999999f));
-    if (options.max_fps) {
-      const auto period = std::chrono::duration<double>(1. / options.max_fps);
-      const auto spent = Clock::now() - now;
-      if (spent < period)
-        SDL_DelayNS(static_cast<Uint64>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(period - spent)
-                .count()));
-    }
     const double seconds =
         std::chrono::duration<double>(Clock::now() - now).count();
     const auto &stats = ride.ui.last;
     latest = {1 / std::max(seconds, 1e-9), static_cast<double>(stats.calls),
               static_cast<double>(stats.triangles),
               static_cast<double>(stats.textures)};
-    rows[phase].push_back(latest);
-    rows.back().push_back(latest);
+    rows.push_back(latest);
   }
   ride.sim.audio = {};
   ride.sound.reset();
-  std::array<std::array<std::string, 4>, sweep_names.size() + 1> results;
-  for (std::size_t phase = 0; phase < rows.size(); ++phase) {
-    const auto name =
-        phase < sweep_names.size() ? sweep_names[phase] : "Overall";
-    std::cout << name << " (" << rows[phase].size()
-              << " frames), Avg / P90 / P99\n";
-    for (std::size_t metric = 0; metric < sweep_metrics.size(); ++metric) {
-      results[phase][metric] = sweep_stats(rows[phase], metric);
-      std::cout << "  " << sweep_metrics[metric] << " "
-                << results[phase][metric] << '\n';
-    }
+  std::array<std::string, 4> results;
+  std::cout << "Baseline (" << rows.size() << " frames), Avg / P90 / P99\n";
+  for (std::size_t metric = 0; metric < sweep_metrics.size(); ++metric) {
+    results[metric] = sweep_stats(rows, metric);
+    std::cout << "  " << sweep_metrics[metric] << " " << results[metric]
+              << '\n';
   }
   std::cout << std::flush;
   // Present an immutable report until the operator closes the window.
@@ -1044,22 +1068,17 @@ void settings_sweep(Ride &ride, render::Device &device, SDL_Window *window) {
       frame.ui.text(x * scale, y * scale, size * scale, std::move(value));
     };
     frame.ui.box(0, 0, static_cast<float>(frame.width),
-                 static_cast<float>(frame.height), render::rgb(0x10212d));
+                 static_cast<float>(frame.height), theme::canvas);
     text(32, 40, 30, "Benchmark complete");
     text(32, 90, 18, "Per-frame metrics  |  Avg / P90 / P99 (nearest rank)");
     for (std::size_t metric = 0; metric < sweep_metrics.size(); ++metric)
       text(330.f + 255.f * static_cast<float>(metric), 150, 18,
            std::string(sweep_metrics[metric]));
-    for (std::size_t phase = 0; phase < rows.size(); ++phase) {
-      const float y = 210.f + 76.f * static_cast<float>(phase);
-      const auto name =
-          phase < sweep_names.size() ? sweep_names[phase] : "Overall";
-      text(32, y, 17, std::string(name));
-      text(32, y + 24, 14, std::to_string(rows[phase].size()) + " frames");
-      for (std::size_t metric = 0; metric < sweep_metrics.size(); ++metric)
-        text(330.f + 255.f * static_cast<float>(metric), y, 16,
-             results[phase][metric]);
-    }
+    text(32, 210, 17, "Baseline");
+    text(32, 234, 14, std::to_string(rows.size()) + " frames");
+    for (std::size_t metric = 0; metric < sweep_metrics.size(); ++metric)
+      text(330.f + 255.f * static_cast<float>(metric), 210, 16,
+           results[metric]);
     text(32, 708, 16, "Close the window to exit.");
     device.render(frame);
     device.present();
@@ -1090,12 +1109,14 @@ int desktop(Options options) {
     flags |= SDL_WINDOW_HIDDEN;
   if (options.fullscreen && !options.hidden)
     flags |= SDL_WINDOW_FULLSCREEN;
-  Window window(SDL_CreateWindow("OMSI  ·  Native Linux", options.width,
-                                 options.height, flags),
-                SDL_DestroyWindow);
+  Window window(
+      SDL_CreateWindow("OpenBus", options.width, options.height, flags),
+      SDL_DestroyWindow);
   if (!window)
     throw std::runtime_error(SDL_GetError());
   SDL_SetWindowMinimumSize(window.get(), 480, 270);
+  // A ride may own pending graphics timers. Release them before the device.
+  std::unique_ptr<render::Device> device;
   std::unique_ptr<Ride> ride;
   if (!options.menu && !options.frames && !options.benchmark.samples &&
       !options.benchmark.sweep_seconds && options.resume.empty() &&
@@ -1111,7 +1132,7 @@ int desktop(Options options) {
     menu_content.emplace(options.root.empty() ? discover_game() : options.root);
     menu_assets = std::make_unique<assets::Library>(*menu_content);
   }
-  auto device = backend.open(
+  device = backend.open(
       window.get(),
       [&](const auto &file) {
         if (!ride && menu_assets)
@@ -1119,7 +1140,7 @@ int desktop(Options options) {
         if (!ride)
           throw std::logic_error(
               "image requested before content initialization");
-        return ride->sim.library.image(file, ride->sim.season);
+        return ride->sim.landscape.image(file, ride->sim.season);
       },
       options.vsync && options.frames == 0);
   device->enable_parallel_image_loading();
@@ -1162,6 +1183,9 @@ int desktop(Options options) {
     ride = std::make_unique<Ride>(options, progress, window.get());
   }
   ride->audio_start();
+  platform::FrameThread placement(platform::FrameThread::Role::Host);
+  if (options.verbose && placement.active())
+    std::cout << "OpenBus frame workers prefer the shared L3 cache\n";
   if (options.benchmark.sweep_seconds) {
     settings_sweep(*ride, *device, window.get());
   } else if (options.benchmark.samples) {
@@ -1175,16 +1199,19 @@ int desktop(Options options) {
             (e.type == SDL_EVENT_KEY_DOWN &&
              e.key.scancode == SDL_SCANCODE_ESCAPE))
           throw std::runtime_error("benchmark cancelled");
-      for (int n = 0; n < options.benchmark.steps; ++n)
+      const auto [steps, fraction] = run.advance();
+      for (int n = 0; n < steps; ++n)
         ride->step(false);
       if (bench)
         bench->simulated(ride->sim.frame);
-      ride->render_frame(*device, false, bench);
+      ride->render_frame(*device, false, bench,
+                         ride->ui.frozen() ? 1.f : fraction);
     });
     run.report(ride->sim.content);
   } else if (options.frames > 0) {
     for (int i = 0; i < options.frames; ++i) {
       [[maybe_unused]] trace::FrameScope trace_frame;
+      const auto start_ns = options.frame_chart ? SDL_GetTicksNS() : 0;
       if (options.resume.empty() || options.explicit_frames)
         ride->step(false);
       if (i % 20 == 0) {
@@ -1198,8 +1225,9 @@ int desktop(Options options) {
           break;
       }
       const bool final = i == options.frames - 1;
-      if (final || !options.hidden)
-        ride->render_frame(*device, final);
+      // Explicit interval captures need the preceding rendered frames too.
+      if (final || !options.hidden || options.frame_chart)
+        ride->render_frame(*device, final, nullptr, 1, start_ns);
     }
   } else {
     ride->render_frame(*device, false);
@@ -1357,7 +1385,8 @@ int desktop(Options options) {
             ride->ui.frozen()
                 ? 1.f
                 : std::clamp(static_cast<float>(accumulator / .02), 0.f,
-                             .999999f));
+                             .999999f),
+            now);
       else if (!drawable && ride->sound)
         // Avoid replaying stale spatial audio while no frame is being
         // assembled.

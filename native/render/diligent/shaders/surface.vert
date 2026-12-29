@@ -19,11 +19,20 @@ vec4 transformPosition(mat4 m, vec4 v) {
 }
 
 void main(){
-    mat4 world=transforms[gl_InstanceIndex];
+#ifdef OPENBUS_TEXTURE_SLOTS
+    packetIndex=gl_InstanceIndex;
+    mat4 world=params.objectTransform;
+    // Round the translation before transforming vertices as in the CPU
+    // path. Preserve sub-millimetre depth ties at large map coordinates.
+    precise vec3 relativeOrigin=world[3].xyz-cameraOrigin;
+    world[3].xyz=relativeOrigin;
+#else
+    mat4 world=params.transforms[gl_InstanceIndex];
+#endif
     vec4 w=transformPosition(world,vec4(position,1.));
     P=w.xyz;
     N=transpose(inverse(mat3(world)))*normal;
-    uv=vec2((layers & 2048)!=0 ? 1.-texCoord.x : texCoord.x,texCoord.y)+slide;
+    uv=vec2((params.layers & 2048)!=0 ? 1.-texCoord.x : texCoord.x,texCoord.y)+params.slide;
     lightSpace=(lightVP*w).xyz;
     lightSpace.xy=lightSpace.xy*.5+.5;
     gl_Position=transformPosition(vp,w);

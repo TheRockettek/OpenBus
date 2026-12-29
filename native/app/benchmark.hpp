@@ -22,6 +22,13 @@ public:
     static Summary summarize(std::span<const Sample>,Stage);
 
     Benchmark(const BenchmarkOptions&,std::string_view backend,render::Device* device=nullptr);
+    struct Advance {
+        int steps;
+        float fraction;
+    };
+    // Advance once per callback, including warmup. Fixed-step samples use
+    // the authoritative pose. A display rate follows the live accumulator.
+    Advance advance();
     // The callback receives nullptr during warmup. Report each completed
     // stage in order, ending with rendered(). Return after presentation.
     void run(const std::function<void(Benchmark*)>&);
@@ -40,6 +47,7 @@ public:
 private:
     using Clock=std::chrono::steady_clock;
     BenchmarkOptions options;
+    int phase{};
     std::string backend;
     render::Device* device;
     std::vector<Sample> data;

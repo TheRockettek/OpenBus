@@ -26,7 +26,8 @@ GROUPS = [
     ]),
     ("Runtime", [
         ("architecture", "Architecture and saves"), ("inspector", "Scene inspector"), ("runtime", "VM and data readers"),
-        ("rendering", "Graphics and Diligent"), ("profiling", "Frame timings"), ("assets", "Models and textures"),
+        ("rendering", "Graphics and Diligent"), ("profiling", "Frame timings"),
+        ("performance-investigations", "Performance investigations"), ("assets", "Models and textures"),
         ("sky", "Sky and lighting"), ("lighting", "Lighting comparisons"), ("audio", "Audio and announcements"),
     ]),
     ("The bus", [

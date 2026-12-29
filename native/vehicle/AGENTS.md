@@ -21,6 +21,8 @@ Keep section-local coordinates and callback stack effects explicit. Test cold an
 
 ## Work Guidance
 
+- Enable the numeric local index for the long-lived player machine. Keep the public read-only script variables and execution order identical to unindexed machines.
+
 ## Verification
 
 - `ctest --preset desktop -R vehicle`

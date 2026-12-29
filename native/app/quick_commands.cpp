@@ -1,6 +1,7 @@
 #include "command_menu.hpp"
 #include "interface.hpp"
 #include "menu_icons.hpp"
+#include "render/theme.hpp"
 
 namespace openbus::app {
 namespace {
@@ -109,11 +110,10 @@ void CommandMenu::draw_arrow(render::Frame &frame) const {
   const IconLayout layout(frame.width, frame.height);
   const auto x = layout.x + 424 * layout.scale,
              y = layout.y + 232 * layout.scale;
-  frame.ui.box(x, y, 13 * layout.scale, 20 * layout.scale, render::rgb(0));
+  frame.ui.box(x, y, 13 * layout.scale, 20 * layout.scale, theme::control);
   if (!artwork || !artwork->arrow(frame, grid(), x, y, layout.scale))
-    frame.ui.text(x, y, 14 * layout.scale, grid() ? "›" : "‹",
-                  render::rgb(0xffffff), 13 * layout.scale,
-                  render::Overlay::Align::Center);
+    frame.ui.text(x, y, 14 * layout.scale, grid() ? "›" : "‹", theme::text,
+                  13 * layout.scale, render::Overlay::Align::Center);
 }
 
 void CommandMenu::draw_grid(render::Frame &frame, const Session &s,
@@ -121,8 +121,7 @@ void CommandMenu::draw_grid(render::Frame &frame, const Session &s,
   const IconLayout layout(frame.width, frame.height);
   const float scale = layout.scale;
   auto &out = frame.ui;
-  using render::rgb;
-  out.box(layout.x, layout.y, 437 * scale, 252 * scale, rgb(0, .86f));
+  out.box(layout.x, layout.y, 437 * scale, 252 * scale, theme::surface);
   for (int i = 0; i < 15; ++i) {
     const auto &item = shortcuts[static_cast<std::size_t>(i)];
     const bool focus = highlight_icon && icon == i;
@@ -139,29 +138,33 @@ void CommandMenu::draw_grid(render::Frame &frame, const Session &s,
                       : i == 14 ? 13
                                 : i;
     const auto x = layout.left(i), y = layout.top(i);
-    if (artwork && artwork->picture(frame, state, image, x, y, scale))
-      continue;
-    // Content-only installations without the optional image lists.
-    out.box(x, y, 68 * scale, 68 * scale,
-            rgb(blocked ? 0x3e3e3e
-                : focus ? 0x7d2100
-                : on    ? 0xb54008
-                        : 0x622e1b));
-    out.text(x + 2 * scale, y + 26 * scale, 13 * scale, item.caption,
-             rgb(blocked ? 0xc3c3c3 : 0xffffff), 64 * scale,
-             render::Overlay::Align::Center);
+    const auto face = blocked ? theme::row
+                      : focus ? (pressed == i ? theme::pressed : theme::accent)
+                      : on    ? theme::active
+                              : theme::control;
+    out.box(x, y, 68 * scale, 68 * scale, face);
+    const bool picture =
+        artwork && artwork->picture(frame, state, image, x + 17 * scale,
+                                    y + 6 * scale, scale * .5f);
+    out.text(x + 2 * scale, y + (picture ? 45 : 25) * scale, 14 * scale,
+             item.caption,
+             blocked ? theme::disabled
+             : focus ? theme::ink
+                     : theme::text,
+             64 * scale, render::Overlay::Align::Center);
+    if (on && !focus)
+      out.box(x, y + 65 * scale, 68 * scale, 3 * scale, theme::accent);
   }
   draw_arrow(frame);
-  if (highlight_icon && layout.y > 26 * scale) {
+  if (layout.y > 32 * scale) {
     const auto &item = shortcuts[static_cast<std::size_t>(icon)];
-    const auto color = rgb(0xffffe1);
-    out.box(layout.x, layout.y - 24 * scale, 437 * scale, 23 * scale, rgb(0));
-    out.box(layout.x + scale, layout.y - 23 * scale, 435 * scale, 21 * scale,
-            color);
-    out.text(layout.x + 5 * scale, layout.y - 20 * scale, 12 * scale,
-             item.description, rgb(0), 248 * scale);
-    out.text(layout.x + 256 * scale, layout.y - 20 * scale, 12 * scale,
-             "Tab or right click for all actions", rgb(0), 175 * scale,
+    out.box(layout.x, layout.y - 32 * scale, 437 * scale, 32 * scale,
+            theme::surface);
+    out.text(layout.x + 14 * scale, layout.y - 24 * scale, 14 * scale,
+             highlight_icon ? item.description : "Quick actions", theme::text,
+             235 * scale);
+    out.text(layout.x + 251 * scale, layout.y - 24 * scale, 14 * scale,
+             "Tab    All actions", theme::muted, 167 * scale,
              render::Overlay::Align::Right);
   }
 }

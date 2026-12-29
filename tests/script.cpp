@@ -1,5 +1,6 @@
 #include "depot.hpp"
 
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -117,6 +118,75 @@ void execution() {
     }, "recursion limit");
 }
 
+void paired_operands() {
+    // Compare the linked interpreter with two independent stack operations.
+    // Compare all bits so opposite zero signs and discarded stack entries show up.
+    const auto bits = [](const Machine& vm) {
+        return std::bit_cast<std::array<std::uint32_t,8>>(vm.stack);
+    };
+    for (const auto rhs : {2.5f, -0.f})
+        for (const std::string source : {std::to_string(rhs), std::string("(L.L.rhs)"),
+                                        std::string("(L.S.rhs)"), std::string("l9"),
+                                        std::string("(C.L.rhs)")})
+            for (const auto token : {"+","-","*","/","%","=","<",">","<=",">=","&&","||","min","max"}) {
+                Program program;
+                program.add_script("{init}\n" + source + "\n" + token + "\n{end}", "operands");
+                program.constants["rhs"] = rhs;
+                Machine vm;
+                vm.locals["rhs"] = vm.system["rhs"] = vm.cache[9] = rhs;
+                vm.stack = {rhs == 0 ? 0.f : -21.f, 6, 5, 4, 3, 2, 1, 99};
+                Machine reference = vm, limited = vm;
+                reference.push(rhs);
+                rejects([&] { limited.run(program,"init",1); }, "operands:3 {init}: instruction budget");
+                require(limited.executed == 1 && bits(limited) == bits(reference), "stopped after operand push");
+                reference.operate(program.blocks.at("init").instructions.at(1).op);
+                vm.run(program,"init",2);
+                require(vm.executed == 2 && bits(vm) == bits(reference), "paired operand and operation");
+            }
+    const auto branch = Program::expression("0 {if} 88 {else} 7 {endif} +");
+    Machine vm;
+    vm.run(branch,"init",4);
+    require(vm.stack[0] == 7 && vm.executed == 4, "paired operand uses linked successor");
+}
+
+void indexed_locals() {
+    Machine vm;
+    vm.locals.enable_index();
+    auto code=Program::expression("(L.L.a) 2 + (S.L.a) (L.L.b) + (S.L.c)");
+    for(auto& op:code.blocks.at("init").instructions)
+        if(op.kind==Instruction::Kind::Store || op.kind==Instruction::Kind::Load)
+            op.index=17; // Colliding slot hints must still compare complete names.
+    vm.locals["b"]=5;
+    vm.run(code,"init");
+    require(vm.locals.at("a")==2 && vm.locals.at("c")==7,"colliding indexed stores");
+    const auto add=Program::expression("(L.L.c) 1 + (S.L.c)");
+    vm.run(add,"init");
+    auto copy=vm;
+    vm.locals.reserve(10000);
+    vm.locals.at("c")=12;
+    vm.run(add,"init");
+    copy.run(add,"init");
+    require(vm.locals.at("c")==13 && copy.locals.at("c")==9,"rehash and copied VM have independent nodes");
+    Machine moved=std::move(copy);
+    moved.run(add,"init");
+    require(moved.locals.at("c")==10,"moved VM still owns its variables");
+    vm.callback=[](auto name, Machine& machine) {
+        if(name!="reset") return false;
+        machine.locals.erase("c");
+        machine.locals["replacement"]=99;
+        return true;
+    };
+    vm.run(Program::expression("(L.L.c) (M.V.Reset) (L.L.c)"),"init");
+    require(vm.stack[0]==0 && vm.stack[1]==13 && vm.locals.at("replacement")==99,
+            "callback erasure and implicit zero insertion");
+    vm.locals.clear();
+    vm.run(add,"init");
+    require(vm.locals.size()==1 && vm.locals.at("c")==1,"cleared VM recreates missing variables");
+    vm.locals=Numbers{{"c",17}};
+    vm.run(add,"init");
+    require(vm.locals.at("c")==18,"replacement local table");
+}
+
 void depot() {
     Depot d;
     d.globals = {u"Test"};
@@ -188,6 +258,8 @@ int main() {
     try {
         operations();
         execution();
+        paired_operands();
+        indexed_locals();
         depot();
         std::cout << assertions << " script checks passed\n";
     } catch (const std::exception& e) {

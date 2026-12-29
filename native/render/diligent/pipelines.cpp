@@ -8,6 +8,10 @@ using namespace Diligent;
 namespace {
 #include "flare.frag.h"
 #include "flare.vert.h"
+#include "indirect_shadow.frag.h"
+#include "indirect_shadow.vert.h"
+#include "indirect_surface.frag.h"
+#include "indirect_surface.vert.h"
 #include "overlay.frag.h"
 #include "overlay.vert.h"
 #include "particle.frag.h"
@@ -20,6 +24,8 @@ namespace {
 #include "stars.vert.h"
 #include "surface.frag.h"
 #include "surface.vert.h"
+#include "ui_mesh.frag.h"
+#include "ui_mesh.vert.h"
 #include "weather.frag.h"
 #include "weather.vert.h"
 
@@ -34,6 +40,10 @@ Stages stages(Pass pass) {
     return {"Surface", surface_vert, surface_frag};
   case Pass::Shadow:
     return {"Sun shadow", shadow_vert, shadow_frag};
+  case Pass::IndirectSurface:
+    return {"Indirect surface", indirect_surface_vert, indirect_surface_frag};
+  case Pass::IndirectShadow:
+    return {"Indirect sun shadow", indirect_shadow_vert, indirect_shadow_frag};
   case Pass::Sky:
     return {"Sky", sky_vert, sky_frag};
   case Pass::Stars:
@@ -46,6 +56,8 @@ Stages stages(Pass pass) {
     return {"Precipitation", weather_vert, weather_frag};
   case Pass::Overlay:
     return {"Overlay", overlay_vert, overlay_frag};
+  case Pass::UiMesh:
+    return {"Indexed UI", ui_mesh_vert, ui_mesh_frag};
   }
   throw std::logic_error("Unknown Diligent pass");
 }
@@ -86,15 +98,43 @@ InputLayoutDesc layout(Pass pass) {
        sizeof(Sprite), instance},
       {2, 0, 2, VT_FLOAT32, false, offsetof(Sprite, angle), sizeof(Sprite),
        instance}};
+  using UiVertex = OverlayMesh::Vertex;
+  static constexpr LayoutElement ui_mesh[] = {
+      {0, 0, 2, VT_FLOAT32, false, offsetof(UiVertex, x), sizeof(UiVertex)},
+      {1, 0, 2, VT_FLOAT32, false, offsetof(UiVertex, u), sizeof(UiVertex)},
+      {2, 0, 4, VT_UINT8, true, offsetof(UiVertex, rgba), sizeof(UiVertex)}};
+  static constexpr LayoutElement overlay[] = {
+      {0, 0, 2, VT_FLOAT32, false, offsetof(OverlayParams, origin),
+       sizeof(OverlayParams), instance},
+      {1, 0, 2, VT_FLOAT32, false, offsetof(OverlayParams, u),
+       sizeof(OverlayParams), instance},
+      {2, 0, 2, VT_FLOAT32, false, offsetof(OverlayParams, v),
+       sizeof(OverlayParams), instance},
+      {3, 0, 2, VT_FLOAT32, false, offsetof(OverlayParams, viewport),
+       sizeof(OverlayParams), instance},
+      {4, 0, 4, VT_FLOAT32, false, offsetof(OverlayParams, tint),
+       sizeof(OverlayParams), instance},
+      {5, 0, 2, VT_FLOAT32, false, offsetof(OverlayParams, extent),
+       sizeof(OverlayParams), instance},
+      {6, 0, 1, VT_FLOAT32, false, offsetof(OverlayParams, radius),
+       sizeof(OverlayParams), instance},
+      {7, 0, 1, VT_INT32, false, offsetof(OverlayParams, mode),
+       sizeof(OverlayParams), instance}};
   switch (pass) {
+  case Pass::IndirectSurface:
   case Pass::Surface:
     return {surface, std::size(surface)};
+  case Pass::IndirectShadow:
   case Pass::Shadow:
     return {shadow, std::size(shadow)};
   case Pass::Stars:
     return {stars, std::size(stars)};
   case Pass::Particle:
     return {particles, std::size(particles)};
+  case Pass::Overlay:
+    return {overlay, std::size(overlay)};
+  case Pass::UiMesh:
+    return {ui_mesh, std::size(ui_mesh)};
   default:
     return {};
   }
@@ -109,9 +149,10 @@ Program::Program(const Context &context, Pass type, std::size_t bytes,
   name = code.name;
   vertex = shader(gpu, name, SHADER_TYPE_VERTEX, code.vertex);
   fragment = shader(gpu, name, SHADER_TYPE_PIXEL, code.fragment);
-  if (pass != Pass::Surface && pass != Pass::Shadow)
+  if (pass != Pass::Surface && pass != Pass::Shadow && pass != Pass::Overlay &&
+      pass != Pass::IndirectSurface && pass != Pass::IndirectShadow)
     constants = buffer(gpu, name, BIND_UNIFORM_BUFFER, bytes);
-  if (pass == Pass::Surface) {
+  if (pass == Pass::Surface || pass == Pass::IndirectSurface) {
     block_size += surface_tail;
     lighting = buffer(gpu, "Lighting", BIND_UNIFORM_BUFFER, sizeof(Lighting));
   }
@@ -151,18 +192,21 @@ Handle<IPipelineState> Program::create_pipeline(RasterState raster) {
   auto &pipeline = info.GraphicsPipeline;
   pipeline.InputLayout = layout(pass);
   pipeline.PrimitiveTopology =
-      (pass == Pass::Surface || pass == Pass::Shadow || pass == Pass::Sky)
+      (pass == Pass::Surface || pass == Pass::Shadow || pass == Pass::Sky ||
+       pass == Pass::UiMesh || pass == Pass::IndirectSurface ||
+       pass == Pass::IndirectShadow)
           ? PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
           : PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
   pipeline.DSVFormat = gpu.depth_format;
   pipeline.RasterizerDesc.CullMode =
       raster.cull ? CULL_MODE_BACK : CULL_MODE_NONE;
   pipeline.RasterizerDesc.FrontCounterClockwise = true;
+  pipeline.RasterizerDesc.ScissorEnable = pass == Pass::UiMesh;
   pipeline.DepthStencilDesc.DepthEnable = raster.depth_test;
   pipeline.DepthStencilDesc.DepthWriteEnable =
       raster.depth_write && raster.depth_test;
   pipeline.DepthStencilDesc.DepthFunc = COMPARISON_FUNC_LESS_EQUAL;
-  if (pass == Pass::Shadow) {
+  if (pass == Pass::Shadow || pass == Pass::IndirectShadow) {
     pipeline.RasterizerDesc.DepthBias = 3;
     pipeline.RasterizerDesc.SlopeScaledDepthBias = 1.7f;
   } else {

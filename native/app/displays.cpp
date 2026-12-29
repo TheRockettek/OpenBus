@@ -1,4 +1,5 @@
 #include "displays.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -107,10 +108,30 @@ std::shared_ptr<Image> text_image(assets::Library &lib,
 }
 
 void Displays::next_frame() {
-  if (++frame % 60 == 0)
-    std::erase_if(slots, [this](const auto &it) {
-      return frame - it.second.generation > 180;
-    });
+  if (++frame % 60 != 0)
+    return;
+  const auto idle = [this](const auto &it) {
+    return frame - it.second.generation > 180;
+  };
+  std::erase_if(slots, idle);
+  for (auto &[source, files] : textures)
+    std::erase_if(files, idle);
+  std::erase_if(textures, [](const auto &it) { return it.second.empty(); });
+}
+
+// The same free texture can drive many surfaces of one vehicle. Validate the
+// source on the first lookup and keep the result scoped to that installed
+// model. Script changes select another entry, including for missing files.
+const std::filesystem::path &
+Displays::texture(const std::filesystem::path &source, const Text &name) {
+  auto &files = textures[source];
+  auto it = files.find(name);
+  if (it == files.end()) {
+    auto path = assets.texture(source, platform::path(to_utf8(name)));
+    it = files.emplace(name, Resolved{std::move(path), frame}).first;
+  }
+  it->second.generation = frame;
+  return it->second.path;
 }
 
 void Displays::apply(render::Frame &f, render::Draw &draw,
@@ -122,33 +143,39 @@ void Displays::apply(render::Frame &f, render::Draw &draw,
     auto it = strings.find(key(name));
     return it == strings.end() ? empty : it->second;
   };
-  const auto bind_script = [&](int index, std::filesystem::path &texture) {
+  const auto bind_script = [&](int index, auto &&target) {
     if (index < 0 || static_cast<std::size_t>(index) >= scripts.size())
       return;
     if (auto image = scripts[static_cast<std::size_t>(index)]) {
+      auto &texture = target();
       texture = ":script/" + id + "/" + std::to_string(index);
       f.images[texture] = std::move(image);
     }
   };
   for (std::size_t i = 0; i < draw.bindings.size(); ++i) {
     auto &b = draw.bindings[i];
-    if (draw.overrides.empty())
-      draw.overrides = draw.mesh->materials;
-    auto &m = draw.overrides.at(i);
+    // Light maps and alpha-only scripts leave the shared paint untouched.
+    const auto edit = [&]() -> Material & {
+      if (draw.overrides.empty())
+        draw.overrides = draw.mesh->materials;
+      return draw.overrides.at(i);
+    };
     if (!b.texture_variable.empty()) {
       const auto &file = lookup(b.texture_variable);
       if (!file.empty()) {
-        auto path = assets.texture(model.source, to_utf8(file));
+        const auto &path = texture(model.source, file);
         if (!path.empty())
-          m.texture = path;
+          edit().texture = path;
       }
     }
-    bind_script(b.script_alpha_index, b.transparency);
+    bind_script(b.script_alpha_index,
+                [&]() -> auto & { return b.transparency; });
     if (b.text_index >= 0 &&
         static_cast<std::size_t>(b.text_index) < model.text_textures.size()) {
       const auto &spec =
           model.text_textures[static_cast<std::size_t>(b.text_index)];
       const auto &value = lookup(spec.variable);
+      auto &m = edit();
       m.texture = ":text/" + id + "/" + std::to_string(b.text_index);
       // An explicit alpha map can expose RGB outside the glyph.
       // Keep a separate black-backed variant for that material.
@@ -170,7 +197,7 @@ void Displays::apply(render::Frame &f, render::Draw &draw,
       if (!m.blend)
         m.alpha_test = true;
     }
-    bind_script(b.script_index, m.texture);
+    bind_script(b.script_index, [&]() -> auto & { return edit().texture; });
   }
 }
 } // namespace openbus::app

@@ -5,6 +5,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # The two generated data trees, installed content and build trees are never
 # walked. Restrict non-source formats to the explicit synthetic fixtures.
 TOP = {"README.md", "AGENTS.md", "LICENSE", "CMakeLists.txt", "CMakePresets.json", "build.sh", "build-trace.sh", "build-benchmark.sh", "omsi-linux", "omsi-proton", ".gitignore"}
+TOP.update({"build.bat", "build-trace.bat", "build-benchmark.bat",
+            "windows_build_parallel.bat", "windows_clang_env.bat"})
 FIXTURES = {
     "tests/quality/data.json", "tests/quality/mutations.json", "tests/quality/render_mutations.json", "tests/quality/system_mutations.json", "tests/quality/scenarios.json",
     "tests/quality/README.md", "tests/quality/AGENTS.md",

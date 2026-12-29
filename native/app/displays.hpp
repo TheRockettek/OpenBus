@@ -13,6 +13,13 @@ class Displays {
         std::uint64_t generation{};
     };
     std::map<std::filesystem::path,Slot> slots;
+    struct Resolved {
+        std::filesystem::path path;
+        std::uint64_t generation{};
+    };
+    using Textures = std::unordered_map<Text,Resolved>;
+    std::unordered_map<std::filesystem::path,Textures> textures;
+    const std::filesystem::path& texture(const std::filesystem::path&, const Text&);
     std::uint64_t frame{};
     assets::Library& assets;
 public:

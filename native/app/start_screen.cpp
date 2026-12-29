@@ -1,54 +1,40 @@
 #include "start_screen.hpp"
 
 #include "data_reader.hpp"
+#include "dialog.hpp"
 #include "driver_cards.hpp"
 #include "situation/situation.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <sstream>
 
 namespace openbus::app {
 namespace {
-using render::rgb;
-using Color = render::Color;
 using Index = std::size_t;
-constexpr auto face = rgb(0xffaa00), divider = rgb(0xff7e15),
-               rust = rgb(0x962a03);
-constexpr auto ink = rgb(0x612105), text_color = rgb(0x772904),
-               white = rgb(0xffffff);
-constexpr auto blue = rgb(0x3399ff), steel = rgb(0x808080),
-               black = rgb(0x101010);
-constexpr float base_width = 1000, base_height = 768;
-constexpr Index map_rows = 15, situation_rows = 12;
-struct Rect {
-  float x, y, w, h;
-  bool contains(float px, float py) const {
-    return px >= x && py >= y && px < x + w && py < y + h;
-  }
-};
-constexpr Rect map_box{711, 19, 227, 22}, driver_box{320, 176, 146, 22};
-constexpr Rect map_list{711, 41, 227, map_rows * 22 + 2},
-    saved_list{568, 209, 370, 280};
+using dialog::Rect;
+constexpr float base_width = 1000, base_height = 760;
+constexpr Index map_rows = 14, situation_rows = 10;
+constexpr float list_step = 32;
+constexpr Rect map_box{530, 116, 438, 40}, driver_box{116, 116, 352, 40};
+constexpr Rect map_list{530, 156, 438, map_rows * list_step},
+    saved_list{530, 172, 438, situation_rows * list_step};
 constexpr std::array<Rect, 3> choices{
-    {{568, 60, 370, 28}, {568, 98, 370, 28}, {568, 135, 370, 28}}};
+    {{32, 440, 436, 36}, {32, 482, 436, 36}, {32, 524, 436, 36}}};
 constexpr std::array<Rect, 2> drivers{
-    {{168, 216, 298, 28}, {168, 261, 298, 28}}};
-constexpr std::array<Rect, 2> dates{{{64, 368, 370, 28}, {64, 414, 370, 28}}};
-constexpr std::array<Rect, 4> bottom{{{0, 735, 246, 33},
-                                      {249, 735, 246, 33},
-                                      {505, 735, 245, 33},
-                                      {753, 735, 247, 33}}};
-constexpr Rect memo_time{64, 552, 370, 161}, memo_map{568, 552, 370, 161};
-struct Layout {
-  float scale, x, y;
-  Layout(int w, int h) {
-    const auto fw = static_cast<float>(w), fh = static_cast<float>(h);
-    scale = std::max(.01f, std::min(fw / base_width, fh / base_height));
-    x = (fw - scale * base_width) * .5f;
-    y = (fh - scale * base_height) * .5f;
-  }
+    {{116, 164, 172, 36}, {296, 164, 172, 36}}};
+constexpr std::array<Rect, 2> dates{{{32, 304, 436, 36}, {32, 346, 436, 36}}};
+constexpr std::array<Rect, 4> bottom{{{700, 696, 268, 44},
+                                      {298, 696, 128, 44},
+                                      {162, 696, 128, 44},
+                                      {32, 696, 122, 44}}};
+constexpr Rect memo_time{32, 575, 436, 90}, memo_map{530, 534, 438, 130};
+constexpr float line_height = 20;
+constexpr Index line_count(Rect r) {
+  return static_cast<Index>((r.h - 10) / line_height);
+}
+struct Layout : dialog::Layout {
+  Layout(int w, int h) : dialog::Layout(w, h, base_width, base_height, 0) {}
 };
 Index cycle(Index current, int delta, Index count) {
   if (!count)
@@ -62,8 +48,7 @@ Index first(Index cursor, Index count, Index rows) {
   return std::min(cursor - rows / 2, count - rows);
 }
 std::vector<std::string> wrap(std::string_view text) {
-  // The original memo uses a 13-pixel proportional face. Keep whitespace
-  // delimiters and UTF-8 code points separate from the approximate advances.
+  // Approximate proportional advances while preserving UTF-8 word boundaries.
   std::vector<std::string> lines;
   std::istringstream input{std::string(text)};
   for (std::string line; std::getline(input, line);) {
@@ -80,7 +65,7 @@ std::vector<std::string> wrap(std::string_view text) {
             : std::u16string_view(u"MW@mw").find(c) != std::u16string_view::npos
                 ? 10.f
                 : 7.f;
-      if (width != 0.f && width + add + 4 > 344) {
+      if (width != 0.f && width + add + 4 > 350) {
         lines.push_back(std::move(row));
         row = {};
         width = 0;
@@ -95,19 +80,6 @@ std::vector<std::string> wrap(std::string_view text) {
     lines.push_back(std::move(row));
   }
   return lines;
-}
-std::string english_date(std::chrono::year_month_day date) {
-  return std::to_string(unsigned(date.month())) + "/" +
-         std::to_string(unsigned(date.day())) + "/" +
-         std::to_string(int(date.year()));
-}
-std::string english_time(float seconds) {
-  const int t = static_cast<int>(std::lround(seconds)) % 86400;
-  const int h = t / 3600;
-  char buf[32];
-  std::snprintf(buf, sizeof buf, "%d:%02d:%02d %s", h % 12 == 0 ? 12 : h % 12,
-                t / 60 % 60, t % 60, h >= 12 ? "PM" : "AM");
-  return buf;
 }
 std::string describe(const fs::path &file) {
   data::Reader input(file);
@@ -127,82 +99,59 @@ std::string describe(const fs::path &file) {
   return value;
 }
 
-struct Form : Layout {
-  render::Overlay &out;
-  explicit Form(render::Frame &f) : Layout(f.width, f.height), out(f.ui) {}
-  void box(Rect r, Color color) {
-    const auto left = std::round(x + scale * r.x),
-               top = std::round(y + scale * r.y);
-    out.box(left, top, std::round(x + scale * (r.x + r.w)) - left,
-            std::round(y + scale * (r.y + r.h)) - top, color);
-  }
-  void text(float left, float top, float size, std::string s, Color color,
-            float limit = 0) {
-    out.text(x + scale * left, y + scale * top, size * scale, std::move(s),
-             color, limit * scale);
-  }
-  void picture(Rect r, const fs::path &asset) {
+struct Form : dialog::Form {
+  explicit Form(render::Frame &f)
+      : dialog::Form(f, base_width, base_height, 0) {}
+
+  void picture(Rect r, const fs::path &asset) const {
     if (!asset.empty())
-      out.picture(x + scale * r.x, y + scale * r.y, scale * r.w, scale * r.h,
-                  asset);
+      ui.picture(left(r.x), top(r.y), left(r.x + r.w) - left(r.x),
+                 top(r.y + r.h) - top(r.y), asset);
   }
-  void rule(float x0, float y0, float x1, float y1, Color color) {
-    out.line(x + x0 * scale, y + y0 * scale, x + x1 * scale, y + y1 * scale,
-             color, std::max(1.f, scale));
+  void combo(Rect r, const std::string &value, bool active) const {
+    frame(r, active ? theme::accent : theme::line, theme::well);
+    label(r.x + 12, r.y + 9, value, r.w - 56, theme::text, 18);
+    // A geometric chevron also works with fonts that lack the symbol.
+    const float cx = left(r.x + r.w - 20), cy = top(r.y + r.h * .5f);
+    const float stroke = std::max(1.f, scale * 1.75f);
+    for (float side : {-1.f, 1.f})
+      ui.line(cx + side * 6 * scale, cy - 3 * scale, cx, cy + 3 * scale,
+              theme::muted, stroke);
   }
-  void frame(Rect r, Color color, Color fill) {
-    box(r, color);
-    const float edge = std::max(1.f, 1.f / scale);
-    box({r.x + edge, r.y + edge, r.w - 2 * edge, r.h - 2 * edge}, fill);
+  void choice(Rect r, std::string title, bool hot, bool chosen,
+              bool enabled = true) const {
+    fill(r, chosen ? theme::active : hot ? theme::hover : theme::row);
+    if (hot && enabled)
+      fill({r.x, r.y, 3, r.h}, theme::accent);
+    // Use a filled centre as well as color to distinguish the selected choice.
+    const float cx = left(r.x + 20), cy = top(r.y + r.h * .5f);
+    const auto dot = [&](float radius, render::Color color) {
+      const float size = radius * scale;
+      ui.box(cx - size, cy - size, size * 2, size * 2, color, size);
+    };
+    dot(8, chosen ? theme::accent : theme::disabled);
+    dot(6.5f, theme::well);
+    if (chosen)
+      dot(4, theme::accent);
+    label(r.x + 42, r.y + 8, std::move(title), r.w - 52,
+          enabled ? theme::text : theme::disabled, 16);
   }
-  void arrow(Rect r, int direction) {
-    frame(r, steel, white);
-    for (int i = 0; i < 4; ++i) {
-      auto n = static_cast<float>(i);
-      box({r.x + r.w / 2 - 4 + n,
-           r.y + r.h / 2 + (n - 1.5f) * static_cast<float>(direction),
-           8 - 2 * n, 1.1f},
-          ink);
-    }
-  }
-  void combo(Rect r, const std::string &value, bool active) {
-    frame(r, steel, white);
-    if (active)
-      box({r.x + 2, r.y + 2, r.w - 23, r.h - 4}, blue);
-    text(r.x + 5, r.y + 3, 13, value, active ? white : black, r.w - 30);
-    arrow({r.x + r.w - 19, r.y + 2, 17, r.h - 4}, 1);
-  }
-  void button(Rect r, std::string s, bool highlight, bool radio = false,
-              bool chosen = false) {
-    frame(r, ink, highlight ? divider : face);
-    if (radio) {
-      out.box(x + scale * (r.x + 10), y + scale * (r.y + 5), 18 * scale,
-              18 * scale, rust, 9 * scale);
-      if (chosen)
-        out.box(x + scale * (r.x + 14), y + scale * (r.y + 9), 10 * scale,
-                10 * scale, rgb(0xffdd00), 5 * scale);
-    }
-    const float pad = radio ? 40.f : 12.f;
-    text(r.x + pad, r.y + 4, 16, std::move(s), ink, r.w - pad - 6);
-  }
-  void memo(Rect r, const std::string &text_value, Index row) {
-    frame(r, white, face);
-    box({r.x + r.w - 18, r.y + 1, 17, r.h - 2}, rgb(0xf5f5f5));
-    arrow({r.x + r.w - 18, r.y + 1, 17, 17}, -1);
-    arrow({r.x + r.w - 18, r.y + r.h - 18, 17, 17}, 1);
-    auto lines = wrap(text_value);
-    if (lines.size() > 9) {
-      const auto size = static_cast<float>(lines.size());
-      const auto n = std::min(row, lines.size() - 9);
-      frame({r.x + r.w - 18, r.y + 19 + 122 * static_cast<float>(n) / size, 17,
-             122 * 9 / size},
-            steel, white);
-      row = n;
+  void memo(Rect r, std::string_view value, Index row,
+            render::Color color = theme::muted) const {
+    const auto lines = wrap(value);
+    const auto visible = line_count(r);
+    if (lines.size() > visible) {
+      row = std::min(row, lines.size() - visible);
+      const auto step = r.h / static_cast<float>(lines.size());
+      fill({r.x + r.w - 6, r.y, 6, r.h}, theme::control);
+      fill({r.x + r.w - 6, r.y + step * static_cast<float>(row), 6,
+            step * static_cast<float>(visible)},
+           theme::muted);
     } else
       row = 0;
-    for (Index i = row; i < std::min(row + 9, lines.size()); ++i)
-      text(r.x + 6, r.y + 3 + 16 * static_cast<float>(i - row), 13, lines[i],
-           text_color, r.w - 27);
+    for (Index i = row; i < std::min(row + visible, lines.size()); ++i)
+      label(r.x, r.y + 4 + line_height * static_cast<float>(i - row), lines[i],
+            r.w - 22, color);
   }
 };
 } // namespace
@@ -211,7 +160,6 @@ StartScreen::StartScreen(const Content &c,
                          const std::vector<std::string> &names, Index index,
                          const Options &o)
     : content(c), maps(names), language(o.language) {
-  logo = content.find("GUI/Start_BG.bmp");
   set_driver(o);
   select(index);
   if (o.explicit_time || o.specified.contains("--date"))
@@ -222,13 +170,14 @@ StartScreen::StartScreen(const Content &c,
 }
 void StartScreen::set_driver(const Options &o) {
   driver = o.card ? o.card->name : o.driver;
-  portrait = content.find("Drivers/nopic.bmp");
+  portrait.clear();
   personal = o.card ? o.card->portrait : nullptr;
   if (driver.empty())
     driver = "Local driver";
-  else if (!o.card && key(fs::path(driver).extension().string()) == ".odr") {
+  else if (!o.card &&
+           key(platform::utf8(platform::path(driver).extension())) == ".odr") {
     try {
-      const auto data = driver::Original::load(content, driver);
+      const auto data = driver::Original::load(content, platform::path(driver));
       driver = data.name;
       auto photo = data.file;
       photo.replace_extension(".bmp");
@@ -242,7 +191,7 @@ void StartScreen::set_driver(const Options &o) {
 void StartScreen::inventory() {
   if (!scanned) {
     for (const auto &path : situation::list(content)) {
-      if (key(path.filename().string()) == "laststn.osn")
+      if (key(platform::utf8(path.filename())) == "laststn.osn")
         continue;
       try {
         const auto entry = situation::load(content, path, language, {{}, true});
@@ -371,8 +320,8 @@ bool StartScreen::click(float x, float y, int w, int h) {
   auto hit = [&](Rect rect) { return rect.contains(mx, my); };
   if (drop == Drop::Map) {
     const auto i = first(cursor, maps.size(), map_rows);
-    if (hit(map_list) && my >= map_list.y + 1) {
-      const auto next = i + static_cast<Index>((my - map_list.y - 1) / 22);
+    if (hit(map_list)) {
+      const auto next = i + static_cast<Index>((my - map_list.y) / list_step);
       if (next < maps.size() && next < i + map_rows)
         select(next);
     }
@@ -392,9 +341,9 @@ bool StartScreen::click(float x, float y, int w, int h) {
       focus = Control::Start;
       return false;
     }
-  if (choice == Mode::Situation && hit(saved_list) && my >= saved_list.y + 2) {
+  if (choice == Mode::Situation && hit(saved_list)) {
     const auto i = first(selected, on_map.size(), situation_rows) +
-                   static_cast<Index>((my - saved_list.y - 2) / 23);
+                   static_cast<Index>((my - saved_list.y) / list_step);
     if (i < on_map.size())
       select_file(i);
     focus = Control::Start;
@@ -418,8 +367,9 @@ bool StartScreen::click(float x, float y, int w, int h) {
     return false;
   }
   if (hit(memo_time) || hit(memo_map)) {
-    if (mx >= (hit(memo_time) ? memo_time.x : memo_map.x) + 352)
-      scroll(my < memo_time.y + 80 ? -1 : 1);
+    const auto r = hit(memo_time) ? memo_time : memo_map;
+    if (mx >= r.x + r.w - 20)
+      scroll(my < r.y + r.h * .5f ? -1 : 1);
     return false;
   }
   for (Index n = 0; n < bottom.size(); ++n)
@@ -442,13 +392,16 @@ void StartScreen::scroll(int delta) {
   }
   if (memo_map.contains(mx, my) || memo_time.contains(mx, my)) {
     auto &pos = memo_map.contains(mx, my) ? description_top : time_top;
-    const auto lines = wrap(memo_map.contains(mx, my) ? description
-                            : current()               ? current()->description
-                                                      : "")
+    const bool map = memo_map.contains(mx, my);
+    const auto record = current();
+    const auto lines = wrap(map      ? description
+                            : record ? record->name + "\n" + record->description
+                                     : "")
                            .size();
-    pos = static_cast<Index>(
-        std::clamp(static_cast<int>(pos) + delta, 0,
-                   std::max(0, static_cast<int>(lines) - 9)));
+    const auto shown = line_count(map ? memo_map : memo_time);
+    pos = static_cast<Index>(std::clamp(
+        static_cast<int>(pos) + delta, 0,
+        std::max(0, static_cast<int>(lines) - static_cast<int>(shown))));
   } else if (choice == Mode::Situation && saved_list.contains(mx, my)) {
     if (!on_map.empty())
       select_file(cycle(selected, delta, on_map.size()));
@@ -513,112 +466,129 @@ StartScreen::displayed_time(const Options &settings) const {
 void StartScreen::draw(render::Frame &frame, const Options &settings,
                        const std::string &message) const {
   Form form(frame);
-  // Reference coordinates are the client pixels in the streamed form.
-  frame.ui.box(0, 0, static_cast<float>(frame.width),
-               static_cast<float>(frame.height), rgb(0x1a1511));
-  form.box({0, 0, base_width, base_height}, face);
-  form.box({495, 0, 10, 768}, divider);
-  form.box({0, 327, 505, 10}, divider);
-  form.box({0, 504, 1000, 10}, divider);
-  form.box({0, 725, 1000, 10}, divider);
-  form.picture({0, 0, 495, 97}, logo);
-  if (logo.empty())
-    form.text(32, 16, 46, "OMSI 2", rust, 364);
-  form.text(420, 48, 16, "Native", rust, 70);
-  form.text(420, 65, 16, "Linux", rust, 70);
-  form.text(42, 115, 16, "Support? Addons? Info? support.omnibussimulator.de",
-            rust, 436);
-  form.rule(42, 131, 461, 131, rust);
+  frame.ui.box(0, 0, form.screen_width, form.screen_height, theme::canvas);
+  form.fill({0, 0, base_width, base_height}, theme::surface);
+  form.fill({0, 0, base_width, 64}, theme::row);
+  form.label(32, 13, "OpenBus", 152, theme::text, 30);
+  form.label(194, 22, "Start a journey", 250, theme::muted, 18);
+  form.label(510, 24,
+             "Tab    Move focus        ← →    Change        Enter    Select",
+             458, theme::muted, 15, dialog::Align::Right);
+  form.fill({499, 84, 1, 574}, theme::line);
+  form.fill({32, 218, 436, 1}, theme::line);
+  form.fill({32, 400, 436, 1}, theme::line);
+  form.fill({32, 676, 936, 1}, theme::line);
+
+  const auto hot = [&](Control control, Rect r) {
+    return focus == control || (drop == Drop::None && r.contains(mx, my));
+  };
+  form.label(32, 82, "Driver", 426, theme::text, 20);
+  constexpr Rect photo{32, 116, 66, 84};
   if (personal) {
     fs::path path = ":startup/portrait";
     frame.images[path] = personal;
-    form.picture({24, 153, 120, 160}, path);
-  } else
-    form.picture({24, 153, 120, 160}, portrait);
-  form.text(168, 177, 16, "Current Driver:", ink, 145);
-  form.combo(driver_box, driver, focus == Control::Driver);
-  const auto hot = [&](Control c, Rect r) {
-    return focus == c || (drop == Drop::None && r.contains(mx, my));
-  };
-  form.button(drivers[0], "Open personnel file...",
-              hot(Control::Personnel, drivers[0]));
-  form.button(drivers[1], "Create new driver...",
-              hot(Control::Create, drivers[1]));
-  form.button(dates[0], "Change date and time...", hot(Control::Date, dates[0]),
-              true, date_edit);
-  form.button(dates[1], "Set time of situation",
-              hot(Control::UseDate, dates[1]), true, !date_edit);
+    form.picture(photo, path);
+  } else if (!portrait.empty()) {
+    form.picture(photo, portrait);
+  } else {
+    form.fill(photo, theme::control);
+    theme::driver_placeholder(frame.ui, form.left(photo.x),
+                              form.top(photo.y + 9), photo.w * form.scale);
+  }
+  form.combo(driver_box, driver, hot(Control::Driver, driver_box));
+  form.button(drivers[0], "Driver cards", hot(Control::Personnel, drivers[0]));
+  form.button(drivers[1], "New driver", hot(Control::Create, drivers[1]));
+
   const auto *record = current();
   const auto [date, time] = displayed_time(settings);
-  form.text(64, 463, 16, "Date:", ink);
-  form.text(136, 463, 16, english_date(date), ink, 104);
-  form.text(243, 463, 16, "Time:", ink);
-  form.text(352, 463, 16, english_time(time), ink, 90);
-  form.text(568, 22, 16, "Current map:", ink, 140);
-  form.combo(map_box, maps[map_index],
-             focus == Control::Map || focus == Control::Start ||
-                 drop == Drop::Map);
-  const std::array<std::string, 3> names{
-      last ? "Load latest state of map" : "No saved map state",
-      "Choose bus and service", "Load saved situation"};
+  form.label(32, 234, "Departure", 435, theme::text, 20);
+  form.label(32, 267, date_string(date), 195, theme::text, 19);
+  form.label(262, 267, clock_string(time), 206, theme::text, 19,
+             dialog::Align::Right);
+  form.choice(dates[0], "Choose date and time", hot(Control::Date, dates[0]),
+              date_edit);
+  form.choice(dates[1],
+              record ? "Use saved date and time" : "Use service defaults",
+              hot(Control::UseDate, dates[1]), !date_edit);
+
+  form.label(32, 410, "Journey", 436, theme::text, 20);
+  const std::array names{last ? "Resume last journey on this map"
+                              : "No previous journey on this map",
+                         "Choose vehicle and service",
+                         "Load a saved situation"};
   for (Index i = 0; i < choices.size(); ++i) {
     const auto cmd =
         static_cast<Control>(static_cast<Index>(Control::Latest) + i);
-    form.button(choices[i], names[i], hot(cmd, choices[i]), true,
-                static_cast<Index>(choice) == i);
+    form.choice(choices[i], names[i], hot(cmd, choices[i]),
+                static_cast<Index>(choice) == i, i != 0 || last.has_value());
   }
+
+  form.label(530, 82, "Map", 438, theme::text, 20);
+  form.combo(map_box, maps[map_index],
+             hot(Control::Map, map_box) || drop == Drop::Map);
   if (choice == Mode::Situation) {
-    form.frame(saved_list, steel, white);
-    const auto top = first(selected, on_map.size(), situation_rows);
-    for (Index i = top; i < std::min(top + situation_rows, on_map.size());
+    form.fill(saved_list, theme::well);
+    const auto start = first(selected, on_map.size(), situation_rows);
+    for (Index i = start; i < std::min(start + situation_rows, on_map.size());
          ++i) {
-      const float y = 211 + 23 * static_cast<float>(i - top);
-      if (selected == i)
-        form.box({570, y, 366, 22}, blue);
-      form.text(574, y + 2, 15, files[on_map[i]].name,
-                selected == i ? white : black, 355);
+      const float y = saved_list.y + list_step * static_cast<float>(i - start);
+      const bool active = selected == i;
+      if (active || i % 2 == 0)
+        form.fill({saved_list.x, y, saved_list.w, list_step},
+                  active ? theme::accent : theme::row);
+      form.label(540, y + 6, files[on_map[i]].name, 414,
+                 active ? theme::ink : theme::text, 16);
     }
     if (on_map.empty())
-      form.text(574, 214, 15, "Start opens all saved situations.", ink, 358);
-    else
-      form.text(568, 176, 16, record ? record->name : "", ink, 370);
+      form.center(saved_list, "No saved situations for this map", theme::muted);
+  } else if (!picture.empty()) {
+    form.picture(saved_list, picture);
   } else {
-    form.picture({568, 209, 370, 280}, picture);
-    if (choice == Mode::Service)
-      form.text(568, 176, 16, "Start opens vehicle and service selection.", ink,
-                370);
+    form.fill(saved_list, theme::well);
+    form.center(saved_list, "Map preview unavailable", theme::muted);
   }
-  form.text(64, 523, 16, "Information on selected time:", ink, 370);
-  form.text(568, 523, 16, "Information on selected map:", ink, 370);
+  form.label(530, 506, "About this map", 438, theme::text, 18);
+  form.memo(memo_map,
+            description.empty() ? "No map description available." : description,
+            description_top);
+
   std::string details;
-  if (choice == Mode::Situation && record)
-    details = record->description;
+  if (record)
+    details = record->name + "\n" + record->description;
+  else if (choice == Mode::Situation)
+    details = "Browse saved situations from all installed maps.";
+  else
+    details = "Choose your vehicle, paint scheme, route and departure point on "
+              "the next screen.";
   if (!settings.timetable_project.empty())
     details = "Timetable project   " +
               platform::utf8(settings.timetable_project.filename());
   if (!message.empty())
     details = message;
-  form.memo(memo_time, details, time_top);
-  form.memo(memo_map, description, description_top);
-  constexpr std::array labels{"Start!", "Tutorials", "Options", "Close Omsi"};
+  form.memo(memo_time, details, time_top,
+            message.empty() ? theme::muted : theme::warning);
+
+  const auto proceed = choice == Mode::Service ? "Choose service"
+                       : choice == Mode::Last  ? "Resume journey"
+                       : record                ? "Load situation"
+                                               : "Browse situations";
+  const std::array labels{proceed, "Tutorials", "Settings", "Quit"};
   for (Index i = 0; i < bottom.size(); ++i) {
     const auto r = bottom[i];
-    form.box(r, rust);
-    frame.ui.text(form.x + form.scale * r.x, form.y + form.scale * 738,
-                  24 * form.scale, labels[i],
-                  hot(static_cast<Control>(i), r) ? white : divider,
-                  r.w * form.scale, render::Overlay::Align::Center);
+    form.button(r, labels[i], hot(static_cast<Control>(i), r), true, 17);
   }
   if (drop == Drop::Map) {
-    const auto top = first(cursor, maps.size(), map_rows);
+    const auto start = first(cursor, maps.size(), map_rows);
     const auto length = std::min(map_rows, maps.size());
-    form.frame({711, 41, 227, 2 + 22 * static_cast<float>(length)}, steel,
-               white);
-    for (Index i = top; i < top + length; ++i) {
-      const auto y = 42 + 22 * static_cast<float>(i - top);
-      if (cursor == i)
-        form.box({712, y, 225, 22}, blue);
-      form.text(716, y + 3, 14, maps[i], cursor == i ? white : black, 213);
+    form.fill({map_list.x - 1, map_list.y, map_list.w + 2,
+               list_step * static_cast<float>(length) + 1},
+              theme::line);
+    for (Index i = start; i < start + length; ++i) {
+      const auto y = map_list.y + list_step * static_cast<float>(i - start);
+      form.fill({map_list.x, y, map_list.w, list_step},
+                cursor == i ? theme::accent : theme::well);
+      form.label(map_list.x + 12, y + 6, maps[i], map_list.w - 26,
+                 cursor == i ? theme::ink : theme::text, 16);
     }
   }
 }

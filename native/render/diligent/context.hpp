@@ -29,6 +29,7 @@ public:
   dg::TEXTURE_FORMAT depth_format = dg::TEX_FORMAT_D24_UNORM_S8_UINT;
 
   std::string adapter() const;
+  bool supports_indirect() const;
   std::unique_ptr<RenderTimer> timer() const;
   TextureHandle texture(const dg::TextureDesc &,
                         const dg::TextureData * = nullptr) const;

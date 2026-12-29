@@ -1,4 +1,5 @@
 #include "options.hpp"
+#include "platform/platform.hpp"
 
 #include "navigation/catalog.hpp"
 #include "situation/situation.hpp"
@@ -11,7 +12,7 @@
 namespace openbus::app {
 namespace {
 std::string relative(const Content &c, const fs::path &file) {
-  return file.empty() ? "" : file.lexically_relative(c.root()).generic_string();
+  return file.empty() ? "" : platform::utf8(file.lexically_relative(c.root()));
 }
 
 void select_tour(const Content &c, const situation::Situation &scenario,
@@ -55,8 +56,9 @@ void select_tour(const Content &c, const situation::Situation &scenario,
       const auto &trip = catalog.at(*id, chosen, index);
       if (!trip.available)
         throw std::runtime_error("entry unavailable");
-      o.schedule = o.timetable_project.empty() ? relative(c, line.file)
-                                               : line.file.filename().string();
+      o.schedule = o.timetable_project.empty()
+                       ? relative(c, line.file)
+                       : platform::utf8(line.file.filename());
       o.selection.tour = chosen;
       o.selection.trip = index;
       if (!o.explicit_trip && !o.specified.contains("--tour") &&
@@ -165,9 +167,9 @@ void list_situations(const Content &c, const std::string &language) {
       const auto s = situation::load(c, path, language);
       std::cout << relative(c, path) << '\t' << s.name << '\t'
                 << date_string(s.date) << '\t' << clock_string(s.time) << '\t'
-                << s.map.filename().string() << '\t';
+                << platform::utf8(s.map.filename()) << '\t';
       if (s.vehicle)
-        std::cout << s.vehicle->bus.filename().string();
+        std::cout << platform::utf8(s.vehicle->bus.filename());
       if (s.vehicle && s.vehicle->timetable) {
         const auto &t = *s.vehicle->timetable;
         std::cout << '\t' << t.line << '\t' << t.tour << '\t' << t.entry;
@@ -185,7 +187,7 @@ void list_weather(const Content &c, const std::string &language) {
   for (const auto &path : paths)
     try {
       auto w = situation::load_weather(c, path, language);
-      std::cout << path.filename().string() << '\t' << w.name << '\t'
+      std::cout << platform::utf8(path.filename()) << '\t' << w.name << '\t'
                 << w.temperature << '\t' << w.effective_visibility << '\t'
                 << w.cloud << '\t' << w.rain << '\t'
                 << (w.snow || w.snow_on_road || w.precipitation == 2) << '\n';
@@ -200,7 +202,7 @@ std::vector<fs::path> weather_files(const Content &content) {
   if (folder.empty())
     return paths;
   for (const auto &item : fs::directory_iterator(folder)) {
-    if (key(item.path().extension().string()) != ".owt")
+    if (key(platform::utf8(item.path().extension())) != ".owt")
       continue;
     const auto path = content.find(item.path());
     if (!path.empty() && fs::is_regular_file(path))

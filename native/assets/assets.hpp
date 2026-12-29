@@ -64,6 +64,7 @@ struct ModelInfo {
     std::vector<std::string> groups;
     std::optional<Bounds> bounds;
     std::vector<float> lod_thresholds;
+    std::size_t lod_index(float screen_ratio) const;
     std::vector<TextTexture> text_textures;
     std::vector<std::pair<int, int>> script_textures;
     std::vector<Point3> light_positions;
@@ -83,6 +84,7 @@ struct ModelInfo {
     int night_mode = 0;
     // Additional time inputs used by known scenery controllers.
     bool scenery_updates = false, summer_only = false, clock_hands = false;
+    bool roadwork_flash = false;
     float escalator_rate = 0;
     std::vector<Emitter> emitters;
     // Local, level rail switch centre lines for the optional visual mesh.
@@ -110,6 +112,7 @@ Mat4 tree_transform(const ModelInfo& info, std::uint32_t seed);
 bool scenery_time(Numbers& vars, const ModelInfo& info, float seconds, unsigned month);
 
 // Road-hog123 vehicular signal channels, including supplementary arrows.
+bool road_signal_flash(float seconds);
 Numbers road_signal_variables(int phase, float seconds);
 
 using ::openbus::MaterialBinding;
@@ -185,6 +188,32 @@ class Pose {
     std::vector<float> previous_;
 };
 
+// One caller-owned actor. The model can update transforms without
+// recreating its material arrays until the visible layout or a channel changes.
+class InstanceLayout {
+    friend class Model;
+    std::weak_ptr<detail::ModelData> owner;
+    std::vector<std::pair<std::string,std::optional<float>>> channels;
+    std::vector<Mat4> poses;
+    std::optional<std::size_t> lod;
+    View view=View::AI;
+    std::optional<View> fallback_view;
+    bool animated=false, fallback=false;
+public:
+    std::span<const Mat4> transforms() const {return poses;}
+};
+
+// A vehicle's light positions are local to the model. Reuse those samples
+// while the LOD, view, switches and attachment animations are unchanged.
+class LightLayout {
+    friend class Model;
+    std::weak_ptr<detail::ModelData> owner;
+    std::vector<std::pair<std::string,std::optional<float>>> channels;
+    std::vector<Light> lamps;
+    std::optional<std::size_t> lod;
+    View view = View::AI;
+};
+
 class Model {
 public:
     const ModelInfo& info() const;
@@ -198,6 +227,8 @@ public:
     void apply_scenery_textures(std::span<Instance>, std::uint32_t placement, std::uint32_t seed) const;
     std::vector<Light> lights(const Numbers& vars = {}, float screen_ratio = 1,
                               View view = View::Exterior) const;
+    std::span<const Light> sample_lights(LightLayout&, const Numbers&, float screen_ratio,
+                                         View) const;
     // Inspect every eligible part, including lower LODs. Resolves texture
     // names without decoding images. This is intended for tools, outside the frame loop.
     std::vector<Dependency> dependencies() const;
@@ -206,6 +237,14 @@ public:
     std::size_t failed_mesh_count() const;
     std::vector<Instance> instances(const Numbers& vars = {}, float screen_ratio = 1,
                                     View view = View::Exterior) const;
+    // A missing result retains the caller's mesh/material set. An empty
+    // vector replaces it with an empty set. Read transforms() after each call.
+    std::optional<std::vector<Instance>> road_instances(InstanceLayout&,const Numbers&,
+                              float screen_ratio,View fallback=View::AI) const;
+    // The cached layout is independent of animation history. Hidden parts
+    // still advance and zero-time updates still read instantaneous channels.
+    std::optional<std::vector<Instance>> animated_instances(InstanceLayout&,Pose&,
+                              float dt_seconds,const Numbers&,float screen_ratio,View) const;
     std::vector<Instance> animate(Pose& pose, float dt_seconds, const Numbers& vars,
                                   float screen_ratio = 1, View view = View::Exterior) const;
     // Human rigs. One cycle covers both steps. Standing/walking origins are
@@ -216,6 +255,9 @@ public:
 private:
     friend class Library;
     explicit Model(std::shared_ptr<detail::ModelData> data);
+    std::optional<std::vector<Instance>> sample_instances(InstanceLayout&,const Numbers&,
+                              float,View,std::optional<View>,std::vector<float>*,float) const;
+    void prepare_pose(Pose&,float) const;
     std::shared_ptr<detail::ModelData> data_;
 };
 

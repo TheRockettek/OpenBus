@@ -2,6 +2,7 @@
 #include "driver_cards.hpp"
 #include "journey.hpp"
 #include "menu_context.hpp"
+#include "platform/platform.hpp"
 #include "user_files.hpp"
 
 #include <algorithm>
@@ -80,10 +81,10 @@ DriverData load_driver(const Content &content, const Options &options) {
   if (profile.empty())
     profile = "Local driver";
   driver::validate_name(profile);
-  if (key(fs::path(profile).extension().string()) == ".odr" &&
+  if (key(platform::utf8(platform::path(profile).extension())) == ".odr" &&
       !options.driver.empty()) {
-    result.original = driver::Original::load(content, profile);
-    profile = result.original->file.filename().string();
+    result.original = driver::Original::load(content, platform::path(profile));
+    profile = platform::utf8(result.original->file.filename());
   }
   match(book, profile);
   if (checkpoint && !checkpoint->profile.empty() &&
@@ -98,7 +99,7 @@ DriverData load_driver(const Content &content, const Options &options) {
 bool inspect_driver(const Content &content, const Options &o) {
   if (o.list_drivers) {
     for (const auto &file : driver::profiles(content))
-      std::cout << file.string() << '\n';
+      std::cout << platform::utf8(file) << '\n';
     return true;
   }
   if (!o.inspect_driver)

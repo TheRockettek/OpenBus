@@ -29,6 +29,10 @@ public:
         bool substitute=false;
         mutable std::optional<render::Color> map_color;
         std::optional<passengers::Seat> driver;
+        // Replacing a trip also replaces its sign images, materials and pose.
+        assets::InstanceLayout pose;
+        std::vector<render::Draw> parts;
+        std::map<fs::path,std::shared_ptr<const Image>> images;
     };
     explicit Fleet(Session&);
     Unit& update(const ScheduledBus&,float dt,bool night);

@@ -313,7 +313,9 @@ void lane_change() {
     // A short station link must finish the lane change by its berth.
     route.links[1].along_start=28;
     route.links[1].along_end=30;
+    const auto before=route.line_revision;
     route.bind(tiles,schedule);
+    CHECK(route.line_revision!=before);
     CHECK(guide.end && guide.sample(*guide.end).x>2.9f);
     route.links[1].along_start=0;
     route.links[1].along_end=32;

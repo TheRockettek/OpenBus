@@ -39,7 +39,7 @@ struct Texture {
   Handle<dg::ITextureView> target;
   std::weak_ptr<const Image> owner;
   std::uint64_t last{};
-  bool missing = false;
+  bool missing = false, file = false;
   void upload(const Context &, const Image &pixels, bool linear, bool mipmaps);
   void mirror(const Context &, int width, int height);
   void set_mipmaps(const Context &, bool enabled);
@@ -59,13 +59,22 @@ struct Images {
   std::unordered_map<std::filesystem::path, Texture> cache, linear_cache;
   Texture white;
   ImageLoader load;
+  ImageResidency residency;
   std::uint64_t frame = 0;
+  std::uint64_t file_generation = 0;
   std::size_t errors = 0;
   bool mipmaps = true;
-  bool parallel_loading = false, prefetch_next = true;
+  bool parallel_loading = false;
+  int prefetch_frames = 1;
   std::size_t cold_loads = 0;
   std::uint64_t scenery_revision = 0;
-  Images(const Context &, ImageLoader, std::size_t decode_budget = 128 * 1024 * 1024);
+  Images(const Context &, ImageLoader);
+  Images(const Context &, ImageLoader, std::size_t decode_budget);
+  ~Images();
+  void set_read_ahead(ImageLoader);
+  void stage_upcoming(const Frame &);
+  // Reports pending speculative reads. Rendering never waits for them.
+  OPENBUS_TRACE_BOUNDARY bool read_ahead(const Frame &, const Planner &);
   OPENBUS_TRACE_LEAF Texture &get(const Frame &, const std::filesystem::path &,
                                   bool linear = false);
   OPENBUS_TRACE_LEAF dg::ITextureView *view(const Frame &f,
@@ -75,13 +84,47 @@ struct Images {
     return get(f, path, linear).view(samplers, mode);
   }
   void load_file(Texture &, const std::filesystem::path &, bool linear);
+  bool skip_prefetch(const Frame &);
   void prefetch(const Frame &, const Plan &);
   void clear();
-  void sweep();
+  void sweep(const Frame * = nullptr);
+  void finish_world() { reserved_names = nullptr; }
+  bool stable_files(const Frame &f) const { return reserved_names == &f; }
   void set_mipmaps(bool enabled);
   std::size_t size() const { return cache.size() + linear_cache.size(); }
 
 private:
+  // Borrow stable nodes from the device-owned path maps. An exact native
+  // spelling hit avoids normalizing a full installation path on every view.
+  struct File {
+    const std::filesystem::path *path{};
+    Texture *texture{};
+  };
+  using Index = std::array<File, 4096>;
+  std::unique_ptr<std::array<Index, 2>> files =
+      std::make_unique<std::array<Index, 2>>();
+  const Frame *reserved_names{};
+  OPENBUS_TRACE_LEAF Texture *lookup_file(const std::filesystem::path &, bool linear,
+                                          bool create);
+  OPENBUS_TRACE_LEAF Texture &installed(const std::filesystem::path &, bool);
+  struct Reader;
+  std::unique_ptr<Reader> reader;
+  // Keep speculative uploads separate from both demanded texture maps.
+  // Only the device thread accesses this FIFO or adopts a texture.
+  struct Staged {
+    std::filesystem::path path;
+    Texture texture;
+    std::size_t bytes;
+    bool linear;
+  };
+  std::list<Staged> staged;
+  std::unordered_map<std::filesystem::path, std::list<Staged>::iterator> staged_index;
+  std::size_t staged_bytes = 0;
+  static constexpr std::size_t max_staged = 768;
+  void clear_staged();
+  std::size_t stage_limit() const;
+  void stage(const std::filesystem::path &, Texture &&, std::size_t, bool linear);
+  bool adopt(const std::filesystem::path &, bool linear);
   // File pixels can outlive a GPU upload, independently of either color space.
   // Only the device thread accesses this bounded least-recently-used cache.
   struct DecodedFile {

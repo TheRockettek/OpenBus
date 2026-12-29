@@ -8,9 +8,11 @@
 #include "world/origins.hpp"
 
 #include <atomic>
+#include <deque>
 #include <future>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <thread>
 #include <utility>
 
@@ -136,22 +138,125 @@ std::vector<Point3> tile_origins(const TerrainMap &map, std::size_t reference) {
   return world::tile_origins(map, reference);
 }
 
+// The reader and the demand loader place objects using the same immutable
+// inputs. Only the session publishes a completed region to traffic and physics.
+struct Landscape::Assembly {
+  struct Settings {
+    bool scene, collisions, shadows, standins;
+    unsigned seed;
+    float parking;
+
+    explicit Settings(const Options &o)
+        : scene(o.needs_scene()), collisions(o.collisions), shadows(o.shadows),
+          standins(o.standins), seed(o.seed), parking(o.parking) {}
+    bool operator==(const Settings &) const = default;
+  };
+  Settings options;
+  assets::Library &assets;
+  const assets::ParkingLot &parking;
+  decltype(Landscape::models) &models;
+  decltype(Landscape::substitutes) &substitutes;
+  std::function<void(const std::string &)> warn;
+
+  void place(Region &, const world::Instance &, ModelSamples &);
+  void build(Region &region, ModelSamples &samples, const TerrainMap &map) {
+    if (options.scene) {
+      const auto index = region.tile.index;
+      region.geometry.reserve(region.tile.objects.size() + 3);
+      auto &ground = region.geometry.emplace_back(terrain(
+          map.grid(index), region.tile.layers, region.origin, region.width));
+      ground.source.id = index;
+    }
+    for (const auto &obj : region.tile.objects)
+      place(region, obj, samples);
+    if (options.scene) {
+      static_mesh(region, region.tile.roads, true);
+      static_mesh(region, region.tile.water_mesh, false);
+      for (auto &draw : region.geometry)
+        draw.freeze_materials();
+      // Animated placements are absent from the static mesh scan. Keep
+      // distinct files from the default sample without predicting a phase.
+      std::set<const assets::Model *> visited;
+      std::set<fs::path> files;
+      const auto remember = [&](const fs::path &path, bool linear) {
+        if (!path.empty() && path.native().front() != ':' &&
+            files.insert(path).second)
+          region.animated_images.emplace_back(path, linear);
+      };
+      for (const auto &placement : region.animated) {
+        if (!visited.insert(placement.model.get()).second)
+          continue;
+        const auto it = samples.find(placement.model->info().source);
+        if (it == samples.end())
+          continue;
+        for (const auto &part : it->second.parts)
+          for (const auto &section : part.mesh->parts) {
+            remember(part.material(section.material).texture, false);
+            if (!part.bindings.empty()) {
+              const auto &binding = part.bindings.at(section.material);
+              remember(binding.light_map, true);
+              remember(binding.night_map, false);
+            }
+          }
+      }
+    } else {
+      region.tile.roads = {};
+      region.tile.water_mesh = {};
+    }
+  }
+};
+
 // The background reader owns its terrain and loader caches. The live
 // simulation never reads or publishes from those caches while they mutate.
 struct Landscape::Prefetch {
+  // A lossy hint avoids preparing files that the GPU still holds. Hash
+  // collisions only affect speculative work. Demand uses exact file paths.
+  struct Demand {
+    std::array<std::atomic<std::size_t>, 8192> recent{};
+    static std::size_t key(const fs::path &path, assets::Season season) {
+      return fs::hash_value(path) ^
+             (static_cast<std::size_t>(season) * 16777619u);
+    }
+    void note(const fs::path &path, assets::Season season, bool resident) {
+      auto id = key(path, season);
+      auto &slot = recent[id % recent.size()];
+      if (resident)
+        slot.store(id, std::memory_order_relaxed);
+      else
+        slot.compare_exchange_strong(id, 0, std::memory_order_relaxed);
+    }
+    bool seen(const fs::path &path, assets::Season season) const {
+      const auto id = key(path, season);
+      return recent[id % recent.size()].load(std::memory_order_relaxed) == id;
+    }
+  };
+  std::shared_ptr<Demand> demand;
   TerrainMap map;
   Content content;
   fs::path folder;
   std::optional<std::chrono::year_month_day> date;
   std::optional<world::Loader> loader;
-  std::optional<Point3> previous;
   std::size_t index{};
   assets::Library assets;
   std::stop_source stop;
+  using Pixels = std::map<fs::path, std::shared_ptr<const Image>>;
+  Pixels published;
+  std::future<void> retiring;
+  assets::Season published_season{};
+  assets::Season season_in_flight{};
+  std::mutex upcoming_mutex;
+  std::deque<render::Frame::UpcomingImage> upcoming;
   struct Result {
-    world::Tile tile;
-    std::map<fs::path, std::shared_ptr<const assets::Model>> models;
+    Region region;
+    decltype(Landscape::models) models;
+    decltype(Landscape::substitutes) substitutes;
+    std::vector<std::string> warnings;
+    std::optional<Assembly::Settings> completed;
     ModelSamples samples;
+    Pixels pixels;
+    std::size_t bytes{};
+    bool finished{};
+    assets::Season season{};
   };
   // Destroy the future before its reader and map, joining any active task.
   std::future<Result> pending;
@@ -162,13 +267,39 @@ struct Landscape::Prefetch {
       : map(source), content(content), folder(folder), date(date),
         assets(library) {}
   ~Prefetch() { stop.request_stop(); }
-  Result read(std::size_t index, std::stop_token requested_stop) {
+  void retire() {
+    // A tile can leave tens of MiB of decoded pixels after publication.
+    // Detach the references before the next tick, letting a worker release
+    // the allocations without borrowing any mutable landscape state.
+    if (published.size() >= 8 &&
+        (!retiring.valid() || retiring.wait_for(std::chrono::seconds(0)) ==
+                                  std::future_status::ready)) {
+      try {
+        retiring =
+            std::async(std::launch::async,
+                       [pixels = std::exchange(published, {})]() mutable {
+                         pixels.clear();
+                       });
+      } catch (const std::system_error &) {
+        // The temporary owner releases the references on this thread.
+      }
+    }
+    published.clear();
+  }
+  Result read(std::size_t index, std::stop_token requested_stop,
+              assets::Season season, bool textures,
+              const assets::ParkingLot &parking, Assembly::Settings options,
+              Point3 origin) {
     if (!loader)
       loader.emplace(content, folder, map, date);
     Result result;
-    result.tile = loader->load(index);
+    auto &region = result.region;
+    region.origin = origin;
+    region.width = map.tiles.at(index).width;
+    region.tile = loader->load(index);
+    result.season = season;
     std::set<fs::path> visited;
-    for (const auto &obj : result.tile.objects) {
+    for (const auto &obj : region.tile.objects) {
       if (requested_stop.stop_requested())
         break;
       if (obj.carpark_p || obj.editor_only || obj.file.empty() ||
@@ -186,6 +317,70 @@ struct Landscape::Prefetch {
         // Demand preparation handles missing or unreadable definitions.
       }
     }
+    if (requested_stop.stop_requested())
+      return result;
+    Assembly assembly{
+        options,
+        assets,
+        parking,
+        result.models,
+        result.substitutes,
+        [&](const auto &text) { result.warnings.push_back(text); }};
+    assembly.build(region, result.samples, map);
+    result.completed = options;
+    result.samples.clear();
+
+    // Retain a bounded set of CPU pixels until the streaming boundary.
+    // Use the actual parked liveries and placement-specific material overrides.
+    if (textures) {
+      constexpr std::size_t budget = 96u << 20;
+      std::size_t remaining = budget;
+      std::set<fs::path> files;
+      const auto warm = [&](const fs::path &path, bool linear = false) {
+        if (path.empty() || path.native().front() == ':' ||
+            !files.insert(path).second || demand->seen(path, season))
+          return;
+        try {
+          auto pixels = assets.image(path, season);
+          if (pixels && pixels->rgba.size() <= remaining) {
+            remaining -= pixels->rgba.size();
+            result.bytes += pixels->rgba.size();
+            result.pixels.emplace(path, pixels);
+            std::lock_guard lock(upcoming_mutex);
+            upcoming.push_back({path, std::move(pixels), linear});
+          }
+        } catch (const std::exception &) {
+          // Report missing or damaged images only if actually requested.
+        }
+      };
+      for (const auto &layer : region.tile.layers) {
+        if (requested_stop.stop_requested())
+          return result;
+        warm(layer.mask, true);
+      }
+      for (const auto layer : {render::Layer::Parked, render::Layer::Roads,
+                               render::Layer::Scenery}) {
+        for (const auto &draw : region.geometry) {
+          if (requested_stop.stop_requested() || !remaining)
+            return result;
+          if (layer == render::Layer::Parked &&
+              remaining <= budget - (24u << 20))
+            break;
+          if (draw.source.layer == layer)
+            for (const auto &section : draw.mesh->parts) {
+              if (requested_stop.stop_requested() || !remaining)
+                return result;
+              warm(draw.material(section.material).texture);
+            }
+        }
+      }
+      for (const auto &[path, linear] : region.animated_images) {
+        if (requested_stop.stop_requested() || !remaining)
+          return result;
+        warm(path, linear);
+      }
+    }
+    result.finished = true;
     return result;
   }
 };
@@ -246,9 +441,14 @@ Landscape::Landscape(const Content &content, const Selection &s,
   traffic.set_time(options.time);
   // Editor projects may replace terrain grids or definitions. Their live
   // loader stays authoritative; installed maps can use an independent reader.
-  if (options.needs_scene() && !options.project)
-    prefetch = std::make_unique<Prefetch>(content, s.map, map,
+  if (options.needs_scene() && !options.project) {
+    auto demand = std::make_shared<Prefetch::Demand>();
+    for (auto &reader : readers) {
+      reader = std::make_unique<Prefetch>(content, s.map, map,
                                           opt.selection.service_date, assets);
+      reader->demand = demand;
+    }
+  }
 }
 
 Spawn Landscape::spawn(std::size_t index) const {
@@ -300,9 +500,9 @@ std::vector<DepotSite> Landscape::sites(const world::Tile &tile,
   return result;
 }
 
-void Landscape::place(Region &region, const world::Instance &obj,
-                      ModelSamples &samples) {
-  if (obj.carpark_p && (options.needs_scene() || options.collisions)) {
+void Landscape::Assembly::place(Region &region, const world::Instance &obj,
+                                ModelSamples &samples) {
+  if (obj.carpark_p && (options.scene || options.collisions)) {
     try {
       const auto marker = obj.labels.empty()
                               ? std::string_view{}
@@ -312,7 +512,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
       const auto pose = Mat4::translation(region.origin) * obj.transform;
       if (!parts.empty())
         ++region.parked;
-      if ((options.collisions || (options.needs_scene() && options.shadows)) &&
+      if ((options.collisions || (options.scene && options.shadows)) &&
           !parts.empty()) {
         constexpr auto high = std::numeric_limits<float>::max();
         Point3 lo{high, high, high}, hi{-high, -high, -high};
@@ -329,7 +529,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
           region.parked_bodies.push_back(
               {obj.id, pose, size, (hi + lo) * .5f, obj.complexity});
       }
-      if (options.needs_scene())
+      if (options.scene)
         for (auto &part : parts) {
           auto &draw = region.geometry.emplace_back(
               draw_instance(pose, std::move(part)));
@@ -341,8 +541,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
     }
     return;
   }
-  if (obj.editor_only || obj.file.empty() ||
-      (!options.needs_scene() && !obj.surface))
+  if (obj.editor_only || obj.file.empty() || (!options.scene && !obj.surface))
     return;
   auto transform = Mat4::translation(region.origin) * obj.transform;
   bool found = false;
@@ -359,8 +558,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
                 model->info(),
                 obj.id ^ (static_cast<unsigned>(obj.repetition) * 0x9e3779b9u) ^
                     options.seed);
-      const bool dynamic =
-          options.needs_scene() && dynamic_scenery(*model, obj.signal);
+      const bool dynamic = options.scene && dynamic_scenery(*model, obj.signal);
       if (dynamic) {
         std::optional<render::Bounds> bound;
         if (const auto local = model->scenery_bounds()) {
@@ -419,7 +617,7 @@ void Landscape::place(Region &region, const world::Instance &obj,
       if (obj.surface)
         for (const auto &part : parts)
           region.tile.surfaces.add(*part.mesh, obj.transform * part.transform);
-      if (options.needs_scene() && !dynamic) {
+      if (options.scene && !dynamic) {
         const auto set_placement = [&](render::Draw &draw) {
           draw.placement = obj.id;
           draw.complexity = obj.surface ? 0 : obj.complexity;
@@ -463,12 +661,12 @@ void Landscape::place(Region &region, const world::Instance &obj,
         return;
       const auto &emitters = model->info().emitters;
       bool plume =
-          options.needs_scene() &&
+          options.scene &&
           std::any_of(emitters.begin(), emitters.end(), [](const auto &e) {
             return e.supported() && e.frequency.mean.constant > 0;
           });
       if (!found && options.standins &&
-          (!obj.surface || (obj.petrolstation && options.needs_scene()))) {
+          (!obj.surface || (obj.petrolstation && options.scene))) {
         auto [pos, fresh] = substitutes.try_emplace(obj.file);
         if (fresh) {
           if (obj.petrolstation)
@@ -527,15 +725,49 @@ Region Landscape::load(std::size_t index) {
   region.origin = origins.at(index);
   region.width = map.tiles.at(index).width;
   ModelSamples samples;
-  if (prefetch && prefetch->pending.valid() && prefetch->index == index) {
+  const auto prepared = std::ranges::find_if(readers, [&](const auto &reader) {
+    return reader && reader->pending.valid() && reader->index == index &&
+           !reader->stop.stop_requested();
+  });
+  if (prepared != readers.end()) {
+    auto &prefetch = *prepared;
     try {
       // If the vehicle reaches the tile early, publish the work completed so
       // far and finish remaining model preparation on the regular workers.
       prefetch->stop.request_stop();
       auto result = prefetch->pending.get();
-      region.tile = std::move(result.tile);
-      models.merge(result.models);
-      samples = std::move(result.samples);
+      if (options.verbose)
+        std::clog << "Stream tile=" << index
+                  << " models=" << result.models.size()
+                  << " decoded=" << result.pixels.size()
+                  << " bytes=" << result.bytes
+                  << " queued=" << prefetch->upcoming.size()
+                  << " finished=" << result.finished << '\n';
+      prefetch->upcoming.clear();
+      prefetch->published = std::move(result.pixels);
+      prefetch->published_season = result.season;
+      if (result.completed == Assembly::Settings(options) &&
+          std::ranges::none_of(result.substitutes, [&](const auto &entry) {
+            return substitutes.contains(entry.first);
+          })) {
+        models.merge(result.models);
+        substitutes.merge(result.substitutes);
+        for (const auto &text : result.warnings)
+          warn(text);
+        auto &ready = result.region;
+        ready.depots = sites(ready.tile, ready.origin);
+        for (const auto &w : ready.tile.warnings)
+          warn(w);
+        return std::move(ready);
+      }
+      if (result.completed) {
+        // Live settings or an earlier substitute choice changed while loading.
+        region.tile = loader.load(index);
+      } else {
+        region.tile = std::move(result.region.tile);
+        models.merge(result.models);
+        samples = std::move(result.samples);
+      }
     } catch (const std::exception &) {
       // Preserve the ordinary loader's error path if speculative I/O failed.
       region.tile = loader.load(index);
@@ -546,13 +778,8 @@ Region Landscape::load(std::size_t index) {
   if (options.project)
     options.project->apply(region.tile, map);
   region.depots = sites(region.tile, region.origin);
-  if (options.needs_scene()) {
-    if (options.project)
-      region.painted_masks = options.project->paint(region.tile, map);
-    region.geometry.push_back(terrain(map.grid(index), region.tile.layers,
-                                      region.origin, region.width));
-    region.geometry.back().source.id = index;
-  }
+  if (options.needs_scene() && options.project)
+    region.painted_masks = options.project->paint(region.tile, map);
   // Configuration and visible mesh preparation are independent between
   // distinct models. Publish the results before placing objects in authored
   // order. Collision, traffic and GPU resources remain on the caller thread.
@@ -613,24 +840,73 @@ Region Landscape::load(std::size_t index) {
                         ModelSample{std::move(prepared[i].sample), {}, {}});
       }
   }
-  for (const auto &obj : region.tile.objects)
-    place(region, obj, samples);
+  Assembly assembly{Assembly::Settings(options),
+                    assets,
+                    parking,
+                    models,
+                    substitutes,
+                    [this](const auto &text) { warn(text); }};
+  assembly.build(region, samples, map);
   for (const auto &w : region.tile.warnings)
     warn(w);
-  if (options.needs_scene()) {
-    static_mesh(region, region.tile.roads, true);
-    static_mesh(region, region.tile.water_mesh, false);
-    for (auto &draw : region.geometry)
-      draw.freeze_materials();
-  } else {
-    region.tile.roads = {};
-    region.tile.water_mesh = {};
-  }
   return region;
 }
 
-void Landscape::stream(Point3 focus, const Progress &progress) {
+std::shared_ptr<const Image> Landscape::image(const fs::path &path,
+                                              assets::Season season) const {
+  for (const auto &reader : readers)
+    if (reader && reader->published_season == season) {
+      const auto &files = reader->published;
+      if (const auto it = files.find(path); it != files.end())
+        return it->second;
+    }
+  return assets.image(path, season);
+}
+
+render::ImageResidency Landscape::image_residency(assets::Season season) const {
+  if (!readers.front())
+    return {};
+  return [demand = readers.front()->demand, season](const fs::path &file,
+                                                    bool resident) {
+    demand->note(file, season, resident);
+  };
+}
+
+void Landscape::upcoming_images(render::Frame &frame, assets::Season season) {
+  // The simulation only polls the two readers. Turning, a slow decoder or
+  // a change of season must never hold up a display frame.
+  for (auto &reader : readers) {
+    if (!reader || !reader->pending.valid() || reader->stop.stop_requested() ||
+        reader->season_in_flight != season)
+      continue;
+    std::unique_lock lock(reader->upcoming_mutex, std::try_to_lock);
+    if (!lock || reader->upcoming.empty())
+      continue;
+    auto &next = reader->upcoming.front();
+    frame.upcoming.push_back(std::move(next));
+    reader->upcoming.pop_front();
+  }
+  // Visit one installed path at a time. An index can wrap safely if the
+  // active regions change between frames.
+  auto cursor = next_animated_image;
+  for (const auto &[index, region] : loaded) {
+    if (cursor < region.animated_images.size()) {
+      const auto &[file, linear] = region.animated_images[cursor];
+      frame.upcoming.push_back({file, {}, linear});
+      ++next_animated_image;
+      return;
+    }
+    cursor -= region.animated_images.size();
+  }
+  next_animated_image = 0;
+}
+
+void Landscape::stream(Point3 focus, const Progress &progress,
+                       assets::Season season) {
   observer = focus;
+  for (auto &reader : readers)
+    if (reader)
+      reader->retire();
   std::vector<std::pair<float, std::size_t>> todo;
   bool changed = false;
   for (std::size_t i = 0; i < map.tiles.size(); ++i) {
@@ -688,13 +964,21 @@ void Landscape::stream(Point3 focus, const Progress &progress) {
   }
   if (progress)
     progress("Preparing vehicle", 1);
-  prefetch_next(focus);
+  prefetch_next(focus, season);
 }
 
-void Landscape::prefetch_next(Point3 focus) {
-  if (!prefetch)
+void Landscape::anticipate(Point3 focus, assets::Season season) {
+  if (!readers.front() || !previous_focus)
     return;
-  const auto previous = std::exchange(prefetch->previous, focus);
+  const auto travel = focus - *previous_focus;
+  if (travel.x * travel.x + travel.z * travel.z >= 8 * 8)
+    prefetch_next(focus, season);
+}
+
+void Landscape::prefetch_next(Point3 focus, assets::Season season) {
+  if (!readers.front())
+    return;
+  const auto previous = std::exchange(previous_focus, focus);
   if (!previous)
     return;
   auto travel = focus - *previous;
@@ -703,57 +987,73 @@ void Landscape::prefetch_next(Point3 focus) {
   if (distance < 1)
     return;
   if (distance > 128.f) {
-    // Teleport and save restoration do not predict a driving direction.
-    prefetch->stop.request_stop();
+    // Teleports and save restoration do not predict a driving direction.
+    for (auto &reader : readers)
+      reader->stop.request_stop();
     return;
   }
   const auto predicted = focus + travel * (96.f / distance);
   const float boundary = options.range + 40.f;
-  const auto upcoming = [&](std::size_t i) {
-    const auto &tile = map.tiles[i];
-    return tile.available() && !loaded.contains(i) &&
-           !unavailable.contains(i) &&
-           distance_xz(focus, origins[i], tile.width) > boundary &&
-           distance_xz(predicted, origins[i], tile.width) <= boundary;
-  };
-  if (prefetch->pending.valid()) {
-    if (prefetch->pending.wait_for(std::chrono::seconds(0)) !=
-        std::future_status::ready) {
-      if (!upcoming(prefetch->index))
-        prefetch->stop.request_stop();
-      return;
-    }
-    if (upcoming(prefetch->index))
-      return;
-    // A turn or teleport can make the speculative tile unnecessary.
-    try {
-      prefetch->pending.get();
-    } catch (const std::exception &) {
-    }
-  }
-  std::optional<std::pair<float, std::size_t>> nearest;
+  std::vector<std::pair<float, std::size_t>> candidates;
   for (std::size_t i = 0; i < map.tiles.size(); ++i) {
-    if (!upcoming(i))
-      continue;
     const auto &tile = map.tiles[i];
-    const auto candidate =
-        std::pair{distance_xz(focus, origins[i], tile.width), i};
-    if (!nearest || candidate < *nearest)
-      nearest = candidate;
+    if (!tile.available() || loaded.contains(i) || unavailable.contains(i))
+      continue;
+    const float gap = distance_xz(focus, origins[i], tile.width) - boundary;
+    // Between stream calls a tile can already be inside the demand radius.
+    // Keep preparing it until the normal publication tick consumes it.
+    if (gap <= 96.f && (gap <= 33.f || distance_xz(predicted, origins[i],
+                                                   tile.width) <= boundary))
+      candidates.emplace_back(gap, i);
   }
-  if (nearest) {
-    prefetch->index = nearest->second;
-    // At most one tile is speculative. It is never inserted into traffic,
-    // collision or the visible scene until stream() requests it normally.
+  // A turn can bring two adjacent tiles into view on the same tick. Keep
+  // the nearest pair and allow a retiring reader to finish without waiting.
+  std::ranges::sort(candidates);
+  if (candidates.size() > readers.size())
+    candidates.resize(readers.size());
+  for (auto &reader : readers) {
+    if (!reader->pending.valid())
+      continue;
+    const auto found = std::ranges::find(
+        candidates, reader->index, &std::pair<float, std::size_t>::second);
+    if (found != candidates.end() && !reader->stop.stop_requested()) {
+      candidates.erase(found);
+      continue;
+    }
+    reader->stop.request_stop();
+    if (reader->pending.wait_for(std::chrono::seconds(0)) ==
+        std::future_status::ready) {
+      try {
+        reader->pending.get();
+      } catch (const std::exception &) {
+      }
+    }
+  }
+  for (auto &reader : readers) {
+    if (candidates.empty())
+      break;
+    if (reader->pending.valid())
+      continue;
+    reader->index = candidates.front().second;
+    if (options.verbose)
+      std::clog << "Preparing tile=" << reader->index
+                << " gap_m=" << candidates.front().first << '\n';
+    candidates.erase(candidates.begin());
     try {
-      prefetch->stop = std::stop_source{};
-      prefetch->pending = std::async(
-          std::launch::async, [reader = prefetch.get(), index = prefetch->index,
-                               token = prefetch->stop.get_token()] {
-            return reader->read(index, token);
+      reader->stop = std::stop_source{};
+      reader->season_in_flight = season;
+      reader->upcoming.clear();
+      reader->pending = std::async(
+          std::launch::async, [owner = reader.get(), index = reader->index,
+                               token = reader->stop.get_token(), season,
+                               textures = !options.headless, cars = parking,
+                               settings = Assembly::Settings(options),
+                               origin = origins[reader->index]] {
+            return owner->read(index, token, season, textures, cars, settings,
+                               origin);
           });
     } catch (const std::system_error &) {
-      // The synchronous demand path remains available without a worker.
+      // Demand loading is always available without a worker.
     }
   }
 }
@@ -872,9 +1172,11 @@ void Landscape::render_static(render::Frame &f, StaticDraws *reuse) const {
     if (reuse->revision == revision &&
         reuse->complexity == options.max_complexity &&
         reuse->regions == selected && f.draws.size() >= reuse->count) {
-      // Dynamic draws are regenerated each frame. Static draws keep their
-      // ownership and original submission order until this selection changes.
-      f.draws.resize(reuse->count);
+      // Discard actors and the cab. Only the caller can validate the
+      // placement, model inputs and order of the previous animated range.
+      if (reuse->animated_count > f.draws.size() - reuse->count)
+        reuse->animated_count = 0;
+      f.draws.resize(reuse->count + reuse->animated_count);
       return;
     }
     f.draws.clear();

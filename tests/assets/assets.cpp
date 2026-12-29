@@ -1,6 +1,7 @@
 #include "assets/assets.hpp"
 #include "assets/ground_light.hpp"
 #include "assets/instruments.hpp"
+#include "assets/livery.hpp"
 #include "assets/masonry.hpp"
 #include "assets/standins.hpp"
 
@@ -175,7 +176,109 @@ Data dds(std::string_view code) {
     return b;
 }
 
+void uncompressed_rows(const Fixture& f) {
+    const Content content(f.root);
+    Library library(content);
+    // Odd widths exercise padding and the tail of a vectorized row.
+    for (bool bitmap : {false, true})
+        for (bool top : {false, true})
+            for (unsigned bytes : {3u, 4u})
+                for (unsigned width : {1u, 2u, 3u, 4u, 33u, 258u}) {
+                    const auto path = std::string(top ? "top-" : "bottom-") +
+                        std::to_string(bytes) + "-" + std::to_string(width) +
+                        (bitmap ? ".bmp" : ".tga");
+                    constexpr unsigned height = 3;
+                    const unsigned pad = bitmap ? (4 - (width * bytes) % 4) % 4 : 0;
+                    const bool sparse_alpha = width > 2;
+                    Data file;
+                    if (bitmap) {
+                        file.append("BM");
+                        file.dword(54 + height * (width * bytes + pad));
+                        file.dword(0); file.dword(54); file.dword(40);
+                        file.dword(width); file.dword(top ? 0u - height : height);
+                        file.word(1); file.word(bytes * 8); file.append(24, '\0');
+                    } else {
+                        file.byte(2); file.byte(0); file.byte(2); file.append(9, '\0');
+                        file.word(width); file.word(height); file.byte(bytes * 8);
+                        file.byte(top ? 32 : 0); file.append("id");
+                    }
+                    std::vector<std::uint8_t> expected(4 * width * height);
+                    for (unsigned row = 0; row < height; ++row) {
+                        const auto y = top ? row : height - 1 - row;
+                        for (unsigned x = 0; x < width; ++x) {
+                            const auto p = 4 * (y * width + x);
+                            expected[p] = static_cast<std::uint8_t>(x);
+                            expected[p + 1] = static_cast<std::uint8_t>(y);
+                            expected[p + 2] = static_cast<std::uint8_t>(3 * x + y);
+                            const auto alpha = sparse_alpha && row == 2 && x == width - 1 ? 91u : 0u;
+                            expected[p + 3] = static_cast<std::uint8_t>(
+                                bytes == 3 || (bitmap && !sparse_alpha) ? 255u : alpha);
+                            file.byte(expected[p + 2]); file.byte(expected[p + 1]); file.byte(expected[p]);
+                            if (bytes == 4) file.byte(alpha);
+                        }
+                        file.append(pad, 'X');
+                    }
+                    f.put(path, file);
+                    check(library.image(path)->rgba == expected, "pixel order and alpha " + path);
+                    file.pop_back();
+                    f.put("short-" + path, file);
+                    rejected([&] { library.image("short-" + path); },
+                             bitmap ? "truncated BMP" : "unexpected end");
+                }
+}
+
+void tga_packets(const Fixture& f) {
+    const Content content(f.root);
+    Library library(content);
+    constexpr unsigned width=13, height=21;
+    for(unsigned channels:{3u,4u}) for(unsigned origin:{0u,16u,32u,48u}) {
+        const auto path="packet-"+std::to_string(channels)+"-"+std::to_string(origin)+".tga";
+        Data file;
+        file.resize(12,0);
+        file[2]=10;
+        file.word(width); file.word(height); file.byte(channels*8); file.byte(origin);
+        unsigned count=0;
+        std::vector<std::uint8_t> expected(width*height*4);
+        auto add=[&](bool repeat,unsigned n) {
+            file.byte((repeat?128u:0u)+n-1);
+            const auto first=count;
+            for(unsigned j=0;j<n;++j,++count) {
+                const auto v=repeat?first:count;
+                if(!repeat || !j) {
+                    file.byte(v); file.byte(v+7); file.byte(3*v);
+                    if(channels==4) file.byte(5*v);
+                }
+                const auto col=count%width, row=count/width;
+                const auto x=origin&16?width-1-col:col;
+                const auto y=origin&32?row:height-1-row;
+                const auto p=4*(y*width+x);
+                expected[p]=static_cast<std::uint8_t>(3*v);
+                expected[p+1]=static_cast<std::uint8_t>(v+7);
+                expected[p+2]=static_cast<std::uint8_t>(v);
+                expected[p+3]=static_cast<std::uint8_t>(channels==4?5*v:255);
+            }
+        };
+        add(false,128); add(true,128); add(true,1);
+        const auto last=file.size();
+        add(false,16);
+        check(count==width*height,"TGA fixture fills all rows");
+        f.put(path,file);
+        check(library.image(path)->rgba==expected,"cross-row TGA packets "+path);
+        file.pop_back();
+        f.put("short-"+path,file);
+        rejected([&]{library.image("short-"+path);},"unexpected end");
+        file[last]=16; // A 17-pixel packet cannot fit the final 16 pixels.
+        f.put("overrun-"+path,file);
+        rejected([&]{library.image("overrun-"+path);},"packet exceeds image");
+        file.resize(18+1+128*channels+channels);
+        f.put("run-short-"+path,file);
+        rejected([&]{library.image("run-short-"+path);},"unexpected end");
+    }
+}
+
 void images(const Fixture& f) {
+    uncompressed_rows(f);
+    tga_packets(f);
     f.put("Art/Texture/Grass.dds", dds("DXT1"));
     f.put("Art/Texture/Grass.bmp", bmp());
     f.put(u8"Art/Texture/Kübel.tga", tga());
@@ -491,6 +594,21 @@ void texture_opacity(const Fixture& f) {
     check(near(controller->instances({{"signcontroller_alphascale", 0}}).at(0).material(0).diffuse[3], 0),
           "explicit screen opacity remains authoritative");
     const auto glass = lib.mesh("Art/Model/glass.o3d");
+    f.put("Art/Model/paint.o3d", o3d(1, false, false, -1, {"Grass.bmp", .99f}, {"Grass.bmp", .3f}));
+    f.put("Art/Paint.sco", "[mesh]\npaint.o3d\n[matl]\nGrass.bmp\n0\n"
+                          "[matl_envmap]\nGrass.bmp\n10\n[matl_transmap]\n\n"
+                          "[matl]\nGrass.bmp\n1\n[matl_envmap]\nGrass.bmp\n10\n"
+                          "[matl_transmap]\n\n[matl_alpha]\n2\n");
+    const auto paint = lib.model("Art/Paint.sco")->instances().at(0);
+    check(near(paint.material(0).diffuse[3], 1) && !paint.material(0).blend &&
+          near(paint.bindings[0].reflection, 10) && paint.material(1).blend &&
+          near(paint.material(1).diffuse[3], .3f),
+          "empty paint transparency map preserves gloss and explicit blending");
+    f.put("Art/PaintLod.sco", "[mesh]\npaint.o3d\n[matl]\nGrass.bmp\n0\n"
+                             "[matl_envmap]\nGrass.bmp\n1\n[matl_envmap_mask]\nGrass.bmp\n");
+    const auto lod_paint = lib.model("Art/PaintLod.sco")->instances().at(0);
+    check(near(lod_paint.material(0).diffuse[3], 1) && !lod_paint.material(0).blend &&
+          !lod_paint.bindings[0].environment_mask.empty(), "masked distant paint stays opaque");
     check(near(glass->materials[0].diffuse[3], .3f) && glass->materials[0].blend &&
           near(glass->materials[1].diffuse[3], 0) && glass->materials[1].alpha_test,
           "partial opacity and invisible control planes preserved");
@@ -637,6 +755,9 @@ origin_rot_y
     check(library.model("Art/SAMPLE.BUS") == model && library.warnings().empty(), "model sharing");
     const auto& info = model->info();
     check(info.name == "Example Shuttle" && info.mesh_count == 3 && info.lod_thresholds.size() == 2, "bus and CFG");
+    const auto threshold=info.lod_thresholds.front();
+    check(info.lod_index(threshold)==0 && info.lod_index(std::nextafter(threshold,0.f))==1,
+          "cached and sampled LOD use the exact authored threshold");
     check(info.bounds && near(info.bounds->minimum.z, -5) && near(info.bounds->maximum.y, 4), "OMSI bounds basis");
     check(info.text_textures.at(0).orientation == 3 && info.text_textures[0].grid == 2 &&
           info.script_textures.at(0) == std::pair{256, 64}, "texture slots");
@@ -646,6 +767,17 @@ origin_rot_y
     check(cabin.size() == 1 && cabin[0].mouse_event == "Button", "view mask and LOD boundary");
     const auto moved = cabin[0].transform.point({0, 2, 0});
     check(near(moved.x, 10) && near(moved.y, 1) && near(moved.z, 1), "parent and origin rotation");
+    {
+        // The shared rotation basis belongs to the model. The sampled
+        // amount and parent transform may differ between two users of it.
+        auto other=vars;
+        other["angle"]=-.5f;
+        const auto second=model->instances(other,.2f,View::Cab).at(0).transform;
+        check(second.m!=cabin[0].transform.m &&
+              model->instances(other,.2f,View::Cab).at(0).transform.m==second.m &&
+              model->instances(vars,.2f,View::Cab).at(0).transform.m==cabin[0].transform.m,
+              "interleaved model instances preserve independent rotations");
+    }
     const auto& painted = cabin[0].material(0);
     check(painted.blend && near(painted.emissive.x, 1) && near(painted.power, 2), "selected material");
     check(cabin[0].bindings.at(0).text_index == 0 && cabin[0].bindings.at(0).script_alpha_index == 1 &&
@@ -670,6 +802,45 @@ origin_rot_y
     vars["enabled"] = .8f;
     check(near(model->animate(pose, .1f, vars, 1, View::Cab).at(0).transform.m[12], .8f),
           "hidden animation advances parent pose history");
+    {
+        InstanceLayout layout;
+        Pose cached,independent;
+        std::vector<Instance> parts;
+        auto inputs=vars;
+        const auto sample=[&](bool refresh,float dt=.1f,View view=View::Cab,float ratio=1) {
+            const auto expected=model->animate(independent,dt,inputs,ratio,view);
+            auto result=model->animated_instances(layout,cached,dt,inputs,ratio,view);
+            check(bool(result)==refresh,"animated layout replacement");
+            if(result) parts=std::move(*result);
+            check(parts.size()==expected.size() && layout.transforms().size()==parts.size(),
+                  "animated layout visibility");
+            for(std::size_t i=0;i<parts.size();++i)
+                check(layout.transforms()[i].m==expected[i].transform.m &&
+                      parts[i].mesh==expected[i].mesh && parts[i].mouse_event==expected[i].mouse_event &&
+                      parts[i].bindings==expected[i].bindings && parts[i].materials==expected[i].materials,
+                      "animated pose, painted materials and click event match live evaluation");
+        };
+        sample(true);
+        sample(false);
+        inputs["angle"]=.4f;
+        sample(false,0);
+        inputs["enabled"]=0;
+        sample(true);
+        sample(false);
+        inputs["enabled"]=1;
+        sample(true);
+        inputs["wet"]=.75f;
+        sample(true,0);
+        inputs["state"]=1;
+        sample(true);
+        sample(true,.1f,View::Exterior);
+        sample(true,.1f,View::Exterior,.1f);
+        sample(true);
+        cached=independent={};
+        sample(false);
+        rejected([&] { model->animated_instances(layout,cached,-1,inputs,1,View::Cab); },
+                 "invalid animation step");
+    }
     check(near(model->instances(vars, .1f).at(0).transform.m[13], 18), "far LOD and origin_rot_y");
     auto tree = library.model("Art/tree.sco");
     check(tree->info().tree && tree->info().fixed && tree->instances().size() == 1 &&
@@ -1085,6 +1256,10 @@ void terrain_lighting(const Fixture& f) {
 }
 
 void scenery_time_inputs(const Fixture& f) {
+    f.put("Art/Pulse.sco", "[mesh]\none.o3d\n[visible]\nRW_flash\n1\n");
+    f.put("Art/Shift.sco", "[mesh]\none.o3d\n[newanim]\nanim_trans\nRW_flash\n1\n");
+    f.put("Art/Lens.sco", "[mesh]\none.o3d\n[matl]\nGrass.bmp\n0\n[matl_lightmap]\nGrass.bmp\nrw_flash\n");
+    f.put("Art/PulseLamp.sco", "[mesh]\none.o3d\n[interiorlight]\nrw_flash\n2\n255\n230\n200\n1\n0\n2\n");
     f.put("Art/Werbeuhr.sco", "[mesh]\none.o3d\n[newanim]\nanim_rot\nClock_Hand_Minute\n1\n");
     f.put("Art/Uhrenwuerfel.sco", "[mesh]\none.o3d\n[newanim]\nanim_rot\nClock_Hand_Hour\n1\n");
     f.put("Art/Haybale.sco", "[groups]\n1\nAgriculture\n[mesh]\nprotected.o3d\n[visible]\nsommerhalbjahr\n1\n");
@@ -1095,6 +1270,11 @@ void scenery_time_inputs(const Fixture& f) {
                             "[matl_item]\n[matl_lightmap]\nGrass.bmp\n\n");
     Library library{Content(f.root)};
     Numbers vars;
+    for(const auto* name : {"Art/Pulse.sco","Art/Shift.sco","Art/Lens.sco","Art/PulseLamp.sco"})
+        check(library.model(name)->info().roadwork_flash,
+              "roadwork affects visibility, animation, material or emitted light");
+    check(!library.model("Art/Shelter.sco")->info().roadwork_flash,
+          "independent light switches do not follow roadwork flashes");
     for (const auto* name : {"Art/Werbeuhr.sco","Art/Uhrenwuerfel.sco"}) {
         const auto model=library.model(name);
         const auto& info=model->info();
@@ -1493,6 +1673,8 @@ glow
                                         "[item]\nBlue\nwindows\nGlass\\layer.tga\n");
     f.put("Art/Texture/Repaints/Skin.bmp", bmp());
     f.put("Art/Texture/Repaints/glass/Layer.tga", tga());
+    f.put("Art/Model/exterior.cfg", "[mesh]\none.o3d\n[viewpoint]\n1\n[visible]\nenabled\n1\n"
+          "[newanim]\nanim_trans\nslide\n.2\n");
     const Content c(f.root);
     Library lib(c);
     const auto model = lib.model("Art/Model/Fixture.cfg");
@@ -1500,6 +1682,84 @@ glow
     check(items.size() == 1 && items[0].textures.size() == 2 && items[0].group == "Body color" &&
           items[0].variables.at("mirror") == 1, "CTI material and variable grouping");
     Numbers vars{{"lamp", 1}, {"button", 1}, {"glow", .5f}};
+    {
+        LightLayout layout;
+        auto controls=vars;
+        auto compare=[&](const auto& selected,float ratio,View view) {
+            const auto actual=selected->sample_lights(layout,controls,ratio,view);
+            const auto expected=selected->lights(controls,ratio,view);
+            check(actual.size()==expected.size(),"light layout count");
+            for(std::size_t i=0;i<actual.size();++i)
+                check(actual[i].position==expected[i].position && actual[i].direction==expected[i].direction &&
+                      actual[i].kind==expected[i].kind && actual[i].intensity==expected[i].intensity &&
+                      actual[i].texture==expected[i].texture,"light attachment, switch and sampling order");
+        };
+        compare(model,1,View::AI);
+        controls["wheel_rot"]=1;
+        compare(model,1,View::AI);
+        controls["button"]=.6f;
+        compare(model,1,View::AI);
+        controls.erase("lamp");
+        compare(model,1,View::AI);
+        controls["glow"]=1;
+        compare(model,1,View::AI);
+        f.put("Art/Model/Levels.cfg","[lod]\n.2\n[mesh]\none.o3d\n[viewpoint]\n1\n"
+              "[maplight]\n1\n2\n4\n.5\n.8\n1\n2.5\n[lod]\n0\n[mesh]\none.o3d\n");
+        const auto levels=lib.model("Art/Model/Levels.cfg");
+        compare(levels,1,View::Exterior);
+        compare(levels,.1f,View::Exterior);
+        compare(levels,1,View::Exterior);
+        compare(levels,1,View::AI);
+        compare(model,1,View::AI);
+    }
+    {
+        InstanceLayout pose;
+        auto initial=model->road_instances(pose,vars,1);
+        check(initial && initial->size()==1 && initial->front().bindings[0].night_active,
+              "first road sample publishes selected materials");
+        auto controls=vars;
+        controls["button"]=.25f;
+        check(!model->road_instances(pose,controls,1) && pose.transforms().size()==1 &&
+              pose.transforms()[0].m==model->instances(controls,1,View::AI).at(0).transform.m &&
+              pose.transforms()[0].m!=initial->front().transform.m,
+              "road animation updates without replacing paint");
+        controls["lamp"]=0;
+        auto change=model->road_instances(pose,controls,1);
+        check(change && !change->front().bindings[0].night_active,
+              "road material selector invalidates cached lamp state");
+        controls["deck"]=1;
+        change=model->road_instances(pose,controls,1);
+        check(change && change->front().bindings[0].extra_light_maps.size()==1,
+              "road extra light channel is part of the material key");
+        controls.erase("deck");
+        change=model->road_instances(pose,controls,1);
+        check(change && change->front().bindings[0].extra_light_maps.empty(),
+              "road materials distinguish missing channels");
+        const auto exterior=lib.model("Art/Model/exterior.cfg");
+        controls["enabled"]=1;
+        change=exterior->road_instances(pose,controls,1);
+        check(change && change->empty(),"changing road model drops old materials");
+        change=exterior->road_instances(pose,controls,1,View::Exterior);
+        check(change && change->size()==1,"service exterior fallback replaces empty AI view");
+        controls["slide"]=.75f;
+        check(!exterior->road_instances(pose,controls,1,View::Exterior) &&
+              pose.transforms().size()==1 && pose.transforms()[0].m==
+              exterior->instances(controls).at(0).transform.m,"animated exterior fallback pose");
+        const auto stopped=pose.transforms()[0];
+        auto second=controls;
+        second["slide"]=-1;
+        check(exterior->instances(second).at(0).transform.m!=stopped.m &&
+              !exterior->road_instances(pose,controls,1,View::Exterior) &&
+              pose.transforms()[0].m==stopped.m,"stationary pose survives another actor's sample");
+        controls.erase("slide");
+        check(!exterior->road_instances(pose,controls,1,View::Exterior) &&
+              pose.transforms()[0].m!=stopped.m &&
+              pose.transforms()[0].m==exterior->instances(controls).at(0).transform.m,
+              "missing motion channel restores the original pose");
+        controls["enabled"]=0;
+        change=exterior->road_instances(pose,controls,1,View::Exterior);
+        check(change && change->empty() && pose.transforms().empty(),"visibility updates road layout");
+    }
     const auto lamps = model->lights(vars);
     check(lamps.size() == 3 && lamps[0].kind == LightKind::Flare && lamps[0].cone &&
           lamps[0].texture.filename() == "Grass.dds" && lamps[0].intensity == 2, "flare");
@@ -1525,7 +1785,22 @@ glow
     item=model->instances(vars).at(0);
     check(item.bindings[0].extra_light_maps.size()==3 &&
           item.bindings[0].extra_light_maps[1].filename()==u8"Kübel.tga","ordered switched light maps");
+    LiveryCache paints;
+    auto cached=item;
+    paints.apply(cached,items[0]);
     apply_livery(item, items[0]);
+    check(cached.materials==item.materials && cached.bindings==item.bindings,
+          "precomputed paint channels match original livery rules");
+    for (float lamp : {1.f,2.f,0.f}) {
+        vars["lamp"]=lamp;
+        vars["cab"]=1-lamp;
+        auto animated=model->instances(vars).at(0);
+        auto reference=animated;
+        paints.apply(animated,items[0]);
+        apply_livery(reference,items[0]);
+        check(animated.materials==reference.materials && animated.bindings==reference.bindings,
+              "cached paint preserves changing lamps and material states");
+    }
     check(item.bindings[0].extra_light_maps[0].filename()=="Skin.bmp" &&
           item.bindings[0].extra_light_maps[1].filename()=="Layer.tga","livery changes the lit decks");
     check(item.material(0).texture.filename() == "Skin.bmp" && item.material(1).texture.filename() == "Layer.tga" &&

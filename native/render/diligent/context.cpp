@@ -1,5 +1,10 @@
 #include "context.hpp"
 
+#include <volk.h>
+
+// Diligent uses the Vulkan handle types supplied by the loader above.
+#include <RenderDeviceVk.h>
+
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -88,6 +93,7 @@ Context::Context(SDL_Window *window, bool sync) : vsync(sync) {
   factory->SetBreakOnError(false);
   EngineVkCreateInfo info;
   info.Features.DurationQueries = DEVICE_FEATURE_STATE_OPTIONAL;
+  info.Features.ShaderResourceRuntimeArrays = DEVICE_FEATURE_STATE_OPTIONAL;
   // All shader modules are embedded SPIR-V, built synchronously on demand.
   info.NumAsyncShaderCompilationThreads = 0;
   // Keep headroom for dynamic instances, overlays and per-view data across
@@ -136,6 +142,47 @@ Context::Context(SDL_Window *window, bool sync) : vsync(sync) {
 }
 
 Context::~Context() { commands->WaitForIdle(); }
+
+bool Context::supports_indirect() const {
+  const auto required = DRAW_COMMAND_CAP_FLAG_BASE_VERTEX |
+                        DRAW_COMMAND_CAP_FLAG_DRAW_INDIRECT |
+                        DRAW_COMMAND_CAP_FLAG_DRAW_INDIRECT_FIRST_INSTANCE |
+                        DRAW_COMMAND_CAP_FLAG_NATIVE_MULTI_DRAW_INDIRECT;
+  const auto &draw = device->GetAdapterInfo().DrawCommand;
+  if ((draw.CapFlags & required) != required || draw.MaxDrawIndirectCount < 2 ||
+      device->GetDeviceInfo().Features.ShaderResourceRuntimeArrays !=
+          DEVICE_FEATURE_STATE_ENABLED ||
+      !vkGetPhysicalDeviceFeatures2)
+    return false;
+  Handle<IRenderDeviceVk> vk(device, IID_RenderDeviceVk);
+  if (!vk)
+    return false;
+  auto physical = vk->GetVkPhysicalDevice();
+  VkPhysicalDeviceProperties properties{};
+  vkGetPhysicalDeviceProperties(physical, &properties);
+  const auto &l = properties.limits;
+  // One additional comparison sampler, lighting and the packet buffer.
+  constexpr auto maps = OPENBUS_TEXTURE_SLOTS + 1u;
+  if (properties.apiVersion < VK_API_VERSION_1_1 ||
+      l.maxPerStageDescriptorSamplers < maps ||
+      l.maxDescriptorSetSamplers < maps ||
+      l.maxPerStageDescriptorSampledImages < maps ||
+      l.maxDescriptorSetSampledImages < maps ||
+      l.maxPerStageResources < maps + 2 ||
+      l.maxPerStageDescriptorStorageBuffers < 1 ||
+      l.maxDescriptorSetStorageBuffers < 2)
+    return false;
+  VkPhysicalDeviceDescriptorIndexingFeatures indexing{};
+  indexing.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+  VkPhysicalDeviceFeatures2 features{};
+  features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  features.pNext = &indexing;
+  vkGetPhysicalDeviceFeatures2(physical, &features);
+  return features.features.multiDrawIndirect &&
+         features.features.drawIndirectFirstInstance &&
+         indexing.shaderSampledImageArrayNonUniformIndexing;
+}
 
 std::string Context::adapter() const {
   const auto api = device->GetDeviceInfo().APIVersion;

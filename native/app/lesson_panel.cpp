@@ -9,10 +9,8 @@ namespace openbus::app {
 namespace {
 using render::rgb;
 using Exercise = LessonPanel::Exercise;
-constexpr auto ink = rgb(0x10202a), panel = rgb(0x162934),
-               paper = rgb(0xf5f5e9), gray = rgb(0xb9c6cb);
-constexpr auto mint = rgb(0x76edbc), slate = rgb(0x2d4651),
-               gold = rgb(0xffc768), body = rgb(0x253b43);
+constexpr auto paper = rgb(0xf5f5e9);
+constexpr auto body = rgb(0x253b43);
 constexpr float width = 994, height = 604;
 constexpr int rows = 15;
 
@@ -241,17 +239,16 @@ void LessonPanel::draw(render::Frame &f, const Session &s) const {
   const auto progress = counter(index, course.pages.size());
   if (!visible) {
     const float x = c.w / 2 - 165;
-    c.box(x, 22, 330, 53, render::rgb(0x0d1b24, .95f), 9);
+    c.box(x, 22, 330, 53, theme::hud);
     c.text(x + 15, 28, 12,
            observed ? "CONTROL USED     •     Shift + F1"
                     : "LESSON   " + progress + "     •     Shift + F1",
-           mint, 300);
+           theme::accent, 300);
     c.text(x + 15, 47, 16, help, paper, 300);
     return;
   }
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
-  c.box(0, 0, c.w, c.h, rgb(0x08161c, .61f));
-  c.box(x, y, width, height, ink, 17);
+  c.window(x, y, width, height);
   auto picture = [&](float left, float top, float w, float h) {
     f.ui.picture((x + left) * c.scale, (y + top) * c.scale, w * c.scale,
                  h * c.scale, page.illustration);
@@ -259,24 +256,25 @@ void LessonPanel::draw(render::Frame &f, const Session &s) const {
   if (enlarge) {
     picture(143, 10, 708, 540);
     c.text(x + 288, y + 562, 16,
-           "Click the image or press Esc to return to the lesson", mint, 460);
+           "Click the image or press Esc to return to the lesson",
+           theme::accent, 460);
     return;
   }
   c.text(x + 29, y + 19, 14,
          "COURSE   " + std::to_string(course.number) + "     /     " +
              (page.english_fallback ? "ENG   •   fallback" : course.language) +
              "     /     PAGE   " + std::to_string(page.id),
-         mint, 550);
+         theme::accent, 550);
   c.text(x + 28, y + 47, 28,
          page.title.empty() ? course.introduction.title : page.title, paper,
          770);
-  c.text(x + 829, y + 41, 24, progress, mint, 131);
-  c.box(x + 28, y + 95, 938, 4, slate, 2);
+  c.text(x + 829, y + 41, 24, progress, theme::accent, 131);
+  c.box(x + 28, y + 95, 938, 4, theme::control, 2);
   c.box(x + 28, y + 95,
         938 * static_cast<float>(index + 1) /
             static_cast<float>(course.pages.size()),
-        4, mint, 2);
-  c.box(x + 28, y + 120, 574, 386, paper, 10);
+        4, theme::accent, 2);
+  c.box(x + 28, y + 120, 574, 386, paper);
   for (int i = 0; i < rows && offset + i < static_cast<int>(lines.size());
        ++i) {
     auto &line = lines[static_cast<std::size_t>(offset + i)];
@@ -284,27 +282,29 @@ void LessonPanel::draw(render::Frame &f, const Session &s) const {
       c.text(x + 47, y + 137 + static_cast<float>(i) * 23, 17, line, body, 514);
   }
   if (maximum()) {
-    c.text(x + 572, y + 134, 16, "↑", ink);
-    c.text(x + 572, y + 470, 16, "↓", ink);
+    c.text(x + 572, y + 134, 16, "↑", theme::surface);
+    c.text(x + 572, y + 470, 16, "↓", theme::surface);
     c.box(x + 578, y + 163, 4, 298, rgb(0xcad4cb), 2);
     const auto step = 298.f / static_cast<float>(lines.size());
     c.box(x + 578, y + 163 + step * static_cast<float>(offset), 4, step * rows,
           rgb(0x28755f), 2);
   }
-  c.box(x + 626, y + 120, 340, 260, panel, 9);
+  c.box(x + 626, y + 120, 340, 260, theme::row);
   if (!page.illustration.empty())
     picture(626, 120, 340, 260);
   else
-    c.text(x + 682, y + 231, 17, "No illustration for this page", gray);
-  c.box(x + 626, y + 397, 340, 109, panel, 9);
-  c.text(x + 644, y + 411, 13, observed ? "CONTROL USED" : "LINUX CONTROLS",
-         observed ? mint : gold);
+    c.text(x + 682, y + 231, 17, "No illustration for this page", theme::muted);
+  c.box(x + 626, y + 397, 340, 109, theme::row);
+  c.text(x + 644, y + 411, 13, observed ? "CONTROL USED" : "CONTROLS",
+         observed ? theme::accent : theme::warning);
   c.text(x + 644, y + 438, 18, help, paper, 302);
-  c.text(x + 644, y + 473, 14, "Shift + F1   Return after practice", gray, 300);
+  c.text(x + 644, y + 473, 14, "Shift + F1   Return after practice",
+         theme::muted, 300);
   auto button = [&](float left, float w, const std::string &text,
                     bool primary = false) {
-    c.box(x + left, y + 531, w, 48, primary ? mint : slate, 8);
-    c.text(x + left + 17, y + 544, 17, text, primary ? ink : paper, w - 32);
+    c.box(x + left, y + 531, w, 48, primary ? theme::accent : theme::control);
+    c.text(x + left + 17, y + 544, 17, text, primary ? theme::surface : paper,
+           w - 32);
   };
   if (index)
     button(28, 170, "←   Previous");
@@ -312,7 +312,7 @@ void LessonPanel::draw(render::Frame &f, const Session &s) const {
   c.text(x + 447, y + 547, 14,
          maximum() ? "↑ ↓   Scroll     Tab   Enlarge image"
                    : "Tab   Enlarge image",
-         gray, 306);
+         theme::muted, 306);
   button(772, 194,
          index + 1 < course.pages.size() ? "Enter   Next   →" : "Enter   Drive",
          true);

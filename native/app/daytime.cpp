@@ -8,26 +8,25 @@ namespace openbus::app {
 namespace {
 using namespace std::chrono;
 using dialog::Rect;
-constexpr int width = 412, height = 224;
-constexpr std::array<Rect, 6> fields{{{64, 8, 56, 21},
-                                      {136, 8, 56, 21},
-                                      {208, 8, 56, 21},
-                                      {64, 88, 48, 21},
-                                      {128, 88, 48, 21},
-                                      {192, 88, 72, 21}}};
+constexpr int width = 546, height = 306;
+constexpr std::array<Rect, 6> fields{{{114, 18, 82, 38},
+                                      {214, 18, 82, 38},
+                                      {314, 18, 82, 38},
+                                      {114, 130, 82, 38},
+                                      {214, 130, 82, 38},
+                                      {314, 130, 82, 38}}};
 constexpr std::array<int, 6> minimum{0, 0, 0, 1, 1, 1900};
-constexpr std::array names{"Day",       "Dusk",      "Night",
-                           "Dawn",      "Real Time", "Real Date",
-                           "Real Year", "OK",        "Cancel"};
-constexpr std::array<Rect, 9> buttons{{{8, 40, 57, 25},
-                                       {72, 40, 57, 25},
-                                       {136, 40, 57, 25},
-                                       {200, 40, 57, 25},
-                                       {308, 4, 96, 33},
-                                       {308, 83, 96, 33},
-                                       {308, 122, 96, 32},
-                                       {6, 192, 75, 25},
-                                       {86, 192, 75, 25}}};
+constexpr std::array names{"Day",   "Dusk",      "Night", "Dawn",  "Now",
+                           "Today", "This year", "Apply", "Cancel"};
+constexpr std::array<Rect, 9> buttons{{{114, 66, 66, 34},
+                                       {186, 66, 66, 34},
+                                       {258, 66, 66, 34},
+                                       {330, 66, 66, 34},
+                                       {416, 18, 110, 38},
+                                       {416, 130, 110, 38},
+                                       {416, 176, 110, 38},
+                                       {416, 252, 110, 36},
+                                       {296, 252, 110, 36}}};
 constexpr int button_start = static_cast<int>(fields.size());
 constexpr int controls = button_start + static_cast<int>(buttons.size());
 } // namespace
@@ -153,8 +152,8 @@ Daytime::Result Daytime::click(float x, float y, int w, int h) {
       continue;
     selected = static_cast<int>(i);
     digits.clear();
-    if (x >= form.left(r.x + r.w - 15))
-      change(y < form.top(r.y + 11) ? 1 : -1);
+    if (x >= form.left(r.x + r.w - 20))
+      change(y < form.top(r.y + r.h * .5f) ? 1 : -1);
     return Result::Continue;
   }
   for (std::size_t i = 0; i < buttons.size(); ++i)
@@ -167,14 +166,16 @@ Daytime::Result Daytime::click(float x, float y, int w, int h) {
 
 void Daytime::draw(render::Frame &f) const {
   dialog::Form form(f, width, height);
-  form.window("Select Day and Time...");
-  form.label(8, 8, "Time:");
-  form.label(8, 96, "Date:");
-  for (const float x : {120.f, 192.f})
-    form.label(x + 5, 8, ":", 10, dialog::text, 16);
-  for (const float x : {112.f, 176.f})
-    form.label(x + 5, 88, ":", 10, dialog::text, 16);
-  form.bevel({8, 72, 257, 2}, false);
+  form.window("Date and time");
+  form.label(20, 27, "Time");
+  form.label(20, 139, "Date");
+  form.label(20, 158, "D / M / Y", 88, theme::muted, 13);
+  for (const float x : {196.f, 296.f}) {
+    form.center({x, 18, 18, 38}, ":");
+    form.center({x, 130, 18, 38}, "/");
+  }
+  form.fill({20, 114, width - 40, 1}, theme::line);
+  form.fill({20, 234, width - 40, 1}, theme::line);
   for (std::size_t i = 0; i < fields.size(); ++i) {
     const bool active = static_cast<int>(i) == selected;
     auto s = active && !digits.empty() ? digits : std::to_string(values[i]);
@@ -187,14 +188,14 @@ void Daytime::draw(render::Frame &f) const {
   const auto d = sys_days{date()};
   constexpr std::array weekdays{"Sunday",   "Monday", "Tuesday", "Wednesday",
                                 "Thursday", "Friday", "Saturday"};
-  form.label(8, 120, "Day of week:");
-  form.label(136, 120, weekdays[weekday(d).c_encoding()]);
-  form.label(8, 144, "Holidays:");
-  form.label(136, 144,
-             !calendar_read         ? "Unknown"
+  form.label(114, 187, weekdays[weekday(d).c_encoding()], 130, theme::muted);
+  form.label(244, 187,
+             !calendar_read         ? "Calendar unavailable"
              : calendar.holiday(d)  ? "Public holiday"
              : calendar.vacation(d) ? "School holidays"
-                                    : "None",
-             155);
+                                    : "No holiday",
+             152, theme::muted);
+  form.label(20, 261, "Tab    Next field       ↑ ↓    Adjust", 260,
+             theme::muted, 14);
 }
 } // namespace openbus::app

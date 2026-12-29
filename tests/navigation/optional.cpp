@@ -144,7 +144,9 @@ void drive(const Content& content,const navigation::Catalog& catalog,const Trial
     while(!route.complete && session.frame<360000) {
         const auto previous=session.state().position;
         const auto command=driver.update(session,app::tick);
-        session.step(command,true);
+        // The explicit contact verifier exercises the controller with body
+        // sweeps enabled, independently of the runtime AUTO bypass.
+        session.step(command,!collisions);
         const auto& s=session.state();
         require(length(s.position-previous)<.75f,"discontinuous motion");
         require(!s.contact && !s.surface_missing,"impact or surface miss");
@@ -164,7 +166,7 @@ void drive(const Content& content,const navigation::Catalog& catalog,const Trial
     }
     require(route.complete && served==trial.stops && passes==route.passed_count,
             "incomplete service");
-    for(int i=0;i<100;++i) session.step(driver.update(session,app::tick),true);
+    for(int i=0;i<100;++i) session.step(driver.update(session,app::tick),!collisions);
     const auto& s=session.state();
     std::cout<<"  rows="<<served<<" waypoints="<<passes<<" boarded="<<route.boarded
              <<" distance_m="<<s.distance<<" elapsed_s="<<s.elapsed<<" guided="<<guided

@@ -118,7 +118,22 @@ std::shared_ptr<const Mesh> rolling_standin(const Model&,const RailSpec&);
 
 std::string decode_name(std::string_view name);
 std::string trim(std::string_view s);
-std::vector<std::uint8_t> bytes(const fs::path& path);
+// Readers borrow a bounded view only while the file owns its input block.
+// Nested imports and different decoder threads always use distinct blocks.
+class FileInput {
+    struct Block {
+        std::unique_ptr<std::uint8_t[]> data;
+        std::size_t capacity{};
+    };
+    static thread_local Block spare;
+    Block block;
+    std::size_t length;
+public:
+    explicit FileInput(const fs::path&);
+    ~FileInput();
+    Bytes bytes() const & {return {block.data.get(),length};}
+    Bytes bytes() const && = delete;
+};
 Imported read_o3d(const fs::path& path);
 Imported read_x(const fs::path& path);
 Image read_image(const fs::path& path);

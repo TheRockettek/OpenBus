@@ -59,6 +59,8 @@ struct Route {
     std::vector<StationLink> links;
     std::vector<Guide> guides;
     std::vector<std::vector<Point3>> lines;
+    // A change of service can replace every line on the same landscape.
+    std::size_t line_revision{};
     std::size_t paths_found{},revision{};
     float distance=0;
     bool at_stop=false,served=false,complete=false;

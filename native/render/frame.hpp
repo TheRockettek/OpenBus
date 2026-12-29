@@ -26,6 +26,7 @@ struct Camera {
     float vertical_fov=60; // degrees
     float near_plane=0.07f, far_plane=900;
     float aspect=16.0f/9;
+    bool operator==(const Camera&) const = default;
     Mat4 view() const;
     Mat4 projection(bool zero_to_one=false) const;
     Point3 ray(float ndc_x, float ndc_y) const;
@@ -39,9 +40,27 @@ class Frustum {
     float near_,far_,ty_,tx_,nx_,ny_;
 public:
     explicit Frustum(const Camera&);
-    bool visible(Point3 center,float radius) const;
+    OPENBUS_TRACE_LEAF bool visible(Point3 center, float radius) const {
+      const auto p = view_.point(center);
+      return p.z + radius >= near_ && p.z - radius <= far_ &&
+             std::abs(p.x) <= tx_ * p.z + radius * nx_ &&
+             std::abs(p.y) <= ty_ * p.z + radius * ny_;
+    }
     Mat4 local_view(const Mat4& world) const {return view_*world;}
-    bool visible_box(Point3 center,Point3 half,const Mat4& local_to_view) const;
+    OPENBUS_TRACE_LEAF bool visible_box(Point3 center, Point3 half, const Mat4 &m) const {
+      const auto p = m.point(center);
+      // The camera-space AABB contains the entire transformed local box,
+      // including nonuniform scale and shear.
+      const Point3 h{std::abs(m.m[0]) * half.x + std::abs(m.m[4]) * half.y +
+                         std::abs(m.m[8]) * half.z,
+                     std::abs(m.m[1]) * half.x + std::abs(m.m[5]) * half.y +
+                         std::abs(m.m[9]) * half.z,
+                     std::abs(m.m[2]) * half.x + std::abs(m.m[6]) * half.y +
+                         std::abs(m.m[10]) * half.z};
+      return p.z + h.z >= near_ && p.z - h.z <= far_ &&
+             std::abs(p.x) <= tx_ * (p.z + h.z) + h.x &&
+             std::abs(p.y) <= ty_ * (p.z + h.z) + h.y;
+    }
 };
 
 struct Star {
@@ -162,6 +181,28 @@ struct Draw {
     }
 };
 
+// Optional indexed UI, painted after ordinary items. All coordinates and
+// half-open scissors use drawable pixels from the top left. Texture names
+// resolve through the frame, so a capture never borrows UI library pointers.
+struct OverlayMesh {
+    struct Vertex {
+        float x, y, u, v;
+        std::array<std::uint8_t, 4> rgba;
+    };
+    struct Batch {
+        std::uint32_t first, count;
+        int left, top, right, bottom;
+        std::filesystem::path image;
+        // A UI atlas uses raw RGBA without world gamma or mipmap policy.
+        // Other images (including mirror previews) use their frame name.
+        std::shared_ptr<const Image> atlas;
+    };
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<Batch> batches;
+    void validate(int width, int height) const;
+};
+
 // Overlay coordinates are drawable pixels, with the origin at top left.
 struct Overlay {
     enum class Kind { Box, Line, Text, Picture, Triangle };
@@ -175,8 +216,12 @@ struct Overlay {
         Align align=Align::Left;
         float rotation=0; // clockwise radians around the text centre
         Point3 third{}; // third vertex for a filled triangle
+        // Normalized image centre and the full horizontal UV step. Rotate
+        // the step a quarter turn for the vertical axis of a square tile.
+        std::array<float,4> tile_uv{};
     };
     std::vector<Item> items;
+    std::shared_ptr<const OverlayMesh> mesh;
     void box(float x, float y, float w, float h, Color color, float radius=0) {
         items.push_back({Kind::Box,x,y,w,h,radius,color,{},{}});
     }
@@ -194,6 +239,10 @@ struct Overlay {
     }
     void picture(float x, float y, float w, float h, std::filesystem::path name, Color tint=rgb(0xffffff)) {
         items.push_back({Kind::Picture,x,y,w,h,0,tint,{},std::move(name)});
+    }
+    void tile(float x, float y, float size, std::filesystem::path name, std::array<float,4> uv) {
+        picture(x,y,size,size,std::move(name));
+        items.back().tile_uv=uv;
     }
 };
 
@@ -252,10 +301,20 @@ struct Frame {
     MirrorSettings mirror_settings;
     bool mipmaps=true;
     bool batch_opaque_scenery=false;
+    bool static_occlusion=false;
     float min_object_size=0, min_mirror_object_size=0;
     float mirror_min_pixels=0;
     // Incremented by the host when the streamed static scene changes.
     std::uint64_t scenery_revision{};
+    // Installed files for the active season. Ready pixels for future tiles
+    // come first. Path-only hints can be decoded on a speculative reader.
+    // Neither kind creates scene draws or requires a provider to act on it.
+    struct UpcomingImage {
+        std::filesystem::path file;
+        std::shared_ptr<const Image> pixels;
+        bool linear=false;
+    };
+    std::vector<UpcomingImage> upcoming;
     std::vector<LocalLight> lights;
     std::vector<ContactShadow> contacts;
     std::vector<Flare> flares;
@@ -267,6 +326,9 @@ struct Frame {
 };
 
 using ImageLoader = std::function<std::shared_ptr<const Image>(const std::filesystem::path&)>;
+// Installation-scoped hints for the streaming readers. Only published
+// color files count as resident. Providers may omit these notifications.
+using ImageResidency = std::function<void(const std::filesystem::path&,bool resident)>;
 struct Stats {
     std::size_t visible{}, culled{}, calls{}, triangles{}, resident_meshes{}, textures{}, missing_textures{}, mirrors{}, mirror_triangles{};
 };
@@ -285,6 +347,22 @@ public:
 
 class Device {
 public:
+    // A provider can plan immutable world data while the host prepares
+    // audio and appends UI or generated images. Consume with render(frame)
+    // on the same thread. Unwinding the scope joins any abandoned work.
+    class Preparation {
+        friend Device;
+        Device* owner;
+        explicit Preparation(Device* device):owner(device) {}
+    public:
+        Preparation(const Preparation&)=delete;
+        Preparation& operator=(const Preparation&)=delete;
+        ~Preparation() { if(owner) owner->cancel_preparation(); }
+    };
+    [[nodiscard]] Preparation prepare_world(const Frame& frame,bool enable=true) {
+        return Preparation(enable && start_preparation(frame) ? this : nullptr);
+    }
+    Preparation prepare_world(Frame&&,bool=true)=delete;
     virtual ~Device() = default;
     virtual Stats render(const Frame&) = 0;
     // The caller retains the complete scene and invalidates reuse on changes.
@@ -296,10 +374,17 @@ public:
     virtual void reset_cache() = 0;
     // Opt in only when the supplied image loader supports concurrent calls.
     virtual void enable_parallel_image_loading() {}
+    // This loader may outlive the current frame. Capture the installation
+    // and season by value. Reset discards speculative work and the loader.
+    virtual void set_image_read_ahead(ImageLoader) {}
+    virtual void set_image_residency(ImageResidency) {}
     // Used at the boundaries of a measured run only. Report false when
     // the host cannot tell if queued work has completed.
     virtual bool wait_idle() {return false;}
     virtual std::unique_ptr<RenderTimer> timer() {return {};}
+protected:
+    virtual bool start_preparation(const Frame&) {return false;}
+    virtual void cancel_preparation() noexcept {}
 };
 
 struct Bounds { Point3 center; float radius; };

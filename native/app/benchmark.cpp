@@ -90,6 +90,17 @@ Benchmark::Benchmark(const BenchmarkOptions &spec, std::string_view name,
     }
 }
 
+Benchmark::Advance Benchmark::advance() {
+  const auto hz = options.display_hz;
+  if (!hz)
+    return {options.steps, 1.f};
+  // Count integer fractions of a 50 Hz tick to avoid drift over long runs.
+  phase += 50;
+  const auto steps = phase / hz;
+  phase %= hz;
+  return {steps, static_cast<float>(phase) / static_cast<float>(hz)};
+}
+
 void Benchmark::mark(Stage stage) {
   const auto now = Clock::now();
   data.back().ms[stage] = ms(now - last);
@@ -111,7 +122,8 @@ void Benchmark::prepared(const render::Frame &scene) {
   row.draws = scene.draws.size();
   row.lights = scene.lights.size();
   row.particles = scene.particles.size();
-  row.overlays = scene.ui.items.size();
+  row.overlays = scene.ui.items.size() +
+                 (scene.ui.mesh ? scene.ui.mesh->batches.size() : 0);
   mark(Interface);
   if (current)
     current->begin();
@@ -171,7 +183,8 @@ void Benchmark::run(const std::function<void(Benchmark *)> &frame) {
 std::string Benchmark::summary() const {
   auto out = output();
   out << "benchmark_frames=" << data.size() << " warmup=" << options.warmup
-      << " steps=" << options.steps
+      << (options.display_hz ? " display_hz=" : " steps=")
+      << (options.display_hz ? options.display_hz : options.steps)
       << " timing=" << (device ? "desktop" : "planner")
       << " synchronized=" << synchronized << " wall_ms=" << wall_ms
       << " final_drain_ms=" << drain_ms << " throughput_fps="
@@ -226,13 +239,13 @@ std::string Benchmark::chart() const {
   auto out = output(2);
   out << svg_header << R"(
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" role="img" aria-labelledby="title note">
-<title id="title">OMSI native frame timings</title>
+<title id="title">OpenBus frame timings</title>
 <desc id="note">Host frame times in milliseconds with the mean and peak for each bin. Graphics durations overlap host stages. Percentiles use nearest rank.</desc>
-<rect width="1200" height="900" fill="#10212d"/>
-<g font-family="DejaVu Sans, sans-serif" fill="#edf8f9">
+<rect width="1200" height="900" fill="#101418"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#f3f5f7">
 )";
-  constexpr auto muted = "#abc5cb", mint = "#62e3bb", white = "#edf8f9",
-                 gold = "#ffc570";
+  constexpr auto muted = "#b6c1cb", accent = "#91caff", white = "#f3f5f7",
+                 gold = "#ffc472";
   auto text = [&](double x, int y, int size, std::string_view message,
                   const char *color, bool right = false) {
     out << "<text x=\"" << x << "\" y=\"" << y << "\" font-size=\"" << size
@@ -246,13 +259,15 @@ std::string Benchmark::chart() const {
         << "\" height=\"" << h << "\" fill=\"" << color << "\"/>\n";
   };
   const auto &first = data.front();
-  text(48, 48, 26, "OMSI    /    Frame timings", white);
+  text(48, 48, 26, "OpenBus    /    Frame timings", white);
   text(48, 79, 16,
        backend.substr(0, 48) + "     " + std::to_string(first.width) + " × " +
            std::to_string(first.height) + "     " +
            std::to_string(data.size()) + " samples     " +
            std::to_string(options.warmup) + " warmup     " +
-           std::to_string(options.steps) + " ticks per draw",
+           (options.display_hz
+                ? std::to_string(options.display_hz) + " Hz interpolated"
+                : std::to_string(options.steps) + " ticks per draw"),
        muted);
   const auto frames = summarize(data, Frame);
   const auto rate =
@@ -265,12 +280,12 @@ std::string Benchmark::chart() const {
       decimal(frames.p95) + " ms", decimal(frames.maximum) + " ms"};
   for (std::size_t i = 0; i < 4; ++i) {
     const int x = 48 + 278 * static_cast<int>(i);
-    box(x, 103, 268, 91, "#193543");
+    box(x, 103, 268, 91, "#232a31");
     text(x + 19, 132, 14, labels[i], muted);
-    text(x + 19, 173, 28, values[i], i == 0 ? mint : white);
+    text(x + 19, 173, 28, values[i], i == 0 ? accent : white);
   }
   text(48, 230, 17, "Host frame duration, ms", white);
-  text(925, 230, 14, "Mean per bin", mint, true);
+  text(925, 230, 14, "Mean per bin", accent, true);
   text(1148, 230, 14, "Peak per bin", gold, true);
   // Keep the chart bounded for long recordings. Preserve spikes even if
   // they occur on the boundary between two adjacent plotted bins.
@@ -280,7 +295,7 @@ std::string Benchmark::chart() const {
   for (int i = 0; i < 5; ++i) {
     const int y = 428 - i * 43;
     text(95, y + 5, 13, decimal(maximum * i / 4), muted, true);
-    box(108, y, 1040, 1, "#345260");
+    box(108, y, 1040, 1, "#46525e");
   }
   for (std::size_t i = 0; i < bins; ++i) {
     const auto at = i * data.size() / bins, end = (i + 1) * data.size() / bins;
@@ -291,7 +306,7 @@ std::string Benchmark::chart() const {
     }
     const double h = 172 * (sum / static_cast<double>(end - at)) / maximum;
     const double x = 108 + static_cast<double>(i) * step;
-    box(x, 428 - h, step * .92, h, mint);
+    box(x, 428 - h, step * .92, h, accent);
     box(x, 427 - 172 * peak / maximum, step * .92, 2, gold);
   }
   text(108, 451, 13, "Tick " + std::to_string(first.tick), muted);
@@ -308,9 +323,9 @@ std::string Benchmark::chart() const {
   for (unsigned i = 0; i < Count; ++i) {
     const int y = 532 + static_cast<int>(i) * 37;
     if (i % 2 == 0)
-      box(38, y - 24, 1124, 35, "#17313e");
+      box(38, y - 24, 1124, 35, "#1b2026");
     const auto s = summarize(data, static_cast<Stage>(i));
-    const auto color = i == Graphics ? gold : (i == Frame ? mint : white);
+    const auto color = i == Graphics ? gold : (i == Frame ? accent : white);
     text(48, y, 16, i == Render && !device ? "planner" : stages[i], color);
     text(520, y, 16, std::to_string(s.count), color, true);
     if (!s.count) {
@@ -319,7 +334,7 @@ std::string Benchmark::chart() const {
     }
     box(186, y - 11,
         221 * std::clamp(s.mean / std::max(.000001, frames.mean), 0., 1.), 9,
-        i == Graphics ? gold : mint);
+        i == Graphics ? gold : accent);
     int x = 644;
     for (const double v : {s.mean, s.median, s.p95, s.p99, s.maximum}) {
       text(x, y, 16, decimal(v, 3), color, true);

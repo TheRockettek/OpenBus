@@ -1,9 +1,11 @@
 #pragma once
 
 #include "frame.hpp"
+#include "occlusion.hpp"
 #include "sampling.hpp"
 
 #include <chrono>
+#include <functional>
 #include <unordered_map>
 
 namespace openbus::render {
@@ -14,6 +16,9 @@ struct Packet {
     const Draw* draw;
     const Primitive* part;
     float distance;
+    // Colour packets index the first original section in the immutable prefix.
+    // Merging contiguous sections keeps that section's material and binding.
+    std::uint32_t static_part = UINT32_MAX;
     OPENBUS_TRACE_LEAF const Material& material() const {return draw->material(part->material);}
     OPENBUS_TRACE_LEAF const MaterialBinding& layers() const;
     OPENBUS_TRACE_LEAF SamplerKey sampler() const {return sampler_key(layers());}
@@ -39,8 +44,13 @@ struct ViewPlan {
         return std::span(pass.blend?transparent:opaque).subspan(pass.first,pass.count);
     }
     std::vector<const Particle*> particles; // sorted per view, back to front
-    std::size_t visible{}, culled{}, triangles{};
+    std::size_t visible{}, culled{}, triangles{}, occluded{};
     bool updated=false;
+    // Work performed this frame, independent of the resulting packet list.
+    struct Planning {
+        std::size_t candidates{}, groups{}, partitions{};
+        bool reused_visibility{}, reused_order{}, copied_packets{};
+    } planning;
 };
 
 struct Plan {
@@ -54,59 +64,147 @@ struct Plan {
 // A planner is local to one consumer. A plan borrows the caller's frame and
 // is valid until the next call or reset. Cached bounds do not retain meshes.
 class Planner {
+    enum class Match : std::uint8_t { Unknown, Equal, Different };
     struct Submission {
         Packet packet;
         bool blend;
+        Match preceding;
+        bool combined;
+        std::uint32_t indices; // total original indices in this opaque run
     };
     struct Group {
-        RenderStage stage;
         float order;
-        std::size_t first, count;
+        std::uint32_t count;
+        std::size_t first;
     };
-    struct Scratch {
+    using Groups=std::array<std::vector<Group>, static_cast<std::size_t>(RenderStage::Cab)+1>;
+    // Materialized static packets survive a camera hold. A cursor records
+    // where a sorted distance group ends, including cuts inside a pass.
+    struct OrderedPrefix {
+        struct Cursor { std::size_t opaque{}, transparent{}, passes{}; };
+        ViewPlan view;
+        std::vector<Primitive> ranges;
+        std::array<std::vector<Cursor>,std::tuple_size_v<Groups>> ends;
+        bool valid{};
+        void append(ViewPlan&, Cursor& begin, Cursor end) const;
+    };
+    struct StaticView {
+        std::shared_ptr<const Frame::StaticPrefix> prefix;
+        Camera camera;
+        float minimum{};
+        bool shadows{}, sorted{}, occlusion{};
+        Mat4 light;
+        std::vector<std::filesystem::path> targets;
+        Groups groups;
+        std::size_t visible{},culled{},triangles{},submissions{},casters{},occluded{};
+    };
+    struct Worker;
+    struct WorkList {
         std::vector<Submission> submissions;
-        std::array<std::vector<Group>, static_cast<std::size_t>(RenderStage::Cab)+1> groups;
+        Groups groups;
+        void append(const WorkList&);
+    };
+    struct Partition {
+        std::unique_ptr<Worker> worker;
+        ViewPlan counts;
+        WorkList tail;
+    };
+    struct Scratch : WorkList {
+        StaticView saved;
+        struct Selection {
+            std::shared_ptr<const Frame::StaticPrefix> prefix;
+            Camera camera;
+            std::vector<std::size_t> draws;
+        } boundary, candidates;
+        OrderedPrefix ordered;
+        Occlusion::Mask mask;
+        std::array<std::unique_ptr<Partition>,3> partitions;
+        // Cost of each source interval in the last busy view. This is a
+        // scheduling hint only. Every current draw is still collected once.
+        std::vector<std::size_t> costs;
         std::vector<Group> sorted_groups;
         std::unordered_map<const Primitive*,std::size_t> batches;
         std::vector<std::pair<std::size_t,std::size_t>> batch_heads;
         std::vector<std::size_t> batch_next;
         std::vector<Packet> grouped;
     };
-    struct Worker;
     struct PartBounds {Point3 center,half; float radius;};
+    struct MaterialUse {
+        Match preceding;
+        bool blend,generated;
+    };
     struct Entry {
         std::weak_ptr<const Mesh> owner;
         Bounds local{};
         std::vector<PartBounds> parts;
+        // Cache one immutable set of material classifications per mesh.
+        // Dynamic overrides never contribute to this cache.
+        std::weak_ptr<const Draw::Materials> frozen;
+        std::vector<MaterialUse> uses;
+        bool original=false;
+        std::unique_ptr<const Occlusion::Walls> walls{};
+        void append_materials(const Draw&,std::vector<MaterialUse>&);
     };
     struct WorldDraw {
         Bounds sphere;
         // The cache owns this entry and unordered_map rehash preserves its
         // address. It is borrowed only for the current prepare() call.
-        const Entry* mesh;
+        Entry* mesh;
+        std::uint32_t materials;
+        // Reject distant and out-of-view objects without fetching the
+        // much larger draw and its material vectors from the frame.
+        bool size_culling, casts_shadow;
     };
     std::unordered_map<const Mesh*,Entry> cache;
+    unsigned sweeps{};
     Plan result;
     std::vector<WorldDraw> world;
+    // Shared by all views of the static draw prefix. Per-view visibility
+    // and mirror targets still determine which parts can appear or join.
+    std::vector<MaterialUse> materials;
     std::shared_ptr<const Frame::StaticPrefix> prepared_prefix;
+    std::unique_ptr<Occlusion> occlusion;
     bool prefix_mirrors=false, prefix_shadows=false;
-    // One vector per view, including serial mirrors that reuse scratch.
+    // A skipped view retains its own unmodified static submissions.
     std::vector<std::vector<Primitive>> batches;
     Scratch scratch;
+    std::vector<Scratch> mirror_scratch;
     std::array<std::unique_ptr<Worker>,2> workers;
+    std::unique_ptr<Worker> shadow_worker;
+    struct ShadowRange {
+        std::shared_ptr<const Frame::StaticPrefix> prefix;
+        Point3 anchor{};
+        std::vector<std::size_t> candidates;
+    } shadow_range;
 public:
     Planner();
     ~Planner();
     const Plan& prepare(const Frame&,std::span<const std::uint8_t> mirror_updates={});
     const Plan& prepare(Frame&&)=delete;
+    // Split preparation deliberately ignores images and UI. Validate the
+    // final generated image table before using the plan for submission.
+    // Each callback publishes a complete, immutable range and may run on
+    // a different worker. The mirror range includes skipped views. Bounds
+    // are stable by then. Read all other data only after preparation ends.
+    using ShadowReady = std::function<void(std::span<const Packet>)>;
+    using MirrorsReady = std::function<void(std::span<const ViewPlan>)>;
+    const Plan& prepare_world(const Frame&,std::span<const std::uint8_t> mirror_updates,
+                              const ShadowReady& = {},const MirrorsReady& = {});
+    const Plan& prepare_world(Frame&&,std::span<const std::uint8_t>,const ShadowReady& = {},
+                              const MirrorsReady& = {})=delete;
+    static void validate_images(const Frame&);
+    // Bounds in frame draw order, valid until the next preparation or reset.
+    Bounds draw_bounds(std::size_t index) const {return world.at(index).sphere;}
     void reset();
 private:
     OPENBUS_TRACE_BOUNDARY void prepare_draws(const Frame&,bool prepare_mirrors);
-    OPENBUS_TRACE_BOUNDARY void primary_view(const Frame&);
+    OPENBUS_TRACE_BOUNDARY void primary_view(const Frame&, const ShadowReady*);
+    OPENBUS_TRACE_BOUNDARY void shadow_view(const Frame&, const ShadowReady&);
+    OPENBUS_TRACE_LEAF void append_caster(const Packet&, const PartBounds&, const Mat4&);
     OPENBUS_TRACE_BOUNDARY void mirror_view(const Frame&,std::size_t,ViewPlan&,Scratch&);
     void view(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height,Scratch&,
-              std::vector<Primitive>&);
-    OPENBUS_TRACE_BOUNDARY void order_packets(ViewPlan&,Scratch&,std::vector<Primitive>&);
+              std::vector<Primitive>&, const ShadowReady* = nullptr);
+    OPENBUS_TRACE_BOUNDARY void order_packets(ViewPlan&,Scratch&,std::vector<Primitive>&,bool reuse);
     void batch_scenery(ViewPlan&,Scratch&);
 };
 

@@ -12,16 +12,6 @@ float value(const Numbers &vars, const std::string &name, float fallback = 0) {
   return it != vars.end() && std::isfinite(it->second) ? it->second : fallback;
 }
 
-std::size_t select_lod(const ModelInfo &info, float ratio) {
-  if (!std::isfinite(ratio))
-    throw std::invalid_argument("non-finite screen ratio");
-  std::size_t level = 0;
-  const auto &levels = info.lod_thresholds;
-  while (level + 1 < levels.size() && ratio < levels[level])
-    ++level;
-  return level;
-}
-
 float sample_animation(const Animation &animation, const Numbers &vars,
                        std::vector<float> *history, float dt) {
   if (animation.factor == 0)
@@ -79,6 +69,17 @@ void apply(const MaterialRule &rule, Instance &instance, const Numbers &vars,
   auto &material = instance.materials[rule.index];
   auto &dst = instance.bindings[rule.index];
   const auto &src = rule.binding;
+  // Reflective vehicle paint can store gloss in the albedo alpha channel.
+  // Both the full and distant MAN EN92 paint meshes export fractional
+  // diffuse alpha. Their gloss maps must not make them transparent.
+  const bool gloss = (rule.empty_transmap && src.reflection > 1) ||
+                     (!src.environment_mask.empty() && src.reflection > 0 &&
+                      src.transparency.empty() && src.script_alpha_index < 0);
+  if (gloss && rule.alpha < 0 && !rule.colors && rule.opacity.empty()) {
+    material.diffuse[3] = 1;
+    material.blend = false;
+    material.alpha_test = false;
+  }
   if (rule.colors) {
     const auto &c = *rule.colors;
     std::copy_n(c.begin(), 4, material.diffuse.begin());
@@ -239,8 +240,9 @@ void ModelData::prepare(Part &part) {
 std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
                                         View view, std::vector<float> *history,
                                         float dt, int frame,
-                                        std::vector<std::size_t> *sources) {
-  const auto lod = select_lod(info, screen_ratio);
+                                        std::vector<std::size_t> *sources,
+                                        std::vector<Mat4> *transforms_only) {
+  const auto lod = info.lod_index(screen_ratio);
   if (info.editor_only && !info.tree)
     return {};
   std::lock_guard lock(mutex);
@@ -264,7 +266,11 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
 
   part_transforms.assign(parts.size(), Mat4{});
   std::vector<Instance> out;
-  out.reserve(visible_count);
+  if (transforms_only) {
+    transforms_only->clear();
+    transforms_only->reserve(visible_count);
+  } else
+    out.reserve(visible_count);
   std::vector<std::size_t> selected;
   // Evaluate parents in declaration order, retaining animation progress
   // even when an LOD or view temporarily hides a part.
@@ -293,6 +299,10 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
     if (part_use[i] != PartUse::Visible || !p.geometry.mesh ||
         p.geometry.mesh->indices.empty())
       continue;
+    if (transforms_only) {
+      transforms_only->push_back(transform);
+      continue;
+    }
     if (sources)
       sources->push_back(i);
     auto &instance = out.emplace_back();
@@ -337,7 +347,7 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
 
 std::vector<Light> ModelData::lights(const Numbers &vars, float ratio,
                                      View view) {
-  const auto lod = select_lod(info, ratio);
+  const auto lod = info.lod_index(ratio);
   if (info.editor_only || attachments.empty())
     return {};
   std::lock_guard lock(mutex);
@@ -384,6 +394,15 @@ std::vector<Light> ModelData::lights(const Numbers &vars, float ratio,
 } // namespace openbus::assets::detail
 
 namespace openbus::assets {
+
+std::size_t ModelInfo::lod_index(float ratio) const {
+  if (!std::isfinite(ratio))
+    throw std::invalid_argument("non-finite screen ratio");
+  std::size_t level = 0;
+  while (level + 1 < lod_thresholds.size() && ratio < lod_thresholds[level])
+    ++level;
+  return level;
+}
 
 BodyExtent body_extent(std::span<const Instance> parts, Point3 size) {
   if (parts.empty())
@@ -501,8 +520,12 @@ std::optional<Bounds> Model::scenery_bounds() const {
   return data_->scenery_bound;
 }
 
+bool road_signal_flash(float seconds) {
+  return std::fmod(std::max(0.f, seconds), .75f) < .375f;
+}
+
 Numbers road_signal_variables(int phase, float seconds) {
-  const bool flash = std::fmod(std::max(0.f, seconds), .75f) < .375f;
+  const bool flash = road_signal_flash(seconds);
   return {{"main_red", phase >= 0 && phase <= 5 ? 1.f : 0.f},
           {"main_yellow", ((phase >= 3 && phase <= 5) ||
                            (phase == 8 && flash) || (phase >= 9 && phase <= 11))
@@ -589,20 +612,126 @@ std::vector<Instance> Model::instances(const Numbers &vars, float screen_ratio,
   return data_->sample(vars, screen_ratio, view);
 }
 
+std::optional<std::vector<Instance>>
+Model::road_instances(InstanceLayout &pose, const Numbers &vars, float ratio,
+                      View fallback) const {
+  return sample_instances(pose, vars, ratio, View::AI, fallback, nullptr, 0);
+}
+
+std::optional<std::vector<Instance>>
+Model::animated_instances(InstanceLayout &layout, Pose &pose, float dt,
+                          const Numbers &vars, float ratio, View view) const {
+  prepare_pose(pose, dt);
+  return sample_instances(layout, vars, ratio, view, {}, &pose.previous_, dt);
+}
+
+// Missing selectors and zero values can choose different material rules.
+static bool update_channels(
+    std::vector<std::pair<std::string, std::optional<float>>> &channels,
+    const Numbers &vars) {
+  bool changed = false;
+  for (auto &[name, last] : channels) {
+    const auto found = vars.find(name);
+    const auto current =
+        found == vars.end() ? std::nullopt : std::optional{found->second};
+    changed |= current != last;
+    last = current;
+  }
+  return changed;
+}
+
+std::optional<std::vector<Instance>>
+Model::sample_instances(InstanceLayout &pose, const Numbers &vars, float ratio,
+                        View view, std::optional<View> fallback,
+                        std::vector<float> *history, float dt) const {
+  if (pose.owner.lock() != data_) {
+    pose = {};
+    // Mirror the inputs to part selection and apply(). Animation-only
+    // channels affect the pose and can change on every interpolated frame.
+    std::set<std::string> channels;
+    std::lock_guard lock(data_->mutex);
+    for (const auto &part : data_->parts) {
+      pose.animated |= !part.animations.empty();
+      part.each_layout_input([&](const auto &name) { channels.insert(name); });
+    }
+    for (const auto &channel : channels)
+      if (!channel.empty())
+        pose.channels.emplace_back(channel, std::nullopt);
+    pose.owner = data_;
+  }
+  const auto lod = info().lod_index(ratio);
+  bool changed =
+      pose.lod != lod || pose.view != view || pose.fallback_view != fallback;
+  changed |= update_channels(pose.channels, vars);
+  if (!changed) {
+    if (pose.animated && (history || !pose.poses.empty()))
+      data_->sample(vars, pose.fallback ? 1.f : ratio,
+                    pose.fallback ? *fallback : view, history, dt, -1, nullptr,
+                    &pose.poses);
+    return std::nullopt;
+  }
+  pose.lod.reset();
+  auto parts = data_->sample(vars, ratio, view, history, dt);
+  pose.view = view;
+  pose.fallback = fallback && parts.empty();
+  pose.fallback_view = fallback;
+  if (pose.fallback)
+    parts = instances(vars, 1, *fallback);
+  pose.poses.clear();
+  for (const auto &part : parts)
+    pose.poses.push_back(part.transform);
+  pose.lod = lod;
+  return parts;
+}
+
 std::vector<Light> Model::lights(const Numbers &vars, float screen_ratio,
                                  View view) const {
   return data_->lights(vars, screen_ratio, view);
 }
 
-std::vector<Instance> Model::animate(Pose &pose, float dt_seconds,
-                                     const Numbers &vars, float screen_ratio,
-                                     View view) const {
+std::span<const Light> Model::sample_lights(LightLayout &layout,
+                                            const Numbers &vars, float ratio,
+                                            View view) const {
+  if (layout.owner.lock() != data_) {
+    layout = {};
+    std::set<std::string> names;
+    std::lock_guard lock(data_->mutex);
+    for (const auto &attached : data_->attachments) {
+      names.insert(attached.light.variable);
+      for (auto owner = attached.part; owner;
+           owner = data_->parts[*owner].parent)
+        for (const auto &animation : data_->parts[*owner].animations)
+          names.insert(animation.variable);
+    }
+    for (const auto &name : names)
+      if (!name.empty())
+        layout.channels.emplace_back(name, std::nullopt);
+    layout.owner = data_;
+  }
+  const auto lod = info().lod_index(ratio);
+  if (update_channels(layout.channels, vars) || layout.lod != lod ||
+      layout.view != view) {
+    layout.lod.reset();
+    layout.lamps = data_->lights(vars, ratio, view);
+    layout.view = view;
+    layout.lod = lod;
+  }
+  return layout.lamps;
+}
+
+void Model::prepare_pose(Pose &pose, float dt_seconds) const {
   if (!(dt_seconds >= 0) || !std::isfinite(dt_seconds))
     throw std::invalid_argument("invalid animation step");
   if (pose.owner_.lock() != data_) {
     pose.owner_ = data_;
     pose.previous_.assign(data_->slots, 0);
   }
+}
+
+std::vector<Instance> Model::animate(Pose &pose, float dt_seconds,
+                                     const Numbers &vars, float screen_ratio,
+                                     View view) const {
+  prepare_pose(pose, dt_seconds);
   return data_->sample(vars, screen_ratio, view, &pose.previous_, dt_seconds);
 }
 

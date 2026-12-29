@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read two fixed Linux captures and test the specific pavement defects.
+"""Read two fixed OpenBus captures and test the specific pavement defects.
 
 Requires Pillow for pixel access and the user's local Grundorf and Berlin
 content. The companion world-verify test examines geometry on every tile.
@@ -95,17 +95,25 @@ def berlin(pixel):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game-dir", type=Path, required=True)
+    parser.add_argument("--situation-dir", type=Path, help="Folder of saved situations inside the game root")
     parser.add_argument("--build", type=Path, required=True, help="directory containing omsi-native")
     parser.add_argument("--output", type=Path, required=True, help="write captures and road-checks.json here")
     args = parser.parse_args()
     game = args.game_dir.resolve(strict=True)
-    host = (args.build / "omsi-native").resolve(strict=True)
+    situation = "Linie 5.osn"
+    if args.situation_dir is not None:
+        folder = (game / args.situation_dir).resolve(strict=True)
+        if not folder.is_dir() or not folder.is_relative_to(game):
+            parser.error("Situation directory must exist inside the game root")
+        situation = (folder / situation).relative_to(game).as_posix()
+    host = (args.build / ("omsi-native.exe" if os.name == "nt" else "omsi-native")).resolve(strict=True)
     output = args.output.resolve()
     if output == game or game in output.parents:
         parser.error("choose an output directory outside the game installation")
     with host.open("rb") as binary:
-        if binary.read(4) != b"\x7fELF":
-            parser.error("a native ELF build of omsi-native is required")
+        signature = b"MZ" if os.name == "nt" else b"\x7fELF"
+        if binary.read(len(signature)) != signature:
+            parser.error("expected an OpenBus executable for this platform")
     output.mkdir(parents=True, exist_ok=True)
     checks = {}
     views = (
@@ -113,11 +121,14 @@ def main():
          ("--map", "Grundorf", "--spawn", "3", "--look-at", "tile", "0", "-1",
           "248.3", "2.4", "97.2", "249.59", "0.1", "91.8", "34")),
         ("berlin-linie5-road.png", (946, 672), berlin,
-         ("--situation", "Linie 5.osn", "--camera", "cab", "--hide", "terrain,player")),
+         ("--situation", situation, "--camera", "cab", "--hide", "terrain,player")),
     )
     with tempfile.TemporaryDirectory(prefix="road-views-", dir=output) as work:
         env = dict(os.environ, SDL_VIDEO_DRIVER="offscreen", SDL_AUDIO_DRIVER="dummy",
                    OPENBUS_VULKAN_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true", XDG_STATE_HOME=work)
+        if os.name == "nt":
+            env.pop("SDL_VIDEO_DRIVER", None)
+            env.pop("OPENBUS_VULKAN_SOFTWARE", None)
         for name, size, measure, camera in views:
             frame = Path(work) / name
             command = [host, "--game-dir", game, "--hidden", "--size", f"{size[0]}x{size[1]}",

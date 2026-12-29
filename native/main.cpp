@@ -260,8 +260,10 @@ int run(int argc, char **argv) {
       const auto [k, v] = assignment(take());
       if (flag == "--text")
         vm.string_vars[k] = from_utf8(v);
+      else if (flag == "--set")
+        vm.locals[k] = numeric(v);
       else
-        (flag == "--set" ? vm.locals : vm.system)[k] = numeric(v);
+        vm.system[k] = numeric(v);
     } else if (flag == "--events") {
       vm.event = [](auto type, auto name) {
         std::cout << type << ' ' << name << '\n';

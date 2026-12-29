@@ -10,10 +10,7 @@
 namespace openbus::app {
 namespace {
 using render::rgb;
-constexpr auto ink = rgb(0x10202a), paper = rgb(0xf5f8f3),
-               muted = rgb(0xb9c6cb), mint = rgb(0x76edbc);
-constexpr auto amber = rgb(0xffc768), slate = rgb(0x293f4b),
-               lcdbg = rgb(0xb2cfaf), dim = rgb(0x203542);
+constexpr auto lcdbg = rgb(0xb2cfaf);
 constexpr float width = 948, height = 602, key_top = 207, stride = 56,
                 key_height = 48;
 constexpr int columns = 6, rows = 5;
@@ -223,55 +220,56 @@ void TerminalPanel::draw(render::Frame &frame, const Session &s) const {
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
   const auto t = s.bus->terminal();
   const auto &state = s.state();
-  c.box(0, 0, c.w, c.h, rgb(0x05121b, .44f));
-  c.box(x, y, width, height, ink, 17);
+  c.window(x, y, width, height, true);
   const auto caption = t.atron      ? "ATRON"
                        : t.efad     ? "EFAD"
                        : t.afr4     ? "AFR4"
                        : t.ibis     ? "IBIS"
                        : t.ticketer ? "Ticketer"
                                     : "Vehicle";
-  c.text(x + 26, y + 18, 25, std::string(caption) + " console", paper, 203);
-  c.text(x + 240, y + 25, 16, state.line + "   " + state.destination, muted,
-         266);
-  c.text(x + 526, y + 24, 16, clock_string(state.time), paper, 86);
+  c.text(x + 26, y + 18, 25, std::string(caption) + " console", theme::text,
+         203);
+  c.text(x + 240, y + 25, 16, state.line + "   " + state.destination,
+         theme::muted, 266);
+  c.text(x + 526, y + 24, 16, clock_string(state.time), theme::text, 86);
   c.text(x + 622, y + 24, 16,
          std::to_string(std::lround(std::abs(state.speed_kmh))) + " km/h",
-         paper, 83);
+         theme::text, 83);
   c.text(x + 714, y + 25, 14, state.parking_brake ? "PARK" : "LIVE",
-         state.parking_brake ? amber : mint, 70);
-  c.box(x + 824, y + 17, 98, 36, slate, 7);
-  c.text(x + 837, y + 25, 14, "Esc   Close", paper, 74);
-  c.line(x + 26, y + 69, x + 922, y + 69, slate);
-  c.line(x + 473, y + 85, x + 473, y + 548, slate);
-  c.text(x + 26, y + 83, 13, "ON-BOARD DISPLAY", fares() ? muted : mint, 215);
+         state.parking_brake ? theme::warning : theme::accent, 70);
+  c.box(x + 824, y + 17, 98, 36, theme::control);
+  c.text(x + 837, y + 25, 14, "Esc   Close", theme::text, 74);
+  c.line(x + 26, y + 69, x + 922, y + 69, theme::control);
+  c.line(x + 473, y + 85, x + 473, y + 548, theme::control);
+  c.text(x + 26, y + 83, 13, "ON-BOARD DISPLAY",
+         fares() ? theme::muted : theme::accent, 215);
   const bool screen = t.ibis || t.efad || t.afr4 || t.ticketer || t.atron;
   c.text(x + 334, y + 83, 13,
-         screen ? "Mode   " + std::to_string(t.mode) : "Unavailable", muted,
-         118);
+         screen ? "Mode   " + std::to_string(t.mode) : "Unavailable",
+         theme::muted, 118);
   const int count = pages(s, t);
   c.text(x + 494, y + 83, 13,
          t.wayfarer   ? "WAYFARER"
          : t.ticketer ? "TICKETER"
                       : "TICKET PRINTER",
-         fares() ? mint : muted, 150);
+         fares() ? theme::accent : theme::muted, 150);
   if (count > 1) {
-    c.box(x + 648, y + 74, 121, 30, slate, 6);
-    c.text(x + 658, y + 77, 18, "‹", mint);
+    c.box(x + 648, y + 74, 121, 30, theme::control);
+    c.text(x + 658, y + 77, 18, "‹", theme::accent);
     c.text(x + 683, y + 81, 13,
-           std::to_string(page + 1) + "  /  " + std::to_string(count), paper,
-           56);
-    c.text(x + 751, y + 77, 18, "›", mint);
+           std::to_string(page + 1) + "  /  " + std::to_string(count),
+           theme::text, 56);
+    c.text(x + 751, y + 77, 18, "›", theme::accent);
   }
   c.text(x + 777, y + 83, 13,
          t.printing  ? "Printing"
          : t.printer ? "Connected"
                      : "Unavailable",
-         t.printing ? amber : muted, 142);
+         t.printing ? theme::warning : theme::muted, 142);
   auto display = [&](float a, std::string first, std::string second) {
-    c.box(a, y + 108, 427, 82, lcdbg, 7);
-    c.text(a + 15, y + 118, 21, first, ink, 397);
-    c.text(a + 15, y + 154, 16, second, ink, 397);
+    c.box(a, y + 108, 427, 82, lcdbg);
+    c.text(a + 15, y + 118, 21, first, theme::surface, 397);
+    c.text(a + 15, y + 154, 16, second, theme::surface, 397);
   };
   auto lower = clipped_text(t.panel, 1);
   if (lower.empty())
@@ -296,14 +294,14 @@ void TerminalPanel::draw(render::Frame &frame, const Session &s) const {
           last_press == i * columns + j && s.frame - press_tick < 9;
       const bool preselected = j == 4 && t.fare == index;
       if (selected)
-        c.box(a - 2, b - 2, w + 4, key_height + 4, mint, 9);
-      const auto color = activated     ? (rejected ? amber : mint)
+        c.box(a - 2, b - 2, w + 4, key_height + 4, theme::accent);
+      const auto color = activated ? (rejected ? theme::warning : theme::accent)
                          : preselected ? lcdbg
-                         : enabled     ? slate
-                                       : dim;
-      const auto fg = activated || preselected ? ink
-                      : enabled                ? paper
-                                               : rgb(0x8197a0);
+                         : enabled     ? theme::control
+                                       : theme::row;
+      const auto fg = activated || preselected ? theme::surface
+                      : enabled                ? theme::text
+                                               : theme::disabled;
       c.box(a, b, w, key_height, color, 7);
       if (j == 4) {
         if (index >= products(s, t))
@@ -337,44 +335,45 @@ void TerminalPanel::draw(render::Frame &frame, const Session &s) const {
            "HOF   " + std::to_string(route.code) + "     •     Sign   " +
                std::to_string(route.terminus_code) + "     •     " +
                std::to_string(route.stops.size()) + " stops",
-           mint, 426);
-    c.text(x + 26, y + 517, 17, to_utf8(route.name), paper, 426);
+           theme::accent, 426);
+    c.text(x + 26, y + 517, 17, to_utf8(route.name), theme::text, 426);
   } else {
-    c.text(x + 26, y + 496, 13, "Line / course", muted, 130);
-    c.text(x + 177, y + 496, 13, "Route", muted, 88);
-    c.text(x + 294, y + 496, 13, "Destination code", muted, 155);
-    c.text(x + 26, y + 517, 19, std::to_string(t.line), paper, 136);
-    c.text(x + 177, y + 517, 19, std::to_string(t.route), paper, 112);
-    c.text(x + 294, y + 517, 19, std::to_string(t.destination), paper, 137);
+    c.text(x + 26, y + 496, 13, "Line / course", theme::muted, 130);
+    c.text(x + 177, y + 496, 13, "Route", theme::muted, 88);
+    c.text(x + 294, y + 496, 13, "Destination code", theme::muted, 155);
+    c.text(x + 26, y + 517, 19, std::to_string(t.line), theme::text, 136);
+    c.text(x + 177, y + 517, 19, std::to_string(t.route), theme::text, 112);
+    c.text(x + 294, y + 517, 19, std::to_string(t.destination), theme::text,
+           137);
   }
   if (sale) {
     const auto &desk = *s.desk;
     c.text(x + 494, y + 493, 14, fare_name(desk.tickets().at(sale->ticket)),
-           mint, 174);
-    c.text(x + 494, y + 515, 12, "Paid   " + desk.format(sale->paid), muted,
-           171);
-    c.text(x + 494, y + 533, 12, "Due    " + desk.format(sale->due()), amber,
-           171);
+           theme::accent, 174);
+    c.text(x + 494, y + 515, 12, "Paid   " + desk.format(sale->paid),
+           theme::muted, 171);
+    c.text(x + 494, y + 533, 12, "Due    " + desk.format(sale->due()),
+           theme::warning, 171);
     if (sale->issued && !desk.automatic() && !desk.currency().coins.empty()) {
-      c.box(x + 676, y + 503, 246, 45, slate, 7);
-      c.text(x + 690, y + 509, 20, "‹", mint);
+      c.box(x + 676, y + 503, 246, 45, theme::control);
+      c.text(x + 690, y + 509, 20, "‹", theme::accent);
       c.text(x + 730, y + 514, 14,
              "Return   " +
                  desk.format(desk.currency().coins.at(change_index).value),
-             paper, 137);
-      c.text(x + 899, y + 509, 20, "›", mint);
+             theme::text, 137);
+      c.text(x + 899, y + 509, 20, "›", theme::accent);
     } else
       c.text(x + 690, y + 509, 14,
              desk.automatic() ? "Automatic sale"
                               : "Select fare, print and take",
-             muted, 224);
+             theme::muted, 224);
   } else {
-    c.text(x + 494, y + 496, 13, "PASSENGER SALES", muted);
+    c.text(x + 494, y + 496, 13, "PASSENGER SALES", theme::muted);
     c.text(x + 494, y + 518, 16,
-           s.desk ? "No sale in progress" : "No ticket pack loaded", paper,
-           407);
+           s.desk ? "No sale in progress" : "No ticket pack loaded",
+           theme::text, 407);
   }
-  c.line(x + 26, y + 558, x + 922, y + 558, slate);
+  c.line(x + 26, y + 558, x + 922, y + 558, theme::control);
   const bool declined = rejected && s.frame - press_tick < 90;
   std::string hint =
       fares() ? (count > 1
@@ -386,6 +385,6 @@ void TerminalPanel::draw(render::Frame &frame, const Session &s) const {
                 "PgUp / PgDn  Stop     Tab  Tickets";
   c.text(x + 26, y + 569, 14,
          declined ? "Control unavailable in this mode" : hint,
-         declined ? amber : muted, 892);
+         declined ? theme::warning : theme::muted, 892);
 }
 } // namespace openbus::app

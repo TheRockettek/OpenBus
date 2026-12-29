@@ -26,8 +26,10 @@ struct alignas(16) Lighting {
     Flag light_count, contact_count;
     alignas(16) std::array<Color, 20> light_position, light_color;
     std::array<Color, max_contact_shadows> contact_center, contact_shape, contact_strength;
+    Point3 camera_origin;
 };
-static_assert(offsetof(Lighting, light_position) == 272 && sizeof(Lighting) == 2448);
+static_assert(offsetof(Lighting, light_position) == 272 &&
+              offsetof(Lighting, camera_origin) == 2448 && sizeof(Lighting) == 2464);
 
 struct alignas(16) SurfaceParams {
     Color diffuse;

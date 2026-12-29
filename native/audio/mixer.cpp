@@ -1,18 +1,15 @@
 #include "ambient.hpp"
 #include "graph.hpp"
-#include "platform/platform.hpp"
 #include "platform/trace_detail.hpp"
+#include "profile.hpp"
 #include "speech.hpp"
 #include "traffic_audio.hpp"
 #include "vehicle/announcement.hpp"
-
-#include <SDL3/SDL_audio.h>
 
 #include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <cmath>
-#include <cstring>
 #include <sstream>
 #include <type_traits>
 #include <unordered_set>
@@ -21,9 +18,9 @@ namespace openbus::audio {
 namespace {
 
 namespace fs = std::filesystem;
+using detail::Clip;
 using detail::Node;
 constexpr std::size_t cache_limit = 512 * 1024 * 1024;
-constexpr std::size_t file_limit = 64 * 1024 * 1024;
 
 float safe(float x) { return std::isfinite(x) ? x : 0; }
 float gain(float x) { return std::clamp(safe(x), 0.0f, 1.0f); }
@@ -40,68 +37,6 @@ bool step_filename(std::string_view name) {
 float local(const Numbers &numbers, const std::string &name) {
   const auto it = numbers.find(name);
   return it == numbers.end() ? 0 : safe(it->second);
-}
-
-struct Clip {
-  // The installed packs mostly use mono or stereo 16-bit samples.
-  // Keep their native precision until the mix without an expanded copy.
-  std::vector<std::int16_t> pcm;
-  std::vector<float> data;
-  int rate = 0;
-  bool mono = false;
-  std::size_t frames() const {
-    return pcm.empty() ? data.size() / 2 : mono ? pcm.size() : pcm.size() / 2;
-  }
-  std::size_t bytes() const {
-    return data.size() * sizeof(float) + pcm.size() * sizeof(std::int16_t);
-  }
-};
-
-std::unique_ptr<Clip> decode(const fs::path &file, std::size_t remaining) {
-  std::error_code ec;
-  if (fs::file_size(file, ec) > file_limit || ec)
-    return {};
-  SDL_AudioSpec source{};
-  Uint8 *input = nullptr;
-  Uint32 bytes = 0;
-  if (!SDL_LoadWAV(platform::utf8(file).c_str(), &source, &input, &bytes))
-    return {};
-  std::unique_ptr<Uint8, decltype(&SDL_free)> owned_input(input, SDL_free);
-  if (!bytes || bytes > file_limit || source.freq < 100 ||
-      source.freq > 384000 || source.channels <= 0 || source.channels > 8)
-    return {};
-  const auto stride = SDL_AUDIO_BYTESIZE(source.format) *
-                      static_cast<unsigned>(source.channels);
-  if (!stride || bytes % stride)
-    return {};
-  if (source.format == SDL_AUDIO_S16 && source.channels <= 2) {
-    if (bytes > remaining)
-      return {};
-    auto result = std::make_unique<Clip>();
-    result->rate = source.freq;
-    result->mono = source.channels == 1;
-    result->pcm.resize(bytes / sizeof(std::int16_t));
-    std::memcpy(result->pcm.data(), input, bytes);
-    return result;
-  }
-  if (bytes / stride > remaining / (2 * sizeof(float)))
-    return {};
-  SDL_AudioSpec stereo{SDL_AUDIO_F32, 2, source.freq};
-  Uint8 *converted = nullptr;
-  int length = 0;
-  if (!SDL_ConvertAudioSamples(&source, input, static_cast<int>(bytes), &stereo,
-                               &converted, &length))
-    return {};
-  std::unique_ptr<Uint8, decltype(&SDL_free)> owned_output(converted, SDL_free);
-  if (length <= 0 || static_cast<std::size_t>(length) > remaining || length % 8)
-    return {};
-  auto result = std::make_unique<Clip>();
-  result->rate = source.freq;
-  result->data.resize(static_cast<std::size_t>(length) / sizeof(float));
-  std::memcpy(result->data.data(), converted, static_cast<std::size_t>(length));
-  for (auto &v : result->data)
-    v = std::clamp(safe(v), -1.0f, 1.0f);
-  return result;
 }
 
 // This state belongs to the application thread. The audio callback neither
@@ -383,8 +318,7 @@ struct TrafficChannel {
 
 struct Profile {
   std::shared_ptr<const Bank> bank;
-  std::unique_ptr<detail::MobileProgram> controller;
-  float standard_brake = 1.6f;
+  detail::MobileControl control;
 };
 
 struct AmbientProfile {
@@ -567,14 +501,14 @@ struct Environment {
           (prior_priority->second > .5f) != a.priority_warning;
       const auto edge = c.state.update(a, now, street, listener);
       const auto d = length(a.transform.point({}) - listener);
-      if (c.state.warn(a, model ? model->standard_brake : 1.6f) &&
+      if (c.state.warn(a, model ? model->control.standard_brake : 1.6f) &&
           c.player.trigger("ev_ai_horn"))
         ++stats.traffic_horns;
       const Numbers *variables = &c.state.variables;
       bool scripted = false;
-      if (model && model->controller && !c.state.failed) {
+      if (model && model->control.controller && !c.state.failed) {
         scripted =
-            c.state.run(*model->controller, system,
+            c.state.run(*model->control.controller, system,
                         edge != Edge::None || priority_changed
                             ? 1u
                             : scene.traffic_scripts.interval(d),
@@ -585,7 +519,8 @@ struct Environment {
                         });
         if (scripted) {
           ++stats.scripted_nearby;
-          variables = &c.state.vm->locals;
+          const Numbers &locals = c.state.vm->locals;
+          variables = &locals;
         } else
           ++stats.traffic_script_errors;
       }
@@ -668,6 +603,8 @@ struct Mixer::Impl {
   std::unordered_map<fs::path, std::unique_ptr<Clip>> clips;
   std::unordered_set<std::string> missing;
   std::vector<Profile> profiles;
+  std::unique_ptr<detail::ProfileReader> reader;
+  bool reader_unavailable{};
   std::vector<AmbientProfile> ambient_profiles;
   std::array<std::unordered_map<fs::path, std::uint16_t>, 2> ambient_cache;
   std::array<std::unordered_map<fs::path, std::uint16_t>, 2> model_cache;
@@ -694,17 +631,36 @@ struct Mixer::Impl {
     stats.nodes = bus.graph.nodes.size();
   }
 
-  void prepare(Bank &bank, detail::Graph graph) {
+  void prepare(Bank &bank, detail::Graph graph,
+               detail::PreparedBank *ready = nullptr) {
     bank.graph = std::move(graph);
     bank.defaults.resize(bank.graph.nodes.size());
     for (std::size_t i = 0; i < bank.defaults.size(); ++i) {
       const auto &name = bank.graph.nodes[i].file;
       if (!name.empty())
-        bank.defaults[i].source = load(bank.graph.folder, name);
+        bank.defaults[i].source = load(bank.graph.folder, name, ready);
     }
   }
 
-  std::uint16_t profile(const fs::path &file, ScriptPolicy policy) {
+  bool prefetch_profile(const fs::path &file, ScriptPolicy policy) {
+    const auto &cache = model_cache[policy == ScriptPolicy::Strict ? 0 : 1];
+    if (cache.contains(file))
+      return true;
+    if (file.empty() || reader_unavailable || cache.size() >= 1024 ||
+        profiles.size() >= 128)
+      return false;
+    if (!reader)
+      try {
+        reader = std::make_unique<detail::ProfileReader>(content);
+      } catch (const std::system_error &) {
+        reader_unavailable = true;
+        return false;
+      }
+    return reader->request(file, policy);
+  }
+
+  std::uint16_t profile(const fs::path &file, ScriptPolicy policy,
+                        std::unique_ptr<detail::PreparedProfile> ready = {}) {
     if (file.empty())
       return 0;
     auto &cache = model_cache[policy == ScriptPolicy::Strict ? 0 : 1];
@@ -717,54 +673,41 @@ struct Mixer::Impl {
       const auto extension = key(file.extension().string());
       if (extension != ".ovh" && extension != ".bus")
         throw std::runtime_error("unknown AI model");
-      const auto path = content.require(file);
+      if (!ready && reader)
+        ready = reader->take(file, policy);
+      const auto path = ready ? ready->path : content.require(file);
       if (path != file)
-        return id = profile(path, policy);
+        return id = profile(path, policy, std::move(ready));
       if (profiles.size() >= 128)
         throw std::runtime_error("traffic graph limit");
       const auto source =
-          detail::Graph::source(content, path, extension == ".bus",
-                                policy == ScriptPolicy::Installed);
+          ready ? ready->source
+                : detail::Graph::source(content, path, extension == ".bus",
+                                        policy == ScriptPolicy::Installed);
       auto &bank = graph_cache[source];
       if (!bank) {
-        auto graph = detail::Graph::read(content, source);
-        if (graph.nodes.empty() || graph.nodes.size() > 256)
-          throw std::runtime_error("invalid traffic graph size");
+        // The first audible member of a consist consumes its prepared
+        // graph. Later members normally share the live bank above.
+        auto *staged = ready && !ready->bank->graph.nodes.empty()
+                           ? ready->bank.get()
+                           : nullptr;
+        auto graph = staged ? std::move(staged->graph)
+                            : detail::mobile_graph(content, source);
         auto loaded = std::make_shared<Bank>();
-        prepare(*loaded, std::move(graph));
+        prepare(*loaded, std::move(graph), staged);
         if (std::ranges::none_of(loaded->defaults, [](const auto &binding) {
               return binding.source;
             }))
           throw std::runtime_error("no playable traffic effects");
         bank = std::move(loaded);
       }
-      Profile model{bank, {}};
-      if (extension == ".ovh" &&
-          path.parent_path().parent_path() == content.find("Vehicles"))
-        try {
-          const auto definition = key(read_text(path));
-          std::istringstream lines(definition);
-          for (std::string line; std::getline(lines, line);) {
-            line.erase(line.find_last_not_of(" \t\r") + 1);
-            if (line != "[ai_brakeperformance]" || !std::getline(lines, line))
-              continue;
-            std::replace(line.begin(), line.end(), ',', '.');
-            float brake = 0;
-            if (std::istringstream(line) >> brake && std::isfinite(brake) &&
-                brake > 0)
-              model.standard_brake = brake;
-          }
-          if (definition.find("[script]") != std::string::npos) {
-            auto program = Program::vehicle(path, {}, policy);
-            if (program.blocks.contains("frame_ai") ||
-                program.blocks.contains("frame"))
-              model.controller =
-                  std::make_unique<detail::MobileProgram>(std::move(program));
-          }
-        } catch (const std::runtime_error &) {
-          ++stats.traffic_script_errors;
-        }
-      profiles.push_back(std::move(model));
+      auto control = ready ? std::move(ready->control)
+                           : detail::mobile_control(content, path, policy);
+      if (control.script_error)
+        ++stats.traffic_script_errors;
+      profiles.push_back({bank, std::move(control)});
+      if (ready)
+        ++stats.profiles_prefetched;
       stats.profiles = profiles.size();
       id = static_cast<std::uint16_t>(profiles.size());
     } catch (const std::runtime_error &) {
@@ -935,26 +878,29 @@ struct Mixer::Impl {
     pending = std::move(next);
   }
 
-  const Clip *load(const fs::path &folder, const std::string &name) {
-    if (name.empty() || name.size() > 4096)
+  const Clip *load(const fs::path &folder, const std::string &name,
+                   detail::PreparedBank *ready = nullptr) {
+    if (!detail::effect_file(name))
       return nullptr;
     const auto id = (folder / name).string();
     if (missing.contains(id))
       return nullptr;
-    const auto filename = key(name);
-    // This player is for local vehicle effects and speech. Do not start
-    // a radio, playlist or an external content provider.
-    if (!filename.ends_with(".wav") ||
-        filename.find("radio") != std::string::npos ||
-        filename.find("music") != std::string::npos ||
-        filename.find("musik") != std::string::npos)
-      return nullptr;
-    const auto path = content.find(folder, name);
+    const auto path = ready && ready->paths.contains(name)
+                          ? ready->paths.at(name)
+                          : content.find(folder, name);
     if (!path.empty()) {
       if (const auto it = clips.find(path); it != clips.end())
         return it->second.get();
       if (clips.size() < 8192) {
-        if (auto clip = decode(path, cache_limit - stats.bytes)) {
+        const auto remaining = cache_limit - stats.bytes;
+        std::unique_ptr<Clip> clip;
+        if (ready) {
+          if (auto found = ready->clips.find(path); found != ready->clips.end())
+            clip = std::move(found->second);
+        }
+        if (!clip)
+          clip = detail::decode(path, remaining);
+        if (clip && clip->bytes() <= remaining) {
           stats.bytes += clip->bytes();
           ++stats.loaded;
           return clips.emplace(path, std::move(clip)).first->second.get();
@@ -1318,6 +1264,9 @@ Mixer::Mixer(const Content &c, const fs::path &bus)
     : impl_(std::make_unique<Impl>(c, bus)) {}
 Mixer::~Mixer() = default;
 void Mixer::configure(const SceneConfig &config) { impl_->configure(config); }
+bool Mixer::prefetch_profile(const fs::path &vehicle, ScriptPolicy policy) {
+  return impl_->prefetch_profile(vehicle, policy);
+}
 std::uint16_t Mixer::profile(const fs::path &vehicle, ScriptPolicy policy) {
   return impl_->profile(vehicle, policy);
 }

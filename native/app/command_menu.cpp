@@ -2,6 +2,7 @@
 #include "dialog.hpp"
 #include "interface.hpp"
 #include "menu_icons.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <map>
@@ -193,7 +194,7 @@ std::vector<MapText> map_text(const Session &sim) {
           result.push_back({label, {}});
         result[it->second].matches.push_back(
             {region.origin + obj.transform.point({}),
-             obj.file.filename().string(), tile.x, tile.z, obj.id});
+             platform::utf8(obj.file.filename()), tile.x, tile.z, obj.id});
       }
     }
   }
@@ -449,12 +450,12 @@ void CommandMenu::draw(render::Frame &frame, const Session &s,
   using namespace dialog;
   Form c(frame, width, height);
   c.window(labels() ? "Map text" : places() ? "Entry points" : "All actions");
-  c.label(11, 15, "Find:");
+  c.label(11, 12, "Find");
   c.field({49, 9, 422, 25}, search.empty() ? "Type to search..." : search + "|",
-          false, false, 13);
+          true, 14);
   c.center({473, 9, 72, 25}, sequence(cursor, rows.size()));
   c.button({548, 9, 76, 25}, "Clear");
-  c.bevel({10, 72, 614, 259});
+  c.fill({10, 72, 614, 1}, theme::line);
   if (page == Page::Commands) {
     for (std::size_t i = 0; i < groups.size(); ++i) {
       const float left = 11 + static_cast<float>(i) * tab_width;
@@ -474,12 +475,12 @@ void CommandMenu::draw(render::Frame &frame, const Session &s,
       c.button({598, 45, 25, 25}, ">");
     }
   }
-  c.bevel({18, 83, 598, 212}, false, paper);
+  c.fill({18, 83, 598, 212}, theme::well);
   if (rows.empty())
     c.label(30, 94,
             search.empty() ? "No entries on the loaded tiles."
                            : "No matches. Use Clear to start again.",
-            564, muted);
+            564, theme::muted);
   const auto offset = first();
   std::string hint;
   bool warn = false;
@@ -527,23 +528,23 @@ void CommandMenu::draw(render::Frame &frame, const Session &s,
         hint = disabled ? reason : entry.help;
       }
     }
-    if (on)
-      c.fill({20, pos, 594, row_height}, dialog::selected);
+    if (on || row % 2 == 0)
+      c.fill({20, pos, 594, row_height}, on ? theme::accent : theme::row);
     c.label(29, pos + 5, label, 319,
-            on         ? paper
-            : disabled ? edge
-                       : dialog::text,
-            13);
-    c.label(351, pos + 6, detail, 131, on ? paper : muted);
-    c.label(484, pos + 6, keys_display, 121, on ? paper : muted, 12,
+            on         ? theme::ink
+            : disabled ? theme::disabled
+                       : theme::text,
+            14);
+    c.label(351, pos + 5, detail, 131, on ? theme::ink : theme::muted, 13);
+    c.label(484, pos + 6, keys_display, 121, on ? theme::ink : theme::muted, 13,
             Align::Right);
   }
-  c.label(20, 305, hint, 592, warn ? warning : dialog::text);
+  c.label(20, 305, hint, 592, warn ? theme::warning : theme::text);
   c.label(11, 344,
           labels()   ? "Arrow keys select a label and object. Enter visits."
           : places() ? "Select a position and confirm with Enter."
                      : "Tab changes category. Enter runs the selected command.",
-          371, muted);
+          371, theme::muted);
   if (rows.size() > visible) {
     c.button({392, 338, 74, 26}, "Previous");
     c.button({468, 338, 74, 26}, "Next");

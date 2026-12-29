@@ -251,10 +251,10 @@ The desktop uses SDL physical scancodes. On a non-US keyboard, punctuation and l
 | F7 | Save a native journey |
 | Shift + F7 | Open [named saves](saves.md) and preview the current journey |
 | F8 | Show or hide driving information |
-| F9 | Frame statistics and available mirror previews |
+| F9 | Performance counters and available mirror previews |
 | Ctrl + F9 | Pause at the [scene inspector](inspector.md). Toggle layers, view script values and examine loaded resources |
 | Shift + F3 | [Cycle articulated joint gauges](articulation.md). Select the first at startup with `--coupling 1` |
-| Shift + F9 | [Frame intervals, engine state, starter delay and reservoir pressures](profiling.md) |
+| Shift + F9 | [Frame intervals, paired host and GPU timing, engine state and air pressure](profiling.md) |
 | F10 | Choose a new service |
 | F11 | Toggle fullscreen |
 | F12 | Restore a native journey |
@@ -333,7 +333,9 @@ Tab switches between the computer and printer. Press **Escape** to close. The cl
 
 The [sky and lighting guide](sky.md) describes local time, map coordinates, the light curves and how to check a date with `--inspect-sky`. The same sun altitude reaches the vehicle's `SunAlt` variable and the graphics frame.
 
-The top-left card shows the line, destination, next platform and approximate distance. When a timetable is active, it shows how early or late the current time is relative to the next stop’s scheduled arrival. The top-right card shows local time, ambient temperature, map and current passenger count. The lower-left panel shows absolute road speed in km/h, gear or parking state, engine speed and a door or camera status. The minimap is aligned with the bus's forward direction. Roads use light navigation-map colors, with warmer and wider strokes for higher speed tiers. The service path is blue. Buses show heading-aligned rectangular markers, with rotated line numbers and an estimated dominant paint color sampled from the selected body texture when available. The top-down map has a 100 m scale bar. Enable Perspective minimap in Graphics settings for a horizon view, and Minimap buildings to include simplified building bounds. **F5** is a separate 3D view above the bus.
+Press **F8** for the line, destination, next platform and approximate distance. With an active timetable the route panel shows how early or late you are relative to the next scheduled arrival. The clock panel includes temperature, map, passenger count and automatic driver status. Both panels move inward to keep cab mirrors visible where space permits. They return to the corners when you look away. The speed panel reports absolute speed in km/h, gear or parking state, engine speed and door or camera status.
+
+The minimap follows the bus heading. Warmer, wider roads indicate higher speed tiers. A blue line marks the route. Bus markers show direction, route number and an estimated paint color. The top-down map includes a 100 m scale. For cached roads, choose **Graphics → Top-down roads → Baked**. Stops, the route and vehicles still update live. The game prepares the next tile near a boundary. If a steep vehicle angle needs a wider map area, it draws the roads directly. For a horizon view, enable **Perspective minimap** and optionally **Minimap buildings**. **F5** opens a separate 3D view above the bus.
 
 The HUD displays the current speed limit and the next matched signal with its distance when the road information is available. Amber speed text indicates a warning. When a kneeling request or retarder is active an additional strip reports the current selection. Compare the selection with measured braking and suspension on **F1**, **Tab**.
 
@@ -343,7 +345,7 @@ Ticket sales default to automatic. Try `./omsi-linux --manual-sales --autodrive 
 
 ## Weather, traffic and performance
 
-Use **Shift + F2** to adjust the current graphics and audio settings. The **Next service** page stages traffic, demand and wear choices for F10. Read [Preferences and presets](preferences.md) for `--preset`, `--settings`, `--max-fps`, mirror resolution, particle count, traffic and scenery sound groups, ticket level and passenger factors.
+Use **Shift + F2** to adjust graphics and audio settings. The **Traffic** tab stages traffic and demand choices for the next service. Read [Preferences and presets](preferences.md) for `--preset`, `--settings`, `--max-fps`, mirror resolution, particle count, traffic and scenery sound groups, ticket level and passenger factors.
 
 For a full editor of the calendar, sky, air, wind and road surface, use **Shift + F6**. Open the panel at startup with `--sheet weather`. Read [Time and weather](conditions.md) for the field ranges, external presets, cloud sampling, command-line precedence and live replay.
 
@@ -372,16 +374,21 @@ Press **Esc** to pause. The five buttons return to the drive, start a new game, 
 | `--cars`, `--walkers` | Moving traffic targets from 0 to 500, defaults 16 and 24. Fulfilment depends on available paths. |
 | `--trains` | Background scheduled rail cap, 0 to 16 formations, default 4. Independent of the bus limit. |
 | `--traffic-interval` | Civilian road traffic update interval in 20 ms host ticks. Default 1 (50 Hz), optional 2 (25 Hz). |
+| `--traffic-model` | Choose `vanilla` (default) or `adaptive` for civilian [car following](world.md). This is independent of the update interval. |
 | `--buses` | Background scheduled bus cap, 0 to 100, default 8. It cannot create a service where no departure is active. |
-| `--collisions` | Enable contact sweeps against eligible scenery, parked bodies and traffic. Off by default. Contact behavior varies with available geometry. See [collisions](collision.md). |
+| `--collisions` | Enable manual-driving contact sweeps against eligible scenery, parked bodies and traffic. Off by default. AUTO bypasses player-body contacts until manual takeover. See [collisions](collision.md). |
 | `--parking` | Occupied parking marker fraction from 0 to 1, default 0.65. Independent of moving traffic. |
 | `--no-traffic` | Sets the four moving traffic targets to zero. Passenger exchange and parked cars have their own settings. Later explicit traffic counts take precedence. |
 | `--seed` | Unsigned 32-bit value, default 1. Used for script variation and local activity. |
 | `--range` | Scenery radius, 80 to 1,200 m, default 1,000. Changes streaming, path availability and traffic. |
+| `--mirror-range` | Cap reflected visibility at 50–1,500 m. Zero follows the main camera. This leaves map streaming unchanged. |
+| `--static-occlusion` | Try skipping static objects behind opaque walls. Disabled by default. |
+| `--driving-aids`, `--baked-minimap` | Show the F8 driving display and select the optional cached top-down road map. |
 | `--size` | `WIDTHxHEIGHT`, minimum 480×270, maximum 7680×4320, default 1366×768. The drawable can have more pixels on a high-DPI display. |
 | `--volume` | Master volume from 0 to 1, default 0.7. Use `--no-audio` to skip the device. |
 | `--no-ui`, `--diagnostics`, `--frame-chart` | Hide normal information, show mirror previews or record a live interval history. |
 | `--benchmark N`, `--warmup N`, `--benchmark-step N` | Measure N full draws after the warmup. Set steps to zero for a fixed tick. [Measurement procedure](profiling.md) |
+| `--benchmark-hz N` | Set a virtual presentation rate of 1–1,000 Hz for a sampled benchmark. Exclusive with `--benchmark-step`. |
 | `--benchmark-csv F.csv`, `--benchmark-report F.svg` | Export per-draw times and counts or a standalone chart. Use `--compare-frames A.csv B.csv` alone to check paired runs. |
 | `--no-shadows`, `--no-mirrors` | Omit the shadow pass or the additional mirror views. |
 | `--no-standins` | Disable generated replacements and optional fallback visuals. Protected or missing models can disappear. Lane-based junction reconstruction is separate. |

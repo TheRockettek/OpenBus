@@ -726,4 +726,40 @@ const std::vector<ScheduledTrain> &RailTimetable::trains() const {
   return data->published;
 }
 
+std::vector<RailModelFile> RailTimetable::approaching(Point3 observer) const {
+  // Reuse the service scan. Sample the same track without requesting any
+  // terrain or modifying the active set, including during a clock seek.
+  std::vector<RailModelFile> result;
+  constexpr std::size_t limit = 24;
+  const auto add = [&](const fs::path &file, bool attachment) {
+    if (result.size() < limit && !file.empty() &&
+        std::ranges::none_of(result, [&](const RailModelFile &model) {
+          return model.file == file && model.attachment == attachment;
+        }))
+      result.push_back({file, attachment});
+  };
+  for (const auto &[run, start] : data->active) {
+    const auto &plan = *run->plan;
+    const auto elapsed = static_cast<float>(data->last_scan - start);
+    if (elapsed < -8 || elapsed > plan.motion.duration)
+      continue;
+    const auto state = plan.motion.at(std::max(0.f, elapsed));
+    const auto &track = plan.track->sections[state.section];
+    const auto centre =
+        track.sample(state.distance - plan.formation.length * .5f).point;
+    const auto delta = centre - observer;
+    const float range = data->radius + 240.f + plan.formation.length * .5f;
+    if (dot(delta, delta) > range * range)
+      continue;
+    for (const auto &car : plan.formation.cars) {
+      add(car.file, false);
+      for (const auto &part : car.parts)
+        add(part.file, true);
+    }
+    if (result.size() == limit)
+      break;
+  }
+  return result;
+}
+
 } // namespace openbus::app

@@ -1,7 +1,10 @@
 #include "world/traffic.hpp"
+#include "world/following.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 using namespace openbus;
@@ -174,6 +177,153 @@ void signals_and_streaming() {
     CHECK(traffic.stats().lanes==0 && traffic.aspect(200,0)==-1);
 }
 
+void adaptive_response() {
+    constexpr auto far=std::numeric_limits<float>::infinity();
+    Driver hold;
+    CHECK(hold.advance(0,{0,far,0,far},1,.02f).distance==0);
+    // Equal spacing with different closing speeds requires a different response.
+    Driver stopped, moving, signal;
+    const auto red=stopped.advance(10,{15,12,0,12},.9f,.04f);
+    const auto open=moving.advance(10,{15,12,11,far},.9f,.04f);
+    const auto hidden=signal.advance(10,{15,12,11,16},.9f,.04f);
+    CHECK(red.speed<open.speed && stopped.brake_lights() && hidden.speed<open.speed);
+    for (float dt:{.02f,.04f}) {
+        Driver driver;
+        float speed=0, room=100, previous_acceleration=0;
+        bool moving_brakes=false;
+        for (int i=0;i<int(30/dt);++i) {
+            const auto motion=driver.advance(speed,{12,room,0,room},.9f,dt);
+            CHECK(std::isfinite(motion.speed) && motion.speed>=0 && motion.speed<=12.01f);
+            CHECK(motion.distance>=0 && motion.distance<=room);
+            const auto acceleration=(motion.speed-speed)/dt;
+            if (i<int(3/dt))
+                CHECK(std::abs(acceleration-previous_acceleration)<=3.51f*dt);
+            previous_acceleration=acceleration;
+            moving_brakes|=driver.brake_lights() && speed>2;
+            room-=motion.distance;
+            speed=motion.speed;
+        }
+        CHECK(moving_brakes && speed==0 && room<.15f);
+        CHECK(driver.advance(0,{12,far,0,far},.9f,dt).speed==0);
+        for (int i=0;i<int(2/dt);++i)
+            speed=driver.advance(speed,{12,far,0,far},.9f,dt).speed;
+        CHECK(speed>1 && speed<4 && !driver.brake_lights());
+        const auto intrusion=driver.advance(speed,{12,.001f,0,.001f},.9f,dt);
+        CHECK(intrusion.distance<=.001f && driver.brake_lights());
+    }
+}
+
+void adaptive_queue() {
+    for (unsigned interval:{1u,2u}) {
+        Tile tile;
+        tile.paths.push_back(lane(100,0,100));
+        tile.paths.back().spline=true;
+        auto controlled=lane(200,0,200);
+        controlled.points.front().z=100;
+        controlled.signal=0;
+        tile.paths.push_back(controlled);
+        tile.signals.push_back({200,90,{{"Main",{{0,58},{3,2},{6,27},{9,0}}}}});
+        Traffic traffic(7);
+        traffic.set_model(TrafficModel::Adaptive);
+        traffic.set_update_interval(interval);
+        traffic.add(tile,{});
+        traffic.connect();
+        traffic.spawn(4,0,{0,0,38},34);
+        const auto player=Mat4::translation({50,0,0});
+        bool braking=false;
+        for (int i=0;i<1600;++i) {
+            traffic.step(.02f,player);
+            const auto& cars=traffic.agents();
+            CHECK(cars.size()==4);
+            for (std::size_t j=0;j<cars.size();++j) {
+                CHECK(cars[j].object_id==100 && cars[j].speed>=0);
+                braking|=cars[j].braking && !cars[j].stopped;
+                for (std::size_t k=0;k<j;++k)
+                    CHECK(!footprints_overlap(cars[j],cars[k]));
+            }
+        }
+        CHECK(braking);
+        std::vector<Agent> queue(traffic.agents().begin(),traffic.agents().end());
+        auto z=[](const Agent& a){return a.transform.point({}).z;};
+        std::ranges::sort(queue,std::greater<>{},z);
+        CHECK(z(queue.front())>96 && z(queue.front())<98);
+        for (std::size_t j=0;j<queue.size();++j) {
+            CHECK(queue[j].stopped);
+            if (j) {
+                const float gap=z(queue[j-1])-z(queue[j])-queue[j].length;
+                CHECK(gap>=1.29f && gap<1.7f);
+            }
+        }
+        traffic.set_time(60);
+        traffic.step(.2f,player);
+        CHECK(std::ranges::all_of(traffic.agents(),&Agent::stopped));
+        traffic.step(.8f,player);
+        const auto released=std::ranges::find(traffic.agents(),queue.front().id,&Agent::id);
+        CHECK(released!=traffic.agents().end() && released->speed>0);
+        CHECK(std::ranges::any_of(traffic.agents(),&Agent::stopped));
+        traffic.step(9,player);
+        CHECK(traffic.agents().size()==4 && std::ranges::all_of(traffic.agents(),
+              [](const Agent& car){return car.speed>.5f;}));
+    }
+}
+
+void following_around_bend(bool split) {
+    // The car ahead has already turned and is outside the follower's
+    // straight-line footprint. Try both a bend and a path boundary.
+    auto first=lane(100,0,100);
+    auto next=lane(101,0,180);
+    next.points={{0,0,100},{60,0,180}};
+    Tile tile;
+    if (split) tile.paths={first,next};
+    else {
+        first.points.push_back(next.points.back());
+        tile.paths={first};
+    }
+    for (unsigned seed=1;seed<=500;++seed) {
+        Traffic traffic(seed);
+        traffic.set_model(TrafficModel::Adaptive);
+        traffic.add(tile,{});
+        traffic.spawn(2,0,{0,0,100},8);
+        const auto& cars=traffic.agents();
+        if (cars.size()!=2) continue;
+        auto rear=cars[0], front=cars[1];
+        if (rear.transform.point({}).x>0) std::swap(rear,front);
+        const auto a=rear.transform.point({}), b=front.transform.point({});
+        if (a.z>=100 || b.x<3.6f || 100-a.z+b.x/.6f>10 || rear.speed<front.speed)
+            continue;
+        traffic.step(.02f,Mat4::translation({50,0,20}));
+        const auto follower=std::ranges::find(cars,rear.id,&Agent::id);
+        CHECK(follower!=cars.end() && follower->speed<rear.speed);
+        return;
+    }
+    CHECK(false);
+}
+
+void clear_exit() {
+    Tile tile;
+    auto through=lane(300,0,150);
+    auto cross=lane(300,0,150);
+    cross.points={{-60,0,55},{60,0,55}};
+    cross.index=1;
+    tile.paths={through,cross};
+    auto run=[&](TrafficModel model) {
+        Traffic traffic(1234);
+        traffic.set_model(model);
+        traffic.add(tile,{});
+        traffic.spawn(1,0,{0,0,20},17);
+        CHECK(traffic.agents().size()==1 && traffic.agents()[0].path==0);
+        // The rear of this bus leaves room for a car only inside the crossing.
+        traffic.step(20,Mat4::translation({0,0,68}),12,2.5f);
+        CHECK(traffic.agents()[0].stopped);
+        const float stopped=position(traffic).z;
+        traffic.step(8,Mat4::translation({15,0,68}),12,2.5f);
+        CHECK(position(traffic).z>70);
+        return stopped;
+    };
+    const float adaptive=run(TrafficModel::Adaptive);
+    CHECK(adaptive>48 && adaptive<50 && run(TrafficModel::Vanilla)>58);
+}
+
 void avoidance() {
     Tile tile;
     tile.paths.push_back(lane(300,0,150));
@@ -262,8 +412,74 @@ void scheduled_footprints() {
     CHECK(failed);
 }
 
+void service_neighbours() {
+    // A train beyond the contact radius can still occupy our lane. Adaptive
+    // following responds before a car gets close enough to risk contact.
+    const auto speed=[](bool train, float offset) {
+        Tile tile;
+        tile.paths.push_back(lane(16,0,500));
+        Traffic traffic(8);
+        traffic.set_model(TrafficModel::Adaptive);
+        traffic.add(tile,{});
+        traffic.spawn(1,0,{0,0,18},17);
+        const auto observer=Mat4::translation({50,0,0});
+        traffic.step(4,observer);
+        const auto here=position(traffic);
+        Agent service;
+        service.length=18;
+        service.width=2.8f;
+        service.kind=train ? 3 : 2;
+        service.transform=Mat4::translation(here+Point3{offset,0,75})*
+                          Mat4::rotation({0,1,0},1.57079633f);
+        if(train)
+            traffic.set_rail(std::span(&service,1),{});
+        else
+            traffic.set_buses({service});
+        traffic.step(1,observer);
+        return traffic.agents().at(0).speed;
+    };
+    const float clear=speed(true,12);
+    CHECK(speed(true,8)<clear && speed(false,8)<clear);
+    CHECK(speed(false,-18)==clear);
+
+    // Retain long rail cars after the service buses in the combined list.
+    for(auto model:{TrafficModel::Vanilla,TrafficModel::Adaptive}) {
+        Tile tile;
+        tile.paths.push_back(lane(17,0,200));
+        Traffic traffic;
+        traffic.set_model(model);
+        traffic.add(tile,{});
+        traffic.spawn(1,0,{0,0,15},14);
+        Agent part;
+        part.kind=2;
+        part.length=12;
+        part.width=2.5f;
+        part.transform=Mat4::translation({35,0,55});
+        traffic.set_buses(std::vector<Agent>(70,part));
+        part.kind=3;
+        part.length=32;
+        part.transform=Mat4::translation({14,0,60})*Mat4::rotation({0,1,0},1.57079633f);
+        traffic.set_rail(std::span(&part,1),{});
+        const auto observer=Mat4::translation({50,0,15});
+        traffic.step(18,observer);
+        CHECK(traffic.agents().at(0).stopped && position(traffic).z>53 && position(traffic).z<56);
+        CHECK(!footprints_overlap(part,traffic.agents()[0],.049f));
+        traffic.set_rail({},{});
+        traffic.step(5,observer);
+        CHECK(position(traffic).z>62);
+        // A service moving in from behind fails the final footprint test
+        // even though it is absent from the forward headway measurement.
+        const auto stopped_at=position(traffic);
+        part.transform=Mat4::translation(stopped_at+Point3{0,0,-2});
+        traffic.set_rail(std::span(&part,1),{});
+        traffic.step(.02f,observer);
+        CHECK(position(traffic).z==stopped_at.z && traffic.agents().at(0).stopped);
+    }
+}
+
 void crossing_clearance(bool dense = false) {
     Tile tile;
+    tile.index=7;
     auto vertical=lane(300,0,60);
     vertical.points[0].z=-60;
     auto turning=vertical;
@@ -295,6 +511,16 @@ void crossing_clearance(bool dense = false) {
         const auto a=station(actors[0]), b=station(actors[1]);
         if(std::max(a,b)>-12 || std::abs(a-b)>4) continue;
         exercised=true;
+        if(dense) {
+            // Loading a lower tile index shifts both crossing lane addresses.
+            // The same drivers still need to yield in the original junction.
+            Tile before;
+            before.index=2;
+            before.paths.push_back(lane(400,0,100));
+            traffic.add(before,{500,0,0});
+            traffic.connect();
+            CHECK(actors.size()==2 && traffic.stats().lanes==3);
+        }
         bool waited=false;
         for(int i=0;i<450;++i) {
             traffic.step(.05f,observer);
@@ -699,6 +925,131 @@ void articulated_player() {
     CHECK(traffic.trailers().empty());
 }
 
+void retained_occupancy() {
+    // Approach along both axes. The crossing is in the next lane, so a
+    // change of aspect affects membership before a vehicle reaches the seam.
+    Tile tile;
+    auto approach=lane(1,0,-10);
+    approach.points.front().z=-70;
+    auto front=lane(2,0,60);
+    front.points.front().z=-10;
+    front.signal=0;
+    auto side=front;
+    side.signal=-1;
+    side.index=1;
+    side.blinker=2;
+    side.points={{-70,0,0},{60,0,0}};
+    tile.paths={approach,front,side};
+    tile.signals.push_back({2,8,{{"Main",{{0,4},{6,4}}}}});
+    const auto far=Mat4::translation({90,0,100});
+    for(auto model:{TrafficModel::Vanilla,TrafficModel::Adaptive})
+        for(unsigned interval:{1u,2u}) {
+            Traffic retained(17),rebuilt(17);
+            for(auto* traffic:{&retained,&rebuilt}) {
+                traffic->set_model(model);
+                traffic->set_update_interval(interval);
+                traffic->add(tile,{});
+                traffic->spawn(12,0,{-20,0,-20},45);
+                CHECK(traffic->agents().size()>=6 && traffic->stats().connections==1);
+            }
+            for(int tick=0;tick<600;++tick) {
+                if(tick%67==0)
+                    for(auto* traffic:{&retained,&rebuilt})
+                        traffic->set_time((tick/67)%2 ? 4.5 : 1.);
+                const auto player=tick==320 && !retained.agents().empty()
+                                     ?retained.agents().front().transform:far;
+                if(tick==330)
+                    for(auto* traffic:{&retained,&rebuilt})
+                        traffic->spawn(10,0,{},70);
+                // Republish identical membership to force a fresh index.
+                // No actor leaves this area and no spawn draws random values.
+                rebuilt.spawn(rebuilt.agents().size(),0,{},200);
+                retained.step(.02f,player);
+                rebuilt.step(.02f,player);
+                CHECK(retained.agents().size()==rebuilt.agents().size());
+                // Sweep across the queue and over its overpass. Check both
+                // retained and republished membership against a full scan.
+                Agent probe;
+                probe.length=12;
+                probe.width=2.45f;
+                probe.transform=Mat4::translation({float(tick%70-35),tick%5==0?3.f:0.f,-2});
+                const auto verify=[&](const Traffic& traffic,float gap) {
+                    const bool expected=std::ranges::any_of(traffic.agents(),[&](const Agent& agent) {
+                        return footprints_overlap(probe,agent,gap);
+                    });
+                    CHECK(traffic.overlaps_population(probe,gap)==expected);
+                };
+                verify(retained,.04f);
+                verify(rebuilt,1.f);
+                for(std::size_t j=0;j<retained.agents().size();++j) {
+                    const auto& a=retained.agents()[j];
+                    const auto& b=rebuilt.agents()[j];
+                    CHECK(a.id==b.id && a.speed==b.speed && a.transform.m==b.transform.m &&
+                          a.braking==b.braking && a.travelled==b.travelled &&
+                          a.stopped==b.stopped && a.priority_warning==b.priority_warning);
+                }
+            }
+        }
+}
+
+void moving_neighbours() {
+    // Mixed speeds, bends and opposing traffic cross cell boundaries in
+    // both directions. Compare reuse against a fresh index on every step.
+    Tile tile;
+    for(int i=-8;i<=8;++i) {
+        auto path=lane(static_cast<unsigned>(i+9),0,500);
+        path.kind=i%3==0 ? 1 : 0;
+        path.direction=path.kind ? 2 : (i&1);
+        path.spline=true;
+        path.rules.front().value=(i&2) ? 84.f : 30.f;
+        path.points.clear();
+        for(int j=-25;j<=25;++j)
+            path.points.push_back({float(i)*4.f+std::sin(.6f*float(j)),0,float(j)*20.f});
+        tile.paths.push_back(std::move(path));
+    }
+    for(auto model:{TrafficModel::Vanilla,TrafficModel::Adaptive})
+        for(unsigned interval:{1u,2u}) {
+            Traffic cached(173),fresh(173);
+            const auto bus=Mat4::translation({-120,0,0});
+            for(auto* sim:{&cached,&fresh}) {
+                sim->set_model(model);
+                sim->set_update_interval(interval);
+                sim->add(tile,{});
+                sim->step(0,bus);
+                sim->spawn(96,48,{},155);
+                CHECK(sim->agents().size()>120);
+            }
+            for(int tick=0;tick<350;++tick) {
+                if(tick==121)
+                    for(auto* sim:{&cached,&fresh}) sim->spawn(82,50,{},180);
+                const auto cars=static_cast<std::size_t>(
+                    std::ranges::count(fresh.agents(),0,&Agent::kind));
+                fresh.spawn(cars,fresh.agents().size()-cars,{},800);
+                cached.step(.02f,bus);
+                fresh.step(.02f,bus);
+                CHECK(cached.agents().size()==fresh.agents().size());
+                for(std::size_t i=0;i<cached.agents().size();++i) {
+                    const auto &a=cached.agents()[i], &b=fresh.agents()[i];
+                    CHECK(a.id==b.id && a.speed==b.speed && a.travelled==b.travelled &&
+                          a.transform.m==b.transform.m && a.stopped==b.stopped &&
+                          a.braking==b.braking && a.priority_warning==b.priority_warning);
+                }
+                Agent probe;
+                probe.length=tick%9==0 ? 72.f : 12.f;
+                probe.width=2.55f;
+                probe.transform=Mat4::translation({float(tick%90-45),tick%7==0 ? 3.f : 0.f,
+                                                   float(tick-175)})*
+                                Mat4::rotation({0,1,0},float(tick)*.22f);
+                if(tick%11==0) probe.transform.m[8]=probe.transform.m[0];
+                const float clearance=tick%13==0 ? 18.f : .04f;
+                CHECK(cached.overlaps_population(probe,clearance)==
+                      std::ranges::any_of(cached.agents(),[&](const Agent& other) {
+                          return footprints_overlap(probe,other,clearance);
+                      }));
+            }
+        }
+}
+
 // The worker may only change preparation timing, never solver order.
 void parallel_traffic() {
     Tile tile;
@@ -727,7 +1078,7 @@ void parallel_traffic() {
     }
 }
 
-void worker_traffic() {
+void worker_traffic(TrafficModel model=TrafficModel::Vanilla) {
     Tile tile;
     for (unsigned i=0;i<32;++i)
         tile.paths.push_back(lane(i+1,float(i)*8,400));
@@ -742,6 +1093,7 @@ void worker_traffic() {
         trailer.kind=2;
         trailer.transform=Mat4::translation({-100,0,-10});
         for (auto* traffic : {&threaded,&serial}) {
+            traffic->set_model(model);
             traffic->add(tile,{});
             traffic->set_update_interval(interval);
         }
@@ -761,7 +1113,7 @@ void worker_traffic() {
             CHECK(threaded.trailers().size()==1);
             for (std::size_t i=0;i<a.size();++i) {
                 CHECK(a[i].id==b[i].id && a[i].speed==b[i].speed &&
-                      a[i].stopped==b[i].stopped);
+                      a[i].stopped==b[i].stopped && a[i].braking==b[i].braking);
                 const auto p=a[i].transform.point({}), q=b[i].transform.point({});
                 CHECK(p.x==q.x && p.y==q.y && p.z==q.z);
             }
@@ -835,6 +1187,53 @@ void closed_lane() {
     CHECK(waited && traffic.agents().empty());
 }
 
+void changing_neighbours() {
+    Tile first, second, alternate;
+    first.index=9; second.index=4; alternate.index=11;
+    auto road=lane(201,0,30);
+    road.spline=true;
+    first.paths={road};
+    road.object_id=202;
+    second.paths={road};
+    road.object_id=203;
+    alternate.paths={road};
+    for(auto model:{TrafficModel::Vanilla,TrafficModel::Adaptive}) {
+        Traffic traffic(12);
+        traffic.set_model(model);
+        traffic.add(first,{});
+        traffic.add(second,{0,0,30.95f});
+        traffic.connect();
+        CHECK(traffic.stats().lanes==2 && traffic.stats().connections==1);
+        traffic.spawn(1,0,{0,0,10},9);
+        CHECK(traffic.agents().size()==1 && traffic.agents()[0].object_id==201);
+        const auto id=traffic.agents()[0].id;
+        const auto start=position(traffic);
+        // The old repaired endpoint would join both continuations directly.
+        // From the authored endpoint there is no unique seam repair.
+        traffic.add(alternate,{0,0,31.1f});
+        traffic.connect();
+        CHECK(traffic.stats().connections==0 && traffic.stats().sources==3);
+        traffic.remove(second.index);
+        traffic.connect();
+        CHECK(traffic.stats().connections==1 && traffic.stats().sources==1);
+        CHECK(traffic.agents().size()==1 && traffic.agents()[0].id==id && position(traffic)==start);
+        traffic.remove(alternate.index);
+        traffic.connect();
+        CHECK(traffic.stats().connections==0 && traffic.stats().lanes==1);
+        // A replacement can preserve the source path number and change
+        // the direction, which must remove an actor on the deleted lane.
+        first.paths[0].direction=2;
+        traffic.add(first,{});
+        traffic.connect();
+        CHECK(traffic.stats().lanes==2 && traffic.agents().size()==1 && traffic.agents()[0].id==id);
+        first.paths[0].direction=1;
+        traffic.add(first,{});
+        traffic.connect();
+        CHECK(traffic.stats().lanes==1 && traffic.agents().empty());
+        first.paths[0].direction=0;
+    }
+}
+
 void spline_seam() {
     Tile tile;
     auto first=lane(1,0,30);
@@ -867,10 +1266,16 @@ void spline_seam() {
 
 int main() {
     try {
-        signals_and_streaming(); avoidance(); warnings(); scheduled_footprints(); crossing_clearance();
+        signals_and_streaming(); avoidance(); warnings(); scheduled_footprints(); service_neighbours();
+        crossing_clearance();
         crossing_clearance(true); queue_beyond_crossing();
         opposing_turns(); deadlock_recovery(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
-        closed_lane(); spline_seam(); parallel_traffic(); worker_traffic(); interpolated_traffic(); road_observer(); merging_car(); articulated_player();
+        closed_lane(); spline_seam(); changing_neighbours();
+        retained_occupancy(); moving_neighbours(); parallel_traffic(); worker_traffic(); interpolated_traffic();
+        road_observer(); merging_car(); articulated_player();
+        adaptive_response(); adaptive_queue(); clear_exit();
+        following_around_bend(false); following_around_bend(true);
+        worker_traffic(TrafficModel::Adaptive);
     }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Native lane traversal, signals, streaming and avoidance tests passed\n";

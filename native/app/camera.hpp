@@ -18,11 +18,18 @@ std::size_t exterior_choice(std::span<const render::Camera> candidates,
 
 // A reflection camera's heading and pitch define the glass normal.
 render::Camera mirror_camera(const vehicle::Camera&,const Mat4& vehicle,Point3 eye);
+std::optional<std::size_t> mirror_index(const Material&);
 // Generated side panels need a neutral rearward sight line through the cropped UVs.
 vehicle::Camera fit_side_mirror(const vehicle::Camera&,const vehicle::Camera& driver,float crop);
 bool mirror_reversed(const Mesh&,const Primitive&,const Mat4& placement,Point3 viewer_right);
-// Zero means no glass intersects the primary view.
-int mirror_resolution(const render::Frame&,const render::Draw&,const Primitive&,int maximum);
+// Visible glass in normalized screen coordinates with a top-left origin.
+struct MirrorPanel {
+    float left{},top{},right{},bottom{};
+};
+// Zero means no glass intersects the primary view. Use the same projection
+// for the optional HUD exclusion rectangle and the texture size estimate.
+int mirror_resolution(const render::Frame&,const render::Draw&,const Primitive&,int maximum,
+                      MirrorPanel* panel=nullptr);
 // Grow immediately for visible detail, but wait for a stable smaller request
 // before reallocating a live mirror target.
 struct MirrorScale {

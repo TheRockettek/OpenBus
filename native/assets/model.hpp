@@ -19,6 +19,7 @@ struct MaterialRule {
     int state = 0;
     bool scenery_night = false;
     int alpha = -1;
+    bool empty_transmap = false;
     std::string opacity, light, u_offset, v_offset;
     std::vector<std::pair<std::filesystem::path,std::string>> extra_lights;
     MaterialBinding binding;
@@ -42,6 +43,21 @@ struct Part {
     std::unordered_map<int, std::shared_ptr<const Mesh>> poses;
     bool attempted = false;
     Geometry geometry;
+
+    // These channels change the selected geometry or material. Pose-only
+    // channels are sampled independently even when the layout is unchanged.
+    template<class F> void each_layout_input(F visit) const {
+        visit(visible);
+        for (const auto& rule : rules) {
+            visit(rule.selector);
+            visit(rule.opacity);
+            visit(rule.light);
+            visit(rule.u_offset);
+            visit(rule.v_offset);
+            for (const auto& extra : rule.extra_lights)
+                visit(extra.second);
+        }
+    }
 };
 
 using Human=HumanJoints;
@@ -80,7 +96,8 @@ struct ModelData {
     std::vector<Mat4> part_transforms;
     std::vector<Instance> sample(const Numbers& vars, float screen_ratio, View view,
                                  std::vector<float>* history = nullptr, float dt = 0, int frame = -1,
-                                 std::vector<std::size_t>* sources = nullptr);
+                                 std::vector<std::size_t>* sources = nullptr,
+                                 std::vector<Mat4>* transforms_only = nullptr);
     void prepare(Part& part);
     std::vector<Light> lights(const Numbers& vars, float ratio, View view);
 };

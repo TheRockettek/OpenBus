@@ -6,9 +6,9 @@ float insideWeight(sampler2D image, vec2 edge, int level) {
 }
 vec4 materialSample(sampler2D image, vec2 coord) {
     vec4 value = texture(image, coord);
-    if (!useBorder) return value;
+    if (!params.useBorder) return value;
     vec2 edge = min(coord, 1. - coord);
     float lod = clamp(textureQueryLod(image, coord).x, 0., float(textureQueryLevels(image)-1));
     float w = mix(insideWeight(image, edge, int(lod)), insideWeight(image, edge, int(ceil(lod))), fract(lod));
-    return mix(border, value, w);
+    return mix(params.border, value, w);
 }

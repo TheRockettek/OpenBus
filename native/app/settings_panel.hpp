@@ -9,19 +9,19 @@ namespace openbus::app {
 class SettingsPanel {
     Preferences draft;
     std::optional<Preferences> next;
-    int page=1;
+    SettingsTab page=SettingsTab::Graphics;
     std::vector<fs::path> files;
     std::vector<const Preference*> rows;
     std::string status;
     int selected{},profile{};
     bool visible=false;
-    void select(int);
+    void select(SettingsTab);
     void load(const MenuContext&,int);
 public:
     enum class Key { Up,Down,Left,Right,Next,Previous,Defaults,Load,Save,PrevPreset,NextPreset,Accept,Cancel };
     bool open() const {return visible;}
     void close(){visible=false;}
-    void show(const MenuContext&);
+    void show(const MenuContext&,SettingsTab tab=SettingsTab::Graphics);
     void action(const MenuContext&,Key);
     void apply_next(Options&) const;
     void draw(render::Frame&,const MenuContext&) const;

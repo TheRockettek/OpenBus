@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Local visual checks. Read installed content through the native ELF host only.
+"""Local OpenBus visual checks with isolated native desktop captures.
 
 The HTML stays next to the captures. A supplied reference directory is read
-only. Neither the launcher nor the Windows program is part of these checks.
+only. No launcher or original game executable is required.
 """
 
 import argparse
@@ -23,15 +23,15 @@ import waiting
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ORANGE = (255, 126, 21)
-RUST = (150, 42, 3)
-GOLD = (255, 170, 0)
-PAUSE = ((46, 51), (136, 49), (224, 49), (312, 49), (400, 49))
+SURFACE = (27, 32, 38)
+CONTROL = (48, 58, 68)
+ACCENT = (145, 202, 255)
+BACKGROUND = (16, 20, 24)
 START = {
-    "banner": (0, 0, 390, 90), "portrait": (23, 145, 137, 297),
-    "driver": (158, 160, 446, 276), "time": (60, 350, 413, 469),
-    "map choice": (540, 15, 891, 155), "map preview": (540, 199, 891, 465),
-    "information": (540, 526, 891, 677), "commands": (0, 698, 950, 730),
+    "header": (30, 14, 448, 55), "driver": (33, 117, 430, 188),
+    "departure": (31, 230, 443, 369), "journey": (31, 393, 443, 538),
+    "map choice": (504, 84, 916, 152), "map preview": (512, 178, 908, 463),
+    "information": (504, 489, 909, 619), "commands": (31, 661, 917, 704),
 }
 NIGHT = {
     "sky": (250, 33, 640, 98), "horizon": (300, 115, 446, 139),
@@ -49,7 +49,7 @@ CAB = {
 # Boxes are in the common client, with the right and bottom edges exclusive.
 REFERENCE = {
     "start": ("gl-grundorf/menu.png", None, START),
-    "pause": ("test.png", None, {f"button {i+1}": (30, y, 385, y+h) for i, (y, h) in enumerate(PAUSE)}),
+    "pause": ("test.png", None, {f"button {i+1}": (22, 124+60*i, 398, 172+60*i) for i in range(5)}),
     "night": ("gl-grundorf/scene-14.png", (2, 19, 948, 691), NIGHT),
     "cab": ("gl-cab/cab.png", (2, 19, 948, 691), CAB),
 }
@@ -134,31 +134,44 @@ def rear_checks(im, high):
 
 
 def pause_checks(im):
-    client = im.crop(CLIENT["pause"])
-    rgb = client.load()
-    spans, text, valid = [], [], True
-    for y, height in PAUSE:
-        spans.append(sum(rgb[x, y] == RUST for x in range(420)))
-        text.append(coverage(client, (30, y, 385, y+height), lambda r,g,b: min(r,g,b)>180))
-        valid &= (rgb[29,y] == rgb[385,y] == rgb[30,y-1] == rgb[30,y+height] == ORANGE and
-                  rgb[30,y] == rgb[384,y+height-1] == RUST)
-    return {"pass": valid and spans == [355]*5 and all(.012 < n < .14 for n in text),
-            "widths": spans, "white_text_fraction": text}
+    # Measure painted buttons independently at normal and minimum window size.
+    # The first and last rows must fit completely, including the quit action.
+    scale = min(1., im.width / 424, im.height / 392)
+    x = int((im.width - 420 * scale) / 2)
+    y = int((im.height - 388 * scale) / 2)
+    left, right = round(x + 22*scale), round(x + 398*scale)
+    valid, spans, text = True, [], []
+    rgb = im.load()
+    for i in range(5):
+        top = round(y + (70 + 60*i)*scale)
+        bottom = round(y + (118 + 60*i)*scale)
+        spans.append(sum(rgb[u, top] == CONTROL for u in range(left, right)))
+        text.append(coverage(im, (left, top, right, bottom), lambda r,g,b: min(r,g,b)>165))
+        valid &= (rgb[left-1,top] == rgb[right,top] == rgb[left,top-1] ==
+                  rgb[left,bottom] == SURFACE and rgb[right-1,bottom-1] == CONTROL)
+    return {"pass": valid and spans == [right-left]*5 and all(.006 < n < .14 for n in text),
+            "widths": spans, "text_fraction": text}
 
 
 def startup_checks(im):
     rgb = im.load()
-    dividers = ((472, 43), (475, 397), (474, 630), (284, 315), (835, 481), (735, 692))
-    blank = ((448, 231), (360, 302), (42, 546), (912, 176))
-    palette = all(rgb[p] == ORANGE for p in dividers) and all(rgb[p] == GOLD for p in blank)
+    margins = [(12, 80), (460, 381), (908, 632)]
+    primary = coverage(im, (682, 668, 909, 700), lambda r,g,b: (r,g,b) == ACCENT)
+    buttons = coverage(im, (36, 668, 404, 700), lambda r,g,b: (r,g,b) == CONTROL)
     contrast = {key: round(sum(ImageStat.Stat(im.crop(START[key])).stddev)/3, 2)
-                for key in ("banner", "portrait", "map preview")}
-    ink = coverage(im, (544, 528, 868, 568), lambda r,g,b: g < 130)
-    return {"pass": palette and min(contrast.values()) > 18 and ink > .02,
-            "palette_and_dividers": palette, "content_stddev": contrast, "description_ink": ink}
+                for key in ("header", "driver", "departure", "map preview", "information")}
+    return {"pass": all(rgb[p] == SURFACE for p in margins) and primary > .75 and
+                    buttons > .7 and min(contrast.values()) > 12,
+            "action_coverage": primary, "command_coverage": buttons, "content_stddev": contrast}
 
 
-def cases(game):
+def cases(game, situation_dir=None):
+    situation = "Linie 5.osn"
+    if situation_dir is not None:
+        folder = (game / situation_dir).resolve(strict=True)
+        if not folder.is_dir() or not folder.is_relative_to(game):
+            raise ValueError("Situation directory must exist inside the game root")
+        situation = (folder / situation).relative_to(game).as_posix()
     cameras = {
         "angle": "0 2.35 -10 0 1.03 -5.8 19", "rear": "0 1.25 -10 0 1 -5 22",
         "quarter": "-4.8 2.4 -10.4 0 1.1 -4.9 28", "other": "4.8 2.4 -10.4 0 1.1 -4.9 28",
@@ -178,7 +191,7 @@ def cases(game):
                               "--date", "1992-03-16", "--user-weather", str(game/"maps/Grundorf/laststn.osn.owt"),
                               "--hide", "player,contacts", "--look-at", "tile", "1", "2",
                               "174.792030", "21.851536", "195.536571", "192.624335", "9.000002", "149.425743", "45"]),
-        "cab": ((946, 672), ["--no-ui", "--situation", "Linie 5.osn", "--camera", "cab", "--frames", "30"]),
+        "cab": ((946, 672), ["--no-ui", "--situation", situation, "--camera", "cab", "--frames", "30"]),
         "actions": ((1152, 675), ["--sheet", "actions"]),
         "settings": ((1152, 675), ["--sheet", "settings"]),
         "service": ((1152, 675), ["--menu-page", "service"]),
@@ -193,12 +206,15 @@ def snapshot(host, game, work, name, size, args):
     env = dict(os.environ, HOME=str(folder), XDG_STATE_HOME=str(folder), XDG_DATA_HOME=str(folder),
                XDG_CONFIG_HOME=str(folder), XDG_CACHE_HOME=str(folder), SDL_VIDEO_DRIVER="offscreen",
                SDL_AUDIO_DRIVER="dummy", OPENBUS_VULKAN_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
+    if os.name == "nt":
+        env.pop("SDL_VIDEO_DRIVER", None)
+        env.pop("OPENBUS_VULKAN_SOFTWARE", None)
     target = work / f"{name}.png"
     flags = ["--hidden", "--no-audio", "--no-traffic", "--size", f"{size[0]}x{size[1]}", *args]
     if name in waiting.STOPS:
         flags += ["--scene-report", f"{name}.json"]
     run = subprocess.run([host, "--game-dir", game, *flags, "--capture", target],
-                         env=env, cwd=folder, capture_output=True, text=True, errors="replace", timeout=240)
+                         env=env, cwd=folder, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
     if run.returncode or not target.is_file():
         raise RuntimeError(f"{name} could not render\n{run.stdout[-1000:]}\n{run.stderr[-1000:]}")
     frame = picture(target, size)
@@ -235,7 +251,7 @@ def write_report(data, work, output):
     parts = ["""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'">
-<title>Native Linux visual review</title>
+<title>OpenBus visual review</title>
 <style>
 html {font:16px/1.45 system-ui,sans-serif; color:#24201b;background:#fff}
 body {margin:0 auto;max-width:1500px;padding:1.8em 3vw}
@@ -255,7 +271,7 @@ td {padding:.24em 1.2em .24em .4em;border-bottom:1px solid #ddd;white-space:nowr
 tr:first-child td {font-weight:bold;background:#f4f2ee}
 .pass {color:#13612a} .fail {color:#a41018}
 @media(max-width:760px){.pair {display:block}body{padding:1em 3vw}}
-</style><header><h1>Native Linux visual review</h1>
+</style><header><h1>OpenBus visual review</h1>
 <p>Checks target individual defects. A passing check does not establish full visual parity.
 Images marked for review have no numeric acceptance test. Open an image in a new tab for full size.</p>
 <p>The mean absolute error (MAE) is the mean distance between corresponding RGB channels on a
@@ -279,17 +295,17 @@ resizing, brightness adjustment or exclusion of differing text is performed in t
         if "original" in view:
             parts.append(figure(view["original"], "Original client", view.get("crop")))
         elif "before" in view:
-            parts.append(figure(view["before"], "Earlier Linux build"))
-        parts.append(figure(f"{name}.png", "Current Linux build", CLIENT.get(name)))
+            parts.append(figure(view["before"], "Earlier OpenBus build"))
+        parts.append(figure(f"{name}.png", "Current OpenBus build", CLIENT.get(name)))
         parts.append("</div>")
         if "errors" in view:
-            rows = [("Region", "MAE", "Exact %", "Original median", "Linux median")]
+            rows = [("Region", "MAE", "Exact %", "Original median", "OpenBus median")]
             for region, result in view["errors"].items():
                 rows.append((region, result["mae"], result["exact_pct"],
                              result["reference_median"], result["linux_median"]))
             parts.append(table(rows))
         if check:
-            rows = [("Measurement", "Earlier Linux build", "Current Linux build")]
+            rows = [("Measurement", "Earlier OpenBus build", "Current OpenBus build")]
             for key, value in check.items():
                 rows.append((key, view.get("before_check", {}).get(key, "–"), value))
             parts.append(table(rows))
@@ -318,20 +334,19 @@ def check_view(name, frame, work):
         return {"pass": stats["exact_pct"] == 100 and stats["mae"] == 0, **stats}
     if name == "wide":
         pixels = frame.load()
-        good = pixels[182, 377] == pixels[1183, 377] == (26, 21, 17)
-        good &= pixels[183, 377] == pixels[1182, 377] == GOLD and pixels[683, 377] == ORANGE
+        good = pixels[182, 377] == pixels[1183, 377] == BACKGROUND
+        good &= pixels[183, 377] == pixels[1182, 377] == SURFACE
+        good &= pixels[682, 377] == (70, 82, 94)
         return {"pass": good, "left_margin": 183, "right_margin": 183}
     if name == "small":
-        # No part of the quit row may be lost at the minimum 480 x 270.
-        spans = [sum(frame.getpixel((x, y)) == RUST for x in range(480)) for y in (26, 75, 123, 171, 219)]
-        return {"pass": all(191 <= width <= 195 for width in spans), "widths": spans}
+        return pause_checks(frame)
     return None
 
 
 def run(args, host, game, output, work):
     views = {}
     evidence = {"binary": hashlib.sha256(host.read_bytes()).hexdigest(), "views": views}
-    for name, (size, flags) in cases(game).items():
+    for name, (size, flags) in cases(game, args.situation_dir).items():
         frame, view = snapshot(host, game, work, name, size, flags)
         views[name] = view
         check = check_view(name, frame, work)
@@ -349,8 +364,9 @@ def run(args, host, game, output, work):
             view["errors"] = compare(name, original, frame)
         print(name, check if check else "review", flush=True)
     roads = subprocess.run([sys.executable, ROOT/"tests/world/road_views.py",
-                            "--game-dir", game, "--build", host.parent, "--output", work],
-                           cwd=work, timeout=540)
+                            "--game-dir", game, "--build", host.parent, "--output", work,
+                            *(["--situation-dir", args.situation_dir] if args.situation_dir else [])],
+                           cwd=work, timeout=295)
     if not (work/"road-checks.json").is_file():
         raise RuntimeError(f"road views failed with code {roads.returncode}")
     road_data = json.loads((work/"road-checks.json").read_text(encoding="utf-8"))
@@ -381,20 +397,22 @@ def run(args, host, game, output, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game-dir", type=Path, required=True)
+    parser.add_argument("--situation-dir", type=Path, help="Folder of saved situations inside the game root")
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--reference", type=Path, help="local folder of original captures, see docs/visual-parity.md")
-    parser.add_argument("--before", type=Path, help="optional earlier Linux captures with matching filenames")
+    parser.add_argument("--before", type=Path, help="optional earlier OpenBus captures with matching filenames")
     args = parser.parse_args()
     game = args.game_dir.resolve(strict=True)
-    host = (args.build/"omsi-native").resolve(strict=True)
+    host = (args.build/("omsi-native.exe" if os.name == "nt" else "omsi-native")).resolve(strict=True)
     output = args.output.resolve()
     for tree in (game, args.reference, args.before):
         if tree and (tree.resolve() == output or tree.resolve() in output.parents):
             parser.error("the report needs a separate directory outside the installation and input images")
     with host.open("rb") as binary:
-        if binary.read(4) != b"\x7fELF":
-            parser.error("expected a native ELF host")
+        signature = b"MZ" if os.name == "nt" else b"\x7fELF"
+        if binary.read(len(signature)) != signature:
+            parser.error("expected an OpenBus executable for this platform")
     sys.dont_write_bytecode = True
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="capture-", dir=output) as work:

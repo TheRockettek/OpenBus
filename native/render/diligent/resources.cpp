@@ -1,17 +1,38 @@
 #include "resources.hpp"
 
-#include <atomic>
-#include <barrier>
+#include <SDL3/SDL_cpuinfo.h>
+#include <algorithm>
+#include <bit>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <iostream>
 #include <new>
+#include <semaphore>
 #include <stdexcept>
 #include <thread>
+#include <unordered_set>
 
 namespace openbus::render::diligent {
 using namespace Diligent;
 namespace {
+constexpr std::size_t image_budget(int ram_mib) {
+  return (ram_mib >= 12288 ? 256u : 128u) << 20;
+}
+constexpr std::size_t staging_budget(Uint64 bytes, bool discrete) {
+  // Only expand the residency window where spare VRAM is more likely.
+  const bool large = discrete && bytes >= (Uint64{8} << 30);
+  const auto share = large ? 16u : discrete ? 32u : 64u;
+  return static_cast<std::size_t>(std::clamp<Uint64>(
+      bytes / share, 16u << 20, (large ? 512u : 256u) << 20));
+}
+static_assert(staging_budget(0, false) == 16u << 20);
+static_assert(staging_budget(Uint64{4} << 30, true) == 128u << 20);
+static_assert(staging_budget(Uint64{12} << 30, true) == 512u << 20);
+static_assert(staging_budget(Uint64{32} << 30, false) == 256u << 20);
+static_assert(image_budget(0) == 128u << 20 &&
+              image_budget(16384) == 256u << 20);
+
 std::runtime_error sdl_error(std::string_view operation) {
   return std::runtime_error(std::string(operation) + ": " + SDL_GetError());
 }
@@ -127,7 +148,7 @@ void Texture::upload(const Context &gpu, const Image &pixels, bool linear,
   target.Release();
   views = {};
   filtered = mipmaps;
-  missing = false;
+  file = missing = false;
 }
 
 void Texture::set_mipmaps(const Context &gpu, bool enabled) {
@@ -161,7 +182,7 @@ void Texture::mirror(const Context &gpu, int width, int height) {
                          BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
   target = texture_view(image, TEXTURE_VIEW_RENDER_TARGET, gpu.color_format);
   views = {};
-  missing = filtered = false;
+  file = missing = filtered = false;
 }
 
 ITextureView *Texture::view(const Samplers &samplers, Sampling mode) {
@@ -179,6 +200,282 @@ ITextureView *Texture::view(const Samplers &samplers, Sampling mode) {
   }
   return srv;
 }
+
+// One bounded batch at a time. Only this worker calls the captured loader.
+// It never borrows the frame, accesses GPU state or mutates the decode LRU.
+struct Images::Reader {
+  struct Request {
+    std::filesystem::path path;
+    std::shared_ptr<const Image> pixels;
+  };
+  const ImageLoader load;
+  std::array<Request, 4> batch;
+  std::size_t count{}, draw{}, part{}, channel{}, mirrors{};
+  std::vector<Frustum> views;
+  std::unordered_set<std::filesystem::path> seen;
+  std::shared_ptr<const Frame::StaticPrefix> prefix;
+  Point3 center{}, forward{};
+  std::counting_semaphore<2> start{0};
+  std::binary_semaphore ready{0};
+  std::jthread worker;
+
+  explicit Reader(ImageLoader loader)
+      : load(std::move(loader)),
+        worker([this](std::stop_token stop) { run(stop); }) {}
+  ~Reader() {
+    worker.request_stop();
+    start.release();
+  }
+  OPENBUS_TRACE_BOUNDARY void decode(std::stop_token stop) {
+    for (std::size_t i = 0; i < count; ++i) {
+      if (stop.stop_requested())
+        return;
+      try {
+        batch[i].pixels = load(batch[i].path);
+      } catch (const std::exception &) {
+        // The normal demand path owns missing-file diagnostics and retry.
+      }
+    }
+  }
+  OPENBUS_TRACE_LEAF void run(std::stop_token stop) {
+    for (;;) {
+      start.acquire();
+      if (stop.stop_requested())
+        return;
+      decode(stop);
+      ready.release();
+    }
+  }
+};
+
+Images::~Images() = default;
+
+void Images::set_read_ahead(ImageLoader loader) {
+  reader.reset();
+  clear_staged();
+  if (!loader)
+    return;
+  try {
+    reader = std::make_unique<Reader>(std::move(loader));
+  } catch (const std::system_error &) {
+    // A host without spare worker threads still loads every demanded image.
+  }
+}
+
+void Images::clear_staged() {
+  staged_index.clear();
+  staged.clear();
+  staged_bytes = 0;
+}
+
+std::size_t Images::stage_limit() const {
+  // A host-visible device heap (including resizable BAR) is counted as
+  // unified by the Vulkan provider, even on discrete adapters.
+  const auto &adapter = gpu.device->GetAdapterInfo();
+  const auto local = adapter.Memory.LocalMemory + adapter.Memory.UnifiedMemory;
+  return staging_budget(local, adapter.Type == ADAPTER_TYPE_DISCRETE);
+}
+
+void Images::stage(const std::filesystem::path &path, Texture &&texture,
+                   std::size_t bytes, bool linear) {
+  staged.push_back({path, std::move(texture), bytes, linear});
+  try {
+    staged_index.emplace(path, std::prev(staged.end()));
+  } catch (...) {
+    staged.pop_back();
+    throw;
+  }
+  staged_bytes += bytes;
+}
+
+namespace {
+// Include every mip level, including long, one-pixel-wide textures.
+std::size_t texture_bytes(unsigned width, unsigned height, bool mips) {
+  auto bytes = std::size_t(width) * height * 4;
+  if (mips)
+    while (width > 1 || height > 1) {
+      width = std::max(1u, width / 2);
+      height = std::max(1u, height / 2);
+      bytes += std::size_t(width) * height * 4;
+    }
+  return bytes;
+}
+} // namespace
+
+void Images::stage_upcoming(const Frame &f) {
+  if (!parallel_loading || !load || !stable_files(f) || f.upcoming.empty())
+    return;
+  const auto limit = stage_limit();
+  for (const auto &[path, pixels, linear] :
+       std::span(f.upcoming)
+           .first(std::min<std::size_t>(2, f.upcoming.size()))) {
+    if (!pixels || path.empty() || path.native().front() == ':' ||
+        lookup_file(path, linear, false) || staged_index.contains(path))
+      continue;
+    try {
+      validate(*pixels);
+      const auto bytes =
+          texture_bytes(static_cast<unsigned>(pixels->width),
+                        static_cast<unsigned>(pixels->height), mipmaps);
+      if (bytes > limit)
+        continue;
+      while (staged_bytes > limit - bytes || staged.size() >= max_staged) {
+        staged_index.erase(staged.front().path);
+        staged_bytes -= staged.front().bytes;
+        staged.pop_front();
+      }
+      Texture texture;
+      texture.upload(gpu, *pixels, linear, mipmaps);
+      stage(path, std::move(texture), bytes, linear);
+      static const bool report = SDL_getenv("OPENBUS_VULKAN_STATS") != nullptr;
+      if (report)
+        std::clog << "Vulkan upcoming frame=" << frame << " bytes=" << bytes
+                  << " staged=" << staged_bytes << " limit=" << limit
+                  << " file=" << path.filename() << '\n';
+    } catch (const std::exception &) {
+      // Ordinary demand loading owns all diagnostics and fallback behavior.
+    }
+  }
+}
+
+bool Images::adopt(const std::filesystem::path &path, bool linear) {
+  if (staged.empty())
+    return false;
+  const auto found = staged_index.find(path);
+  if (found == staged_index.end() || found->second->linear != linear)
+    return false;
+  auto staged_file = found->second;
+  auto &texture = (linear ? linear_cache : cache)[path];
+  texture = std::move(staged_file->texture);
+  texture.file = true;
+  texture.last = frame;
+  staged_bytes -= staged_file->bytes;
+  staged.erase(staged_file);
+  staged_index.erase(found);
+  if (!linear && residency)
+    residency(path, true);
+  return true;
+}
+
+bool Images::read_ahead(const Frame &f, const Planner &planner) {
+  if (!reader)
+    return false;
+  auto &r = *reader;
+  if (r.count) {
+    if (!r.ready.try_acquire())
+      return true;
+    for (std::size_t i = 0; i < r.count; ++i) {
+      const auto &request = r.batch[i];
+      if (request.pixels) {
+        remember_decode(request.path, request.pixels);
+        static const bool report =
+            SDL_getenv("OPENBUS_VULKAN_STATS") != nullptr;
+        if (report)
+          std::clog << "Vulkan ahead frame=" << frame
+                    << " file=" << request.path.filename() << '\n';
+      }
+      r.batch[i] = {};
+    }
+    r.count = 0;
+  }
+  const auto &prefix = f.static_prefix;
+  if (!prefix || prefix->owner != &f || prefix->data != f.draws.data() ||
+      prefix->count > f.draws.size())
+    return false;
+
+  // Finish a sweep before reacting to travel or a turn. Restarting at
+  // every movement can indefinitely starve the last tiles of a large map.
+  const auto delta = f.camera.position - r.center;
+  const auto turn = f.camera.forward - r.forward;
+  if (r.prefix != prefix ||
+      (r.draw == prefix->count &&
+       (dot(delta, delta) > 24 * 24 || dot(turn, turn) > .035f ||
+        r.mirrors != f.mirrors.size()))) {
+    r.prefix = prefix;
+    r.center = f.camera.position;
+    r.forward = f.camera.forward;
+    r.mirrors = f.mirrors.size();
+    r.draw = r.part = r.channel = 0;
+    r.seen.clear();
+  }
+  if (r.draw == prefix->count && f.upcoming.empty())
+    return false;
+  const bool reserved =
+      stable_files(f) && std::ranges::all_of(f.mirrors, [](const auto &m) {
+        return !m.texture.empty() && m.texture.native().front() == ':';
+      });
+  const auto request = [&](const std::filesystem::path &path, bool linear) {
+    if (path.empty() || path.native().front() == ':' ||
+        lookup_file(path, linear, false) || decoded_index.contains(path) ||
+        staged_index.contains(path) ||
+        (!reserved &&
+         (f.images.contains(path) ||
+          std::ranges::any_of(
+              f.mirrors, [&](const auto &m) { return path == m.texture; }))) ||
+        !r.seen.insert(path).second)
+      return;
+    r.batch[r.count++].path = path;
+  };
+  // Reserve half the batch for the static sweep so even many moving
+  // vehicles cannot starve distant scenery. The loader only borrows paths
+  // copied into its own batch and never publishes a failed read.
+  const auto hints =
+      r.draw == prefix->count ? r.batch.size() : r.batch.size() / 2;
+  for (const auto &hint : f.upcoming) {
+    if (r.count == hints)
+      break;
+    if (!hint.pixels)
+      request(hint.file, hint.linear);
+  }
+  if (r.draw < prefix->count) {
+    r.views.clear();
+    r.views.emplace_back(f.camera);
+    for (const auto &mirror : f.mirrors)
+      r.views.emplace_back(mirror.camera);
+  }
+  for (int budget = 256;
+       budget > 0 && r.draw < prefix->count && r.count < r.batch.size();) {
+    const auto &draw = f.draws[r.draw];
+    const auto bound = planner.draw_bounds(r.draw);
+    --budget;
+    if (std::ranges::any_of(r.views, [&](const auto &view) {
+          return view.visible(bound.center, bound.radius + 180.f);
+        })) {
+      const auto &parts = draw.mesh->parts;
+      while (r.part < parts.size() && budget > 0 && r.count < r.batch.size()) {
+        --budget;
+        const Packet packet{&draw, &parts[r.part], 0};
+        if (r.channel == 0) {
+          request(packet.material().texture, false);
+          r.channel = 1;
+          if (r.count == r.batch.size())
+            break;
+        }
+        const auto &b = packet.layers();
+        if (r.channel == 1) {
+          request(b.coverage_mask, true);
+          r.channel = 2;
+          if (r.count == r.batch.size())
+            break;
+        }
+        if (!b.night_map.empty() && packet.night_enabled(f.environment))
+          request(b.night_map, false);
+        r.channel = 0;
+        ++r.part;
+      }
+      if (r.part < parts.size())
+        break;
+    }
+    r.part = r.channel = 0;
+    ++r.draw;
+  }
+  if (r.count)
+    r.start.release();
+  return r.count || r.draw < prefix->count;
+}
+
+Images::Images(const Context &context, ImageLoader loader)
+    : Images(context, std::move(loader), image_budget(SDL_GetSystemRAM())) {}
 
 Images::Images(const Context &context, ImageLoader loader, std::size_t budget)
     : gpu(context), samplers(gpu), load(std::move(loader)),
@@ -226,12 +523,51 @@ std::shared_ptr<const Image>
 Images::decode_file(const std::filesystem::path &path) const {
   return load ? load(path) : nullptr;
 }
+
+Texture *Images::lookup_file(const std::filesystem::path &path, bool linear,
+                             bool create) {
+  const auto &name = path.native();
+  // Mix bytes just before the common extension. Collisions and alternate
+  // separators always fall back to the authoritative filesystem path map.
+  const auto bytes = name.size() * sizeof(std::filesystem::path::value_type);
+  const auto end = bytes > 16
+                       ? bytes - 4 * sizeof(std::filesystem::path::value_type)
+                       : bytes;
+  const auto count = std::min<std::size_t>(8, end);
+  std::uint64_t bits{};
+  std::memcpy(&bits, reinterpret_cast<const char *>(name.data()) + end - count,
+              count);
+  auto &index = (*files)[linear];
+  const auto key = (bits ^ name.size()) * 0x9e3779b97f4a7c15ull;
+  auto &entry = index[key >> (64 - std::countr_zero(index.size()))];
+  if (!entry.path || entry.path->native() != name) {
+    auto &textures = linear ? linear_cache : cache;
+    auto it = create ? textures.try_emplace(path).first : textures.find(path);
+    if (it == textures.end())
+      return nullptr;
+    entry = {&it->first, &it->second};
+  }
+  return entry.texture;
+}
+
+Texture &Images::installed(const std::filesystem::path &path, bool linear) {
+  auto &texture = *lookup_file(path, linear, true);
+  texture.last = frame;
+  if (!texture.image && !texture.missing && !adopt(path, linear)) {
+    ++cold_loads;
+    load_file(texture, path, linear);
+  }
+  return texture.image && !texture.missing ? texture : white;
+}
+
 // Resolve generated images by owner identity and installed images by their
 // path and color space. Missing files use the same white fallback per mode.
 Texture &Images::get(const Frame &f, const std::filesystem::path &path,
                      bool linear) {
   if (path.empty())
     return white;
+  if (reserved_names == &f && path.native().front() != ':')
+    return installed(path, linear);
   auto &textures = linear ? linear_cache : cache;
   auto &t = textures[path];
   t.last = frame;
@@ -249,32 +585,64 @@ Texture &Images::get(const Frame &f, const std::filesystem::path &path,
 }
 void Images::load_file(Texture &t, const std::filesystem::path &path,
                        bool linear) {
+  using Clock = std::chrono::steady_clock;
+  static const bool report = SDL_getenv("OPENBUS_VULKAN_STATS") != nullptr;
+  const auto start = report ? Clock::now() : Clock::time_point{};
   try {
     auto img = cached_decode(path);
+    const bool cached = bool(img);
     if (!img)
       img = decode_file(path);
     if (!img)
       throw std::runtime_error("image unavailable");
+    const auto decoded = report ? Clock::now() : start;
     t.upload(gpu, *img, linear, mipmaps);
+    t.file = true;
+    if (!linear && residency && !path.empty() && path.native().front() != ':')
+      residency(path, true);
     remember_decode(path, img);
+    if (report) {
+      const auto end = Clock::now();
+      using Us = std::chrono::microseconds;
+      std::clog << "Vulkan texture frame=" << frame << " cached=" << cached
+                << " decode_us="
+                << std::chrono::duration_cast<Us>(decoded - start).count()
+                << " upload_us="
+                << std::chrono::duration_cast<Us>(end - decoded).count()
+                << " pixels=" << img->width << 'x' << img->height
+                << " file=" << path.filename() << '\n';
+    }
   } catch (const std::exception &ex) {
     if (++errors <= 12)
       std::cerr << "Texture " << path << ": " << ex.what() << '\n';
     t.missing = true;
   }
 }
+// Decide before submitting any pass. New misses count towards the next frame.
+bool Images::skip_prefetch(const Frame &f) {
+  if (f.draws.empty())
+    return true;
+  if (!parallel_loading || !load ||
+      (!prefetch_frames && cold_loads < 4 &&
+       scenery_revision == f.scenery_revision)) {
+    cold_loads = 0;
+    return true;
+  }
+  return false;
+}
+
 // Decode the cold textures needed by selected views in bounded batches.
 // Only the context thread publishes and uploads textures, in stable order.
 void Images::prefetch(const Frame &f, const Plan &plan) {
-  if (f.draws.empty())
+  if (skip_prefetch(f))
     return;
-  if (!parallel_loading || !load ||
-      (!prefetch_next && cold_loads < 4 &&
-       scenery_revision == f.scenery_revision)) {
-    cold_loads = 0;
-    return;
-  }
-  prefetch_next = false;
+  // A cold batch can come from just one of two staggered mirrors. Keep
+  // checking until that view is next due, even if the other one is warm.
+  const int interval =
+      f.mirrors.empty() ? 1 : std::clamp(f.mirror_settings.interval, 1, 4);
+  if (cold_loads >= 4)
+    prefetch_frames = interval;
+  prefetch_frames = std::max(0, prefetch_frames - 1);
   scenery_revision = f.scenery_revision;
   cold_loads = 0;
   using Path = std::filesystem::path;
@@ -284,14 +652,25 @@ void Images::prefetch(const Frame &f, const Plan &plan) {
   };
   std::vector<Request> requests;
   std::unordered_map<Path, std::size_t> seen;
+  const bool reserved =
+      stable_files(f) && std::ranges::all_of(f.mirrors, [](const auto &m) {
+        return !m.texture.empty() && m.texture.native().front() == ':';
+      });
   const auto add = [&](const Path &path, bool linear = false) {
-    if (path.empty() || f.images.contains(path) ||
-        std::any_of(f.mirrors.begin(), f.mirrors.end(),
-                    [&](const auto &m) { return m.texture == path; }))
+    if (path.empty())
       return;
-    const auto &textures = linear ? linear_cache : cache;
-    if (const auto it = textures.find(path);
-        it != textures.end() && (it->second.image || it->second.missing))
+    if ((!reserved || path.native().front() == ':') &&
+        (f.images.contains(path) ||
+         std::ranges::any_of(f.mirrors,
+                             [&](const auto &m) { return m.texture == path; })))
+      return;
+    // A streamed tile usually adds a few files to thousands of resident
+    // packets. Share the ordinary exact-spelling index without inserting
+    // misses or extending the lifetime of an unsubmitted texture.
+    if (const auto *t = lookup_file(path, linear, false);
+        t && (t->image || t->missing))
+      return;
+    if (reserved && adopt(path, linear))
       return;
     const auto [it, inserted] = seen.try_emplace(path, requests.size());
     const auto mode = 1u << unsigned(linear);
@@ -346,131 +725,197 @@ void Images::prefetch(const Frame &f, const Plan &plan) {
   // Small misses are cheaper through the normal synchronous lookup.
   if (requests.size() < 8)
     return;
-  constexpr std::size_t batch_size = 4;
-  struct Decoded {
+  prefetch_frames = interval;
+  using Clock = std::chrono::steady_clock;
+  using Us = std::chrono::microseconds;
+  static const bool report = SDL_getenv("OPENBUS_VULKAN_STATS") != nullptr;
+  // Pipeline four decodes with ordered publication. Recycling a slot as
+  // soon as its pixels are uploaded keeps the other workers busy even when
+  // one image is expensive. Only this thread touches either cache or the GPU.
+  struct Slot {
     std::shared_ptr<const Image> image;
     std::exception_ptr failure;
+    const Path *file{};
+    Us decode_time{};
+    std::counting_semaphore<2> start{0}; // one request and a possible shutdown
+    std::binary_semaphore ready{0};
+    std::jthread worker; // joins before its semaphores are destroyed
   };
-  std::array<Decoded, batch_size> decoded;
-  std::size_t first = 0, count = 0;
-  std::atomic_size_t next{0};
-  bool stopping = false;
-  const auto decode = [&] {
-    for (;;) {
-      const auto i = next.fetch_add(1, std::memory_order_relaxed);
-      if (i >= count)
-        return;
-      if (decoded[i].image)
-        continue;
-      try {
-        decoded[i].image = decode_file(requests[first + i].path);
-      } catch (...) {
-        decoded[i].failure = std::current_exception();
-      }
+  std::array<Slot, 4> slots;
+  const auto decode = [this](Slot &slot) {
+    const auto start = report ? Clock::now() : Clock::time_point{};
+    try {
+      slot.image = decode_file(*slot.file);
+    } catch (...) {
+      slot.failure = std::current_exception();
     }
+    if (report)
+      slot.decode_time = std::chrono::duration_cast<Us>(Clock::now() - start);
   };
-  // Keep the same workers through all batches and hold up to four in-flight
-  // decoded images beyond the cache. The two barriers publish the next batch
-  // and its finished images without polling or concurrent GPU operations.
-  const bool all_cached =
-      std::all_of(requests.begin(), requests.end(), [&](const auto &request) {
+  const auto all_cached =
+      std::ranges::all_of(requests, [&](const auto &request) {
         return decoded_index.contains(request.path);
       });
-  const auto workers =
+  const auto width =
       all_cached ? 1u : std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
-  std::barrier rendezvous(static_cast<std::ptrdiff_t>(workers));
-  const auto work = [&] {
-    for (;;) {
-      rendezvous.arrive_and_wait();
-      if (stopping)
-        return;
-      decode();
-      rendezvous.arrive_and_wait();
-    }
-  };
-  std::vector<std::jthread> threads;
-  threads.reserve(workers - 1);
-  try {
-    for (unsigned i = 1; i < workers; ++i)
-      threads.emplace_back(work);
-  } catch (const std::system_error &) {
-    // Reduce the barrier's participant count for workers not started.
-    for (auto i = threads.size() + 1; i < workers; ++i)
-      rendezvous.arrive_and_drop();
-  }
-  const auto finish = [&] {
-    stopping = true;
-    rendezvous.arrive_and_wait();
-  };
-  try {
-    for (first = 0; first < requests.size(); first += batch_size) {
-      count = std::min(batch_size, requests.size() - first);
-      for (std::size_t i = 0; i < count; ++i)
-        decoded[i].image = cached_decode(requests[first + i].path);
-      next.store(0, std::memory_order_relaxed);
-      rendezvous.arrive_and_wait();
-      decode();
-      rendezvous.arrive_and_wait();
-      for (std::size_t i = 0; i < count; ++i) {
-        const auto &request = requests[first + i];
-        // Both GPU color spaces can use the same decoded pixels.
-        for (unsigned mode = 0; mode < 2; ++mode) {
-          if (!(request.modes & (1u << mode)))
-            continue;
-          auto &texture = (mode ? linear_cache : cache)[request.path];
-          texture.last = frame;
-          try {
-            if (decoded[i].failure)
-              std::rethrow_exception(decoded[i].failure);
-            if (!decoded[i].image)
-              throw std::runtime_error("image unavailable");
-            texture.upload(gpu, *decoded[i].image, mode != 0, mipmaps);
-            remember_decode(request.path, decoded[i].image);
-          } catch (const std::exception &ex) {
-            if (++errors <= 12)
-              std::cerr << "Texture " << request.path << ": " << ex.what()
-                        << '\n';
-            texture.missing = true;
-          }
-        }
-        decoded[i] = {};
+  if (width > 1) {
+    for (unsigned i = 0; i < width; ++i) {
+      try {
+        slots[i].worker =
+            std::jthread([&slot = slots[i], decode](std::stop_token stop) {
+              std::stop_callback wake(stop, [&] { slot.start.release(); });
+              for (;;) {
+                slot.start.acquire();
+                if (stop.stop_requested())
+                  return;
+                decode(slot);
+                slot.ready.release();
+              }
+            });
+      } catch (const std::system_error &) {
+        break; // Remaining slots load on the device thread.
       }
-      gpu.loading_heartbeat();
     }
-  } catch (...) {
-    // Workers are waiting at the next batch boundary, even if publishing
-    // an image fails. Release them before unwinding and joining.
-    finish();
-    throw;
   }
-  finish();
+  const auto issue = [&](std::size_t i) {
+    auto &slot = slots[i % width];
+    slot.file = &requests[i].path;
+    slot.failure = {};
+    slot.decode_time = {};
+    slot.image = cached_decode(*slot.file);
+    if (slot.image)
+      slot.ready.release();
+    else if (slot.worker.joinable())
+      slot.start.release();
+    else {
+      decode(slot);
+      slot.ready.release();
+    }
+  };
+  for (unsigned i = 0; i < width; ++i)
+    issue(i);
+  for (std::size_t i = 0; i < requests.size(); ++i) {
+    const auto &request = requests[i];
+    auto &slot = slots[i % width];
+    const auto start = report ? Clock::now() : Clock::time_point{};
+    slot.ready.acquire();
+    const auto decoded = report ? Clock::now() : start;
+    // Both GPU color spaces can use the same decoded pixels.
+    for (unsigned mode = 0; mode < 2; ++mode) {
+      if (!(request.modes & (1u << mode)))
+        continue;
+      auto &texture = (mode ? linear_cache : cache)[request.path];
+      texture.last = frame;
+      try {
+        if (slot.failure)
+          std::rethrow_exception(slot.failure);
+        if (!slot.image)
+          throw std::runtime_error("image unavailable");
+        texture.upload(gpu, *slot.image, mode != 0, mipmaps);
+        texture.file = true;
+        if (!mode && residency && request.path.native().front() != ':')
+          residency(request.path, true);
+        remember_decode(request.path, slot.image);
+      } catch (const std::exception &ex) {
+        if (++errors <= 12)
+          std::cerr << "Texture " << request.path << ": " << ex.what() << '\n';
+        texture.missing = true;
+      }
+    }
+    if (report && slot.image) {
+      const auto end = Clock::now();
+      std::clog << "Vulkan cold frame=" << frame << " wait_us="
+                << std::chrono::duration_cast<Us>(decoded - start).count()
+                << " decode_us=" << slot.decode_time.count() << " upload_us="
+                << std::chrono::duration_cast<Us>(end - decoded).count()
+                << " pixels=" << slot.image->width << 'x' << slot.image->height
+                << " file=" << request.path.filename() << '\n';
+    }
+    slot.image.reset();
+    if (i + width < requests.size())
+      issue(i + width);
+    if ((i + 1) % width == 0 || i + 1 == requests.size())
+      gpu.loading_heartbeat();
+  }
 }
 
 void Images::set_mipmaps(bool enabled) {
   if (mipmaps == enabled)
     return;
   mipmaps = enabled;
+  ++file_generation;
+  clear_staged();
   for (auto *textures : {&cache, &linear_cache})
     for (auto &[path, texture] : *textures)
       texture.set_mipmaps(gpu, enabled);
 }
 void Images::clear() {
+  reader.reset();
+  residency = {};
+  clear_staged();
+  ++file_generation;
+  reserved_names = nullptr;
+  for (auto &index : *files)
+    index.fill({});
   cache.clear();
   linear_cache.clear();
   errors = 0;
   cold_loads = 0;
-  prefetch_next = true;
+  prefetch_frames = 1;
   decoded_index.clear();
   recent.clear();
   decoded_bytes = 0;
 }
-void Images::sweep() {
+void Images::sweep(const Frame *f) {
   ++frame;
-  if (frame % 60 == 0)
-    for (auto *textures : {&cache, &linear_cache})
-      std::erase_if(*textures, [this](const auto &it) {
-        return frame - it.second.last > 300;
-      });
+  // The desktop producer reserves ':' for generated images. Independent
+  // frames may supply arbitrary names and always retain lookup precedence.
+  reserved_names =
+      f && std::ranges::all_of(f->images,
+                               [](const auto &image) {
+                                 return !image.first.empty() &&
+                                        image.first.native().front() == ':';
+                               })
+          ? f
+          : nullptr;
+  if (frame % 60 == 0) {
+    for (auto &index : *files)
+      index.fill({});
+    const auto limit = stage_limit();
+    for (auto *textures : {&cache, &linear_cache}) {
+      const auto initial = textures->size();
+      for (auto it = textures->begin(); it != textures->end();) {
+        auto &[path, texture] = *it;
+        if (frame - texture.last <= 300) {
+          ++it;
+          continue;
+        }
+        const bool linear = textures == &linear_cache;
+        if (texture.file && !path.empty() && path.native().front() != ':') {
+          if (!linear && residency)
+            residency(path, false);
+          // A turn can bring a retired image back into view. Recycle it
+          // only in spare staging space, never displacing an upcoming file.
+          if (parallel_loading && residency && staged.size() < max_staged &&
+              !staged_index.contains(path)) {
+            const auto &desc = texture.image->GetDesc();
+            const auto bytes =
+                texture_bytes(desc.Width, desc.Height, desc.MipLevels > 1);
+            if (bytes <= limit - staged_bytes) {
+              try {
+                stage(path, std::move(texture), bytes, linear);
+              } catch (const std::bad_alloc &) {
+                // Eviction can still proceed without a spare cache entry.
+              }
+            }
+          }
+        }
+        it = textures->erase(it);
+      }
+      if (initial != textures->size())
+        ++file_generation;
+    }
+  }
 }
 
 Fonts::Fonts(const Context &context) : gpu(context), file(ui_font_file()) {

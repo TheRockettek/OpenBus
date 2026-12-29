@@ -9,11 +9,6 @@
 namespace openbus::app {
 namespace {
 using namespace input;
-using render::rgb;
-constexpr auto ink = rgb(0x10202a), white = rgb(0xf5f8f3), gray = rgb(0xb9c6cb),
-               mint = rgb(0x76edbc);
-constexpr auto amber = rgb(0xffc768), slate = rgb(0x293f4b),
-               dark = rgb(0x182c37);
 constexpr float width = 1000, height = 622;
 constexpr std::size_t row_count = 8;
 constexpr std::array<const char *, 4> axis_names{"Steering", "Accelerator",
@@ -419,31 +414,32 @@ void DeviceSetup::draw(render::Frame &frame) const {
   const auto *d = mapping();
   auto button = [&](float left, float up, float w, std::string text,
                     bool selected = false) {
-    c.box(x + left, y + up, w, 39, selected ? mint : slate, 7);
-    c.text(x + left + 14, y + up + 9, 15, text, selected ? ink : white, w - 27);
+    c.box(x + left, y + up, w, 39, selected ? theme::accent : theme::control);
+    c.text(x + left + 14, y + up + 9, 15, text,
+           selected ? theme::surface : theme::text, w - 27);
   };
-  c.box(0, 0, c.w, c.h, rgb(0x03131b, .55f));
-  c.box(x, y, width, height, ink, 16);
+  c.window(x, y, width, height);
   c.text(x + 28, y + 17, 26, "Input devices");
   if (modified)
-    c.text(x + 237, y + 27, 13, "Unsaved changes", amber, 142);
-  c.text(x + 431, y + 27, 13, "SETUP    /    SIMULATION PAUSED", gray);
+    c.text(x + 237, y + 27, 13, "Unsaved changes", theme::warning, 142);
+  c.text(x + 431, y + 27, 13, "SETUP    /    SIMULATION PAUSED", theme::muted);
   button(885, 17, 88, "Esc   Back");
-  c.line(x + 27, y + 68, x + 973, y + 68, slate);
+  c.line(x + 27, y + 68, x + 973, y + 68, theme::control);
   button(27, 84, 126, "Axes", !buttons);
   button(161, 84, 259, "Buttons and keyboard", buttons);
   button(431, 84, 48, "‹");
   button(487, 84, 48, "›");
   c.text(x + 550, y + 90, 16, p ? p->name : "No controller detected",
-         p ? white : amber, 410);
+         p ? theme::text : theme::warning, 410);
   const auto start = top();
   for (std::size_t i = start; i < total() && i < start + row_count; ++i) {
     const float top_y = y + 144 + static_cast<float>(i - start) * 42;
     const bool selected = i == item;
-    c.box(x + 27, top_y, 470, 38, selected ? mint : dark, 6);
+    c.box(x + 27, top_y, 470, 38, selected ? theme::accent : theme::row);
     const auto title =
         buttons ? label(actions()[i]) : std::string(axis_names[i]);
-    c.text(x + 40, top_y + 8, 16, title, selected ? ink : white, 164);
+    c.text(x + 40, top_y + 8, 16, title,
+           selected ? theme::surface : theme::text, 164);
     std::string value;
     if (buttons) {
       if (d)
@@ -463,22 +459,23 @@ void DeviceSetup::draw(render::Frame &frame) const {
               decimal(cal->deadzone * 100) + "%    × " + decimal(cal->exponent);
     }
     c.text(x + 223, top_y + 10, 14, value.empty() ? "—" : value,
-           selected ? ink : gray, 256);
+           selected ? theme::surface : theme::muted, 256);
   }
   if (!buttons) {
-    c.text(x + 30, y + 329, 13, "CALIBRATION", gray);
+    c.text(x + 30, y + 329, 13, "CALIBRATION", theme::muted);
     c.text(x + 30, y + 355, 15, "1    Center the wheel and lift all pedals.",
-           white, 448);
+           theme::text, 448);
     c.text(x + 30, y + 381, 15,
            "2    Select an axis. Press Enter to store its rest position.",
-           white, 448);
+           theme::text, 448);
     c.text(x + 30, y + 407, 15,
-           "3    Hold each requested position and press Enter.", white, 448);
+           "3    Hold each requested position and press Enter.", theme::text,
+           448);
     c.text(x + 30, y + 445, 13,
-           "← →   Dead zone      [ ]   Response curve      Del   Clear", mint,
-           460);
+           "← →   Dead zone      [ ]   Response curve      Del   Clear",
+           theme::accent, 460);
   }
-  c.box(x + 517, y + 144, 456, 332, dark, 9);
+  c.box(x + 517, y + 144, 456, 332, theme::row);
   if (p) {
     c.text(x + 534, y + 159, 13,
            "DEVICE " + std::to_string(port + 1) + " OF " +
@@ -486,9 +483,9 @@ void DeviceSetup::draw(render::Frame &frame) const {
                std::to_string(p->axes) + " axes    " +
                std::to_string(p->buttons) + " buttons    " +
                std::to_string(p->hats) + " hats",
-           mint, 417);
+           theme::accent, 417);
     c.text(x + 534, y + 183, 13,
-           p->guid + "   /   " + std::to_string(p->ordinal), gray, 414);
+           p->guid + "   /   " + std::to_string(p->ordinal), theme::muted, 414);
     int first = 0;
     if (!buttons)
       if (const auto *cal = calibration(d, item))
@@ -499,7 +496,7 @@ void DeviceSetup::draw(render::Frame &frame) const {
       float fraction = static_cast<float>(raw + 32768) / 65535;
       std::string title = "Axis " + std::to_string(i),
                   reading = std::to_string(raw);
-      auto color = gray;
+      auto color = theme::muted;
       if (d)
         for (auto &a : d->axes)
           if (a.index == i) {
@@ -507,15 +504,15 @@ void DeviceSetup::draw(render::Frame &frame) const {
             const auto mapped = a.convert(raw);
             fraction = a.axis == Axis::Steering ? .5f + .5f * mapped : mapped;
             reading = std::to_string(raw) + "   " + decimal(mapped);
-            color = mint;
+            color = theme::accent;
             if (!buttons && a.axis == static_cast<Axis>(item))
               break;
           }
       c.text(x + 534, at, 14, title, color, 80);
-      c.box(x + 628, at + 6, 190, 7, slate, 3);
+      c.box(x + 628, at + 6, 190, 7, theme::control, 3);
       if (fraction > .001f)
         c.box(x + 628, at + 6, 190 * fraction, 7, color, 3);
-      c.text(x + 832, at, 13, reading, white, 124);
+      c.text(x + 832, at, 13, reading, theme::text, 124);
     }
     std::string active;
     for (int i = 0; i < p->buttons; ++i)
@@ -527,19 +524,24 @@ void DeviceSetup::draw(render::Frame &frame) const {
           active += " " + binding({i, bit, {}});
     c.text(x + 534, y + 441, 14,
            active.empty() ? "No button pressed" : "Pressed  " + active,
-           active.empty() ? gray : amber, 418);
+           active.empty() ? theme::muted : theme::warning, 418);
   } else {
-    c.text(x + 543, y + 180, 20, "Keyboard controls are available", white, 397);
+    c.text(x + 543, y + 180, 20, "Keyboard controls are available", theme::text,
+           397);
     c.text(x + 543, y + 229, 15, "Press Tab to select Buttons and keyboard.",
-           gray, 399);
+           theme::muted, 399);
     c.text(x + 543, y + 258, 15,
-           "Select an action and press K, then your new key.", gray, 399);
+           "Select an action and press K, then your new key.", theme::muted,
+           399);
     c.text(x + 543, y + 301, 15,
-           "Plug in a steering wheel or joystick to measure", gray, 399);
+           "Plug in a steering wheel or joystick to measure", theme::muted,
+           399);
     c.text(x + 543, y + 328, 15,
-           "steering, brake, accelerator and clutch travel.", gray, 399);
+           "steering, brake, accelerator and clutch travel.", theme::muted,
+           399);
     c.text(x + 543, y + 403, 14,
-           "Run --list-inputs for device IDs and axis counts.", mint, 399);
+           "Run --list-inputs for device IDs and axis counts.", theme::accent,
+           399);
   }
   auto prompt = note;
   if (prompt.empty())
@@ -565,17 +567,18 @@ void DeviceSetup::draw(render::Frame &frame) const {
       prompt = "Press the physical key to bind. Esc cancels.";
       break;
     }
-  c.box(x + 27, y + 493, 946, 49, slate, 7);
-  c.text(x + 43, y + 507, 16, prompt, warning ? amber : white, 911);
+  c.box(x + 27, y + 493, 946, 49, theme::control);
+  c.text(x + 43, y + 507, 16, prompt, warning ? theme::warning : theme::text,
+         911);
   if (step == Step::Choose) {
     c.text(x + 28, y + 566, 14,
-           "Tab   Section     ↑ ↓   Select     PgUp / PgDn   Device", gray,
-           427);
+           "Tab   Section     ↑ ↓   Select     PgUp / PgDn   Device",
+           theme::muted, 427);
     button(467, 557, 150, "Enter   Set");
     button(628, 557, 178, "A   Apply once");
     button(814, 557, 159, "S   Save profile", true);
   } else
     c.text(x + 28, y + 566, 14,
-           "Esc    Cancel this binding and retain other changes", gray);
+           "Esc    Cancel this binding and retain other changes", theme::muted);
 }
 } // namespace openbus::app

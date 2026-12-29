@@ -771,6 +771,7 @@ void Route::prepare(const Schedule &schedule, const fs::path &file) {
       last_call = i;
   }
   legs = entries(schedule, file, links);
+  ++line_revision;
   lines.assign(legs.size(), {});
   guides.assign(legs.size(), {});
 }
@@ -781,7 +782,9 @@ void Route::start(Landscape &l, vehicle::Bus &bus, const fs::path &file) {
   const auto factor = passenger_factor;
   auto day = service_day;
   const auto previous_service = service;
+  const auto reset_revision = line_revision + 1;
   *this = {};
+  line_revision = reset_revision;
   services = std::move(plan);
   service_day =
       l.options.duty ? std::chrono::sys_days(l.options.duty->service_day) : day;
@@ -909,6 +912,7 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
     restore_crossing(regions, stands[i], links[i], legs[i], links[i + 1],
                      legs[i + 1]);
   paths_found = 0;
+  ++line_revision;
   for (std::size_t i = 0; i < legs.size(); ++i) {
     auto &line = lines[i];
     line.clear();

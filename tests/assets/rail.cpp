@@ -124,6 +124,34 @@ void synthetic() {
           "reversal and unsupported display paths");
     check(length(one.parts[0].transform.point({})-two.parts[0].transform.point({}))>.39f,
           "door moves on selected platform side");
+    RailChannels channels;
+    InstanceLayout retained;
+    const auto compare=[&](RailState s,float ratio) {
+        const auto reference=visual.sample(s,ratio);
+        const auto& vars=visual.channels(channels,s);
+        check(vars==reference.variables && visual.signs(s)==reference.signs,
+              "retained rail controls and destination");
+        visual.model().road_instances(retained,vars,ratio);
+        const auto transforms=retained.transforms();
+        check(transforms.size()==reference.parts.size(),"retained rail selection");
+        for(std::size_t i=0;i<transforms.size();++i)
+            check(transforms[i].m==reference.parts[i].transform.m,"retained rail pose");
+    };
+    auto moving=state;
+    for(int i=0;i<60;++i) {
+        moving.metres=float(i)*.37f;
+        moving.speed=float(i%12)*.7f;
+        moving.doors=i<10 ? float(i)*.1f : float(i<23);
+        moving.reversed=i%20<10;
+        moving.platform=i<30?1:-1;
+        moving.braking=i%11<5;
+        moving.headlights=i<42;
+        moving.taillights=i>=42;
+        moving.night=i>46;
+        moving.number_index=static_cast<unsigned>(i/9);
+        moving.destination=i<39?"U North":"Bad";
+        compare(moving,i<16?.01f:.95f);
+    }
     for (const auto* path:{"Bm238/coach_ob","BR218/power","BR243/electric","DGBgqe/local_front",
                            "DGBgqe/test_portal","Gueterwagen/Zas","Gueterwagen/Eaos_empty",
                            "Gueterwagen/Eaos_load","HH109_U-Bahn DT4/Unit","Unknown/unidentified"}) {
@@ -132,6 +160,12 @@ void synthetic() {
         check(RailVisual(content,library,source,false).sample(state,1).parts.empty(),"opt-out rail geometry");
         state.night=true;
         const auto out=shape.sample(state,1);
+        check(shape.channels(channels,state)==out.variables,"replaced rail family");
+        auto next=state;
+        next.metres+=3;
+        next.speed+=2;
+        check(shape.channels(channels,next)==shape.sample(next,1).variables,
+              "wheel speed and diesel emitter motion");
         if (std::string_view(path).starts_with("Unknown")) {
             check(out.parts.empty(),"unknown rolling stock");
             continue;

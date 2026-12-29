@@ -1,5 +1,6 @@
 #include "weather_panel.hpp"
 #include "canvas.hpp"
+#include "platform/platform.hpp"
 #include "user_files.hpp"
 
 #include <algorithm>
@@ -9,11 +10,6 @@
 
 namespace openbus::app {
 namespace {
-using render::rgb;
-constexpr auto ink = rgb(0x10202a), slate = rgb(0x233c48), soft = rgb(0x39535d),
-               white = rgb(0xf5f8f3);
-constexpr auto mint = rgb(0x76edbc), amber = rgb(0xffc768),
-               gray = rgb(0xb9c6cb);
 constexpr float width = 964, height = 602, top = 126, step = 43;
 constexpr std::array pages{"Date and time", "Sky and air", "Precipitation"};
 constexpr std::array tabs{30.f, 242.f, 426.f};
@@ -232,7 +228,7 @@ void WeatherPanel::action(Session &s, Key key) {
     case Key::Save: {
       const auto path = user_folder(s.content, true, true) / "weather.owt";
       working.save(s.content, path);
-      feedback = "Saved   " + path.string();
+      feedback = "Saved   " + platform::utf8(path);
       break;
     }
     case Key::Recall: {
@@ -279,23 +275,24 @@ void WeatherPanel::draw(render::Frame &f, const Session &s) const {
   Canvas c(f);
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
   const auto &a = working.air;
-  c.box(0, 0, c.w, c.h, rgb(0x061825, .57f));
-  c.box(x, y, width, height, ink, 17);
-  c.text(x + 30, y + 22, 14, "LOCAL CONDITIONS    /    PREVIEW", mint);
+  c.window(x, y, width, height);
+  c.text(x + 30, y + 22, 14, "LOCAL CONDITIONS    /    PREVIEW", theme::accent);
   c.text(x + 651, y + 20, 17,
-         date_string(date) + "      " + clock_string(clock), white, 285);
+         date_string(date) + "      " + clock_string(clock), theme::text, 285);
   for (std::size_t i = 0; i < pages.size(); ++i) {
     const bool active = static_cast<int>(i) == page;
-    c.text(x + tabs[i], y + 67, 21, pages[i], active ? mint : gray, 174);
+    c.text(x + tabs[i], y + 67, 21, pages[i],
+           active ? theme::accent : theme::muted, 174);
     if (active)
-      c.line(x + tabs[i], y + 102, x + tabs[i] + 145, y + 102, mint, 3);
+      c.line(x + tabs[i], y + 102, x + tabs[i] + 145, y + 102, theme::accent,
+             3);
   }
-  c.text(x + 688, y + 71, 14, "Page Up / Down   Change tab", gray, 248);
-  c.line(x + 24, y + 106, x + 940, y + 106, soft);
+  c.text(x + 688, y + 71, 14, "Page Up / Down   Change tab", theme::muted, 248);
+  c.line(x + 24, y + 106, x + 940, y + 106, theme::hover);
   std::array<std::string, 8> values;
   const auto time = static_cast<int>(clock);
   if (page == 0) {
-    values = {preset ? presets.at(preset - 1).stem().string()
+    values = {preset ? platform::utf8(presets.at(preset - 1).stem())
               : working.encode() == original.encode() ? "Current weather"
                                                       : "Custom",
               std::to_string(int(date.year())),
@@ -330,53 +327,56 @@ void WeatherPanel::draw(render::Frame &f, const Session &s) const {
     auto r = y + top + step * static_cast<float>(i);
     bool focus = static_cast<int>(i) == row;
     if (focus || i % 2 == 1)
-      c.box(x + 24, r, 541, step - 3, focus ? mint : slate, 7);
+      c.box(x + 24, r, 541, step - 3, focus ? theme::accent : theme::control);
     c.text(x + 40, r + 9, 17, labels[static_cast<std::size_t>(page)][i],
-           focus ? ink : white, 195);
-    c.text(x + 287, r + 9, 17, values[i], focus ? ink : white, 235);
+           focus ? theme::surface : theme::text, 195);
+    c.text(x + 287, r + 9, 17, values[i], focus ? theme::surface : theme::text,
+           235);
     if (focus) {
-      c.text(x + 244, r + 6, 22, "‹", ink);
-      c.text(x + 536, r + 6, 22, "›", ink);
+      c.text(x + 244, r + 6, 22, "‹", theme::surface);
+      c.text(x + 536, r + 6, 22, "›", theme::surface);
     }
   }
 
-  c.box(x + 586, y + top, 354, 340, slate, 11);
+  c.box(x + 586, y + top, 354, 340, theme::control);
   const float angle = s.sky.altitude(date, clock);
-  c.text(x + 606, y + 142, 14, "SOLAR ELEVATION", gray);
-  c.text(x + 855, y + 139, 18, fixed(angle) + "°", angle > 0 ? amber : gray,
-         64);
+  c.text(x + 606, y + 142, 14, "SOLAR ELEVATION", theme::muted);
+  c.text(x + 855, y + 139, 18, fixed(angle) + "°",
+         angle > 0 ? theme::warning : theme::muted, 64);
   const float sx = x + 608, sy = y + 240;
-  c.box(sx, sy - 63, 308, 126, ink, 5);
-  c.line(sx, sy, sx + 308, sy, soft, 1);
+  c.box(sx, sy - 63, 308, 126, theme::surface);
+  c.line(sx, sy, sx + 308, sy, theme::hover, 1);
   float last = 0;
   for (int i = 0; i <= 48; ++i) {
     const auto a1 = s.sky.altitude(date, static_cast<float>(i) * 1800);
     const auto end = sx + 308.f * static_cast<float>(i) / 48;
     if (i)
       c.line(end - 308.f / 48, sy - last * .64f, end, sy - a1 * .64f,
-             a1 > 0 ? amber : gray, 2);
+             a1 > 0 ? theme::warning : theme::muted, 2);
     last = a1;
   }
   const auto marker = sx + 308.f * clock / 86400;
-  c.line(marker, sy - 63, marker, sy + 63, mint, 1);
-  c.box(marker - 4, sy - angle * .64f - 4, 8, 8, mint, 4);
-  c.text(sx, sy + 68, 13, "00", gray);
-  c.text(sx + 146, sy + 68, 13, "12", gray);
-  c.text(sx + 293, sy + 68, 13, "24", gray);
+  c.line(marker, sy - 63, marker, sy + 63, theme::accent, 1);
+  c.box(marker - 4, sy - angle * .64f - 4, 8, 8, theme::accent);
+  c.text(sx, sy + 68, 13, "00", theme::muted);
+  c.text(sx + 146, sy + 68, 13, "12", theme::muted);
+  c.text(sx + 293, sy + 68, 13, "24", theme::muted);
   const auto visible_range = working.visible_range();
   c.text(x + 607, y + 341, 17,
-         working.rain > 0 ? (working.snow() ? "Snow" : "Rain") : "Dry", white);
-  c.text(x + 760, y + 340, 18, fixed(working.temperature) + " °C", mint, 150);
-  c.text(x + 607, y + 375, 15, "Visibility", gray);
+         working.rain > 0 ? (working.snow() ? "Snow" : "Rain") : "Dry",
+         theme::text);
+  c.text(x + 760, y + 340, 18, fixed(working.temperature) + " °C",
+         theme::accent, 150);
+  c.text(x + 607, y + 375, 15, "Visibility", theme::muted);
   c.text(x + 760, y + 375, 15,
-         visible_range > 0 ? fixed(visible_range, 0) + " m" : "Auto", white,
-         151);
-  c.text(x + 607, y + 405, 15, "Wind", gray);
+         visible_range > 0 ? fixed(visible_range, 0) + " m" : "Auto",
+         theme::text, 151);
+  c.text(x + 607, y + 405, 15, "Wind", theme::muted);
   c.text(x + 760, y + 405, 15,
-         fixed(working.speed()) + " m/s   " + fixed(wind_from, 0) + "°", white,
-         150);
-  c.text(x + 607, y + 435, 15, "Clouds", gray);
-  c.text(x + 760, y + 435, 15, layer_name(a.cloud_type), white, 154);
+         fixed(working.speed()) + " m/s   " + fixed(wind_from, 0) + "°",
+         theme::text, 150);
+  c.text(x + 607, y + 435, 15, "Clouds", theme::muted);
+  c.text(x + 760, y + 435, 15, layer_name(a.cloud_type), theme::text, 154);
   const auto note =
       page == 0   ? "Time changes update the sky and traffic. Start a new "
                     "service for date-specific map changes."
@@ -385,11 +385,12 @@ void WeatherPanel::draw(render::Frame &f, const Session &s) const {
                   : "Rain and snow can shorten the effective visibility. "
                     "Choose an intensity above zero to see them.";
   c.text(x + 30, y + 485, 15, feedback.empty() ? note : feedback,
-         feedback.empty() ? gray : amber, 904);
+         feedback.empty() ? theme::muted : theme::warning, 904);
   auto button = [&](float left, float w, const std::string &label,
                     bool main = false) {
-    c.box(x + left, y + 525, w, 47, main ? mint : slate, 8);
-    c.text(x + left + 16, y + 537, 16, label, main ? ink : white, w - 30);
+    c.box(x + left, y + 525, w, 47, main ? theme::accent : theme::control);
+    c.text(x + left + 16, y + 537, 16, label,
+           main ? theme::surface : theme::text, w - 30);
   };
   button(24, 196, "Esc   Cancel");
   button(233, 186, "Ctrl + L   Recall");

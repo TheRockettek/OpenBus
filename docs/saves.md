@@ -56,6 +56,8 @@ A headless restore with no extra ticks checks the recorded journey and reports t
 
 ### Storage rules
 
+Journeys using **Adaptive (IDM)** write version 12, which records both the traffic model and the player script rate. Versions 1–11 restore Vanilla car following even if Adaptive is selected for new journeys. Vanilla saves retain their previous formats, using version 9 for 50 Hz scripts, 10 for 25 Hz and 11 for 60 Hz. Older builds without the Adaptive model cannot replay version 12.
+
 | Item | Location or rule |
 |---|---|
 | Base directory | `$XDG_STATE_HOME/omsi-native` when XDG_STATE_HOME is absolute, otherwise `$HOME/.local/state/omsi-native` with an absolute home |
@@ -79,5 +81,5 @@ A `preview` row establishes just those readable fields. A fully successful resto
 
 - [Storage functions](../native/app/save_slots.cpp) handle name validation, listing and path selection. The [user-file writer](../native/app/user_files.cpp) handles replacement.
 - [Panel logic](../native/app/save_panel.cpp) owns selection, confirmation and display. [SDL input handling](../native/app/save_input.cpp) starts text input only during name entry. The [desktop event loop](../native/app/desktop.cpp) owns replacement of the active ride.
-- [Fixture tests](../tests/app/saves.cpp) exercise all eight header versions, both line endings, malformed observations, output locations and linked paths. Their long filler records deliberately fail the full parser after a successful preview.
+- [Fixture tests](../tests/app/saves.cpp) exercise headers through version 12, both line endings, malformed observations, output locations and linked paths. Their long filler records deliberately fail the full parser after a successful preview.
 - [Installed controls](../tests/app/controls.cpp) check Unicode typing and deletion, list selection with the mouse, stale destination handling, cancellation, pause and a restored drive. [Host integration](../tests/app/installed.py) checks the two-step command sequence and both rendered tabs.

@@ -16,6 +16,36 @@ Point3 to_local(const Mat4 &world, Point3 v) {
           dot(v, world.vector({0, 0, 1}))};
 }
 } // namespace
+
+// Most cab sections have ordinary textures. Check the fixed ASCII suffix
+// in native path storage before extracting or transcoding any filenames.
+std::optional<std::size_t> mirror_index(const Material &m) {
+  constexpr std::string_view pattern = "reflexion0.bmp";
+  const auto match = [&](const auto &name) -> std::optional<std::size_t> {
+    if (name.size() < pattern.size())
+      return {};
+    const auto start = name.size() - pattern.size();
+    for (std::size_t i = 0; i < pattern.size(); ++i) {
+      auto c = name[start + i];
+      if (i == 9) {
+        if (c < '0' || c > '5')
+          return {};
+      } else {
+        if (c >= 'A' && c <= 'Z')
+          c += 'a' - 'A';
+        if (c != pattern[i])
+          return {};
+      }
+    }
+    return static_cast<std::size_t>(name[start + 9] - '0');
+  };
+  if (!m.texture.has_filename())
+    return m.name.size() == pattern.size() ? match(m.name) : std::nullopt;
+  const auto index = match(m.texture.native());
+  if (index && m.texture.filename().native().size() == pattern.size())
+    return index;
+  return {};
+}
 Point3 local_listener(const Mat4 &world, Point3 position) {
   return to_local(world, position - world.point({}));
 }
@@ -78,7 +108,10 @@ vehicle::Camera fit_side_mirror(const vehicle::Camera &settings,
 }
 
 int mirror_resolution(const render::Frame &frame, const render::Draw &draw,
-                      const Primitive &section, int maximum) {
+                      const Primitive &section, int maximum,
+                      MirrorPanel *panel) {
+  if (panel)
+    *panel = {};
   const auto view = frame.camera.view() * draw.world;
   const float vertical =
       std::tan(frame.camera.vertical_fov * std::numbers::pi_v<float> / 360.f);
@@ -87,6 +120,14 @@ int mirror_resolution(const render::Frame &frame, const render::Draw &draw,
   float bottom = left, top = -left, u0 = left, u1 = -left, v0 = left,
         v1 = -left;
   bool behind = false, in_front = false;
+  const auto project = [&](Point3 p) {
+    const float x = p.x / (horizontal * p.z);
+    const float y = p.y / (vertical * p.z);
+    left = std::min(left, x);
+    right = std::max(right, x);
+    bottom = std::min(bottom, y);
+    top = std::max(top, y);
+  };
   const auto end = std::size_t(section.first_index) + section.index_count;
   for (auto i = std::size_t(section.first_index); i < end; ++i) {
     const auto &vertex = draw.mesh->vertices.at(draw.mesh->indices.at(i));
@@ -96,12 +137,7 @@ int mirror_resolution(const render::Frame &frame, const render::Draw &draw,
       continue;
     }
     in_front = true;
-    const float x = p.x / (horizontal * p.z);
-    const float y = p.y / (vertical * p.z);
-    left = std::min(left, x);
-    right = std::max(right, x);
-    bottom = std::min(bottom, y);
-    top = std::max(top, y);
+    project(p);
     u0 = std::min(u0, vertex.u);
     u1 = std::max(u1, vertex.u);
     v0 = std::min(v0, vertex.v);
@@ -112,6 +148,33 @@ int mirror_resolution(const render::Frame &frame, const render::Draw &draw,
   if (!in_front ||
       (!behind && (right < -1 || left > 1 || top < -1 || bottom > 1)))
     return 0;
+  if (panel) {
+    // Include the clipped edge of a panel crossing the driver's near plane.
+    // Never project a vertex on the wrong side of the eye.
+    if (behind) {
+      const auto position = [&](std::size_t i) {
+        return view.point(
+            draw.mesh->vertices.at(draw.mesh->indices.at(i)).position);
+      };
+      const float z = frame.camera.near_plane;
+      for (std::size_t i = section.first_index; i + 2 < end; i += 3) {
+        auto a = position(i + 2);
+        for (std::size_t j = i; j < i + 3; ++j) {
+          const auto b = position(j);
+          if ((a.z > z) != (b.z > z)) {
+            auto p = a + (b - a) * ((z - a.z) / (b.z - a.z));
+            p.z = z;
+            project(p);
+          }
+          a = b;
+        }
+      }
+    }
+    const auto screen = [](float v) {
+      return std::clamp(.5f * (1 + v), 0.f, 1.f);
+    };
+    *panel = {screen(left), screen(-top), screen(right), screen(-bottom)};
+  }
   if (behind || u1 - u0 < .01f || v1 - v0 < .01f)
     return maximum;
   // Mirror panels often show only a crop of the target. Account for that UV

@@ -8,76 +8,66 @@
 namespace openbus::app {
 namespace {
 using dialog::Rect;
-constexpr int width = 609, height = 584;
-constexpr std::array names{"General", "Graphics", "Sound", "AI Traffic"};
-constexpr std::array<Rect, 4> tabs{
-    {{9, 10, 75, 22}, {84, 10, 78, 22}, {162, 10, 66, 22}, {228, 10, 78, 22}}};
-constexpr Rect ok{8, 551, 75, 25}, cancel{88, 551, 75, 25},
-    defaults{168, 551, 75, 25};
-constexpr Rect preset{260, 104, 185, 22}, load_saved{452, 104, 97, 25},
-    save_profile{452, 136, 97, 25};
-enum class Type { Check, Slider, Spin };
-struct Widget {
-  int tab;
-  std::string_view field;
-  Type type;
-  Rect bounds;
-};
-// Presentation groups follow Tform_options. Live and next-service application
-// remain a property of the preference, independently of the tab it appears on.
-constexpr Widget widgets[]{
-    {0, "auto-start-bus", Type::Check, {28, 505, 369, 19}},
-    {1, "minimap-3d", Type::Check, {20, 330, 260, 21}},
-    {1, "minimap-buildings", Type::Check, {292, 330, 260, 21}},
-    {0, "ticket-mode", Type::Spin, {156, 192, 135, 22}},
-    {0, "wear", Type::Spin, {375, 256, 132, 22}},
-    {0, "collisions", Type::Check, {28, 473, 369, 19}},
-    {1, "max-fps", Type::Slider, {116, 56, 161, 25}},
-    {1, "mirrors", Type::Check, {20, 240, 207, 21}},
-    {1, "mirror-size", Type::Spin, {390, 238, 151, 22}},
-    {1, "mirror-interval", Type::Spin, {188, 270, 156, 22}},
-    {1, "mirror-fps", Type::Spin, {431, 270, 110, 22}},
-    {1, "dynamic-mirrors", Type::Check, {20, 306, 260, 21}},
-    {1, "stagger-mirrors", Type::Check, {292, 306, 260, 21}},
-    {1, "mipmaps", Type::Check, {20, 470, 254, 21}},
-    {1, "batch-opaque-scenery", Type::Spin, {413, 470, 151, 22}},
-    {1, "shadows", Type::Check, {316, 400, 178, 20}},
-    {1, "particle-limit", Type::Spin, {188, 376, 74, 22}},
-    {1, "range", Type::Slider, {116, 168, 161, 25}},
-    {1, "max-complexity", Type::Spin, {190, 204, 94, 22}},
-    {1, "mirror-min-pixels", Type::Spin, {472, 204, 94, 22}},
-    {1, "min-object-size", Type::Spin, {190, 112, 94, 22}},
-    {1, "min-mirror-object-size", Type::Spin, {472, 112, 94, 22}},
-    {2, "volume", Type::Slider, {180, 40, 161, 25}},
-    {2, "traffic-audio", Type::Check, {20, 240, 249, 20}},
-    {2, "scenery-audio", Type::Check, {20, 264, 249, 20}},
-    {2, "ai-script-interval", Type::Spin, {292, 310, 215, 22}},
-    {2, "ai-script-near", Type::Spin, {292, 344, 215, 22}},
-    {2, "scenery-script-interval", Type::Spin, {292, 378, 215, 22}},
-    {2, "scenery-script-near", Type::Spin, {292, 412, 215, 22}},
-    {3, "cars", Type::Slider, {148, 56, 161, 25}},
-    {3, "walkers", Type::Slider, {148, 304, 161, 25}},
-    {3, "buses", Type::Slider, {372, 56, 161, 25}},
-    {3, "trains", Type::Slider, {372, 124, 161, 25}},
-    {3, "traffic-interval", Type::Spin, {372, 218, 161, 22}},
-    {3, "parking", Type::Slider, {148, 184, 161, 25}},
-    {3, "map-demand", Type::Check, {20, 454, 280, 20}},
-    {3, "passenger-factor", Type::Slider, {148, 384, 161, 25}}};
-const Widget &widget(const Preference &field) {
-  auto found = std::find_if(std::begin(widgets), std::end(widgets),
-                            [&](auto &w) { return w.field == field.name; });
-  if (found == std::end(widgets))
-    throw std::logic_error("missing preference control");
-  return *found;
+constexpr int width = 960, height = 582;
+constexpr std::array names{"General", "Graphics", "Mirrors", "Sound",
+                           "Traffic"};
+constexpr auto tab_count = static_cast<int>(names.size());
+constexpr Rect ok{772, 528, 168, 38}, cancel{644, 528, 118, 38},
+    defaults{20, 528, 145, 38};
+constexpr Rect preset{20, 329, 448, 36}, load_saved{492, 329, 219, 36},
+    save_profile{721, 329, 219, 36};
+constexpr std::size_t per_column = 10;
+constexpr float arrow_width = 32;
+
+SettingsTab tab_for(const Preference &field) {
+  if (field.name.contains("mirror"))
+    return SettingsTab::Mirrors;
+  // Streaming distance is a graphics control that applies on the next drive.
+  if (field.page == Page::Display || field.name == "range")
+    return SettingsTab::Graphics;
+  if (field.page == Page::Sound)
+    return SettingsTab::Sound;
+  if (field.name == "collisions" || field.name == "ticket-mode" ||
+      field.name == "wear" || field.name == "auto-start-bus")
+    return SettingsTab::General;
+  return SettingsTab::Traffic;
+}
+bool slider(const Preference &field) {
+  return field.name == "volume" || field.name == "range" ||
+         field.name == "parking" || field.name == "passenger-factor" ||
+         field.name == "cars" || field.name == "walkers" ||
+         field.name == "buses" || field.name == "trains" ||
+         field.name == "max-fps" || field.name == "mirror-fps" ||
+         field.name == "mirror-range" || field.name == "particle-limit";
+}
+Rect tab(std::size_t index) {
+  return {20 + 108 * static_cast<float>(index), 2, 107, 42};
+}
+Rect row_bounds(std::size_t index) {
+  return {index >= per_column ? 492.f : 20.f,
+          60 + 40 * static_cast<float>(index % per_column), 448, 38};
+}
+Rect value_bounds(Rect row) { return {row.x + 224, row.y + 2, 222, row.h - 4}; }
+void arrows(const dialog::Form &form, Rect r, std::string label,
+            render::Color color, float fraction = -1) {
+  form.fill(r, theme::well);
+  if (fraction >= 0)
+    form.fill({r.x + arrow_width, r.y + r.h - 3,
+               fraction * (r.w - 2 * arrow_width), 3},
+              theme::accent);
+  form.button({r.x, r.y, arrow_width, r.h}, "−");
+  form.button({r.x + r.w - arrow_width, r.y, arrow_width, r.h}, "+");
+  form.center({r.x + arrow_width, r.y, r.w - 2 * arrow_width, r.h},
+              std::move(label), color);
 }
 } // namespace
 
-void SettingsPanel::select(int index) {
+void SettingsPanel::select(SettingsTab index) {
   page = index;
   selected = 0;
   rows.clear();
   for (const auto &f : preferences())
-    if (widget(f).tab == page)
+    if (tab_for(f) == page)
       rows.push_back(&f);
 }
 
@@ -85,12 +75,12 @@ void SettingsPanel::apply_next(Options &o) const {
   if (next)
     next->copy_page(o, Page::Simulation);
 }
-void SettingsPanel::show(const MenuContext &s) {
+void SettingsPanel::show(const MenuContext &s, SettingsTab initial) {
   status.clear();
   visible = true;
   files.clear();
   profile = 0;
-  select(1);
+  select(initial);
   draft = Preferences::current(s.options);
   apply_next(draft.values);
   try {
@@ -135,10 +125,12 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
           ->change(draft.values, k == Key::Left ? -1 : 1);
       break;
     case Key::Previous:
-      select((page + 3) % 4);
+      select(static_cast<SettingsTab>((static_cast<int>(page) + tab_count - 1) %
+                                      tab_count));
       break;
     case Key::Next:
-      select((page + 1) % 4);
+      select(
+          static_cast<SettingsTab>((static_cast<int>(page) + 1) % tab_count));
       break;
     case Key::PrevPreset:
       load(s, profile < 0 ? 0 : profile - 1);
@@ -211,16 +203,16 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
     action(s, Key::Defaults);
     return;
   }
-  for (std::size_t i = 0; i < tabs.size(); ++i)
-    if (hit(tabs[i])) {
-      select(static_cast<int>(i));
+  for (std::size_t i = 0; i < names.size(); ++i)
+    if (hit(tab(i))) {
+      select(static_cast<SettingsTab>(i));
       status.clear();
       return;
     }
-  if (!page) {
+  if (page == SettingsTab::General) {
     if (hit(preset)) {
-      action(s,
-             x < form.left(preset.x + 25) ? Key::PrevPreset : Key::NextPreset);
+      action(s, x < form.left(preset.x + preset.w * .5f) ? Key::PrevPreset
+                                                         : Key::NextPreset);
       return;
     }
     if (hit(load_saved)) {
@@ -233,31 +225,33 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
     }
   }
   for (std::size_t i = 0; i < rows.size(); ++i) {
-    const auto &field = *rows[i];
-    const auto &control = widget(field);
-    const auto r = control.bounds;
-    if (!hit(r))
+    const auto row = row_bounds(i);
+    if (!hit(row))
       continue;
     selected = static_cast<int>(i);
     status.clear();
-    if (control.type == Type::Check)
+    const auto &field = *rows[i];
+    if (std::holds_alternative<bool Options::*>(field.member)) {
       action(s, Key::Right);
-    else if (control.type == Type::Spin) {
-      if (x >= form.left(r.x + r.w - 15))
-        action(s, y < form.top(r.y + 11) ? Key::Right : Key::Left);
-    } else {
-      // Click the track at the nearest selectable tick. Use the exact
-      // minimum and maximum at both ends, even for non-integral steps.
-      const auto left = form.left(r.x + 8), right = form.left(r.x + r.w - 8);
-      const double fraction =
-          std::clamp((x - left) / std::max(1.f, right - left), 0.f, 1.f);
-      double v = field.minimum + fraction * (field.maximum - field.minimum);
-      v = std::round(v / field.step) * field.step;
+      break;
+    }
+    const auto r = value_bounds(row);
+    if (!hit(r))
+      break;
+    const auto left = form.left(r.x + arrow_width);
+    const auto right = form.left(r.x + r.w - arrow_width);
+    if (x < left || x >= right) {
+      action(s, x < left ? Key::Left : Key::Right);
+    } else if (slider(field)) {
+      // Endpoints may not be integer multiples of the step size.
+      const double fraction = (x - left) / std::max(1.f, right - left - 1);
+      double value = std::lerp(field.minimum, field.maximum, fraction);
+      value = std::round(value / field.step) * field.step;
       if (fraction <= 0)
-        v = field.minimum;
+        value = field.minimum;
       if (fraction >= 1)
-        v = field.maximum;
-      field.set(draft.values, std::clamp(v, field.minimum, field.maximum));
+        value = field.maximum;
+      field.set(draft.values, std::clamp(value, field.minimum, field.maximum));
     }
     break;
   }
@@ -267,120 +261,88 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   if (!visible)
     return;
   dialog::Form form(f, width, height);
-  form.window("Options");
-  form.bevel({8, 32, 585, 513});
-  for (std::size_t i = 0; i < tabs.size(); ++i)
-    form.tabs(tabs[i], names[i], static_cast<int>(i) == page);
-  switch (page) {
-  case 0: {
-    form.label(20, 41,
-               "These settings take effect when you start the next journey.");
-    form.group({20, 80, 553, 97}, "Load/Save", 74);
-    form.label(28, 108, "Load preset:");
-    form.label(28, 140, "Save current options:");
+  form.window("Settings");
+  form.fill({20, 43, 920, 1}, theme::line);
+  for (std::size_t i = 0; i < names.size(); ++i)
+    form.tabs(tab(i), names[i], static_cast<SettingsTab>(i) == page);
+  const bool columns = rows.size() > per_column;
+  if (columns)
+    form.fill({479, 60, 1, 398}, theme::line);
+  const auto note =
+      page == SettingsTab::Graphics  ? "View distance changes on the next drive"
+      : page == SettingsTab::Mirrors ? "Changes apply when you choose Apply"
+      : page == SettingsTab::Sound
+          ? (s.options.audio ? "Changes apply when you choose Apply"
+                             : "Audio is disabled for this session")
+          : "Changes apply on the next drive";
+  form.label(567, 15, note, 372, theme::muted, 14, dialog::Align::Right);
+
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const auto &field = *rows[i];
+    auto row = row_bounds(i);
+    const auto r = value_bounds(row);
+    const bool active = static_cast<int>(i) == selected;
+    const bool changed = field.get(s.options) != field.get(draft.values);
+    if (!columns)
+      row.w = 920;
+    if (active || i % 2 == 0)
+      form.fill(row, active ? theme::active : theme::row);
+    if (active)
+      form.fill({row.x, row.y, 3, row.h}, theme::accent);
+    form.label(row.x + 12, row.y + 10, std::string(field.label), 207);
+    auto value = field.display(draft.values);
+    const auto color = changed ? theme::accent : theme::text;
+    if (std::holds_alternative<bool Options::*>(field.member)) {
+      form.fill(r, theme::control);
+      form.center(r, std::move(value), color);
+    } else {
+      const auto t =
+          slider(field)
+              ? static_cast<float>((field.get(draft.values) - field.minimum) /
+                                   (field.maximum - field.minimum))
+              : -1.f;
+      arrows(form, r, std::move(value), color, t);
+    }
+    if (!columns)
+      form.label(492, row.y + 11, std::string(field.hint), 435, theme::muted,
+                 13);
+  }
+
+  if (page == SettingsTab::General) {
+    form.label(20, 279, "Preferences", 250, theme::text, 19);
+    form.fill({20, 315, 920, 1}, theme::line);
     const auto source =
         profile == -2   ? "Saved preferences"
-        : profile == -1 ? "Native defaults"
+        : profile == -1 ? "OpenBus defaults"
         : profile == 0
             ? "Current drive"
-            : files.at(static_cast<std::size_t>(profile - 1)).stem().string();
-    form.button({260, 104, 25, 22}, "<");
-    form.field({285, 104, 135, 22}, source);
-    form.button({420, 104, 25, 22}, ">");
-    form.button(load_saved, "Load saved");
-    form.field({260, 136, 185, 22}, "preferences.omsp");
-    form.button(save_profile, "Save");
-    form.label(20, 196, "Ticket selling:");
-    form.label(257, 260, "Wear lifespan:");
-    break;
+            : platform::utf8(
+                  files.at(static_cast<std::size_t>(profile - 1)).stem());
+    arrows(form, preset, source, theme::text);
+    form.button(load_saved, "Ctrl + L    Load saved");
+    form.button(save_profile, "Ctrl + S    Save preview");
+    form.label(20, 380,
+               "Use [ and ] to preview installed presets. Saving a preview "
+               "keeps the current drive unchanged.",
+               918, theme::muted);
   }
-  case 1:
-    form.label(20, 40, "Target frame rate:");
-    form.label(20, 116, "Minimum object size:");
-    form.label(310, 116, "Min. reflected object:");
-    form.label(20, 152, "View distance:");
-    form.label(364, 155, "View distance changes on your next drive.", 205,
-               dialog::muted);
-    form.label(20, 208, "Scenery complexity:");
-    form.label(310, 208, "Mirror pixel culling:");
-    form.label(257, 242, "Maximum resolution:");
-    form.label(20, 274, "Mirror update interval:");
-    form.label(355, 274, "FPS cap:");
-    form.group({20, 352, 254, 105}, "Smoke systems", 96);
-    form.label(28, 380, "Maximum particle count:");
-    form.group({292, 368, 257, 97}, "Lighting", 57);
-    form.label(292, 474, "Scenery renderer:");
-    break;
-  case 2:
-    form.label(20, 40, "Master volume:");
-    form.label(20, 314, "Distant vehicle scripts:");
-    form.label(20, 348, "Vehicle script near range:");
-    form.label(20, 382, "Distant scenery scripts:");
-    form.label(20, 416, "Scenery script near range:");
-    form.label(20, 455,
-               "Near sources run at 50 Hz. Distant sound scripts use the "
-               "selected rate.",
-               530, dialog::muted);
-    if (!s.options.audio)
-      form.label(20, 510, "Audio is disabled for this session.", 415,
-                 dialog::warning);
-    break;
-  case 3:
-    form.label(20, 40, "Max. road traffic:");
-    form.label(164, 40, "Unscheduled (cars)");
-    form.label(388, 40, "Scheduled (buses)");
-    form.label(388, 103, "Train formations");
-    form.label(388, 199, "Road traffic solver");
-    form.label(16, 192, "Parked cars:");
-    form.label(20, 288, "Maximum pedestrians:");
-    form.label(20, 360, "Passenger demand at stops:");
-    form.label(328, 311, "Pedestrians include people walking on the map.", 242,
-               dialog::muted);
-    form.label(328, 386, "The vehicle's passenger capacity still applies.", 242,
-               dialog::muted);
-    form.label(20, 488, "Changes take effect on the next drive.", 328,
-               dialog::muted);
-    break;
+  const auto &field = *rows.at(static_cast<std::size_t>(selected));
+  form.fill({20, 469, 920, 43}, theme::well);
+  if (!status.empty())
+    form.label(32, 481, status, 893);
+  else if (columns)
+    form.label(32, 481, std::string(field.hint), 893, theme::muted);
+  else {
+    form.label(32, 481, std::string(field.label), 212);
+    form.label(255, 481, "Current    " + field.display(s.options), 315,
+               theme::muted);
+    form.label(584, 481, "Default    " + field.display(Options{}), 340,
+               theme::muted);
   }
-  for (std::size_t i = 0; i < rows.size(); ++i) {
-    const auto &item = *rows[i];
-    const auto &control = widget(item);
-    const auto r = control.bounds;
-    const bool active = static_cast<int>(i) == selected;
-    const bool changed = item.get(s.options) != item.get(draft.values);
-    auto value = item.display(draft.values);
-    if (control.type == Type::Slider) {
-      const auto fraction = (item.get(draft.values) - item.minimum) /
-                            (item.maximum - item.minimum);
-      form.slider(r, static_cast<float>(fraction), active);
-      const auto space = page == 3 ? 52.f : 91.f;
-      form.label(r.x - space - 3, r.y + 6, value, space,
-                 changed ? dialog::link : dialog::text, 12,
-                 dialog::Align::Right);
-    } else if (control.type == Type::Spin) {
-      form.spinner(r, value, active);
-    } else {
-      std::string label(item.label);
-      if (item.name == "collisions")
-        label = "Collisions with other vehicles and landscape";
-      if (item.name == "map-demand")
-        label = "Passenger demand varies by time of day";
-      if (item.name == "traffic-audio")
-        label = "AI vehicle sounds active";
-      if (item.name == "scenery-audio")
-        label = "Scenery sounds active";
-      form.check(r, label, item.get(draft.values) != 0, active);
-    }
-  }
-  const auto &item = *rows.at(static_cast<std::size_t>(selected));
-  form.bevel({18, 511, 564, 23}, false);
-  form.label(24, 516, status.empty() ? std::string(item.hint) : status, 551,
-             status.empty() ? dialog::muted : dialog::text);
-  form.button(ok, "OK", true);
-  form.button(cancel, "Cancel");
-  form.button(defaults, "Defaults");
-  form.label(262, 557,
-             "Tab changes pages. Use the arrow keys to adjust values.", 326,
-             dialog::muted);
+  form.button(defaults, "Home    Defaults");
+  form.label(185, 538, "Tab    Page       ↑ ↓    Select       ← →    Adjust",
+             435, theme::muted, 14);
+  form.button(cancel, "Esc    Cancel");
+  form.button(ok, "Enter    Apply", true);
 }
 } // namespace openbus::app

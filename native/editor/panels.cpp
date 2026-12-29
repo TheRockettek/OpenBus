@@ -1,4 +1,5 @@
 #include "interface.hpp"
+#include "render/theme.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,13 +11,11 @@
 
 namespace openbus::editor {
 namespace {
-using render::rgb;
-constexpr auto bg = rgb(0x0f1b22, .97f), panel = rgb(0x13232d, .975f),
-               line = rgb(0x30434e);
-constexpr auto tile = rgb(0x213642), hover = rgb(0x325366),
-               text_color = rgb(0xf1f7f9);
-constexpr auto muted = rgb(0xa3bac6), accent = rgb(0x6de7ca),
-               ink = rgb(0x0a2825), warn = rgb(0xffb99a);
+constexpr auto bg = theme::well, panel = theme::surface, line = theme::line;
+constexpr auto tile = theme::control, hover = theme::hover,
+               text_color = theme::text;
+constexpr auto muted = theme::muted, accent = theme::accent, ink = theme::ink,
+               warn = theme::warning;
 std::string num(float x, int places = 1) {
   std::ostringstream out;
   out << std::fixed << std::setprecision(places) << x;
@@ -164,12 +163,11 @@ void Interface::chrome(render::Frame &f) {
     ui.box(x, y, width, height,
            active                           ? accent
            : b.contains(pointer) && enabled ? hover
-                                            : tile,
-           5);
+                                            : tile);
     ui.text(x + 10, y + (height - 16) * .5f, 15, label,
             active    ? ink
             : enabled ? text_color
-                      : rgb(0x64808d),
+                      : theme::disabled,
             width - 18);
   };
   const auto depth = work.history().cursor;
@@ -215,7 +213,7 @@ void Interface::chrome(render::Frame &f) {
   const auto body = top + 37 + step * 4;
   const auto x = 26.f;
   buttons.push_back({14, top, 232, body - top + 42, {}});
-  ui.box(14, top, 232, body - top + 42, panel, 10);
+  ui.box(14, top, 232, body - top + 42, panel);
   ui.text(x, top + 10, 13, "TOOLS", muted);
   ui.text(183, top + 10, 13, "1  –  8", muted);
   for (std::size_t i = 0; i < tools.size(); ++i) {
@@ -239,7 +237,7 @@ void Interface::chrome(render::Frame &f) {
   const auto frame_h = std::min(h - (short_view ? 42 : 94) - frame_y, 208.f);
   if (frame_h > 84) {
     buttons.push_back({14, frame_y, 232, frame_h, {}});
-    ui.box(14, frame_y, 232, frame_h, panel, 10);
+    ui.box(14, frame_y, 232, frame_h, panel);
     auto heading = [&](std::string title) {
       ui.text(x, frame_y + 11, 13, std::move(title), muted, 198);
     };
@@ -347,7 +345,7 @@ void Interface::chrome(render::Frame &f) {
   if (!short_view) {
     const auto y = h - 83;
     buttons.push_back({14, y, 232, 40, {}});
-    ui.box(14, y, 232, 40, panel, 8);
+    ui.box(14, y, 232, 40, panel);
     ui.text(x, y + 12, 13,
             "TILE  " + std::to_string(ctl.tile.x) + " , " +
                 std::to_string(ctl.tile.z),
@@ -385,7 +383,7 @@ void Interface::chrome(render::Frame &f) {
   if (dialog == Dialog::None && !message.empty()) {
     const auto width = std::min(
         w - 278, std::max(144.f, static_cast<float>(message.size()) * 8 + 32));
-    ui.box(w - width - 16, h - 80, width, 34, panel, 7);
+    ui.box(w - width - 16, h - 80, width, 34, panel);
     ui.text(w - width - 3, h - 72, 14, message, failure ? warn : accent,
             width - 24);
   }
@@ -439,8 +437,7 @@ render::Frame &Interface::gallery(int width, int height) {
     ui.box(x, y, bw, 33,
            main                           ? accent
            : b.contains(pointer) && b.run ? hover
-                                          : tile,
-           6);
+                                          : tile);
     ui.text(x + 11, y + 7, 15, text,
             !b.run ? muted
             : main ? ink
@@ -450,7 +447,7 @@ render::Frame &Interface::gallery(int width, int height) {
   ui.box(0, 0, left, h, panel);
   ui.box(left - 1, 0, 1, h, line);
   ui.text(18, 15, 20, "Scenery library", text_color, left - 92);
-  ui.box(15, 53, left - 30, 38, bg, 6);
+  ui.box(15, 53, left - 30, 38, bg);
   ui.text(27, 62, 15, input.empty() ? "Search a name or folder" : input + "|",
           input.empty() ? muted : text_color, left - 48);
   ui.box(15, 90, left - 30, 2, accent);
@@ -466,7 +463,7 @@ render::Frame &Interface::gallery(int width, int height) {
                                       notify({});
                                     }});
     if (n == choice || b.contains(pointer))
-      ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile, 6);
+      ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile);
     if (n == choice)
       ui.box(12, by + 5, 3, 35, accent);
     ui.text(24, by + 4, 15, file.filename().string(),
@@ -515,12 +512,11 @@ void Interface::report_panel(render::Frame &f) {
     ui.box(bx, by, bw, 31,
            active                ? accent
            : b.contains(pointer) ? hover
-                                 : tile,
-           5);
+                                 : tile);
     ui.text(bx + 10, by + 6, 15, label, active ? ink : text_color, bw - 17);
   };
-  ui.box(0, 0, w, h, rgb(0x030d16, .67f));
-  ui.box(x, y, width, height, panel, 12);
+  ui.box(0, 0, w, h, theme::veil);
+  ui.box(x, y, width, height, panel);
   ui.text(x + 20, y + 15, 20, "Map survey", text_color);
   ui.text(x + 169, y + 19, 14, action, muted, width - 237);
   button(x + width - 50, y + 12, 33, "×", [this] { escape(); });
@@ -566,7 +562,7 @@ void Interface::report_panel(render::Frame &f) {
   tab(
       55, "Links", [this] { show_report("links map"); },
       action.starts_with("links"));
-  ui.box(x + 19, y + 99, width - 38, 35, bg, 4);
+  ui.box(x + 19, y + 99, width - 38, 35, bg);
   ui.text(x + 30, y + 107, 15,
           input.empty() ? "Filter the results" : input + "|",
           input.empty() ? muted : text_color, width - 235);
@@ -597,7 +593,7 @@ void Interface::report_panel(render::Frame &f) {
         result.starts_with("unavailable") || result.starts_with("unresolved") ||
         result.find("state=missing") != std::string::npos;
     if (n == choice || b.contains(pointer))
-      ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile, 4);
+      ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile);
     ui.text(b.x + 10, by + 5, 14, report_text(result),
             issue         ? warn
             : n == choice ? accent
@@ -670,8 +666,8 @@ void Interface::modal(render::Frame &f) {
               : form(dialog)                                         ? 435.f
                                                                      : 210.f);
   const float x = (w - width) * .5f, y = (h - height) * .5f;
-  ui.box(0, 0, w, h, rgb(0x030d16, .62f));
-  ui.box(x, y, width, height, panel, 14);
+  ui.box(0, 0, w, h, theme::veil);
+  ui.box(x, y, width, height, panel);
   ui.text(x + 23, y + 17, 21,
           dialog == Dialog::Textures ? "Texture library"
           : dialog == Dialog::Origin ? "Geographic origin"
@@ -694,13 +690,12 @@ void Interface::modal(render::Frame &f) {
     ui.box(bx, by, bw, 31,
            active                ? accent
            : b.contains(pointer) ? hover
-                                 : tile,
-           5);
+                                 : tile);
     ui.text(bx + 12, by + 6, 15, label, active ? ink : text_color, bw - 23);
   };
   button(x + width - 50, y + 14, 33, "×", [this] { escape(); });
   if (typing() && !form(dialog)) {
-    ui.box(x + 22, y + 57, width - 44, 39, bg, 6);
+    ui.box(x + 22, y + 57, width - 44, 39, bg);
     ui.box(x + 23, y + 94, width - 46, 2, accent);
     const auto hint = browsing()                 ? "Search by name or folder"
                       : dialog == Dialog::Search ? "Path, label or #ID"
@@ -728,7 +723,7 @@ void Interface::modal(render::Frame &f) {
       auto &b =
           buttons.emplace_back(Button{x + 139, by, width_field, spacing - 5,
                                       [this, i] { focus_field(i); }});
-      ui.box(b.x, b.y, b.w, b.h, b.contains(pointer) ? hover : bg, 5);
+      ui.box(b.x, b.y, b.w, b.h, b.contains(pointer) ? hover : bg);
       if (field == i)
         ui.box(b.x + 2, b.y + b.h - 2, b.w - 4, 2, accent);
       auto value = field == i ? input + "|" : fields[i].value;
@@ -797,7 +792,7 @@ void Interface::modal(render::Frame &f) {
                                         accept();
                                       }});
       if (n == choice || b.contains(pointer))
-        ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile, 5);
+        ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile);
       constexpr float indent = 51.f;
       ui.picture(b.x + 7, by + 3, 35, 35, work.content().root() / path);
       ui.text(b.x + indent, by + 2, 16, path.filename().string(),
@@ -869,7 +864,7 @@ void Interface::modal(render::Frame &f) {
         [this] { accept(); }, true);
   }
   if (failure) {
-    ui.box(x, y + height - 25, width, 25, bg, 5);
+    ui.box(x, y + height - 25, width, 25, bg);
     ui.text(x + 19, y + height - 21, 14, message, warn, width - 38);
   }
 }

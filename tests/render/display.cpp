@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -68,6 +69,506 @@ void dense_packets(Device& device) {
     const auto first=device.capture();
     check(pixel(first,240,155,2)==255 && pixel(first,240,155,1)==0,
           "new view resets constant offsets");
+}
+
+void texture_tables(Device& device) {
+    Frame f;
+    f.width=480; f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.sky_enabled=f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.light_curves=Environment::LightCurves{};
+    f.environment.light={};
+    f.environment.fog_density=0;
+    // More distinct SRVs than one indexed image array can contain.
+    for(int i=0;i<540;++i) {
+        auto path=":palette/"+std::to_string(i);
+        auto& d=f.draws.emplace_back();
+        d.mesh=rectangle(path);
+        const bool first=i==0, last=i==539;
+        f.images[path]=first?solid(255,0,0):last?solid(0,255,0):solid(0,0,255);
+        if(first || last)
+            d.world=Mat4::translation({first?-1.3f:1.3f,0,0});
+        else
+            d.world=Mat4::scale({.01f,.01f,1});
+    }
+    check(device.render(f).calls==540,"image table boundary keeps every packet");
+    const auto image=device.capture();
+    check(pixel(image,160,150,0)==255 && pixel(image,320,150,1)==255 &&
+          pixel(image,240,150,2)==255,"first, middle and final indexed image slots");
+    device.present();
+    f.images[":palette/539"]=solid(255,0,255);
+    device.render(f);
+    check(pixel(device.capture(),320,150,2)==255,"new owner after descriptor rollover");
+    device.present();
+}
+
+void occlusion_parity(Device& device) {
+    Frame f;
+    f.width=480; f.height=300; f.camera.aspect=1.6f;
+    f.environment.sky_enabled=f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.light_curves=Environment::LightCurves{};
+    f.environment.light={}; f.environment.fog_density=0;
+    const auto mesh=rectangle({});
+    for(int i=0;i<2;++i) {
+        auto& d=f.draws.emplace_back();
+        d.mesh=mesh;
+        d.source.layer=Layer::Scenery;
+        d.stage=RenderStage::Scenery1;
+        d.world=i==0?Mat4::scale({3,3,1}):Mat4::translation({0,0,14});
+        d.tint=i==0?Point3{0,1,0}:Point3{1,0,0};
+    }
+    auto publish=[&] {
+        f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),2);
+    };
+    auto compare=[&](std::size_t calls) {
+        f.static_occlusion=false;
+        device.render(f);
+        auto ref=device.capture();
+        device.present();
+        f.static_occlusion=true;
+        const auto stats=device.render(f);
+        check(stats.calls==calls && device.capture().rgba==ref.rgba,
+              "coarse visibility agrees with the depth buffer");
+        device.present();
+    };
+    publish();
+    compare(1);
+    f.camera.position.x=.25f;
+    compare(1);
+    f.camera.position.x=4;
+    compare(2);
+    f.camera.position.x=0;
+    f.draws[0].world=Mat4::scale({-3,3,1});
+    publish();
+    compare(2);
+    f.draws[0].overrides=mesh->materials;
+    f.draws[0].overrides[0].double_sided=true;
+    publish();
+    compare(1);
+    f.draws[0].overrides[0].diffuse[3]=.3f;
+    publish();
+    compare(2);
+    device.reset_cache();
+}
+
+void retained_materials(Device& device) {
+    Frame f;
+    f.width=480; f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.sky_enabled=f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.light_curves=Environment::LightCurves{};
+    f.environment.light={};
+    f.environment.fog_density=0;
+    auto& draw=f.draws.emplace_back();
+    draw.mesh=rectangle("road-panel");
+    auto publish=[&] {
+        f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),1);
+    };
+    publish();
+    device.render(f);
+    const auto original=device.capture();
+    device.present();
+    f.camera.position.x=1.2f;
+    f.mipmaps=false;
+    device.render(f);
+    const auto moved=device.capture();
+    device.present();
+    auto copy=f;
+    device.render(copy);
+    check(moved.rgba!=original.rgba && device.capture().rgba==moved.rgba,
+          "retained surfaces update camera-relative transforms and sampler views");
+    device.present();
+    f.camera.position.x=0;
+    device.render(f);
+    device.present();
+    draw.tint={0,0,0};
+    publish();
+    device.render(f);
+    check(pixel(device.capture(),240,150,0)==0,"new prefix at the same address updates tint");
+    device.present();
+    draw.tint={1,1,1};
+    publish();
+    device.render(f);
+    device.present();
+    f.images["road-panel"]=solid(0,255,0);
+    device.render(f);
+    check(pixel(device.capture(),240,150,1)==255,"generated replacement bypasses retained file");
+    device.present();
+    device.reset_cache();
+}
+
+void retained_layers(Device& device) {
+    Frame f;
+    f.width=480; f.height=300; f.camera.aspect=1.6f;
+    f.environment.sky_enabled=f.environment.shadows=false;
+    f.environment.ambient=f.environment.light={};
+    f.environment.light_curves=Environment::LightCurves{};
+    f.environment.fog_density=0;
+    f.draws.reserve(3);
+    auto panel=rectangle("wall");
+    for(int side:{-1,1}) {
+        auto& draw=f.draws.emplace_back();
+        draw.mesh=panel;
+        draw.world=Mat4::translation({1.3f*static_cast<float>(side),0,0});
+        draw.stage=RenderStage::Scenery1;
+        auto& b=draw.bindings.emplace_back();
+        b.night_map=side<0?"window-light":":sign";
+        b.night_active=side>0;
+        draw.freeze_materials();
+    }
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),2);
+    f.images[":early"]=solid(255,0,255);
+    auto marker=rectangle(":early");
+    const auto sample=[&](bool lit,bool green,bool extra) {
+        f.environment.light_curves->switch_brightness=lit?0.f:1.f;
+        f.images[":sign"]=green?solid(0,255,0):solid(0,0,255);
+        if(extra) {
+            auto& d=f.draws.emplace_back();
+            d.stage=RenderStage::Terrain;
+            d.mesh=marker;
+            d.world=Mat4::scale({.02f,.02f,1});
+        }
+        device.render(f);
+        const auto view=device.capture();
+        check(pixel(view,160,150,0)==(lit?235:0),
+              "retained night map follows light changes and current table slots");
+        check(pixel(view,320,150,green?1:2)==255 && pixel(view,320,150,green?2:1)==0,
+              "changing sign map owner is visible inside a retained prefix");
+        device.present();
+        if(extra) f.draws.pop_back();
+    };
+    sample(false,false,false);
+    sample(true,true,false);
+    sample(true,false,true);
+    sample(false,true,true);
+    sample(true,true,false);
+    f.mipmaps=false;
+    sample(true,false,true);
+    device.reset_cache();
+}
+
+// Exercise repeated indirect arguments, then change texture indices, visible
+// sections and instance runs while the scene prefix itself stays immutable.
+void retained_commands(Device& device) {
+    Frame f;
+    f.width=480; f.height=300; f.camera.aspect=1.6f;
+    f.environment.sky_enabled=f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.light_curves=Environment::LightCurves{};
+    f.environment.light={}; f.environment.fog_density=0;
+    f.environment.light_curves->switch_brightness=1;
+    f.draws.reserve(194);
+    const auto panel=rectangle("repeated-panel");
+    const auto stripes=rectangle("file-stripes");
+    auto joined=rectangle("repeated-edges");
+    joined->parts={{0,3,0},{3,3,0}};
+    for(int i=0;i<192;++i) {
+        auto& d=f.draws.emplace_back();
+        d.mesh=i%7==3 ? joined : (i%4==2 ? stripes : panel);
+        d.source.layer=Layer::Scenery;
+        d.stage=RenderStage::Scenery1;
+        d.world=Mat4::translation({(float(i%16)-7.5f)*.36f,(float(i/16)-5.5f)*.28f,0})
+                *Mat4::scale({.17f,.13f,1});
+        d.tint={.25f+.25f*float(i%4),1,1};
+        if(i==54 || i==0)
+            d.bindings.emplace_back().night_map="repeated-window";
+    }
+    const auto count=f.draws.size();
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),count);
+    auto render=[&](const Frame& frame) {
+        device.render(frame);
+        auto pixels=device.capture().rgba;
+        device.present();
+        return pixels;
+    };
+    auto reference=f;
+    reference.static_prefix.reset();
+    const auto original=render(reference);
+    for(int i=0;i<4;++i)
+        check(render(f)==original,"repeated scenery retains each index range and tint");
+    f.environment.light_curves->switch_brightness=0;
+    const auto night=render(f);
+    check(night!=original && night==render(f),"a single light changes inside a repeated run");
+    f.environment.light_curves->switch_brightness=1;
+    check(render(f)==original && render(f)==original,"daytime packet order returns after a light change");
+    auto& marker=f.draws.emplace_back();
+    marker.mesh=rectangle(":ahead");
+    marker.stage=RenderStage::Terrain;
+    marker.world=Mat4::translation({0,0,10});
+    f.images[":ahead"]=solid(0,255,0);
+    const auto shifted=render(f);
+    check(shifted!=original && shifted==render(f),"dynamic predecessor of repeated draws");
+    // Give a later panel's texture an earlier slot in the same table.
+    // This permutation cannot be reproduced with one constant offset.
+    auto& earlier=f.draws.emplace_back();
+    earlier.mesh=stripes;
+    earlier.stage=RenderStage::Terrain;
+    earlier.world=Mat4::translation({1,0,9});
+    auto permuted=f;
+    permuted.static_prefix.reset();
+    const auto reordered=render(f);
+    check(reordered==render(f) && reordered==render(permuted),
+          "reused scenery remaps each image after a dynamic texture permutation");
+    f.draws.pop_back();
+    check(render(f)==shifted,"reused scenery restores the previous image table");
+    reference=f;
+    reference.static_prefix.reset();
+    f.camera.position.x=1.75f;
+    f.batch_opaque_scenery=true;
+    const auto clipped=render(f);
+    check(clipped!=shifted && clipped==render(f),"altered visible sections remain repeatable");
+    check(shifted==render(reference),"new descriptor indices precede retained scenery");
+    reference.camera=f.camera;
+    reference.batch_opaque_scenery=true;
+    check(clipped==render(reference),"retained arguments agree with independent clipped draws");
+    reference.draws.resize(count);
+    reference.camera.position.x=0;
+    reference.batch_opaque_scenery=false;
+    reference.environment.light_curves->switch_brightness=0;
+    check(night==render(reference),"night selection agrees with the independent draw list");
+    device.reset_cache();
+}
+
+void retained_growth(Device& device) {
+    Frame f;
+    f.width=480; f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.sky_enabled=f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.light_curves=Environment::LightCurves{};
+    f.environment.light={};
+    f.environment.fog_density=0;
+    f.draws.reserve(3);
+    const auto panel=rectangle("cached-panel");
+    // The same material beyond the first 64 slots on two separate draws
+    // must still use different transforms, tints and retained entries.
+    panel->materials.resize(321);
+    panel->materials.back()=panel->materials.front();
+    panel->parts.front().material=320;
+    // Leave a large older allocation before the retained range. The
+    // vertices beyond the first quad exercise storage without fill cost.
+    auto retired=rectangle({});
+    retired->vertices.resize((32u<<20)/sizeof(Vertex));
+    f.draws.emplace_back().mesh=retired;
+    device.render(f);
+    device.present();
+    f.draws.clear();
+    constexpr Point3 origin{9765.5f,35.75f,-20000};
+    f.camera.position=origin;
+    for(int i:{-1,1}) {
+        auto& draw=f.draws.emplace_back();
+        draw.mesh=panel;
+        draw.source.layer=Layer::Scenery;
+        draw.stage=RenderStage::Scenery1;
+        draw.tint=i<0 ? Point3{1,1,1} : Point3{0,1,1};
+        draw.world=Mat4::translation(origin+Point3{1.3f*static_cast<float>(i),0,0});
+    }
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),2);
+    device.render(f);
+    const auto initial=device.capture();
+    check(pixel(initial,160,150,0)>200 && pixel(initial,320,150,0)==0,
+          "adjacent instances keep their own tint");
+    device.present();
+
+    // Insert a new image ahead of the retained draws in the texture
+    // table and force the packet buffer to grow beyond its first page.
+    f.images[":tiny"]=solid(0,255,0);
+    auto tiny=rectangle(":tiny");
+    for(auto& v:tiny->vertices) {
+        v.position.x*=.02f;
+        v.position.y*=.02f;
+    }
+    tiny->parts.assign(4096,{0,3,0});
+    auto& extra=f.draws.emplace_back();
+    extra.world=Mat4::translation(origin);
+    extra.mesh=tiny;
+    extra.stage=RenderStage::Terrain;
+    f.camera.position.x+=.125f;
+    check(device.render(f).calls==4098,"retained draws and dynamic range after growth");
+    const auto grown=device.capture();
+    check(pixel(grown,160,150,0)>200 && pixel(grown,320,150,0)==0,
+          "retained record survives growth and changed albedo slot");
+    device.present();
+    f.draws.pop_back();
+    f.camera.position=origin;
+    device.render(f);
+    check(device.capture().rgba==initial.rgba,"retained range after the dynamic suffix disappears");
+    device.present();
+    tiny.reset();
+    check(device.render(f).resident_meshes==2 && device.capture().rgba==initial.rgba,
+          "retiring only the small suffix retains both older mesh addresses");
+    device.present();
+    retired.reset();
+    check(device.render(f).resident_meshes==1 && device.capture().rgba==initial.rgba,
+          "live range is resolved again after retiring more than half the arena");
+    device.present();
+    auto independent=f;
+    independent.static_prefix.reset();
+    device.render(independent);
+    check(device.capture().rgba==initial.rgba,"uncached and retained geometry at map distances");
+    device.present();
+    device.reset_cache();
+}
+
+void prepared_world(Device& device) {
+    Frame f;
+    f.width=480; f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.sky_enabled=f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.light_curves=Environment::LightCurves{};
+    f.environment.light={};
+    f.environment.fog_density=0;
+    const auto panel=rectangle(":frame");
+    f.draws.resize(2400);
+    for (auto& d:f.draws) {
+        d.mesh=panel;
+        d.world=Mat4::translation({0,0,-20});
+    }
+    f.draws.back().world=Mat4{};
+    f.mirrors.push_back({":mirror/0",f.camera,64,64});
+    f.mirror_settings={3,0,false};
+    {
+        const auto abandoned=device.prepare_world(f);
+    }
+    Image first;
+    {
+        const auto scheduled=device.prepare_world(f);
+        f.images[":frame"]=solid(0,255,0);
+        f.images[":minimap"]=solid(255,0,0);
+        f.ui.picture(0,0,60,60,":minimap");
+        const auto stats=device.render(f);
+        check(stats.mirrors==1 && stats.visible==1,"cancelled planning must not consume a mirror refresh");
+        first=device.capture();
+        check(pixel(first,240,150,1)==255 && pixel(first,25,25,0)==255,
+              "prepared world uses images and UI published after dispatch");
+        device.present();
+    }
+    device.render(f);
+    check(device.capture().rgba==first.rgba,"parallel preparation and serial render agree");
+    device.present();
+    bool rejected=false;
+    try {
+        const auto scheduled=device.prepare_world(f);
+        f.images[":mirror/0"]=solid(0,0,255);
+        device.render(f);
+    } catch (const std::invalid_argument&) {
+        rejected=true;
+    }
+    check(rejected,"late UI changes cannot replace mirror targets");
+    f.images.erase(":mirror/0");
+    // A shadow consumer may be waiting for the first publication when
+    // validation fails. It must also tolerate an abandoned preparation.
+    f.environment.shadows=true;
+    {
+        const auto abandoned=device.prepare_world(f);
+    }
+    rejected=false;
+    f.draws.back().mesh.reset();
+    try {
+        const auto scheduled=device.prepare_world(f);
+        device.render(f);
+    } catch (const std::invalid_argument&) {
+        rejected=true;
+    }
+    check(rejected,"worker must propagate invalid world data");
+    f.draws.back().mesh=panel;
+    device.render(f);
+    const auto shaded=device.capture();
+    device.present();
+    for(int i=0;i<5;++i) {
+        const auto scheduled=device.prepare_world(f);
+        device.render(f);
+        check(device.capture().rgba==shaded.rgba,"early shadow submission matches serial preparation");
+        device.present();
+    }
+    f.environment.shadows=false;
+    {
+        const auto scheduled=device.prepare_world(f);
+        device.render(f);
+        check(device.capture().rgba==first.rgba,"renderer recovers from a failed worker");
+        device.present();
+    }
+    device.reset_cache();
+}
+
+void dense_overlay(Device& device) {
+    Frame f;
+    f.width=480;f.height=300;
+    f.camera.aspect=1.6f;
+    f.environment.sky_enabled=f.environment.shadows=false;
+    f.ui.box(0,0,480,300,rgb(0));
+    for(int row=0;row<4096;++row)
+        f.ui.line(0,10,120,10,rgb(0xff0000),4);
+    f.ui.line(0,10,40,10,rgb(0x0000ff,.5f),4);
+    f.images["overlay-paint"]=solid(0,255,0);
+    f.ui.picture(80,0,40,20,"overlay-paint");
+    f.ui.triangle({80,0,0},{120,0,0},{80,0,20},rgb(0xff00ff));
+    f.ui.box(40,0,40,20,rgb(0x00ffff));
+    f.images["map"]=std::make_shared<Image>(Image{2,2,
+        {255,0,0,255,0,255,0,255,0,0,255,255,91,157,211,255}});
+    f.ui.tile(150,30,100,"map",{.5f,.5f,0,1});
+    device.render(f);
+    auto frame=device.capture();
+    check(pixel(frame,20,10,0)>=126 && pixel(frame,20,10,0)<=129 &&
+          pixel(frame,20,10,2)>=126 && pixel(frame,20,10,2)<=129,
+          "ordered translucent line over a dense overlay");
+    check(pixel(frame,85,5,0)==255 && pixel(frame,85,5,2)==255 &&
+          pixel(frame,114,16,1)==255 && pixel(frame,114,16,0)==0,
+          "triangle starts after image and preserves its diagonal");
+    check(pixel(frame,60,10,0)==0 && pixel(frame,60,10,1)==255 &&
+          pixel(frame,60,10,2)==255,"last overlay run has its own instance offset");
+    check(pixel(frame,175,55,1)>245 && pixel(frame,175,105,0)>245 &&
+          pixel(frame,225,105,2)>245 && std::abs(int(pixel(frame,225,55,0))-91)<5,
+          "rotated map samples all quadrants in display space inside fixed bounds");
+    device.present();
+    f.ui.items.clear();
+    f.ui.box(0,0,480,300,rgb(0xffffff));
+    device.render(f);
+    check(pixel(device.capture(),20,10,1)==255,"small overlay resets large batch");
+    device.present();
+}
+
+void indexed_overlay(Device& device) {
+    Frame f;
+    f.width=480; f.height=300; f.camera.aspect=1.6f;
+    f.environment.sky_enabled=f.environment.shadows=false;
+    f.ui.box(0,0,480,300,rgb(0));
+    auto mesh=std::make_shared<OverlayMesh>();
+    // Two overlapping ranges with different scissors and texture sources.
+    for(float y:{0.f,200.f}) for(float x:{0.f,400.f})
+        mesh->vertices.push_back({x,y,.5f,.5f,{255,255,255,255}});
+    mesh->indices={0,1,2,1,2,3,0,1,2,1,2,3};
+    mesh->batches={{0,6,50,20,150,66,{},solid(0,150,200)},
+                   {6,6,100,40,200,110,"panel",{}}};
+    f.images["panel"]=solid(255,0,0);
+    f.ui.mesh=mesh;
+    device.render(f);
+    const auto frame=device.capture();
+    check(pixel(frame,75,45,1)==150 && pixel(frame,75,45,2)==200 &&
+          pixel(frame,125,50,0)==255 && pixel(frame,170,70,0)==255 &&
+          pixel(frame,49,40,2)==0 && pixel(frame,75,66,2)==0 &&
+          pixel(frame,200,80,0)==0 && pixel(frame,120,210,0)==0,
+          "top-left UI scissors, raw atlas, image sampling and painter order");
+    device.present();
+    mesh->batches.resize(1);
+    mesh->batches.front().atlas=solid(255,255,255);
+    for(auto& v:mesh->vertices) v.rgba={255,0,0,128};
+    f.ui.items.clear();
+    device.render(f);
+    const auto second=device.capture();
+    check(std::abs(int(pixel(second,75,45,0))-128)<=1 && pixel(second,75,45,1)==0,
+          "indexed UI without base overlay, atlas replacement and vertex alpha");
+    device.present();
+    f.ui.mesh.reset();
+    f.ui.box(0,0,480,300,rgb(0xffffff));
+    device.render(f);
+    check(pixel(device.capture(),479,299,0)==255,"debug scissor cannot clip the next frame");
+    device.present();
+    device.reset_cache();
 }
 
 void repeated_scenery(Device& device) {
@@ -462,6 +963,16 @@ void order_at_distance(Device& device) {
         for(auto& draw:f.draws) draw.model_origin=pose.point({0,0,distance});
         color=center();
         test(color[0]>210 && color[1]>210 && color[2]<5,"authored vehicle label and depth write");
+        // An opaque packet between two blended ones ignores the alpha in
+        // its color texture, including when all three share a single call.
+        f.draws.clear();
+        add(Vehicles,"black-glass",distance+2,true);
+        add(Vehicles,"red-glass",distance+1);
+        add(Vehicles,"blue-glass",distance,true);
+        for(auto& draw:f.draws) draw.model_origin=pose.point({0,0,distance});
+        color=center();
+        test(color[0]>95 && color[0]<145 && color[1]<5 && color[2]>95 && color[2]<145,
+             "opaque material replaces the destination despite texture alpha");
         // Cutout pixels should leave the more distant opaque surface visible.
         f.draws.clear();
         add(Scenery3,"green",distance+1);
@@ -557,6 +1068,38 @@ void reflections(Device& device) {
     frame.draws[0].mesh=reversed;
     frame.draws[0].bindings.emplace_back().reverse_u=true;
     check_orientation("authored reflection stays upright and correctly handed");
+    // Exercise a real reflected texture with the split caster and view
+    // workers. Rotate the target colour even on skipped frames so a stale
+    // or repeated submission cannot pass by matching an unchanging panel.
+    frame.environment.shadows=true;
+    frame.mirror_settings={2,0,false};
+    frame.draws.resize(2400);
+    for(std::size_t i=3;i<frame.draws.size();++i) {
+        auto& d=frame.draws[i];
+        d.mesh=normal;
+        d.world=Mat4::translation({10000,0,0});
+        d.casts_shadow=false;
+    }
+    const auto red=solid(255,0,0), blue=solid(0,0,255);
+    std::array<Image,2> reference;
+    for(std::size_t i=0;i<2;++i) {
+        device.reset_cache();
+        frame.images["right-panel"]=i ? blue : red;
+        check(device.render(frame).mirrors==1,"serial reflected panel reference");
+        reference[i]=device.capture();
+        device.present();
+    }
+    check(reference[0].rgba!=reference[1].rgba,"reflected marker changes the primary image");
+    device.reset_cache();
+    for(unsigned i=0;i<8;++i) {
+        const auto scheduled=device.prepare_world(frame);
+        frame.images["right-panel"]=((i+1)/2)%2 ? blue : red;
+        const auto stats=device.render(frame);
+        check(stats.mirrors==(i%2 ? 0u : 1u) &&
+              device.capture().rgba==reference[(i/2)%2].rgba,
+              "warm mirror publication preserves cadence and reflected pixels");
+        device.present();
+    }
 }
 
 // Verify actual GPU storage and the mipmap upload/toggle contract.
@@ -591,26 +1134,32 @@ void texture_buffers(const diligent::Context& gpu) {
 
 // A minified repeating pattern must smooth out without reloading the image.
 // Toggling back also catches a stale binding that retains a filtered view.
-void live_mipmaps(Device& device) {
+std::shared_ptr<Image> striped_texture() {
+    auto stripes=std::make_shared<Image>(Image{128,128,{}});
+    for(int i=0;i<128*128;++i) {
+        const auto value=static_cast<std::uint8_t>((i/4)%2 ? 255 : 0);
+        stripes->rgba.insert(stripes->rgba.end(),{value,value,value,255});
+    }
+    return stripes;
+}
+
+void live_mipmaps(Device& device,bool installed) {
     Frame frame;
     frame.width=480; frame.height=300; frame.camera.aspect=1.6f;
     frame.environment.light={};
     frame.environment.ambient={1,1,1};
     frame.environment.fog_density=0;
     frame.environment.shadows=false;
-    auto stripes=std::make_shared<Image>(Image{128,128,{}});
-    for(int i=0;i<128*128;++i) {
-        const auto value=static_cast<std::uint8_t>((i/4)%2 ? 255 : 0);
-        stripes->rgba.insert(stripes->rgba.end(),{value,value,value,255});
-    }
-    frame.images["stripes"]=stripes;
-    auto mesh=rectangle("stripes");
+    if(!installed)
+        frame.images[":stripes"]=striped_texture();
+    auto mesh=rectangle(installed?"file-stripes":":stripes");
     for(auto& vertex:mesh->vertices) {
         vertex.u*=19;
         vertex.v*=19;
     }
     frame.draws.emplace_back().mesh=mesh;
-    for(bool enabled:{false,true,false,true}) {
+    frame.static_prefix=std::make_shared<const Frame::StaticPrefix>(&frame,frame.draws.data(),1);
+    for(bool enabled:{false,false,true,true,false,true}) {
         frame.mipmaps=enabled;
         device.render(frame);
         const auto image=device.capture();
@@ -621,7 +1170,7 @@ void live_mipmaps(Device& device) {
             hi=std::max(hi,v);
         }
         check(enabled ? hi-lo<10 && lo>80 && hi<230 : hi-lo>170,
-              "live mipmaps update the bound sampler and image");
+                installed?"retained file uses the current mip filter":"generated texture uses the current mip filter");
     }
 }
 
@@ -709,6 +1258,46 @@ void addressing(Device& device) {
     device.render(frame);
     check(clear>pixel(device.capture(),240,150,0)+75,"border alpha matches shadow pass");
 
+    // Compare the same shadow with consecutive and disjoint index ranges.
+    // The gap duplicates the first triangle, so submitting it in place of
+    // the second would leave half the receiver unshaded.
+    auto solid_card=horizontal(.9f,1);
+    auto& overhead=frame.draws.back();
+    overhead.bindings.clear();
+    overhead.mesh=solid_card;
+    device.render(frame);
+    const auto full_shadow=device.capture();
+    check(clear>pixel(full_shadow,240,150,0)+75,"solid card casts a shadow");
+    for(bool gap:{false,true}) {
+        auto split=std::make_shared<Mesh>(*solid_card);
+        split->materials.push_back(split->materials.front());
+        if(gap) split->indices.insert(split->indices.begin()+3,{0,1,2});
+        split->parts={{0,3,0},{gap?6u:3u,3,1}};
+        overhead.mesh=split;
+        device.render(frame);
+        check(device.capture().rgba==full_shadow.rgba,"split solid shadow matches one range");
+    }
+    // A transparent cutout between opaque ranges must keep its own record.
+    auto mixed=std::make_shared<Mesh>(*solid_card);
+    mixed->materials.push_back(caster->materials.front());
+    mixed->indices={0,1,2,0,2,3,0,1,2};
+    mixed->parts={{0,3,0},{3,3,1},{6,3,0}};
+    overhead.mesh=mixed;
+    overhead.bindings.resize(2);
+    auto& mask=overhead.bindings.back();
+    mask.transparency="alpha";
+    mask.u_offset=-2;
+    mask.border=RGBA{255,255,255,0};
+    device.render(frame);
+    const auto half_shadow=device.capture();
+    check(half_shadow.rgba!=full_shadow.rgba,"cutout breaks an opaque caster run");
+    auto half=std::make_shared<Mesh>(*solid_card);
+    half->parts.front().index_count=3;
+    overhead.mesh=half;
+    overhead.bindings.clear();
+    device.render(frame);
+    check(device.capture().rgba==half_shadow.rgba,"cutout preserves the nearest opaque shadow");
+
     // The centre of the floor is at (0,0,4) with local X and Z both 1.
     // The recovered 3-by-3 projection therefore addresses column 12, row 20.
     frame.draws.resize(1);
@@ -786,6 +1375,176 @@ void resources(SDL_Window* window) {
         check(loads==5,"scene reset clears decoded file pixels");
     }
     {
+        int loads=0;
+        diligent::Images textures(gpu,[&](const auto&) {++loads;return solid(80,60,30);});
+        Frame f;
+        f.images[":script/0"]=solid(30,40,50);
+        textures.sweep(&f);
+        const std::filesystem::path a="first/longidenticaltail.bmp";
+        const std::filesystem::path b="other/longidenticaltail.bmp";
+        auto& left=textures.get(f,a);
+        auto& right=textures.get(f,b);
+        check(&left!=&right && &textures.get(f,a)==&left &&
+              &textures.get(f,b)==&right && &textures.get(f,a,true)!=&left &&
+              loads==2,"shared path tails and linear data do not alias color uploads");
+        const auto image=left.image;
+        f.images[a]=solid(30,120,30);
+        textures.sweep(&f);
+        check(textures.get(f,a).image!=image && loads==2,
+              "arbitrary generated names retain precedence over an installed texture");
+        f.images.erase(a);
+        textures.frame=359;
+        textures.sweep(&f);
+        check(textures.size()==0 && textures.get(f,b).last==360 && textures.size()==1,
+              "expired entries invalidate borrowed file nodes before reuse");
+        textures.clear();
+        textures.sweep(&f);
+        textures.get(f,b);
+        check(loads==3,"fresh season reads new pixels after index reset");
+    }
+    {
+        std::atomic_int loads=0;
+        diligent::Images files(gpu,[&](const auto&){++loads;return solid(80,40,20);});
+        files.parallel_loading=true;
+        std::set<std::filesystem::path> resident;
+        files.residency=[&](const auto& name,bool visible) {
+            if(visible) resident.insert(name);
+            else resident.erase(name);
+        };
+        Frame f;
+        f.width=480; f.height=300; f.environment.shadows=false;
+        f.upcoming={{"early",solid(20,40,80)},{"mask",solid(30,60,90),true},
+                    {"over-budget",solid(40,60,80)}};
+        files.sweep(&f);
+        files.stage_upcoming(f);
+        check(files.size()==0 && files.errors==0 && loads==0 && resident.empty(),
+              "staged uploads are invisible to demanded residency and diagnostics");
+        auto& color=files.get(f,"early");
+        auto& mask=files.get(f,"mask",true);
+        check(loads==0 && files.size()==2 && resident.size()==1 && resident.contains("early") &&
+              color.image->GetDesc().Format==Diligent::TEX_FORMAT_RGBA8_UNORM_SRGB &&
+              mask.image->GetDesc().Format==Diligent::TEX_FORMAT_RGBA8_UNORM,
+              "future file uploads publish only on matching color-space demand");
+        files.get(f,"over-budget");
+        files.get(f,"mask");
+        check(loads==2,"per-frame upload limit and independent color-space demand");
+        f.upcoming={{"future",solid(20,40,80)},{"retry",std::make_shared<Image>()}};
+        files.stage_upcoming(f);
+        f.draws.emplace_back().mesh=rectangle("future");
+        Planner planner;
+        files.prefetch(f,planner.prepare(f));
+        check(files.size()==5 && loads==2 && files.errors==0,
+              "small streamed batch adopts staged texture before normal submission");
+        files.get(f,"retry");
+        check(loads==3,"invalid speculative pixels leave the demand loader available");
+        f.images[":label"]=solid(20,30,40);
+        files.get(f,":label");
+        check(resident.size()==5 && resident.contains("future") && !resident.contains(":label"),
+              "generated images are absent from file residency hints");
+        files.frame=359;
+        files.sweep(&f);
+        check(resident.empty(),"evicting a demanded file lets readers reconsider it");
+        files.get(f,"early");
+        check(files.size()==1 && loads==3 && resident.contains("early"),
+              "returning to a retired installed file reuses spare staging storage");
+        f.upcoming={{"season",solid(10,20,30)},{"filter",solid(30,40,50)}};
+        files.stage_upcoming(f);
+        files.set_mipmaps(false);
+        files.get(f,"filter");
+        files.stage_upcoming(f);
+        files.clear();
+        files.sweep(&f);
+        files.get(f,"season");
+        check(loads==5 && !files.residency,"mipmap and season changes retire unpublished uploads");
+    }
+    {
+        int loads=0;
+        std::vector<std::filesystem::path> reads;
+        diligent::Images textures(gpu,[&](const auto&) {++loads;return solid(10,20,30);});
+        textures.set_read_ahead([&](const auto& path) {
+            reads.push_back(path);
+            if(path=="retry") throw std::runtime_error("transient read failure");
+            return solid(10,20,30);
+        });
+        Frame f;
+        f.width=480; f.height=300;
+        for(auto file:{"upcoming","generated",":mirror/0","upcoming","retry","far","dynamic"}) {
+            auto& draw=f.draws.emplace_back();
+            draw.mesh=rectangle(file);
+            draw.world=Mat4::translation({draw.material(0).texture=="far"?500.f:15.f,0,0});
+        }
+        f.images["generated"]=solid(70,80,90);
+        f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),6);
+        Planner planner;
+        check(planner.prepare(f).main.opaque.empty(),"future scenery outside the view");
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while(textures.read_ahead(f,planner) && std::chrono::steady_clock::now()<deadline)
+            std::this_thread::yield();
+        check(!textures.read_ahead(f,planner) &&
+              reads==std::vector<std::filesystem::path>{"upcoming","retry"} &&
+              textures.errors==0 && textures.size()==0,
+              "look ahead only decodes nearby static files without speculative GPU work");
+        f.upcoming={{"prepared",solid(1,2,3)},{"generated",{}},{":mirror/0",{}},
+                    {"paint",{}},{"lamp",{},true},{"paint",{}}};
+        while(textures.read_ahead(f,planner) && std::chrono::steady_clock::now()<deadline)
+            std::this_thread::yield();
+        check(!textures.read_ahead(f,planner) &&
+              reads==std::vector<std::filesystem::path>{"upcoming","retry","paint","lamp"} &&
+              textures.errors==0 && textures.size()==0,
+              "late hints skip generated, resident and already prepared files");
+        textures.get(f,"paint");
+        textures.get(f,"lamp",true);
+        textures.get(f,"upcoming",true);
+        textures.get(f,"upcoming");
+        textures.get(f,"retry");
+        check(loads==1,"future reads supply both color spaces and retry failures on demand");
+        textures.clear();
+        textures.get(f,"upcoming");
+        check(loads==2 && !textures.read_ahead(f,planner),"season reset drops speculative pixels and reader");
+    }
+    {
+        std::vector<std::filesystem::path> reads;
+        diligent::Images textures(gpu,[](const auto&){return solid(30,40,50);});
+        textures.set_read_ahead([&](const auto& path) {
+            reads.push_back(path);
+            return solid(10,20,30);
+        });
+        Frame f;
+        f.width=480; f.height=300;
+        const auto unseen=rectangle("unseen");
+        for(int i=0;i<520;++i) {
+            auto& draw=f.draws.emplace_back();
+            draw.mesh=unseen;
+            draw.world=Mat4::translation({2000,0,0});
+        }
+        Camera rear=f.camera;
+        rear.position.x=500;
+        f.mirrors.push_back({":mirror/rear",rear,128,128});
+        for(int i=0;i<5;++i) {
+            auto& draw=f.draws.emplace_back();
+            draw.mesh=rectangle("road"+std::to_string(i));
+            draw.world=Mat4::translation({500,0,5});
+            if(i==3)
+                draw.bindings.emplace_back().coverage_mask="mask";
+        }
+        f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),f.draws.size());
+        Planner planner;
+        planner.prepare(f);
+        textures.sweep(&f);
+        // Successive turns would starve the final draws if each pass
+        // restarted at the beginning. Only the mirror sees these five.
+        for(int i=0;i<3;++i) {
+            f.camera.position.x=41.f*float(i);
+            check(textures.read_ahead(f,planner),"dense scan progresses while driving");
+        }
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while(textures.read_ahead(f,planner) && std::chrono::steady_clock::now()<deadline)
+            std::this_thread::yield();
+        check(!textures.read_ahead(f,planner) &&
+              reads==std::vector<std::filesystem::path>{"road0","road1","road2","road3","mask","road4"},
+              "mirror files and a mask across the batch boundary decode exactly once");
+    }
+    {
         std::atomic_int loads=0;
         std::mutex decoder_mutex;
         std::set<std::thread::id> decoder_threads;
@@ -797,6 +1556,10 @@ void resources(SDL_Window* window) {
             }
             if (path=="missing")
                 return {};
+            if (path=="streamed0")
+                throw std::runtime_error("synthetic decode failure");
+            if (path=="streamed4")
+                return std::make_shared<Image>(Image{2,1,{0,1,2,255,3,4,5,255}});
             return solid(90,120,160);
         });
         textures.parallel_loading=true;
@@ -835,6 +1598,23 @@ void resources(SDL_Window* window) {
         textures.prefetch(f,planner.prepare(f));
         check(loads==21 && textures.size()==23,
               "new streamed region triggers cold decoding before submission");
+        check(textures.errors==2 && textures.cache.at("streamed0").missing &&
+              textures.cache.at("streamed4").image &&
+              textures.cache.at("streamed4").image->GetDesc().Width==2 &&
+              textures.cache.at("streamed5").image->GetDesc().Width==1,
+              "reused decode slots clear earlier failures and publish the requested image");
+        f.mirrors.push_back({":mirror/side",f.camera,128,128});
+        f.mirror_settings.interval=2;
+        for (int i=0;i<4;++i)
+            textures.get(f,"turn"+std::to_string(i));
+        const auto &plan=planner.prepare(f);
+        for (int i=0;i<2;++i) {
+            textures.sweep(&f);
+            check(!textures.skip_prefetch(f),"cold files cover the staggered mirror interval");
+            textures.prefetch(f,plan);
+        }
+        textures.sweep(&f);
+        check(textures.skip_prefetch(f),"warm mirrors return to early shadow submission");
     }
 }
 }
@@ -850,7 +1630,10 @@ int main(int argc,char** argv) try {
     check(!!window,SDL_GetError());
     resources(window.get());
     int loads=0;
-    auto dev=backend.open(window.get(),[&](const auto&){++loads;return solid(235,40,37);},false);
+    auto dev=backend.open(window.get(),[&](const auto& file){
+        ++loads;
+        return file=="file-stripes"?striped_texture():solid(235,40,37);
+    },false);
     std::cout<<backend.name<<' '<<dev->adapter()<<'\n';
     bool rejected=false;
     try { dev->capture(); }
@@ -1037,9 +1820,19 @@ int main(int argc,char** argv) try {
     map_priorities(*dev);
     order_at_distance(*dev);
     reflections(*dev);
-    live_mipmaps(*dev);
+    live_mipmaps(*dev,false);
+    live_mipmaps(*dev,true);
     addressing(*dev);
     repeated_scenery(*dev);
+    texture_tables(*dev);
+    retained_materials(*dev);
+    occlusion_parity(*dev);
+    retained_layers(*dev);
+    retained_commands(*dev);
+    retained_growth(*dev);
+    prepared_world(*dev);
+    dense_overlay(*dev);
+    indexed_overlay(*dev);
     dense_packets(*dev);
     dev->present();
 

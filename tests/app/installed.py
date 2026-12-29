@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end, opt-in checks for the installed Linux runtime and local content."""
+"""End-to-end, opt-in checks for the native runtime and local content."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import csv
@@ -13,6 +13,7 @@ import tempfile
 import zlib
 
 from overlays import test_timetable_overlay
+from outputs import protected_output
 from benchmarks import test_benchmarks
 from duties import test_duties
 from reports import test_reports
@@ -64,7 +65,7 @@ def test(game, build, out, desktop, berlin):
 
     def run(*args, status=0, program=exe):
         cmd = [str(program), *map(str, args)]
-        result = subprocess.run(cmd, cwd=out, env=env, timeout=480, text=True, encoding="utf-8", capture_output=True)
+        result = subprocess.run(cmd, cwd=out, env=env, timeout=285, text=True, encoding="utf-8", capture_output=True)
         require(result.returncode == status, f"{cmd} exited {result.returncode}, expected {status}\n"
                 f"{result.stdout[-1300:]}\n{result.stderr[-1300:]}")
         if status == 1:
@@ -99,7 +100,7 @@ def test(game, build, out, desktop, berlin):
     folder = out / "state/omsi-native/drivers"
     card, book = folder / (identity + ".omd"), folder / (identity + ".logbook")
     original = card.read_bytes()
-    require(card.stat().st_mode & 0o077 == 0 and len(original) > 65536 and str(portrait).encode() not in original,
+    require(protected_output(card) and len(original) > 65536 and str(portrait).encode() not in original,
             "portrait storage")
     run("--create-card", "Route Ü", status=1)
     run("--edit-card", identity, "--portrait", direct, status=1)
@@ -418,7 +419,7 @@ def test(game, build, out, desktop, berlin):
         "--frames", 8000, "--save", started, *shared)
     require(str(log).encode() not in started.read_bytes(), "private logbook path in journal")
     original = log.read_bytes()
-    require(log.stat().st_mode & 0o077 == 0, "logbook permissions")
+    require(protected_output(log), "logbook permissions")
     metrics(run("--inspect-driver", *shared), native_journeys=1, native_ticks=8000)
     run("--headless", "--resume", started, "--frames", 1)
     run("--headless", "--resume", started, "--driver", "Other", *shared, status=1)
@@ -460,6 +461,8 @@ def test(game, build, out, desktop, berlin):
         ("auto", ["--autodrive"], 3100, 6000),
         ("demo", ["--demo", "--player-script-hz", 50], 316, 700),
         ("script60", ["--demo", "--player-script-hz", 60], 317, 701),
+        ("adaptive", ["--demo", "--traffic-model", "adaptive", "--cars", 70,
+                      "--traffic-interval", 2, "--player-script-hz", 25], 317, 701),
         ("terminal", terminal, 125, 200),
         ("climate", climate, 75, 405),
         ("maintenance", maintenance, 375, 500),
@@ -513,6 +516,10 @@ def test(game, build, out, desktop, berlin):
         if label == "script60":
             lines = first.read_text().splitlines()
             require(lines[0] == "OMSI_NATIVE_JOURNEY 11" and lines[7].endswith(" 60"), "60 Hz journal rate")
+        if label == "adaptive":
+            lines = first.read_text().splitlines()
+            require(lines[0] == "OMSI_NATIVE_JOURNEY 12" and lines[7].endswith(" 2 25 1"),
+                    "adaptive model, traffic and player cadence")
         if label == "demo":
             # The unchanged base selection can be represented in all older
             # journals. Retain only the observation columns each reader knows.

@@ -1,5 +1,9 @@
 // std140 counterparts of SurfaceParams and Lighting in constants.hpp.
+#ifdef OPENBUS_TEXTURE_SLOTS
+struct PacketData {
+#else
 layout(std140, binding=0) uniform Params {
+#endif
     vec4 diffuse;
     vec3 specular; float power;
     vec3 emissive; float reflection;
@@ -9,8 +13,15 @@ layout(std140, binding=0) uniform Params {
     bool blending; bool twoSided; bool receiveLamp; bool receiveMap;
     bool ground; bool useBorder;
     vec4 border;
-    mat4 transforms[32];
+#ifdef OPENBUS_TEXTURE_SLOTS
+    mat4 objectTransform;
+    uint maps[16];
 };
+#include "packets.glsl"
+#else
+    mat4 transforms[32];
+} params;
+#endif
 
 layout(std140, binding=1) uniform Lighting {
     mat4 vp, lightVP;
@@ -25,4 +36,5 @@ layout(std140, binding=1) uniform Lighting {
     int lightCount; int contactCount;
     vec4 lightPosition[20], lightColor[20];
     vec4 contactCenter[32], contactShape[32], contactStrength[32];
+    vec3 cameraOrigin;
 };

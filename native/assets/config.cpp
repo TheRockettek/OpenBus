@@ -533,6 +533,7 @@ struct Config {
       bind.bump = real();
     } else if (tag == "[matl_transmap]") {
       const auto name = arg();
+      material->empty_transmap = name.empty();
       if (key(name).starts_with("\\s:")) {
         const auto end = name.data() + name.size();
         auto [p, ec] =
@@ -785,15 +786,23 @@ std::shared_ptr<ModelData> read_model(std::shared_ptr<Cache> cache,
   auto &info = result->info;
   info.mesh_count = result->parts.size();
   if (ext == ".sco") {
+    const auto check_flash = [&](const std::string &channel) {
+      info.roadwork_flash |= channel == "rw_flash";
+    };
+    for (const auto &lamp : result->attachments)
+      check_flash(lamp.light.variable);
     info.summer_only = !result->parts.empty();
     for (const auto &part : result->parts) {
+      part.each_layout_input(check_flash);
       const bool summer = part.visible == "sommerhalbjahr";
       info.scenery_updates |= summer;
       info.summer_only &= summer && part.visible_value == 1;
-      for (const auto &a : part.animations)
+      for (const auto &a : part.animations) {
+        check_flash(a.variable);
         if (a.variable == "clock_hand_hour" ||
             a.variable == "clock_hand_minute")
           info.clock_hands = true;
+      }
       for (const auto &r : part.rules) {
         if (r.u_offset == "rolltreppe" || r.v_offset == "rolltreppe")
           info.escalator_rate =

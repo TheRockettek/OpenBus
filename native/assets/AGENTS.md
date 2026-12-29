@@ -13,6 +13,8 @@ Bound input sizes. Report missing and substituted resources separately. Keep ima
 - Discover optional TurboJPEG through its CMake package or pkg-config, including vcpkg shared and static targets. Enable JPEG decoding and its regression when available; retain display-free builds without the library.
 
 - Recognize DDS, BMP, PNG, JPEG and footer-identified TGA by their signatures even under arbitrary authored extensions. Decode references to absent indexed BMP palette colors as opaque black, retaining bounds checks on the supplied palette and pixel data.
+- Read each asset through a scoped FileInput bounded by its actual length and the 256 MiB limit. Keep at most one 8 MiB spare block per decoder thread. Nested imports must own disjoint storage. Validate each true-color TGA packet before splitting it into row spans, including runs that cross row boundaries.
+- Check complete rows before converting uncompressed 24/32-bit BGR images. Respect padded BMP strides, signed row orientation and TGA origins. Interpret an entirely zero alpha channel as opaque only for unmasked 32-bit BI_RGB.
 
 - Decode keyed O3D vertex data using the file header key and option bits before normalizing normals; accept both unencrypted key sentinels.
 
@@ -23,8 +25,14 @@ Bound input sizes. Report missing and substituted resources separately. Keep ima
 - Cache conservative scenery bounds across every fixed-transform mesh, LOD, visibility state, flare and map light influence. Return unknown for animated transforms or missing geometry. Preserve the ICU400 script texture opacity when its unassigned alpha variable is absent. Support the Road-hog123 main and supplementary UK signal channels with deterministic flashing amber.
 
 - Retain base material channels under [matl_change] while applying the selected [matl_item], including AI sign free textures and UV offsets.
+- Treat reflective paint with an explicitly empty [matl_transmap] and a strong environment coefficient, or a separate environment mask without a transparency map, as opaque in the absence of authored alpha overrides. Retain its gloss channels across LODs.
+- A caller owns each InstanceLayout. Include every visibility and material-rule variable (including missing values), model, view, fallback and LOD in its invalidation checks. Resample animated transforms and preserve the road model's full-detail fallback. Keep delayed animation history in Pose and advance hidden parts even on layout hits. A LiveryCache borrows one presentation's immutable catalogues, checks weak mesh ownership and caches replacements independently of per-frame material state.
+
+- Rail channels belong to one coach or attachment. Match the model, door position, platform, reversal, lamps and braking before reusing controls. Update velocity and axle rotation each sample and retain live diesel emission inputs.
 
 ## Work Guidance
+
+- Track roadwork flashes through visibility, animation, material and lamp inputs. Keep cached vehicle lights local to each caller and resample on model, view, LOD, lamp variable or attachment-chain animation changes.
 
 - Convert decoded UTF-8 asset references to native paths through platform::path before lookup. Use platform::utf8 when converting path names back to asset text.
 

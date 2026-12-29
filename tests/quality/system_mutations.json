@@ -29,6 +29,25 @@
     ]
   },
   {
+    "domain": "driving-aids",
+    "targets": ["host-test"],
+    "tests": ["host"],
+    "mutations": [
+      [
+        "hud-ignore-mirror-glass",
+        "native/app/interface.cpp",
+        "if (panel.bottom * height <= y - gap)",
+        "if (true)"
+      ],
+      [
+        "hud-cover-lesson-badge",
+        "native/app/interface.cpp",
+        "if (center_badge && y == top &&",
+        "if (false && y == top &&"
+      ]
+    ]
+  },
+  {
     "domain": "content",
     "targets": [
       "host-test"
@@ -245,6 +264,54 @@
     ],
     "mutations": [
       [
+        "traffic-ignore-relative-motion",
+        "native/world/traffic.cpp",
+        "travel_bound += slice_motion;",
+        "travel_bound += 0;"
+      ],
+      [
+        "traffic-short-grid-probe",
+        "native/world/traffic.cpp",
+        "return any_candidate(probe.centre, radius,",
+        "return any_candidate(probe.centre, 0.f,"
+      ],
+      [
+        "traffic-drop-distant-service",
+        "native/world/traffic.cpp",
+        "else if (std::abs(dx * body.right.x + dz * body.right.z) > bound.strip)",
+        "else"
+      ],
+      [
+        "traffic-skip-service-contact",
+        "native/world/traffic.cpp",
+        "close_services.push_back(i);",
+        "(void)i;"
+      ],
+      [
+        "traffic-stale-clearance",
+        "native/world/traffic.cpp",
+        "return probe.overlaps(body, clearance);",
+        "return false;"
+      ],
+      [
+        "traffic-adaptive-ignore-exit",
+        "native/world/traffic.cpp",
+        "if (adaptive && leader_speed < .8f && room > 0 && room <= 65)",
+        "if (false)"
+      ],
+      [
+        "traffic-adaptive-skip-continuation",
+        "native/world/traffic.cpp",
+        "follow_lane(i, distance);",
+        "(void)i;"
+      ],
+      [
+        "traffic-adaptive-no-reaction-delay",
+        "native/world/following.cpp",
+        "release_delay = .58f - .3f * style;",
+        "release_delay = 0;"
+      ],
+      [
         "traffic-ignore-footprint-clearance",
         "native/world/traffic.cpp",
         "return Body(a).overlaps(Body(b), clearance);",
@@ -310,12 +377,20 @@
   {
     "domain": "rail",
     "targets": [
-      "rail-test"
+        "rail-test",
+        "assets-rail-test"
     ],
     "tests": [
-      "rail"
+        "rail",
+        "assets-rail"
     ],
     "mutations": [
+        [
+          "rail-freeze-retained-wheels",
+          "native/assets/rolling_stock.cpp",
+          "cache.values.at(name) = rotation;",
+          "cache.values.at(name) = 0.f;"
+        ],
       [
         "rail-invert-interpolation",
         "native/world/rail.cpp",
@@ -658,6 +733,12 @@
         "const unsigned bit=weekday;"
       ],
       [
+        "keep-old-service-lines",
+        "native/app/route.cpp",
+        "paths_found = 0;\n  ++line_revision;",
+        "paths_found = 0;"
+      ],
+      [
         "calendar-ignore-school-term",
         "native/navigation/service_day.hpp",
         "(days&(1u<<bit)) && (!(days&768u) || (days&term))",
@@ -761,6 +842,12 @@
         "native/audio/graph.cpp",
         "return value < reference;",
         "return value > reference;"
+      ],
+      [
+        "audio-prefetch-ignores-policy",
+        "native/audio/profile.cpp",
+        "return policy == mode && file == path;",
+        "return file == path;"
       ]
     ],
     "desktop": true

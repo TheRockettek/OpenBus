@@ -81,6 +81,7 @@ public:
     Mat4 pose(const ScheduledBus&,float fraction) const;
     std::vector<Duty> duties(const Landscape&,const vehicle::Bus&) const;
     const std::vector<ScheduledTrain>& trains() const;
+    std::vector<RailModelFile> approaching_rail(Point3 observer) const;
     const std::vector<std::string>& warnings() const;
 };
 

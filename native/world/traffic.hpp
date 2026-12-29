@@ -6,6 +6,8 @@
 
 namespace openbus::world {
 
+enum class TrafficModel { Vanilla, Adaptive };
+
 struct Agent {
     std::uint32_t id{};
     int kind{}; // 0 car, 1 pedestrian, 2 externally driven bus, 3 rail vehicle
@@ -20,6 +22,8 @@ struct Agent {
     bool priority_warning=false;
     // Completed ground travel used by presentation, interpolated with pose.
     double travelled{};
+    // A moving adaptive car can show brake lamps before coming to rest.
+    bool braking{};
 };
 
 // Presentation-only interpolation of completed authoritative poses.
@@ -80,8 +84,11 @@ public:
               std::span<const Agent> trailers);
     const std::vector<Agent>& trailers() const;
     const std::vector<Agent>& agents() const;
+    // Test only the published civilian population, including pedestrians.
+    bool overlaps_population(const Agent&, float clearance = 0) const;
     // The host uses 20 ms ticks. Two ticks select the optional 25 Hz solver.
     void set_update_interval(unsigned ticks);
+    void set_model(TrafficModel model);
     // Permit serial preparation for deterministic comparisons.
     void set_parallel_preparation(bool enabled);
     // Sample completed snapshots using the render fraction of the host tick.

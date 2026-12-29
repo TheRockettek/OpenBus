@@ -24,7 +24,7 @@ version usp10 winmm winspool wintrust ws2_32 wtsapi32
 
 def imports(objdump, file):
     output = subprocess.check_output([objdump, "-p", str(file)], text=True)
-    if "pei-x86-64" not in output:
+    if not re.search(r"file format\s+(?:pei-x86-64|coff-x86-64)\b", output):
         raise ValueError(f"Expected a Windows x64 binary: {file}")
     return re.findall(r"DLL Name:\s+(\S+)", output)
 
@@ -73,9 +73,11 @@ def main():
             shutil.copy2(file, stage / ("OpenBus.exe" if name == "omsi-native.exe" else file.name))
         for name in ("README.md", "LICENSE"):
             shutil.copy2(ROOT / name, stage / name)
-        engine = args.build / "diligent-licenses"
-        if engine.is_dir():
-            shutil.copytree(engine, stage / "third-party-licenses" / "DiligentCore")
+        for directory, dependency in (("diligent-licenses", "DiligentCore"),
+                                      ("imgui-licenses", "DearImGui")):
+            notices = args.build / directory
+            if notices.is_dir():
+                shutil.copytree(notices, stage / "third-party-licenses" / dependency)
         (stage / "WINDOWS.txt").write_text(
             "OpenBus Windows x64\n\nExtract the whole archive. Run OpenBus.exe --menu or specify "
             "--game-dir with the path to your installed OMSI 2 content. Run the other executables "

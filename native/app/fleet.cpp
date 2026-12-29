@@ -395,7 +395,7 @@ void Fleet::set_destination(Unit &unit, const ScheduledBus &bus,
         run("macro:matrix_frame");
       }
     }
-    unit.variables = std::move(vm.locals);
+    unit.variables = std::move(vm.locals).release();
     if (unit.paint)
       for (const auto &[name, value] : unit.paint->variables)
         unit.variables[name] = value;

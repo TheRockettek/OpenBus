@@ -16,6 +16,7 @@ namespace openbus::app {
 namespace fs=std::filesystem;
 enum class View { Cab, Exterior, Passenger, Map, Free };
 enum class Sheet { None, Timetable, Destination, Equipment, Report, Climate, Doors, Weather, Maintenance, Settings, Save, Load, Drivers, Duties, Inspector, Actions, Labels, Pause };
+enum class SettingsTab { General, Graphics, Mirrors, Sound, Traffic };
 enum class SetupPage { Service,Conditions,Situations,Tutorials,Daytime };
 
 struct SavedPose {
@@ -45,7 +46,7 @@ struct ReferenceView {
     float fov=56;
 };
 struct BenchmarkOptions {
-    int samples=0,warmup=8,steps=1,sweep_seconds=0;
+    int samples=0,warmup=8,steps=1,sweep_seconds=0,display_hz=0;
     fs::path csv,report;
 };
 struct Checkpoint;
@@ -58,13 +59,15 @@ struct Options {
     int max_fps=0,mirror_size=256,mirror_interval=2,mirror_fps=60,particle_limit=2048;
     float min_object_size=0, min_mirror_object_size=0;
     int max_complexity=5, mirror_min_pixels=2;
+    int mirror_range=0;
     bool dynamic_mirrors=true,stagger_mirrors=true,mipmaps=true;
     bool batch_opaque_scenery=false;
+    bool static_occlusion=false;
     bool scenery_audio=true,traffic_audio=true;
     unsigned ai_script_interval=5,scenery_script_interval=5;
     float ai_script_near=0,scenery_script_near=0;
     unsigned player_script_hz=60; // fixed for the lifetime of a journey
-    bool auto_start_bus=false, minimap_3d=false, minimap_buildings=false;
+    bool auto_start_bus=false, minimap_3d=false, minimap_buildings=false, baked_minimap=false;
     fs::path project_file;
     std::shared_ptr<const editor::Project> project;
     fs::path timetable_project;
@@ -119,14 +122,16 @@ struct Options {
     View view=View::Exterior;
     std::optional<ReferenceView> reference_view;
     Sheet sheet=Sheet::None;
+    SettingsTab settings_tab=SettingsTab::Graphics;
     SetupPage setup_page=SetupPage::Service;
     float time=43200,temperature=18,cloud=.39f,rain=0,range=1000,volume=.7f,parking=.65f;
     unsigned seed=1,cars=16,walkers=24,buses=8,trains=4,traffic_interval=1;
+    bool adaptive_traffic=false;
     int frames=0;
     std::size_t coupling=0;
     BenchmarkOptions benchmark;
     bool headless=false,hidden=false,vsync=true,audio=true,shadows=true,mirrors=true,ui=true,fullscreen=false;
-    bool mouse_drive=false,start_screen=false;
+    bool mouse_drive=false,start_screen=false,driving_aids=false;
     bool demo=false,autodrive=false,list=false,list_liveries=false,help=false,cold=false,menu=false,diagnostics=false,frame_chart=false,verbose=false,standins=true;
     bool list_maps=false,list_buses=false,list_lines=false,match_trip=false;
     bool explicit_time=false,explicit_trip=false,explicit_frames=false,verify_trip=false;

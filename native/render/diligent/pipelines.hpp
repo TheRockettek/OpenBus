@@ -11,12 +11,15 @@ namespace openbus::render::diligent {
 enum class Pass {
   Surface,
   Shadow,
+  IndirectSurface,
+  IndirectShadow,
   Sky,
   Stars,
   Particle,
   Flare,
   Weather,
-  Overlay
+  Overlay,
+  UiMesh
 };
 
 struct RasterState {
@@ -78,9 +81,17 @@ public:
 
   OPENBUS_TRACE_LEAF void apply(const Params &params,
                                 const Textures &textures = {},
-                                RasterState raster = {}) {
+                                RasterState raster = {})
+    requires (!std::is_same_v<Params, OverlayParams>)
+  {
     write_buffer(gpu, constants, &params, sizeof params);
     select(textures, raster);
+  }
+
+  void select_overlay(const Textures &textures, bool blend)
+    requires std::is_same_v<Params, OverlayParams>
+  {
+    select(textures, {.blend = blend});
   }
 
   void sweep() {

@@ -3,17 +3,31 @@
 
 namespace openbus::assets::detail {
 
-std::vector<std::uint8_t> bytes(const fs::path &path) {
+thread_local FileInput::Block FileInput::spare;
+
+FileInput::FileInput(const fs::path &path) {
   std::ifstream stream(path, std::ios::binary | std::ios::ate);
   if (!stream)
     throw std::runtime_error("cannot open asset");
   const auto size = stream.tellg();
   if (size < 0 || size > 256 * 1024 * 1024)
     throw std::runtime_error("asset outside 256 MiB limit");
-  std::vector<std::uint8_t> out(static_cast<std::size_t>(size));
-  if (!stream.seekg(0).read(reinterpret_cast<char *>(out.data()), size))
+  length = static_cast<std::size_t>(size);
+  if (spare.data && spare.capacity >= length)
+    std::swap(block, spare);
+  else {
+    block.capacity = length <= (8u << 20) ? std::bit_ceil(length) : length;
+    block.data = std::make_unique_for_overwrite<std::uint8_t[]>(block.capacity);
+  }
+  if (!stream.seekg(0).read(reinterpret_cast<char *>(block.data.get()), size))
     throw std::runtime_error("failed to read asset");
-  return out;
+}
+
+FileInput::~FileInput() {
+  // Keep one modest scratch block per thread. A large import must not
+  // leave its peak allocation resident for the remainder of the session.
+  if (block.capacity <= (8u << 20) && block.capacity > spare.capacity)
+    spare = std::move(block);
 }
 
 std::string trim(std::string_view s) {

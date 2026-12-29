@@ -43,6 +43,13 @@ struct ScheduledTrain {
     std::vector<RailCar> cars;
 };
 
+// A display hint alone. It never creates a train, gate request or collider.
+struct RailModelFile {
+    std::filesystem::path file;
+    bool attachment{};
+    bool operator==(const RailModelFile&) const = default;
+};
+
 class RailTimetable {
     struct Data;
     std::unique_ptr<Data> data;
@@ -53,6 +60,7 @@ public:
               const navigation::Catalog&,Landscape&,std::vector<std::string>& warnings);
     void step(const navigation::Calendar&,double clock,Point3 observer,Landscape&);
     const std::vector<ScheduledTrain>& trains() const;
+    std::vector<RailModelFile> approaching(Point3 observer) const;
 };
 
 } // namespace openbus::app

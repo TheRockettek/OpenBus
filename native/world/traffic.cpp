@@ -1,12 +1,13 @@
 #include "traffic.hpp"
+#include "following.hpp"
+#include "platform/frame_thread.hpp"
 #include "platform/trace_detail.hpp"
 
 #include <algorithm>
-#include <deque>
+#include <bit>
 #include <exception>
 #include <limits>
 #include <map>
-#include <numeric>
 #include <random>
 #include <semaphore>
 #include <stdexcept>
@@ -21,6 +22,7 @@ using Index = std::size_t;
 using Id = std::uint32_t;
 using Key = std::tuple<Index, Index, bool>; // tile, source path, reversed
 constexpr Index no_actor = std::numeric_limits<Index>::max();
+constexpr Index no_lane = std::numeric_limits<Index>::max();
 constexpr float deadlock_wait = 10.f;
 constexpr float cell_size = 2;
 constexpr float max_coordinate = 1e7f;
@@ -39,34 +41,71 @@ struct Lane {
   Id owner{};
   int path{}, signal{-1}, kind{}, blinker{};
   float speed{}, priority{128}, density{1}, lateral{};
-  float speed_limit{};
+  float speed_limit{}, distance{};
   Point3 low{max_coordinate, max_coordinate, max_coordinate},
       high{-max_coordinate, -max_coordinate, -max_coordinate};
   std::vector<Point3> points;
   std::vector<float> lengths;
   std::vector<Index> next;
   std::vector<Crossing> crossings;
-  bool junction{};
+  bool junction{}, seam{};
 
-  OPENBUS_TRACE_LEAF float total() const { return lengths.back(); }
-  Point3 sample(float s) const {
+  void include(Point3 p) {
+    low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+    high = {std::max(high.x, p.x), std::max(high.y, p.y),
+            std::max(high.z, p.z)};
+  }
+
+  void unlink() {
+    next.clear();
+    if (!seam)
+      return;
+    // A repaired endpoint depends on neighbouring tiles. Reconsider it
+    // from the exact authored endpoint even when the same tile stays loaded.
+    seam = false;
+    points.pop_back();
+    lengths.pop_back();
+    distance = lengths.back();
+    low = high = points.front();
+    for (const auto p : points)
+      include(p);
+  }
+
+  OPENBUS_TRACE_LEAF float total() const { return distance; }
+  OPENBUS_TRACE_LEAF Point3 sample(float s, Index &i) const {
     if (s <= 0)
       return points.front();
     if (s >= total())
       return points.back();
-    const auto it = std::upper_bound(lengths.begin(), lengths.end(), s);
-    const auto i = static_cast<Index>(it - lengths.begin());
+    // The position and the two tangent samples often share a segment.
+    // Match upper_bound's half-open interval, including at exact vertices.
+    if (s < lengths[i - 1] || s >= lengths[i]) {
+      const auto it = std::upper_bound(lengths.begin(), lengths.end(), s);
+      i = static_cast<Index>(it - lengths.begin());
+    }
     const float t = (s - lengths[i - 1]) / (lengths[i] - lengths[i - 1]);
     return points[i - 1] + (points[i] - points[i - 1]) * t;
+  }
+  Point3 sample(float s) const {
+    Index i = 1;
+    return sample(s, i);
   }
   Point3 tangent(float s) const {
     return normalized(sample(s + 0.75f) - sample(s - 0.75f), {0, 0, 1});
   }
-  Mat4 pose(float s, float sidestep = 0) const {
-    auto forward = tangent(s);
+  Mat4 pose(float s, float sidestep = 0, Index *last = nullptr) const {
+    // A stored segment is a hint only. Check its range after a lane change
+    // and re-test the interval even when the position did not advance.
+    Index i = last && *last && *last < lengths.size() ? *last : 1;
+    const auto at = sample(s, i);
+    if (last)
+      *last = i;
+    const auto ahead = sample(s + .75f, i);
+    const auto behind = sample(s - .75f, i);
+    auto forward = normalized(ahead - behind, {0, 0, 1});
     auto right = normalized(cross({0, 1, 0}, forward), {1, 0, 0});
     auto up = normalized(cross(forward, right), {0, 1, 0});
-    const auto position = sample(s) + right * (lateral + sidestep);
+    const auto position = at + right * (lateral + sidestep);
     return {{right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, forward.x,
              forward.y, forward.z, 0, position.x, position.y, position.z, 1}};
   }
@@ -98,6 +137,8 @@ std::optional<Lane> make_lane(const Path &p, Point3 origin, Key key) {
     if (r.type == "no_cars" && p.kind == 0)
       return {};
   }
+  lane.points.reserve(p.points.size());
+  lane.lengths.reserve(p.points.size());
   float distance = 0, curvature = 0;
   for (Index i = 0; i < p.points.size(); ++i) {
     const auto q =
@@ -111,14 +152,12 @@ std::optional<Lane> make_lane(const Path &p, Point3 origin, Key key) {
       distance += step;
     }
     lane.points.push_back(q);
-    lane.low = {std::min(lane.low.x, q.x), std::min(lane.low.y, q.y),
-                std::min(lane.low.z, q.z)};
-    lane.high = {std::max(lane.high.x, q.x), std::max(lane.high.y, q.y),
-                 std::max(lane.high.z, q.z)};
+    lane.include(q);
     lane.lengths.push_back(distance);
   }
   if (lane.points.size() < 2)
     return {};
+  lane.distance = distance;
   for (Index i = 2; i < lane.points.size(); ++i) {
     Point3 a = lane.points[i - 1] - lane.points[i - 2],
            b = lane.points[i] - lane.points[i - 1];
@@ -224,6 +263,7 @@ struct Chunk {
   Point3 origin{};
   std::vector<Path> paths;
   std::vector<SignalGroup> signals;
+  bool linked = false;
 };
 
 struct Body {
@@ -237,6 +277,10 @@ struct Body {
     right = normalized(right, {1, 0, 0});
   }
   explicit Body(const Agent &a) : Body(a.transform, a.length, a.width) {}
+  bool regular_axes() const {
+    return std::abs(dot(forward, right)) < .2f &&
+           dot(forward, forward) > .99f && dot(right, right) > .99f;
+  }
   OPENBUS_TRACE_LEAF float extent(Point3 axis) const {
     return std::abs(dot(axis, forward)) * half_length +
            std::abs(dot(axis, right)) * half_width;
@@ -253,22 +297,46 @@ struct Body {
   }
 };
 
+// A distant service can still be the leader along a civilian's tangent.
+// Keep an unbounded strip for that query and a separate contact radius.
+struct ServiceBound {
+  float x, z, contact_sq, strip;
+  explicit ServiceBound(const Body &part) : x(part.centre.x), z(part.centre.z) {
+    const float reach = part.half_length + part.half_width;
+    // At least one regular axis sees half the horizontal separation.
+    // A civilian projects under 4 m on that axis. Include 5 cm of contact
+    // clearance, 3 m of motion and the parallel bus merge test (4 m aside).
+    const float radius = 2 * (reach + 6);
+    contact_sq = part.regular_axes() ? radius * radius
+                                     : std::numeric_limits<float>::infinity();
+    // A car is 0.9 m from its centreline to its side. Priority warnings
+    // add 1.5 m. Leave room for rounded projections of rotated axes.
+    strip = reach * 1.001f + 3;
+  }
+};
+
 struct Moving {
   Agent agent;
+  Driver driver;
   Index lane{};
+  Index segment{1};
   float progress{}, factor{1}, sidestep{}, stalled{}, yield_step{};
   float endpoint_wait{};
   Index blocker = no_actor;
   Id blocking_id{};
   float blocked_seconds{};
-  std::deque<Index> route;
+  // The short preview is scanned repeatedly. Most ticks retire no lanes.
+  std::vector<Index> route;
 
-  void locate(const Lane &current) {
+  void locate(const Lane &current, const Mat4 &pose) {
     agent.object_id = current.owner;
     agent.path = current.path;
     agent.blinker = current.blinker;
-    agent.transform = current.pose(progress, sidestep);
+    agent.transform = pose;
     agent.stopped = agent.speed < 0.05f;
+  }
+  void locate(const Lane &current) {
+    locate(current, current.pose(progress, sidestep, &segment));
   }
 };
 
@@ -337,6 +405,7 @@ struct Traffic::Data {
   std::vector<Moving> population;
   std::vector<Agent> public_agents, previous_agents;
   unsigned update_interval = 1;
+  TrafficModel model = TrafficModel::Vanilla;
   bool parallel_preparation = true;
   float pending_seconds = 0;
   std::vector<Agent> scheduled, rail, trailers;
@@ -365,13 +434,51 @@ struct Traffic::Data {
   };
   std::vector<std::vector<Approach>> approaches;
   std::vector<std::vector<Index>> memberships;
+  std::vector<std::uint8_t> signal_routes;
+  bool occupancy_current{};
   std::vector<Index> refreshed_lanes;
-  std::vector<Body> bodies, service_bodies, rail_bodies;
+  std::vector<Body> bodies, service_bodies;
+  std::vector<ServiceBound> service_bounds;
+  std::vector<Index> close_services;
   static constexpr float traffic_cell = 16.f;
-  std::unordered_map<std::uint64_t, std::vector<Index>> occupancy;
-  std::vector<std::uint64_t> actor_cells;
+  // Each actor occupies one cell and can enter one more during a slice.
+  // A bounded table avoids allocating or hashing nodes for empty grid probes.
+  struct Cell {
+    std::uint64_t key{};
+    Index list{};
+  };
+  std::vector<Cell> grid;
+  std::vector<std::vector<Index>> occupants;
+  Index occupied{};
+  unsigned hash_shift{};
+  std::vector<Index> actor_cells;
   std::vector<Index> nearby;
-  std::vector<Index> nearby_collision;
+  struct Neighbours {
+    double limit{};
+    std::vector<Index> actors;
+  };
+  std::vector<Neighbours> neighbours;
+  double travel_bound{};
+  float slice_motion{};
+
+  OPENBUS_TRACE_LEAF Index find_cell(std::uint64_t key) const {
+    auto at = static_cast<Index>((key * 0x9e3779b97f4a7c15ull) >> hash_shift);
+    while (grid[at].list && grid[at].key != key)
+      at = (at + 1) & (grid.size() - 1);
+    return at;
+  }
+  void enter(Index actor, Index at) {
+    auto &cell = grid[at];
+    if (!cell.list) {
+      cell.key = traffic_key(bodies[actor].centre);
+      cell.list = ++occupied;
+      if (cell.list > occupants.size())
+        occupants.emplace_back();
+      occupants[cell.list - 1].clear();
+    }
+    occupants[cell.list - 1].push_back(actor);
+    actor_cells[actor] = at;
+  }
 
   OPENBUS_TRACE_LEAF static int traffic_bucket(float coordinate) {
     return int(std::floor(coordinate / traffic_cell));
@@ -381,8 +488,14 @@ struct Traffic::Data {
   }
   void index_approaches(Index actor, std::vector<Index> &lanes) {
     const auto &move = population[actor];
+    signal_routes[actor] = 0;
     const auto add = [&](Index lane, float offset) {
-      if (std::find(lanes.begin(), lanes.end(), lane) != lanes.end())
+      // Crossing edges are reciprocal. Adaptive followers additionally
+      // need the actual occupants of non-crossing lanes around bends.
+      const bool occupant = model == TrafficModel::Adaptive &&
+                            move.agent.kind == 0 && move.lane == lane;
+      if ((!occupant && graph[lane].crossings.empty()) ||
+          std::ranges::contains(lanes, lane))
         return;
       lanes.push_back(lane);
       auto &list = approaches[lane];
@@ -397,8 +510,13 @@ struct Traffic::Data {
     add(move.lane, -move.progress);
     float distance = graph[move.lane].total() - move.progress;
     for (auto next : move.route) {
-      if (distance > 65 || red(graph[next]))
+      if (distance > 65)
         break;
+      if (graph[next].signal >= 0) {
+        signal_routes[actor] = 1;
+        if (red(graph[next]))
+          break;
+      }
       add(next, distance);
       distance += graph[next].total();
     }
@@ -422,36 +540,43 @@ struct Traffic::Data {
     lanes.swap(refreshed_lanes);
   }
   void prepare_approaches() {
+    // The network can contain tens of thousands of unoccupied lanes.
+    // Clear only previous memberships, including actors since removed.
+    for (const auto &lanes : memberships)
+      for (auto lane : lanes)
+        approaches[lane].clear();
     approaches.resize(graph.size());
-    for (auto &list : approaches)
-      list.clear();
     memberships.resize(population.size());
+    signal_routes.resize(population.size());
     for (Index i = 0; i < population.size(); ++i) {
       memberships[i].clear();
       index_approaches(i, memberships[i]);
     }
   }
-  void prepare_bodies() {
-    // Nearby actors usually remain in the same grid cells between ticks.
-    // Reuse their lists and retire cells that the current population left.
-    for (auto &[key, actors] : occupancy)
-      actors.clear();
+  void prepare_bodies(bool reuse = false) {
+    const auto slots = std::bit_ceil(std::max<Index>(8, 4 * population.size()));
+    grid.assign(slots, {});
+    hash_shift = 64u - static_cast<unsigned>(std::countr_zero(slots));
+    occupied = 0;
     actor_cells.resize(population.size());
-    bodies.clear();
-    bodies.reserve(population.size());
-    for (Index i = 0; i < population.size(); ++i) {
-      bodies.emplace_back(population[i].agent);
-      actor_cells[i] = traffic_key(bodies.back().centre);
-      occupancy[actor_cells[i]].push_back(i);
+    if (!reuse) {
+      bodies.clear();
+      bodies.reserve(population.size());
+      for (const auto &move : population)
+        bodies.emplace_back(move.agent);
     }
-    std::erase_if(occupancy,
-                  [](const auto &cell) { return cell.second.empty(); });
+    // Even when bodies are current, rebuild cells in population order. A
+    // car that changed cells last tick may have a lower index than its peers.
+    for (Index i = 0; i < bodies.size(); ++i)
+      enter(i, find_cell(traffic_key(bodies[i].centre)));
     service_bodies.clear();
     for (const auto &other : scheduled)
       service_bodies.emplace_back(other);
-    rail_bodies.clear();
     for (const auto &other : rail)
-      rail_bodies.emplace_back(other);
+      service_bodies.emplace_back(other);
+    service_bounds.clear();
+    for (const auto &body : service_bodies)
+      service_bounds.emplace_back(body);
   }
   // The read-only route index and body grid are independent until the
   // ordered solver starts committing moves. A persistent worker avoids
@@ -493,6 +618,21 @@ struct Traffic::Data {
   };
   std::unique_ptr<ApproachWorker> worker;
   void prepare_occupancy() {
+    // Every committed move already refreshed its body and approach offsets.
+    // Only a controlled route can change eligibility as the clock advances.
+    if (occupancy_current) {
+      occupancy_current = false;
+      for (Index i = 0; i < signal_routes.size(); ++i)
+        if (signal_routes[i])
+          refresh_approaches(i);
+      prepare_bodies(true);
+      return;
+    }
+    // Membership, lane repair or a teleport invalidates every stored index.
+    travel_bound = 0;
+    neighbours.resize(population.size());
+    for (auto &list : neighbours)
+      list.limit = 0;
     if (parallel_preparation && population.size() >= 256 &&
         std::thread::hardware_concurrency() > 1) {
       if (!worker)
@@ -520,35 +660,81 @@ struct Traffic::Data {
   }
   void refresh_occupancy(Index actor) {
     refresh_approaches(actor);
-    bodies[actor] = Body(population[actor].agent);
     const auto key = traffic_key(bodies[actor].centre);
-    if (key == actor_cells[actor])
+    const auto &old = grid[actor_cells[actor]];
+    if (key == old.key)
       return;
-    auto &old = occupancy[actor_cells[actor]];
-    std::erase(old, actor);
-    actor_cells[actor] = key;
-    occupancy[key].push_back(actor);
+    std::erase(occupants[old.list - 1], actor);
+    enter(actor, find_cell(key));
   }
-  void candidates(Point3 centre, float radius, std::vector<Index> &result,
-                  bool ordered = true) const {
-    result.clear();
-    // For exceptionally fast actors, scanning the compact body array is
-    // cheaper than traversing a very large grid rectangle.
+
+  // Keep the original cell and insertion order for the first colliding
+  // footprint. Obstacle decisions sort only candidates inside their horizon.
+  template <class Test>
+  bool any_candidate(Point3 centre, float radius, Test &&test) const {
     if (!(radius <= 64.f)) {
-      result.resize(population.size());
-      std::iota(result.begin(), result.end(), Index{0});
-      return;
+      for (Index i = 0; i < population.size(); ++i)
+        if (test(i))
+          return true;
+      return false;
     }
-    for (int z = traffic_bucket(centre.z - radius);
-         z <= traffic_bucket(centre.z + radius); ++z)
-      for (int x = traffic_bucket(centre.x - radius);
-           x <= traffic_bucket(centre.x + radius); ++x)
-        if (const auto it = occupancy.find(bucket(x, z)); it != occupancy.end())
-          result.insert(result.end(), it->second.begin(), it->second.end());
-    // Obstacle decisions require population order. A yes/no footprint
-    // overlap check can instead stop at the first intersecting body.
-    if (ordered)
-      std::sort(result.begin(), result.end());
+    const int left = traffic_bucket(centre.x - radius);
+    const int right = traffic_bucket(centre.x + radius);
+    const int last = traffic_bucket(centre.z + radius);
+    for (int z = traffic_bucket(centre.z - radius); z <= last; ++z)
+      for (int x = left; x <= right; ++x)
+        if (const auto list = grid[find_cell(bucket(x, z))].list)
+          for (const auto actor : occupants[list - 1])
+            if (test(actor))
+              return true;
+    return false;
+  }
+
+  bool overlaps_population(const Body &probe, float clearance) const {
+    const auto hit = [&](const Body &body) {
+      return probe.overlaps(body, clearance);
+    };
+    // Projecting a horizontal offset onto two nearly perpendicular unit
+    // axes gives at least half its length on one of them. A civilian fits
+    // within 4 m of its centre on any axis (the largest is 4.35 by 1.8).
+    // Unusual external poses and large queries retain the complete scan.
+    const float radius =
+        2 * (std::abs(probe.half_length) + std::abs(probe.half_width) + 4 +
+             std::max(0.f, clearance));
+    if (radius <= 64 && valid(probe.centre) && std::isfinite(clearance) &&
+        probe.regular_axes())
+      return any_candidate(probe.centre, radius,
+                           [&](Index i) { return hit(bodies[i]); });
+    return std::ranges::any_of(bodies, hit);
+  }
+
+  // Bound relative motion by twice the sum of the longest movement in
+  // each slice. Include earlier actors in this slice before testing reuse.
+  // The exact radius and all obstacle rules still run in population order.
+  std::span<const Index> candidates(Index actor, float horizon) {
+    auto &list = neighbours[actor];
+    if (horizon + 2 * (travel_bound + slice_motion) < list.limit)
+      return list.actors;
+    // Offset list refreshes between actors moving at the same speed.
+    const float slack = 4.f + .5f * static_cast<float>(actor % 13);
+    const float radius =
+        horizon < 60 ? std::min(64.f, horizon + slack) : horizon;
+    const auto centre = bodies[actor].centre;
+    nearby.clear();
+    any_candidate(centre, radius, [&](Index i) {
+      const auto delta = bodies[i].centre - centre;
+      if (i != actor && dot(delta, delta) < radius * radius)
+        nearby.push_back(i);
+      return false;
+    });
+    if (nearby.size() > 1)
+      std::ranges::sort(nearby);
+    // Never store a quadratic number of neighbours in a dense population.
+    if (nearby.size() > 128 || radius == horizon)
+      return nearby;
+    list.actors.assign(nearby.begin(), nearby.end());
+    list.limit = 2 * travel_bound + radius - .25;
+    return list.actors;
   }
 
   explicit Data(Id seed) : random(seed) {}
@@ -557,6 +743,8 @@ struct Traffic::Data {
   void publish(bool advance = false) {
     if (advance)
       previous_agents.swap(public_agents);
+    else
+      occupancy_current = false;
     public_agents.clear();
     public_agents.reserve(population.size());
     for (auto &move : population)
@@ -565,56 +753,117 @@ struct Traffic::Data {
     // surviving actors. Retain their preceding motion snapshot.
   }
 
+  // Geometry and junction crossings are entirely tile-local. Keep them
+  // across streaming changes, but rebuild connections between lane endpoints.
+  // Both graphs are ordered by (tile, authored path, direction).
+  void append_chunk(Index tile, Chunk &chunk) {
+    std::map<Id, std::vector<Index>> junctions;
+    for (Index i = 0; i < chunk.paths.size(); ++i) {
+      const auto &p = chunk.paths[i];
+      if (p.kind != 0 && p.kind != 1)
+        continue;
+      for (int direction = 0; direction < 2; ++direction) {
+        if (p.direction != 2 && p.direction != direction)
+          continue;
+        auto lane = make_lane(p, chunk.origin, {tile, i, direction != 0});
+        if (!lane)
+          continue;
+        const auto index = graph.size();
+        graph.push_back(std::move(*lane));
+        if (graph.back().junction) {
+          auto &paths = junctions[graph.back().owner];
+          for (auto j : paths)
+            connect_crossing(graph, j, index);
+          paths.push_back(index);
+        }
+      }
+    }
+    std::vector<Path>().swap(chunk.paths);
+    chunk.linked = true;
+  }
+
+  std::vector<Index> rebuild_lanes() {
+    groups.clear();
+    auto old = std::move(graph);
+    graph.clear();
+    auto capacity = old.size();
+    for (const auto &[tile, chunk] : tiles)
+      capacity += chunk.paths.size() * 2;
+    graph.reserve(capacity);
+    std::vector<Index> remap(old.size(), no_lane);
+    Index read = 0;
+    for (auto &[tile, chunk] : tiles) {
+      for (const auto &group : chunk.signals)
+        groups.emplace(group.object_id, group);
+      while (read < old.size() && std::get<0>(old[read].key) < tile)
+        ++read;
+      const auto begin = read, first = graph.size();
+      while (read < old.size() && std::get<0>(old[read].key) == tile)
+        ++read;
+      if (!chunk.linked) {
+        append_chunk(tile, chunk);
+        // Replacing an edited tile can add or remove paths and directions.
+        // Keep agents only on exact keys, as for an ordinary reconnect.
+        auto next = first;
+        for (auto i = begin; i < read; ++i) {
+          while (next < graph.size() && graph[next].key < old[i].key)
+            ++next;
+          if (next < graph.size() && graph[next].key == old[i].key)
+            remap[i] = next;
+        }
+        continue;
+      }
+      for (auto i = begin; i < read; ++i) {
+        remap[i] = graph.size();
+        auto &lane = graph.emplace_back(std::move(old[i]));
+        lane.unlink();
+        for (auto &crossing : lane.crossings)
+          crossing.lane = first + (crossing.lane - begin);
+      }
+    }
+    return remap;
+  }
+
   void connect() {
     if (!dirty)
       return;
     dirty = false;
     stats = {};
-    groups.clear();
-    auto old = std::move(graph);
-    graph.clear();
-    std::map<Key, Index> lookup;
-    std::unordered_map<std::uint64_t, std::vector<Index>> starts;
-    for (auto &[tile, chunk] : tiles) {
-      for (auto &group : chunk.signals)
-        groups.emplace(group.object_id, group);
-      for (Index i = 0; i < chunk.paths.size(); ++i) {
-        const auto &p = chunk.paths[i];
-        if (p.kind != 0 && p.kind != 1)
-          continue;
-        for (int direction = 0; direction < 2; ++direction) {
-          if (p.direction != 2 && p.direction != direction)
-            continue;
-          auto lane = make_lane(p, chunk.origin, {tile, i, direction != 0});
-          if (!lane)
-            continue;
-          auto a = lane->points.front();
-          starts[bucket(cell(a.x), cell(a.z))].push_back(graph.size());
-          lookup.emplace(lane->key, graph.size());
-          graph.push_back(std::move(*lane));
-        }
-      }
-    }
+    const auto remap = rebuild_lanes();
     stats.lanes = graph.size();
     stats.signals = groups.size();
-    std::map<std::pair<Index, Id>, std::vector<Index>> junctions;
-    for (Index i = 0; i < graph.size(); ++i)
-      if (graph[i].junction) {
-        auto &paths = junctions[{std::get<0>(graph[i].key), graph[i].owner}];
-        for (auto j : paths)
-          connect_crossing(graph, j, i);
-        paths.push_back(i);
-      }
+
+    // Traverse each cell in graph order. The seeded turn choice depends on
+    // neighbour order, so insert in reverse and keep the dz/dx traversal.
+    struct Head {
+      std::uint64_t key{};
+      Index first = no_lane;
+    };
+    std::vector<Head> starts(
+        std::bit_ceil(std::max<Index>(2, graph.size() * 2)));
+    const auto shift = 64 - std::countr_zero(starts.size());
+    const auto head = [&](std::uint64_t key) -> Head & {
+      auto i = static_cast<Index>((key * 0x9e3779b97f4a7c15ull) >> shift);
+      while (starts[i].first != no_lane && starts[i].key != key)
+        i = (i + 1) & (starts.size() - 1);
+      return starts[i];
+    };
+    std::vector<Index> following(graph.size());
+    for (auto i = graph.size(); i-- != 0;) {
+      const auto a = graph[i].points.front();
+      const auto key = bucket(cell(a.x), cell(a.z));
+      auto &entry = head(key);
+      following[i] = entry.first;
+      entry = {key, i};
+    }
     std::vector<bool> incoming(graph.size(), false);
     for (auto &from : graph) {
       auto end = from.points.back();
       const auto tangent = from.tangent(from.total());
       for (int dz = -1; dz <= 1; ++dz)
         for (int dx = -1; dx <= 1; ++dx) {
-          auto it = starts.find(bucket(cell(end.x) + dx, cell(end.z) + dz));
-          if (it == starts.end())
-            continue;
-          for (Index i : it->second) {
+          const auto &entry = head(bucket(cell(end.x) + dx, cell(end.z) + dz));
+          for (auto i = entry.first; i != no_lane; i = following[i]) {
             auto &to = graph[i];
             if (from.kind != to.kind ||
                 (std::get<0>(from.key) == std::get<0>(to.key) &&
@@ -640,10 +889,9 @@ struct Traffic::Data {
         bool ambiguous = false;
         for (int dz = -1; dz <= 1; ++dz)
           for (int dx = -1; dx <= 1; ++dx) {
-            auto it = starts.find(bucket(cell(end.x) + dx, cell(end.z) + dz));
-            if (it == starts.end())
-              continue;
-            for (const auto i : it->second) {
+            const auto &entry =
+                head(bucket(cell(end.x) + dx, cell(end.z) + dz));
+            for (auto i = entry.first; i != no_lane; i = following[i]) {
               const auto &to = graph[i];
               const auto delta = to.points.front() - end;
               const float along = dot(delta, tangent);
@@ -661,14 +909,11 @@ struct Traffic::Data {
         if (continuation && !ambiguous) {
           const auto next = *continuation;
           const auto point = graph[next].points.front();
-          from.lengths.push_back(from.total() + length(point - end));
+          from.distance += length(point - end);
+          from.lengths.push_back(from.distance);
           from.points.push_back(point);
-          from.low = {std::min(from.low.x, point.x),
-                      std::min(from.low.y, point.y),
-                      std::min(from.low.z, point.z)};
-          from.high = {std::max(from.high.x, point.x),
-                       std::max(from.high.y, point.y),
-                       std::max(from.high.z, point.z)};
+          from.include(point);
+          from.seam = true;
           from.next.push_back(next);
           incoming[next] = true;
           ++stats.connections;
@@ -680,22 +925,21 @@ struct Traffic::Data {
     stats.sources =
         static_cast<Index>(std::count(incoming.begin(), incoming.end(), false));
     std::erase_if(population, [&](Moving &move) {
-      const auto it = lookup.find(old[move.lane].key);
-      if (it == lookup.end())
+      move.lane = remap[move.lane];
+      if (move.lane == no_lane)
         return true;
-      move.lane = it->second;
-      std::deque<Index> retained;
+      Index retained = 0;
       auto previous = move.lane;
-      for (auto next : move.route) {
-        const auto found = lookup.find(old[next].key);
-        if (found == lookup.end() || graph[found->second].density <= 0 ||
-            std::ranges::find(graph[previous].next, found->second) ==
-                graph[previous].next.end())
+      for (auto &next : move.route) {
+        next = remap[next];
+        const auto &choices = graph[previous].next;
+        if (next == no_lane || graph[next].density <= 0 ||
+            std::ranges::find(choices, next) == choices.end())
           break;
-        retained.push_back(found->second);
-        previous = found->second;
+        previous = next;
+        ++retained;
       }
-      move.route = std::move(retained);
+      move.route.resize(retained);
       move.progress = std::min(move.progress, graph[move.lane].total());
       move.locate(graph[move.lane]);
       return false;
@@ -949,21 +1193,46 @@ struct Traffic::Data {
     const auto &lane = graph[move.lane];
     auto &agent = move.agent;
     const bool car = agent.kind == 0;
+    const bool adaptive = car && model == TrafficModel::Adaptive;
     const float brake = car ? 3.5f : 2.5f, accelerate = car ? 2.1f : 1.5f;
     const auto &body = bodies[actor];
     float desired = lane.speed * move.factor;
     move.blocker = no_actor;
     float room = car ? crossing_room(move, move.blocker)
                      : std::numeric_limits<float>::infinity();
+    float leader_speed = 0, stop_room = room;
     // Remember only the obstacle that actually limits forward motion.
     // Signals, pedestrians and externally controlled vehicles terminate
     // the wait chain because they are not eligible for civilian recovery.
-    const auto constrain = [&](float limit, Index blocker = no_actor) {
+    const auto constrain = [&](float limit, Index blocker = no_actor,
+                               float speed = 0) {
+      if (adaptive && speed <= 0)
+        stop_room = std::min(stop_room, limit);
       if (limit < room || (limit == room && blocker == no_actor)) {
         room = limit;
         move.blocker = blocker;
+        leader_speed = speed;
       }
     };
+    // Measure bumper distance along the chosen route. A bend can hide the
+    // leading car from the local tangent test, and a different branch can
+    // be close in space without belonging to our queue.
+    const auto follow_lane = [&](Index path, float start) {
+      for (const auto &entry : approaches[path]) {
+        const auto &other = population[entry.actor];
+        if (entry.actor == actor || other.lane != path || !other.agent.id ||
+            other.agent.kind != 0)
+          continue;
+        const float separation = start + other.progress;
+        if (separation <= 0 || separation > 65)
+          continue;
+        const float gap =
+            separation - body.half_length - bodies[entry.actor].half_length;
+        constrain(gap - 1.3f, entry.actor, other.agent.speed);
+      }
+    };
+    if (adaptive)
+      follow_lane(move.lane, -move.progress);
     float horn_room = std::numeric_limits<float>::infinity();
     agent.horn_distance = -1;
     agent.priority_warning = false;
@@ -1007,9 +1276,12 @@ struct Traffic::Data {
         constrain(distance - body.half_length - (car ? 0.75f : 0.15f));
         break;
       }
-      float speed = next.speed * move.factor;
-      desired =
-          std::min(desired, std::sqrt(speed * speed + 2 * brake * distance));
+      if (adaptive && distance <= 65)
+        follow_lane(i, distance);
+      const float speed = next.speed * move.factor;
+      const float approach_brake = adaptive ? 2.f : brake;
+      desired = std::min(
+          desired, std::sqrt(speed * speed + 2 * approach_brake * distance));
       distance += next.total();
       if (distance > 65)
         break;
@@ -1017,7 +1289,8 @@ struct Traffic::Data {
     float avoid = 0, nearest = 1.4f;
     bool passing = false;
     auto obstacle = [&](const Body &target, const Moving *other,
-                        bool player = false, bool scheduled_bus = false) {
+                        bool player = false, bool scheduled_bus = false,
+                        float external_speed = 0) {
       const Point3 delta = target.centre - body.centre;
       if (std::abs(delta.y) > 2)
         return;
@@ -1156,10 +1429,18 @@ struct Traffic::Data {
             std::abs(across) < reach - .1f &&
             dot(body.forward, target.forward) < .70f)
           horn_room = gap - 1.3f;
+        float ahead = 0;
+        if (adaptive && (!other || other->agent.kind == 0)) {
+          const float alignment = dot(body.forward, target.forward);
+          if (alignment > .7f)
+            ahead = std::max(
+                0.f, alignment * (other ? other->agent.speed : external_speed));
+        }
         constrain(gap - (car ? 1.3f : 0.3f),
                   other && other->agent.kind == 0
                       ? static_cast<Index>(other - population.data())
-                      : no_actor);
+                      : no_actor,
+                  ahead);
         return;
       }
       if (!other || !car || other->agent.speed < 0.5f)
@@ -1188,7 +1469,7 @@ struct Traffic::Data {
     const auto bus_section = [&](const Body &part, float part_speed,
                                  BusPart source) {
       const bool player = source != BusPart::service;
-      obstacle(part, nullptr, player, source != BusPart::player);
+      obstacle(part, nullptr, player, source != BusPart::player, part_speed);
       // Give a moving bus time to clear a crossing. Waiting until the
       // bus is directly on our centreline can leave a bumper in the
       // adjacent lane as the bus enters the junction.
@@ -1252,18 +1533,50 @@ struct Traffic::Data {
     bus_section(*bus, bus_speed, BusPart::player);
     for (Index n = 0; n < trailer_boxes.size(); ++n)
       bus_section(trailer_boxes[n], trailers[n].speed, BusPart::trailer);
-    for (Index i = 0; i < scheduled.size(); ++i)
-      bus_section(service_bodies[i], scheduled[i].speed, BusPart::service);
-    for (const auto &other : rail_bodies)
-      obstacle(other, nullptr);
-    const float horizon = 14 + agent.speed * agent.speed / (2 * brake);
-    candidates(body.centre, horizon, nearby);
-    for (auto i : nearby) {
-      if (i == actor)
+    close_services.clear();
+    for (Index i = 0; i < service_bounds.size(); ++i) {
+      const auto &bound = service_bounds[i];
+      const float dx = bound.x - body.centre.x, dz = bound.z - body.centre.z;
+      if (dx * dx + dz * dz <= bound.contact_sq)
+        close_services.push_back(i);
+      else if (std::abs(dx * body.right.x + dz * body.right.z) > bound.strip)
         continue;
+      if (i < scheduled.size())
+        bus_section(service_bodies[i], scheduled[i].speed, BusPart::service);
+      else
+        obstacle(service_bodies[i], nullptr);
+    }
+    const float horizon = 14 + agent.speed * agent.speed / (2 * brake);
+    bool close = false;
+    for (auto i : candidates(actor, horizon)) {
       const auto delta = bodies[i].centre - body.centre;
-      if (dot(delta, delta) < horizon * horizon)
+      const float distance_sq = dot(delta, delta);
+      if (distance_sq < horizon * horizon) {
+        close |= distance_sq <= 100;
         obstacle(bodies[i], &population[i]);
+      }
+    }
+
+    // A green signal does not guarantee space beyond the junction. If the
+    // tail of a queue would leave this car across a conflicting path, wait
+    // outside the swept area. Cars already inside continue to clear it.
+    if (adaptive && leader_speed < .8f && room > 0 && room <= 65) {
+      const auto keep_clear = [&](const Lane &path, float start) {
+        for (const auto &crossing : path.crossings) {
+          const float centre = start + crossing.here;
+          const float entry = centre - crossing.clearance;
+          if (entry >= 0 && entry < room && room < centre + crossing.clearance)
+            constrain(entry, move.blocker);
+        }
+      };
+      keep_clear(lane, -move.progress);
+      float start = lane.total() - move.progress;
+      for (const auto next : move.route) {
+        if (start > room)
+          break;
+        keep_clear(graph[next], start);
+        start += graph[next].total();
+      }
     }
 
     if (std::isfinite(horn_room) && horn_room == room)
@@ -1276,11 +1589,19 @@ struct Traffic::Data {
       move.yield_step -= dt;
     }
     room = std::max(0.0f, room);
-    desired = std::min(desired, std::sqrt(2 * brake * room));
-    const float speed =
-        std::clamp(desired, std::max(0.0f, agent.speed - brake * dt),
-                   agent.speed + accelerate * dt);
-    const float travel = std::min(room, 0.5f * (speed + agent.speed) * dt);
+    Motion motion;
+    if (adaptive) {
+      motion = move.driver.advance(agent.speed,
+                                   {desired, room, leader_speed, stop_room},
+                                   move.factor, dt);
+    } else {
+      desired = std::min(desired, std::sqrt(2 * brake * room));
+      motion.speed =
+          std::clamp(desired, std::max(0.0f, agent.speed - brake * dt),
+                     agent.speed + accelerate * dt);
+      motion.distance = std::min(room, .5f * (motion.speed + agent.speed) * dt);
+    }
+    const auto [speed, travel] = motion;
     Index index = move.lane;
     float progress = move.progress + travel;
     if (retreat && move.yield_step > 1.25f)
@@ -1308,46 +1629,57 @@ struct Traffic::Data {
       } else if (!passing && travel > 0)
         offset -= std::clamp(offset, -travel * .24f, travel * .24f);
     }
-    Body next(graph[index].pose(progress, offset), agent.length, agent.width);
+    // A stopped actor may still sidestep. Only an identical sample can
+    // reuse its last pose and footprint. Recheck contact in either case.
+    const bool unchanged = index == move.lane && progress == move.progress &&
+                           offset == move.sidestep;
+    const auto pose = unchanged
+                          ? agent.transform
+                          : graph[index].pose(progress, offset, &move.segment);
+    const Body next = unchanged ? body : Body(pose, agent.length, agent.width);
     bool blocked = next.overlaps(*bus, 0.05f) || trailer_overlap(next, .05f);
-    for (const auto &other : service_bodies)
-      if (next.overlaps(other, 0.05f)) {
-        blocked = true;
-        break;
-      }
-    for (const auto &other : rail_bodies)
-      if (next.overlaps(other, .05f)) {
-        blocked = true;
-        break;
-      }
-    const auto old_position = agent.transform.point({});
+    const auto movement = next.centre - body.centre;
+    const bool short_step = dot(movement, movement) <= 9;
+    if (!blocked && !service_bodies.empty()) {
+      // Long steps across a lane seam can leave the initial neighbourhood.
+      if (short_step)
+        blocked = std::ranges::any_of(close_services, [&](Index i) {
+          return next.overlaps(service_bodies[i], .05f);
+        });
+      else
+        blocked = std::ranges::any_of(service_bodies, [&](const Body &other) {
+          return next.overlaps(other, .05f);
+        });
+    }
     if (blocked)
       move.blocker = no_actor;
-    if (!blocked) {
-      candidates(next.centre, 6.f, nearby_collision, false);
-      for (auto i : nearby_collision) {
-        if (i == actor)
-          continue;
+    // No other actor moves between our two queries. The first covers at
+    // least 14 m. An empty 10 m neighbourhood also clears the 6 m contact
+    // query after a step of at most 3 m, with a metre to spare for rounding.
+    else if (close || !short_step)
+      blocked = any_candidate(next.centre, 6.f, [&](Index i) {
         const auto delta = next.centre - bodies[i].centre;
-        if (dot(delta, delta) > 36)
-          continue;
-        if (next.overlaps(bodies[i], 0.03f)) {
-          blocked = true;
-          move.blocker = population[i].agent.kind == 0 ? i : no_actor;
-          break;
-        }
-      }
-    }
+        if (i == actor || dot(delta, delta) > 36 ||
+            !next.overlaps(bodies[i], 0.03f))
+          return false;
+        move.blocker = population[i].agent.kind == 0 ? i : no_actor;
+        return true;
+      });
     if (!blocked) {
-      while (consumed > 0) {
-        move.route.pop_front();
-        --consumed;
-      }
+      if (consumed)
+        move.route.erase(move.route.begin(),
+                         move.route.begin() +
+                             static_cast<std::ptrdiff_t>(consumed));
       move.sidestep = offset;
       move.progress = progress;
       move.lane = index;
     }
     agent.speed = blocked || travel >= room ? 0 : speed;
+    if (adaptive) {
+      agent.braking = blocked || move.driver.brake_lights();
+      if (blocked || retreat)
+        move.driver = {};
+    }
     move.stalled = agent.speed < .05f ? move.stalled + dt : 0;
     const Id blocking_id = move.blocker < population.size() && move.stalled > 0
                                ? population[move.blocker].agent.id
@@ -1356,13 +1688,19 @@ struct Traffic::Data {
                                ? move.blocked_seconds + dt
                                : 0;
     move.blocking_id = blocking_id;
-    move.locate(graph[move.lane]);
-    if (!blocked) {
-      const auto movement = agent.transform.point({}) - old_position;
+    if (blocked)
+      agent.stopped = true;
+    else {
+      // Publish exactly the pose and footprint that passed collision
+      // testing. Blocked actors keep both of their previous values.
+      move.locate(graph[index], pose);
+      bodies[actor] = next;
       const float direction =
           car && dot(movement, agent.transform.vector({0, 0, 1})) < 0 ? -1.f
                                                                       : 1.f;
-      agent.travelled += direction * length(movement);
+      const float moved = length(movement);
+      slice_motion = std::max(slice_motion, moved);
+      agent.travelled += direction * moved;
     }
     return true;
   }
@@ -1443,10 +1781,17 @@ struct Traffic::Data {
     // A teleport or externally controlled bus may have moved into a
     // previously clear space. Drop affected followers before respawning.
     const auto before = population.size();
-    std::erase_if(population, [&](const Moving &m) {
-      const Body actor(m.agent);
+    const auto overlaps = [&](const Body &actor) {
       return bus->overlaps(actor) || trailer_overlap(actor, 0);
-    });
+    };
+    if (!occupancy_current || overlaps_population(*bus, 0) ||
+        std::ranges::any_of(trailer_boxes, [&](const Body &trailer) {
+          return overlaps_population(trailer, 0);
+        })) {
+      occupancy_current = false;
+      std::erase_if(population,
+                    [&](const Moving &m) { return overlaps(Body(m.agent)); });
+    }
     if (seconds == 0) {
       pending_seconds = 0;
       publish();
@@ -1472,15 +1817,18 @@ struct Traffic::Data {
     for (int i = 0; i < slices && seconds > 0; ++i) {
       time += dt;
       prepare_occupancy();
+      slice_motion = 0;
       for (Index actor = 0; actor < population.size(); ++actor) {
         auto &move = population[actor];
         if (!update(move, dt))
           move.agent.id = 0;
         refresh_occupancy(actor);
       }
+      travel_bound += slice_motion;
       recover_deadlock(dt);
-      std::erase_if(population,
-                    [](const Moving &move) { return move.agent.id == 0; });
+      const auto removed = std::erase_if(
+          population, [](const Moving &move) { return move.agent.id == 0; });
+      occupancy_current = removed == 0;
     }
     publish(true);
   }
@@ -1521,6 +1869,16 @@ void Traffic::set_update_interval(unsigned ticks) {
         "traffic update interval must be one or two ticks");
   data->update_interval = ticks;
 }
+void Traffic::set_model(TrafficModel model) {
+  if (data->model == model)
+    return;
+  data->model = model;
+  for (auto &move : data->population) {
+    move.driver = {};
+    move.agent.braking = false;
+  }
+  data->publish();
+}
 void Traffic::set_parallel_preparation(bool enabled) {
   data->parallel_preparation = enabled;
 }
@@ -1541,6 +1899,7 @@ struct TrafficWorker::Data {
     if (enabled && !thread.joinable())
       try {
         thread = std::jthread([this] {
+          platform::FrameThread placement;
           for (;;) {
             request.acquire();
             if (stopping)
@@ -1667,6 +2026,16 @@ void Traffic::interpolate(float fraction, std::vector<Agent> &out) const {
 const std::vector<Agent> &Traffic::trailers() const { return data->trailers; }
 const std::vector<Agent> &Traffic::agents() const {
   return data->public_agents;
+}
+bool Traffic::overlaps_population(const Agent &agent, float clearance) const {
+  const Body probe(agent);
+  // Between completed slices we already own every oriented footprint.
+  // A tile change, spawn or removal may publish a different population.
+  if (data->occupancy_current)
+    return data->overlaps_population(probe, clearance);
+  return std::ranges::any_of(data->public_agents, [&](const Agent &other) {
+    return probe.overlaps(Body(other), clearance);
+  });
 }
 Index Traffic::preview(Id id, std::span<Mat4> poses, float spacing) const {
   if (!(spacing > 0 && std::isfinite(spacing)))

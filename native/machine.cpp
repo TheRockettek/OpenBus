@@ -22,6 +22,56 @@ OPENBUS_TRACE_LEAF void insert(std::array<T, 8> &values, T value) {
   values[0] = std::move(value);
 }
 
+// Arithmetic and comparisons consume one operand without side effects.
+OPENBUS_TRACE_LEAF bool combine(Op op, float b, float t, float &result) {
+  switch (op) {
+  case Op::Add:
+    result = b + t;
+    return true;
+  case Op::Sub:
+    result = b - t;
+    return true;
+  case Op::Div:
+    result = t == 0 ? 0 : b / t;
+    return true;
+  case Op::Mod:
+    result = t == 0 ? 0 : std::fmod(b, t);
+    return true;
+  case Op::Mul:
+    result = b * t;
+    return true;
+  case Op::Eq:
+    result = b == t;
+    return true;
+  case Op::Lt:
+    result = b < t;
+    return true;
+  case Op::Gt:
+    result = b > t;
+    return true;
+  case Op::Le:
+    result = b <= t;
+    return true;
+  case Op::Ge:
+    result = b >= t;
+    return true;
+  case Op::And:
+    result = b != 0 && t != 0;
+    return true;
+  case Op::Or:
+    result = b != 0 || t != 0;
+    return true;
+  case Op::Min:
+    result = std::min(t, b);
+    return true;
+  case Op::Max:
+    result = std::max(t, b);
+    return true;
+  default:
+    return false;
+  }
+}
+
 constexpr std::size_t max_text = 65536;
 std::size_t width(float n) {
   if (!std::isfinite(n) || n > max_text)
@@ -120,21 +170,6 @@ OPENBUS_TRACE_LEAF void Machine::operate(Op op) {
   switch (op) {
   case Op::Dup:
     break;
-  case Op::Add:
-    result = b + t;
-    break;
-  case Op::Sub:
-    result = b - t;
-    break;
-  case Op::Div:
-    result = t == 0 ? 0 : b / t;
-    break;
-  case Op::Mod:
-    result = t == 0 ? 0 : std::fmod(b, t);
-    break;
-  case Op::Mul:
-    result = b * t;
-    break;
   case Op::Sin:
     result = std::sin(t);
     break;
@@ -161,38 +196,11 @@ OPENBUS_TRACE_LEAF void Machine::operate(Op op) {
   case Op::Abs:
     result = std::abs(t);
     break;
-  case Op::Eq:
-    result = b == t;
-    break;
-  case Op::Lt:
-    result = b < t;
-    break;
-  case Op::Gt:
-    result = b > t;
-    break;
-  case Op::Le:
-    result = b <= t;
-    break;
-  case Op::Ge:
-    result = b >= t;
-    break;
-  case Op::And:
-    result = b != 0 && t != 0;
-    break;
-  case Op::Or:
-    result = b != 0 || t != 0;
-    break;
   case Op::Not:
     result = t == 0;
     break;
   case Op::Neg:
     result = -t;
-    break;
-  case Op::Min:
-    result = std::min(t, b);
-    break;
-  case Op::Max:
-    result = std::max(t, b);
     break;
   case Op::Exp:
     result = std::exp(t);
@@ -291,7 +299,21 @@ OPENBUS_TRACE_LEAF void Machine::operate(Op op) {
     notify("stackdump", message);
     break;
   }
+  default:
+    if (!combine(op, b, t, result))
+      throw std::invalid_argument("invalid operation");
   }
+}
+
+OPENBUS_TRACE_LEAF float &LocalVariables::lookup(const Instruction &op) {
+  if (!slots)
+    return values[op.name];
+  auto &slot = (*slots)[op.index % slots->size()];
+  // The full key check also permits switching programs, hand-built
+  // instructions and deliberately colliding names on the same machine.
+  if (!slot || slot->first != op.name)
+    slot = &*values.try_emplace(op.name).first;
+  return slot->second;
 }
 
 void Machine::run(const Program &program, const std::string &entry,
@@ -311,6 +333,23 @@ void Machine::execute(const Program &program, const std::string &entry,
   const auto &block = found->second;
   using Kind = Instruction::Kind;
   std::size_t pc = block.first;
+  // Pushing a right operand and immediately popping it leaves the middle
+  // six entries untouched. Both operations count against the budget and
+  // the discarded eighth entry is replaced by a copy of the seventh.
+  const auto operand = [&](float value) {
+    if (budget && pc < block.instructions.size()) {
+      const auto &following = block.instructions[pc];
+      if (following.kind == Kind::Builtin &&
+          combine(following.op, stack[0], value, stack[0])) {
+        stack.back() = stack[6];
+        pc = following.next;
+        --budget;
+        ++executed;
+        return;
+      }
+    }
+    push(value);
+  };
   while (pc < block.instructions.size()) {
     const auto &op = block.instructions[pc];
     // The linker resolves normal successors and conditional jumps up front.
@@ -324,7 +363,7 @@ void Machine::execute(const Program &program, const std::string &entry,
       ++executed;
       switch (op.kind) {
       case Kind::Number:
-        push(op.number);
+        operand(op.number);
         break;
       case Kind::String:
         push(op.text);
@@ -333,13 +372,13 @@ void Machine::execute(const Program &program, const std::string &entry,
         operate(op.op);
         break;
       case Kind::System:
-        push(system[name]);
+        operand(system[name]);
         break;
       case Kind::Load:
-        push(locals[name]);
+        operand(locals.lookup(op));
         break;
       case Kind::Store:
-        locals[name] = stack[0];
+        locals.lookup(op) = stack[0];
         break;
       case Kind::LoadString:
         push(string_vars[name]);
@@ -348,7 +387,7 @@ void Machine::execute(const Program &program, const std::string &entry,
         string_vars[name] = strings[0];
         break;
       case Kind::CacheLoad:
-        push(cache.at(op.index));
+        operand(cache.at(op.index));
         break;
       case Kind::CacheStore:
         cache.at(op.index) = stack[0];
@@ -361,7 +400,7 @@ void Machine::execute(const Program &program, const std::string &entry,
         const auto c = program.constants.find(name);
         if (c == program.constants.end())
           throw std::runtime_error("unknown constant " + name);
-        push(c->second);
+        operand(c->second);
         break;
       }
       case Kind::CurveValue: {

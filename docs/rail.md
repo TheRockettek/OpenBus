@@ -131,6 +131,12 @@ for (const auto& train : session.scheduled.trains()) {
 
 `submit_train_car` is an example application callback. A future engine should copy any snapshot fields it needs on another thread before the next simulation step. `car.transform` already contains the map origin and reversal. Adding the tile origin again or applying a second 180° rotation misplaces the vehicle.
 
+## Preparing approaching trains
+
+The desktop renderer reads nearby model names from the active service scan every 25 ticks. It considers departures up to eight seconds ahead and trains up to 240 m beyond the normal search radius. These hints do not publish a train, request a crossing or load terrain. [RailModels](../native/app/rail_models.cpp) prepares at most two models concurrently and offers texture paths to the normal seasonal image loader. A missing result uses the same demand lookup.
+
+Each visible coach and attachment has its own controls and pose. The renderer reuses the mesh and material selection while the view and relevant channels match. Axle rotation, speed, attachment placement and light positions remain live. A new destination or fleet number refreshes the display. Independent captures retain a fresh sampling path for comparison.
+
 ## Streaming, crossings and collisions
 
 The catalog is indexed by track name and by the combination of trip name, profile, group and tour ordinal. The shared service-day helper chooses the calendar day for a departure near midnight and accepts timetable hours beyond 24. The scheduler refreshes eligible movements once per simulation second, extending the candidate window by 60 seconds before and after the run for crossing requests. Per tick it evaluates actual elapsed movement and filters by squared distance from the observer to the formation midpoint. The search range is `max(80 m, configured range) + half the train length`. At least one of the leading, middle or trailing track samples must lie on a loaded tile. Nearest departures win, with ID as the stable tie breaker.

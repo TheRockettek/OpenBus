@@ -1,9 +1,14 @@
-#include "pipelines.hpp"
+#include "indirect.hpp"
+#include "platform/frame_thread.hpp"
 
+#include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <semaphore>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace openbus::render::diligent {
@@ -12,24 +17,166 @@ namespace {
 constexpr auto pi = std::numbers::pi_v<float>;
 constexpr RasterState translucent{.blend = true, .depth_test = true};
 
-enum SurfaceSlot : unsigned {
-  Albedo,
-  ShadowMap,
-  Night,
-  Light,
-  Reflection,
-  ReflectionMask,
-  Alpha,
-  Bump,
-  Coverage,
-  Detail,
-  Ground,
-  Light1,
-  Light2,
-  Light3,
-  SurfaceSlots
-};
 using Surface = PacketTechnique<SurfaceParams, SurfaceSlots>;
+
+// The worker sees only the immutable world. The calling thread owns all
+// device state and may still append interface images before validation.
+struct WorldWorker {
+  std::binary_semaphore start{0};
+  enum Stage : unsigned {
+    Preparing = 0,
+    Shadows = 1,
+    Mirrors = 2,
+    Complete = 4
+  };
+  std::atomic<unsigned> stage{Complete};
+  std::optional<std::span<const Packet>> casters;
+  std::span<const ViewPlan> reflections;
+  const Frame *frame{};
+  std::span<const std::uint8_t> mirrors;
+  const Plan *result{};
+  std::exception_ptr failure;
+  std::jthread thread;
+
+  // The two workers can finish in either order. A failed plan always signals
+  // Complete, even if one of the earlier ranges could not be published.
+  void publish(Stage range) noexcept {
+    stage.fetch_or(range, std::memory_order_release);
+    stage.notify_one();
+  }
+  unsigned wait_for(unsigned ranges) const noexcept {
+    unsigned state = stage.load(std::memory_order_acquire);
+    while (!(state & (ranges | Complete))) {
+      stage.wait(state, std::memory_order_acquire);
+      state = stage.load(std::memory_order_acquire);
+    }
+    return state;
+  }
+
+  explicit WorldWorker(Planner &planner)
+      : thread([this, &planner] {
+          platform::FrameThread placement;
+          for (;;) {
+            start.acquire();
+            if (!frame)
+              return;
+            try {
+              result = &planner.prepare_world(
+                  *frame, mirrors,
+                  [this](auto packets) {
+                    if (frame->environment.shadows) {
+                      casters = packets;
+                      publish(Shadows);
+                    }
+                  },
+                  [this](auto views) {
+                    reflections = views;
+                    publish(Mirrors);
+                  });
+            } catch (...) {
+              failure = std::current_exception();
+            }
+            stage.store(Complete, std::memory_order_release);
+            stage.notify_one();
+          }
+        }) {}
+  ~WorldWorker() {
+    if (frame)
+      wait_for_world();
+    start.release();
+    thread.join();
+  }
+  void begin(const Frame &f, std::span<const std::uint8_t> updates) {
+    frame = &f;
+    mirrors = updates;
+    failure = {};
+    casters.reset();
+    reflections = {};
+    stage.store(Preparing, std::memory_order_relaxed);
+    start.release();
+  }
+  OPENBUS_TRACE_BOUNDARY auto wait_for_casters() const noexcept {
+    wait_for(Shadows);
+    return casters;
+  }
+  OPENBUS_TRACE_BOUNDARY std::span<const ViewPlan>
+  wait_for_mirrors() const noexcept {
+    return (wait_for(Mirrors) & Mirrors) ? reflections
+                                         : std::span<const ViewPlan>{};
+  }
+  OPENBUS_TRACE_BOUNDARY void wait_for_world() noexcept {
+    wait_for(Complete);
+    frame = nullptr;
+  }
+};
+
+// Retain installed shader inputs by section for the lifetime
+// of the immutable prefix. Images invalidates the borrowed sampler views
+// before a file can leave the resident cache or change its mip filtering.
+struct RetainedSurfaces {
+  struct Files {
+    std::array<Texture *, SurfaceSlots> data{};
+    unsigned count{};
+    bool stable{};
+  };
+  struct Layered {
+    SurfaceParams params;
+    Surface::Textures textures;
+    Files files;
+  };
+  std::shared_ptr<const Frame::StaticPrefix> prefix;
+  std::uint64_t generation{};
+  bool ground_maps{};
+  std::vector<SurfaceLookup> lookup;
+  std::vector<SurfaceEntry> entries;
+  std::vector<Layered> layered;
+  std::vector<SurfaceParams> direct;
+  Uint32 singles{};
+
+  void begin(const Frame &f, const Images &images,
+             Indirect<SurfaceParams> *indirect) {
+    const auto &stamp = f.static_prefix;
+    if (!stamp || stamp->owner != &f || stamp->data != f.draws.data() ||
+        stamp->count > f.draws.size() || !images.stable_files(f) ||
+        std::ranges::any_of(f.mirrors, [](const auto &mirror) {
+          return mirror.texture.empty() ||
+                 mirror.texture.native().front() != ':';
+        })) {
+      if (prefix && indirect)
+        indirect->reset_prefix(0);
+      prefix.reset();
+      return;
+    }
+    const bool ground = .38f - f.environment.sun.y * 5 > 0;
+    if (prefix == stamp && generation == images.file_generation &&
+        ground_maps == ground)
+      return;
+    prefix.reset();
+    entries.clear();
+    layered.clear();
+    singles = 0;
+    direct.clear();
+    // Bound lookup memory across the complete static scene. The planner
+    // numbers sections before visibility tests, ordering and merging.
+    constexpr std::size_t limit = 1u << OPENBUS_PACKET_BITS;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < stamp->count; ++i) {
+      count += std::min(limit - count, f.draws[i].mesh->parts.size());
+    }
+    lookup.assign(count, {});
+    if (indirect)
+      indirect->reset_prefix(count);
+    generation = images.file_generation;
+    ground_maps = ground;
+    prefix = stamp;
+  }
+
+  OPENBUS_TRACE_LEAF SurfaceLookup *slot(const Packet &packet) {
+    return prefix && packet.static_part < lookup.size()
+               ? &lookup[packet.static_part]
+               : nullptr;
+  }
+};
 
 // The same transform, addressing precedence and alpha convention apply to
 // visible surfaces and their cutout silhouettes in the sun depth pass.
@@ -52,17 +199,31 @@ class Renderer final : public Device {
   MirrorTargets mirror_targets;
   MirrorScheduler mirrors;
   Planner planner;
+  std::unique_ptr<WorldWorker> worker;
+  RetainedSurfaces retained;
   std::unordered_map<const Mesh *, Geometry> geometry;
+  MeshArena arena{gpu};
+  std::unique_ptr<Indirect<SurfaceParams>> indirect;
+  std::unique_ptr<Indirect<ShadowParams>> indirect_shadow;
   const Mesh *active_mesh{};
   struct TextureLookup {
     const std::filesystem::path *path{};
     ITextureView *view{};
     unsigned mode{};
+    std::uint32_t pass{};
+    Texture *texture{};
   };
   // Material paths are stable for the lifetime of the frame. A small
   // direct-mapped cache avoids path hashing and generated-image lookups
   // for repeated materials within one view, without retaining GPU objects.
   std::array<TextureLookup, 4096> texture_lookups{};
+  std::uint32_t texture_pass{};
+  void begin_textures() {
+    if (!++texture_pass) {
+      texture_lookups.fill({});
+      ++texture_pass;
+    }
+  }
   struct MaterialLookup {
     const Material *material{};
     const MaterialBinding *binding{};
@@ -70,6 +231,7 @@ class Renderer final : public Device {
     bool lit{};
     SurfaceParams params{};
     Surface::Textures textures{};
+    RetainedSurfaces::Files files;
   };
   // Shared immutable material arrays are common across repeated buildings,
   // spline segments and vehicles. Resolve their shader state once per view.
@@ -97,13 +259,40 @@ class Renderer final : public Device {
   Technique<FlareParams> flares{gpu, Pass::Flare};
   Technique<WeatherParams, 1> weather{gpu, Pass::Weather, {"sprite"}};
   Technique<OverlayParams, 1> overlay{gpu, Pass::Overlay, {"image"}};
+  struct OverlayRun {
+    ITextureView *image;
+    Uint32 vertices, first, count;
+    bool blend;
+  };
+  std::vector<OverlayRun> overlay_runs;
+  std::vector<OverlayParams> overlay_instances;
+  BufferHandle overlay_buffer;
+  // Debug windows are optional. Defer their shader modules and streams
+  // until the first frame with indexed UI geometry.
+  struct UiResources {
+    Technique<std::array<float, 4>, 1> technique;
+    BufferHandle vertices, indices;
+    std::map<const Image *, Texture> atlases;
+    explicit UiResources(const Context &context)
+        : technique(context, Pass::UiMesh, {"image"}) {}
+  };
+  std::unique_ptr<UiResources> ui_mesh;
   int width{}, height{};
   bool frozen_valid = false, has_background = false;
   Stats frozen_stats;
 
 public:
   Renderer(SDL_Window *window, ImageLoader load, bool vsync)
-      : gpu(window, vsync), images(gpu, std::move(load)), fonts(gpu) {}
+      : gpu(window, vsync), images(gpu, std::move(load)), fonts(gpu) {
+    const auto *mode = SDL_getenv("OPENBUS_VULKAN_INDIRECT");
+    if ((!mode || std::string_view(mode) != "0") && gpu.supports_indirect()) {
+      indirect = std::make_unique<Indirect<SurfaceParams>>(gpu, arena);
+      indirect_shadow = std::make_unique<Indirect<ShadowParams>>(gpu, arena);
+    }
+    if (SDL_getenv("OPENBUS_VULKAN_STATS"))
+      std::fprintf(stderr, "Vulkan submission=%s\n",
+                   indirect ? "indirect" : "direct");
+  }
 
   Stats render(const Frame &f) override { return render_scene(f, false); }
   Stats render_frozen(const Frame &, bool reuse) override;
@@ -122,32 +311,67 @@ public:
   void enable_parallel_image_loading() override {
     images.parallel_loading = true;
   }
+  void set_image_read_ahead(ImageLoader loader) override {
+    images.set_read_ahead(std::move(loader));
+  }
+  void set_image_residency(ImageResidency notify) override {
+    images.residency = std::move(notify);
+  }
   void reset_cache() override;
 
 private:
-  void shadow_map(const Frame &, const Plan &);
+  bool start_preparation(const Frame &f) override {
+    if (worker && worker->frame)
+      throw std::logic_error("World preparation already in progress");
+    if (f.draws.size() < 1200 || std::thread::hardware_concurrency() < 4 ||
+        f.width < 1 || f.height < 1)
+      return false;
+    if (!worker)
+      try {
+        worker = std::make_unique<WorldWorker>(planner);
+      } catch (const std::system_error &) {
+        return false;
+      }
+    worker->begin(f, mirrors.select(f));
+    return true;
+  }
+  void cancel_preparation() noexcept override {
+    if (worker && worker->frame) {
+      worker->wait_for_world();
+      // A cancelled view has no new color target to reuse.
+      mirrors.reset();
+    }
+  }
+  OPENBUS_TRACE_BOUNDARY void shadow_map(const Frame &,
+                                         std::span<const Packet>);
   void background(const Frame &, const Camera &, int w, int h);
   void draw_world(const Frame &, const Camera &, const ViewPlan &);
   OPENBUS_TRACE_BOUNDARY std::size_t submit_world();
   void effects(const Frame &, const Camera &, const ViewPlan &);
-  void interface(const Frame &);
-  OPENBUS_TRACE_BOUNDARY void render_mirrors(const Frame &, const Plan &);
+  OPENBUS_TRACE_BOUNDARY void interface(const Frame &);
+  void indexed_ui(const Frame &);
+  OPENBUS_TRACE_BOUNDARY void render_mirrors(const Frame &,
+                                             std::span<const ViewPlan>);
   OPENBUS_TRACE_BOUNDARY void render_primary(const Frame &, const ViewPlan &);
   Stats render_scene(const Frame &, bool cache);
 
   OPENBUS_TRACE_LEAF ITextureView *
   material_view(const Frame &f, const std::filesystem::path &path,
-                Sampling sampling = Sampling::Repeat, bool linear = false) {
+                Sampling sampling = Sampling::Repeat, bool linear = false,
+                Texture **color = nullptr) {
     const unsigned mode =
         static_cast<unsigned>(sampling) * 2 + unsigned(linear);
     const auto key = reinterpret_cast<std::uintptr_t>(&path) >> 3;
     auto &slot =
         texture_lookups[(key * 16777619u ^ mode) % texture_lookups.size()];
-    if (slot.path == &path && slot.mode == mode)
-      return slot.view;
-    auto *view = images.view(f, path, sampling, linear);
-    slot = {&path, view, mode};
-    return view;
+    if (slot.pass != texture_pass || slot.path != &path || slot.mode != mode) {
+      auto &texture = images.get(f, path, linear);
+      slot = {&path, texture.view(images.samplers, sampling), mode,
+              texture_pass, &texture};
+    }
+    if (color)
+      *color = slot.texture;
+    return slot.view;
   }
 
   OPENBUS_TRACE_LEAF void vertices(IBuffer *stream) {
@@ -173,11 +397,18 @@ private:
 };
 
 void Renderer::reset_cache() {
+  cancel_preparation();
   frozen_valid = false;
   planner.reset();
+  retained = {};
   mirrors.reset();
   active_mesh = nullptr;
   geometry.clear();
+  arena.clear();
+  if (indirect) {
+    indirect->clear();
+    indirect_shadow->clear();
+  }
   star_owner.reset();
   star_buffer.Release();
   surface.clear();
@@ -185,20 +416,29 @@ void Renderer::reset_cache() {
   sky.clear();
   weather.clear();
   overlay.clear();
+  ui_mesh.reset();
   images.clear();
   fonts.glyphs.clear();
   mirror_targets.depths.clear();
 }
 
-void Renderer::shadow_map(const Frame &f, const Plan &plan) {
+void Renderer::shadow_map(const Frame &f, std::span<const Packet> casters) {
+  begin_textures();
   auto *z = sun_depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
   gpu.commands->SetRenderTargets(0, nullptr, z, transition);
   gpu.commands->ClearDepthStencil(z, CLEAR_DEPTH_FLAG, 1, 0, transition);
-  shadow.begin(plan.casters.size());
   active_mesh = nullptr;
   auto *white = images.white.view(images.samplers);
-  for (const auto &packet : plan.casters) {
+  if (indirect_shadow)
+    indirect_shadow->begin(casters.size(), white);
+  else
+    shadow.begin(casters.size());
+  for (const auto &packet : casters) {
     const auto &m = packet.material();
+    if (indirect_shadow && !m.alpha_test) {
+      indirect_shadow->add_solid_caster(packet, light_vp);
+      continue;
+    }
     ShadowParams params{};
     params.transform = light_vp * packet.draw->world;
     params.cutout = m.alpha_test;
@@ -214,17 +454,23 @@ void Renderer::shadow_map(const Frame &f, const Plan &plan) {
       params.opacity = m.diffuse[3];
       params.use_alpha_map = !b.transparency.empty();
       params.use_coverage = !b.coverage_mask.empty();
-      base = images.view(f, m.texture, mode);
+      base = material_view(f, m.texture, mode);
       if (params.use_alpha_map)
-        alpha = images.view(f, b.transparency, mode, true);
+        alpha = material_view(f, b.transparency, mode, true);
       if (params.use_coverage)
-        mask = images.view(f, b.coverage_mask, Sampling::Mask, true);
+        mask = material_view(f, b.coverage_mask, Sampling::Mask, true);
     }
-    shadow.add(packet, params, {base, alpha, mask},
-               {.depth_test = true, .depth_write = true});
+    constexpr RasterState raster{.depth_test = true, .depth_write = true};
+    if (indirect_shadow)
+      indirect_shadow->add(packet, params, {base, alpha, mask}, raster);
+    else
+      shadow.add(packet, params, {base, alpha, mask}, raster);
   }
-  shadow.draw(
-      [this](const Packet &packet, Uint32 count) { submit(packet, count); });
+  if (indirect_shadow)
+    indirect_shadow->draw();
+  else
+    shadow.draw(
+        [this](const Packet &packet, Uint32 count) { submit(packet, count); });
 }
 
 void Renderer::background(const Frame &f, const Camera &camera, int w, int h) {
@@ -285,6 +531,7 @@ void Renderer::background(const Frame &f, const Camera &camera, int w, int h) {
 // at large map coordinates. Lighting and shadow lookup use the same origin.
 Lighting lighting(const Frame &f, const Camera &camera, const Mat4 &light_vp) {
   Lighting view{};
+  view.camera_origin = camera.position;
   const auto &e = f.environment;
   auto orientation = camera.view();
   orientation.m[12] = orientation.m[13] = orientation.m[14] = 0;
@@ -335,18 +582,67 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
                           const ViewPlan &view) {
   if (view.passes.empty())
     return;
-  texture_lookups.fill({});
+  begin_textures();
   ++material_view_id;
-  surface.begin(view.opaque.size() + view.transparent.size());
-  surface.set_lighting(lighting(f, camera, light_vp));
+  const auto count = view.opaque.size() + view.transparent.size();
+  const auto lights = lighting(f, camera, light_vp);
   active_mesh = nullptr;
   const auto &e = f.environment;
   Surface::Textures defaults;
   defaults.fill(images.white.view(images.samplers));
   defaults[ShadowMap] = sun_depth->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+  if (indirect)
+    indirect->begin(count, defaults[Albedo], defaults[ShadowMap], &lights);
+  else {
+    surface.begin(count);
+    surface.set_lighting(lights);
+  }
   const float glow = std::clamp(.38f - e.sun.y * 5, 0.f, 1.f);
+  std::size_t reused = 0;
+  auto single = defaults;
   for (const auto &pass : view.passes) {
-    for (const auto &packet : view.packets(pass)) {
+    const auto packets = view.packets(pass);
+    for (std::size_t i = 0; i < packets.size(); ++i) {
+      const auto &packet = packets[i];
+      auto *slot = retained.slot(packet);
+      const auto id =
+          slot ? slot->select(slot->variable && packet.night_enabled(e)) : 0;
+      if (id) {
+        const auto &entry = retained.entries[id - 1];
+        if (!entry.texture) {
+          const auto &layers = retained.layered[entry.record];
+          for (unsigned i = 0; i < layers.files.count; ++i)
+            layers.files.data[i]->last = images.frame;
+          indirect->add(packet, layers.params, layers.textures, entry.raster,
+                        f.batch_opaque_scenery);
+        } else if (indirect) {
+          if (packets.size() - i >= indirect->min_block) {
+            if (const auto n = indirect->add_block(
+                    packets.subspan(i), entry, retained.lookup,
+                    retained.entries, f.batch_opaque_scenery, images.frame,
+                    e)) {
+              i += n - 1;
+              reused += n;
+              continue;
+            }
+          }
+          entry.texture->last = images.frame;
+          indirect->add_retained(packet, entry.record, entry.albedo,
+                                 entry.raster, f.batch_opaque_scenery,
+                                 entry.geometry);
+        } else {
+          entry.texture->last = images.frame;
+          single[Albedo] = entry.albedo;
+          auto params = retained.direct[entry.record];
+          params.world.m[12] -= camera.position.x;
+          params.world.m[13] -= camera.position.y;
+          params.world.m[14] -= camera.position.z;
+          surface.add(packet, params, single, entry.raster,
+                      f.batch_opaque_scenery);
+        }
+        ++reused;
+        continue;
+      }
       const Material &m = packet.material();
       const auto &b = packet.layers();
       const auto &draw = *packet.draw;
@@ -376,7 +672,18 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
         const auto mode = addressing(packet, params);
         auto &textures = cached.textures;
         textures = defaults;
-        textures[Albedo] = material_view(f, m.texture, mode);
+        auto &files = cached.files;
+        files.count = 0;
+        files.stable = true;
+        const auto bind = [&](unsigned index, const auto &path,
+                              Sampling sampling, bool linear = false) {
+          Texture *texture;
+          textures[index] = material_view(f, path, sampling, linear, &texture);
+          files.data[files.count++] = texture;
+          if (!path.empty() && (path.native().front() == ':' || !texture->file))
+            files.stable = false;
+        };
+        bind(Albedo, m.texture, mode);
         auto &layers = params.layers;
         if (!m.texture.empty() && m.texture.native().front() == ':' &&
             m.texture.generic_string().starts_with(":mirror/"))
@@ -386,51 +693,45 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
         if (b.reverse_u)
           layers |= 2048;
         if (lit && !b.night_map.empty()) {
-          textures[Night] = material_view(f, b.night_map, mode);
+          bind(Night, b.night_map, mode);
           layers |= 1;
         }
         if (!b.light_map.empty() && b.light >= .5f) {
-          textures[Light] = material_view(f, b.light_map, mode, true);
+          bind(Light, b.light_map, mode, true);
           layers |= 2;
         }
         for (unsigned i = 0; i < 3 && i < b.extra_light_maps.size(); ++i) {
-          textures[Light1 + i] =
-              material_view(f, b.extra_light_maps[i], mode, true);
+          bind(Light1 + i, b.extra_light_maps[i], mode, true);
           layers |= 4096 << i;
         }
         if (!b.environment.empty() && b.reflection > 0) {
-          textures[Reflection] = material_view(f, b.environment, mode);
+          bind(Reflection, b.environment, mode);
           layers |= 4;
           if (!b.environment_mask.empty()) {
-            textures[ReflectionMask] =
-                material_view(f, b.environment_mask, mode, true);
+            bind(ReflectionMask, b.environment_mask, mode, true);
             layers |= 8;
           }
         }
         if (!b.transparency.empty()) {
-          textures[Alpha] = material_view(f, b.transparency, mode, true);
+          bind(Alpha, b.transparency, mode, true);
           layers |= 16;
         }
         if (!b.bump_map.empty() && b.bump != 0) {
-          textures[Bump] = material_view(f, b.bump_map, mode, true);
+          bind(Bump, b.bump_map, mode, true);
           layers |= 32;
         }
         if (!b.coverage_mask.empty()) {
-          textures[Coverage] =
-              material_view(f, b.coverage_mask, Sampling::Mask, true);
+          bind(Coverage, b.coverage_mask, Sampling::Mask, true);
           layers |= 64;
         }
         if (!b.detail_map.empty()) {
-          textures[Detail] = material_view(f, b.detail_map);
+          bind(Detail, b.detail_map, Sampling::Repeat);
           layers |= 128;
         }
       }
       auto params = cached.params;
       auto textures = cached.textures;
       params.world = draw.world;
-      params.world.m[12] -= camera.position.x;
-      params.world.m[13] -= camera.position.y;
-      params.world.m[14] -= camera.position.z;
       params.diffuse[0] *= draw.tint.x;
       params.diffuse[1] *= draw.tint.y;
       params.diffuse[2] *= draw.tint.z;
@@ -447,21 +748,114 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
         params.layers |= 1024;
       }
       // Authored blend/depth changes do not permit regrouping packets.
-      surface.add(packet, params, textures,
-                  {pass.blend, b.depth_test, packet.depth_write(pass.blend),
-                   !m.double_sided},
-                  f.batch_opaque_scenery);
+      const RasterState raster{pass.blend, b.depth_test,
+                               packet.depth_write(pass.blend), !m.double_sided};
+      if (slot && cached.files.stable && !(params.layers & 1024)) {
+        slot->variable =
+            !b.night_active && (!b.night_map.empty() ||
+                                dot(b.night_emission, b.night_emission) != 0);
+        if ((params.layers & ~2048) == 0 &&
+            (!indirect || indirect->retain(params))) {
+          const auto record = retained.singles++;
+          retained.entries.push_back(
+              {cached.files.data[0], textures[Albedo], raster, record});
+          slot->select(lit) = static_cast<Uint32>(retained.entries.size());
+          if (indirect) {
+            auto &range = retained.entries.back().geometry;
+            range = arena.resolve(packet.draw->mesh);
+            indirect->add_retained(packet, record, textures[Albedo], raster,
+                                   f.batch_opaque_scenery, range);
+            continue;
+          }
+          retained.direct.push_back(params);
+        } else if (indirect) {
+          // A table can change the indices of secondary maps every view.
+          // Reuse resolved files and parameters, then encode current slots.
+          const auto index = static_cast<Uint32>(retained.layered.size());
+          retained.layered.push_back({params, textures, cached.files});
+          retained.entries.push_back({nullptr, nullptr, raster, index});
+          slot->select(lit) = static_cast<Uint32>(retained.entries.size());
+        }
+      }
+      if (indirect)
+        indirect->add(packet, params, textures, raster, f.batch_opaque_scenery);
+      else {
+        params.world.m[12] -= camera.position.x;
+        params.world.m[13] -= camera.position.y;
+        params.world.m[14] -= camera.position.z;
+        surface.add(packet, params, textures, raster, f.batch_opaque_scenery);
+      }
     }
   }
   const auto calls = submit_world();
   static const bool report = SDL_getenv("OPENBUS_VULKAN_STATS") != nullptr;
-  if (report)
-    std::fprintf(stderr, "Vulkan %s packets=%zu indexed_draws=%zu\n",
-                 &camera == &f.camera ? "main" : "mirror",
-                 view.opaque.size() + view.transparent.size(), calls);
+  if (report) {
+    // Keep diagnostic walks outside the ordinary packet submission loop.
+    std::size_t fixed = 0, animated = 0, depth = 0, cull = 0, blend = 0;
+    std::size_t initial = 0, ranges = 0, long_run = 0, run = 0, n = 0,
+                stable = 0;
+    std::size_t limited = 0;
+    std::optional<RasterState> prior;
+    for (const auto &pass : view.passes) {
+      for (const auto &packet : view.packets(pass)) {
+        const auto &draw = *packet.draw;
+        auto *slot = retained.slot(packet);
+        const auto id =
+            slot ? slot->select(slot->variable && packet.night_enabled(e)) : 0;
+        if (id && retained.entries[id - 1].texture) {
+          if (!run)
+            ++ranges;
+          ++run;
+          ++stable;
+          long_run = std::max(long_run, run);
+          if (initial == n)
+            ++initial;
+        } else
+          run = 0;
+        ++n;
+        if (retained.prefix &&
+            &draw - f.draws.data() <
+                static_cast<std::ptrdiff_t>(retained.prefix->count)) {
+          ++fixed;
+          limited += !slot;
+        } else if (draw.source.layer == Layer::Roads ||
+                   draw.source.layer == Layer::Scenery)
+          ++animated;
+        const RasterState next{pass.blend, packet.layers().depth_test,
+                               packet.depth_write(pass.blend),
+                               !packet.material().double_sided};
+        if (prior) {
+          depth += prior->depth_write != next.depth_write ||
+                   prior->depth_test != next.depth_test;
+          cull += prior->cull != next.cull;
+          blend += prior->blend != next.blend;
+        }
+        prior = next;
+      }
+    }
+    std::fprintf(stderr,
+                 "Vulkan %s packets=%zu indexed_draws=%zu submissions=%zu "
+                 "retained=%zu table_hits=%zu"
+                 " fixed=%zu animated=%zu depth_changes=%zu cull_changes=%zu "
+                 "blend_changes=%zu"
+                 " singles=%zu first=%zu runs=%zu longest=%zu"
+                 " limited=%zu occluded=%zu repeated=%zu"
+                 " candidates=%zu groups=%zu partitions=%zu"
+                 " visibility_reused=%d order_reused=%d packets_copied=%d\n",
+                 &camera == &f.camera ? "main" : "mirror", count, calls,
+                 indirect ? indirect->submissions() : calls, reused,
+                 indirect ? indirect->table_hits() : 0, fixed, animated, depth,
+                 cull, blend, stable, initial, ranges, long_run, limited,
+                 view.occluded, indirect ? indirect->repeated() : 0,
+                 view.planning.candidates, view.planning.groups,
+                 view.planning.partitions, view.planning.reused_visibility,
+                 view.planning.reused_order, view.planning.copied_packets);
+  }
 }
 
 std::size_t Renderer::submit_world() {
+  if (indirect)
+    return indirect->draw();
   return surface.draw(
       [this](const Packet &packet, Uint32 count) { submit(packet, count); });
 }
@@ -536,9 +930,73 @@ void Renderer::effects(const Frame &f, const Camera &camera,
   }
 }
 
+void Renderer::indexed_ui(const Frame &f) {
+  const auto &mesh = *f.ui.mesh;
+  mesh.validate(f.width, f.height);
+  if (mesh.batches.empty())
+    return;
+  if (!ui_mesh)
+    ui_mesh = std::make_unique<UiResources>(gpu);
+  auto &ui = *ui_mesh;
+  ui.technique.sweep();
+  std::erase_if(ui.atlases,
+                [](const auto &pair) { return pair.second.owner.expired(); });
+  const auto upload = [&](BufferHandle &stream, BIND_FLAGS usage,
+                          const auto &items) {
+    const auto bytes = items.size() * sizeof(items[0]);
+    if (!stream || stream->GetDesc().Size < bytes)
+      stream = buffer(gpu, "Indexed UI stream", usage, std::bit_ceil(bytes));
+    write_buffer(gpu, stream, items.data(), bytes);
+  };
+  upload(ui.vertices, BIND_VERTEX_BUFFER, mesh.vertices);
+  upload(ui.indices, BIND_INDEX_BUFFER, mesh.indices);
+  vertices(ui.vertices);
+  gpu.commands->SetIndexBuffer(ui.indices, 0, transition);
+  for (const auto &batch : mesh.batches) {
+    ITextureView *texture;
+    if (batch.atlas) {
+      auto &atlas = ui.atlases[batch.atlas.get()];
+      if (atlas.owner.lock() != batch.atlas) {
+        atlas.upload(gpu, *batch.atlas, true, false);
+        atlas.owner = batch.atlas;
+      }
+      texture = atlas.view(images.samplers, Sampling::Edge);
+    } else {
+      texture = images.view(f, batch.image, Sampling::Edge);
+    }
+    const Rect clip{batch.left, batch.top, batch.right, batch.bottom};
+    gpu.commands->SetScissorRects(1, &clip, static_cast<Uint32>(width),
+                                  static_cast<Uint32>(height));
+    ui.technique.apply({2.f / static_cast<float>(width),
+                        -2.f / static_cast<float>(height),
+                        batch.atlas ? 0.f : 1.f, 0.f},
+                       {texture}, {.blend = true});
+    gpu.commands->DrawIndexed(
+        {batch.count, VT_UINT32, DRAW_FLAG_VERIFY_ALL, 1, batch.first});
+  }
+}
+
 void Renderer::interface(const Frame &f) {
   gpu.bind_primary(!has_background);
   overlay.begin();
+  overlay_runs.clear();
+  overlay_instances.clear();
+  if (f.ui.items.size() >= std::numeric_limits<Uint32>::max())
+    throw std::length_error("Overlay exceeds instance range");
+  overlay_instances.reserve(f.ui.items.size() + 1);
+  // Only consecutive primitives with the same image and topology may share
+  // a draw. Paint order matters for translucent roads, labels and panels.
+  const auto append = [&](const OverlayParams &params, ITextureView *image,
+                          Uint32 count, bool blend) OPENBUS_TRACE_LEAF {
+    if (overlay_runs.empty() || overlay_runs.back().image != image ||
+        overlay_runs.back().vertices != count ||
+        overlay_runs.back().blend != blend)
+      overlay_runs.push_back({image, count,
+                              static_cast<Uint32>(overlay_instances.size()), 0,
+                              blend});
+    ++overlay_runs.back().count;
+    overlay_instances.push_back(params);
+  };
   const Float2 viewport{static_cast<float>(width), static_cast<float>(height)};
   if (has_background) {
     // Rasterize world views with upward row coordinates so thin paint and
@@ -549,12 +1007,12 @@ void Renderer::interface(const Frame &f) {
     params.v[1] = params.extent[1] = viewport[1];
     params.viewport = viewport;
     params.mode = 3;
-    overlay.apply(params, {gpu.world_view()});
-    gpu.commands->Draw({4, DRAW_FLAG_VERIFY_ALL});
+    append(params, gpu.world_view(), 4, false);
   }
   using Kind = Overlay::Kind;
+  auto *white = images.white.view(images.samplers);
   for (const auto &item : f.ui.items) {
-    auto *image = images.white.view(images.samplers);
+    auto *image = white;
     int mode = 0;
     float x = item.x, y = item.y, ux = item.w, uy = 0, vx = 0, vy = item.h;
     float radius = 0;
@@ -619,28 +1077,44 @@ void Renderer::interface(const Frame &f) {
       vy = item.third.z - y;
       break;
     case Kind::Picture:
-      mode = 2;
-      image = images.view(f, item.texture);
+      mode = item.tile_uv[2] != 0 || item.tile_uv[3] != 0 ? 4 : 2;
+      // The map is painted in display-space UI colors, like the unbaked roads.
+      image = mode == 4 ? images.view(f, item.texture, Sampling::Edge, true)
+                        : images.view(f, item.texture);
       break;
     }
-    overlay.apply({{x, y},
-                   {ux, uy},
-                   {vx, vy},
-                   viewport,
-                   item.color,
-                   {ux, vy},
-                   radius,
-                   mode},
-                  {image}, {.blend = true});
-    gpu.commands->Draw(
-        {item.kind == Kind::Triangle ? 3u : 4u, DRAW_FLAG_VERIFY_ALL});
+    // An untinted tile uses the four tint channels for its UV transform.
+    append({{x, y},
+            {ux, uy},
+            {vx, vy},
+            viewport,
+            mode == 4 ? item.tile_uv : item.color,
+            {ux, vy},
+            radius,
+            mode},
+           image, item.kind == Kind::Triangle ? 3u : 4u, true);
   }
+  if (!overlay_instances.empty()) {
+    const auto bytes = overlay_instances.size() * sizeof(OverlayParams);
+    if (!overlay_buffer || overlay_buffer->GetDesc().Size < bytes)
+      overlay_buffer = buffer(gpu, "Overlay instances", BIND_VERTEX_BUFFER,
+                              std::bit_ceil(bytes));
+    write_buffer(gpu, overlay_buffer, overlay_instances.data(), bytes);
+    vertices(overlay_buffer);
+    for (const auto &run : overlay_runs) {
+      overlay.select_overlay({run.image}, run.blend);
+      gpu.commands->Draw(
+          {run.vertices, DRAW_FLAG_VERIFY_ALL, run.count, 0, run.first});
+    }
+  }
+  if (f.ui.mesh)
+    indexed_ui(f);
 }
 
-void Renderer::render_mirrors(const Frame &f, const Plan &plan) {
+void Renderer::render_mirrors(const Frame &f, std::span<const ViewPlan> views) {
   for (std::size_t i = 0; i < f.mirrors.size(); ++i) {
     const auto &mirror = f.mirrors[i];
-    if (!plan.mirrors[i].updated) {
+    if (!views[i].updated) {
       images.cache.at(mirror.texture).last = images.frame;
       continue;
     }
@@ -650,8 +1124,8 @@ void Renderer::render_mirrors(const Frame &f, const Plan &plan) {
     camera.up = -camera.up;
     mirror_targets.attach(images, mirror);
     background(f, camera, mirror.width, mirror.height);
-    draw_world(f, camera, plan.mirrors[i]);
-    effects(f, camera, plan.mirrors[i]);
+    draw_world(f, camera, views[i]);
+    effects(f, camera, views[i]);
   }
 }
 
@@ -664,7 +1138,14 @@ void Renderer::render_primary(const Frame &f, const ViewPlan &view) {
 
 Stats Renderer::render_scene(const Frame &f, bool cache) {
   frozen_valid = false;
-  const auto &plan = planner.prepare(f, mirrors.select(f));
+  const Plan *ready = nullptr;
+  if (worker && worker->frame) {
+    if (worker->frame != &f)
+      throw std::logic_error(
+          "Rendering a different frame during world preparation");
+    Planner::validate_images(f);
+  } else
+    ready = &planner.prepare(f, mirrors.select(f));
   gpu.begin(f.width, f.height);
   width = f.width;
   height = f.height;
@@ -673,13 +1154,21 @@ Stats Renderer::render_scene(const Frame &f, bool cache) {
   sky.sweep();
   weather.sweep();
   overlay.sweep();
-  std::erase_if(geometry,
-                [](const auto &item) { return item.second.owner.expired(); });
+  if (indirect) {
+    indirect->sweep();
+    indirect_shadow->sweep();
+    if (arena.sweep()) {
+      retained.prefix.reset();
+      indirect->reset_prefix(0);
+    }
+  } else
+    std::erase_if(geometry,
+                  [](const auto &item) { return item.second.owner.expired(); });
   images.set_mipmaps(f.mipmaps);
-  images.sweep();
+  images.sweep(&f);
+  images.stage_upcoming(f);
+  retained.begin(f, images, indirect.get());
   fonts.sweep();
-  images.prefetch(f, plan);
-  Stats stats = plan.stats();
   const bool overlay_only =
       !f.environment.sky_enabled && !f.environment.shadows &&
       f.environment.rain <= .001f && f.draws.empty() && f.mirrors.empty() &&
@@ -694,15 +1183,53 @@ Stats Renderer::render_scene(const Frame &f, bool cache) {
           ->SetSampler(images.samplers.comparison);
     }
     light_vp = sun_matrix(f, true);
-    if (f.environment.shadows)
-      shadow_map(f, plan);
-    if (!f.mirrors.empty())
-      render_mirrors(f, plan);
+  }
+  // On a warm frame the caster list is usable while the planner finishes
+  // colour packet ordering. Cold frames still collect the complete texture
+  // batch first, including textures visible only in mirrors.
+  bool early_shadow = false, early_mirrors = false;
+  if (!ready && f.environment.shadows && images.skip_prefetch(f)) {
+    if (const auto casters = worker->wait_for_casters()) {
+      shadow_map(f, *casters);
+      early_shadow = true;
+      // Bounds and the current frame are immutable after publication.
+      // Keep read-ahead and all mirror draws on the device thread, in the
+      // same order as a complete plan, while the primary view finishes.
+      images.read_ahead(f, planner);
+      if (!f.mirrors.empty()) {
+        const auto views = worker->wait_for_mirrors();
+        if (!views.empty()) {
+          render_mirrors(f, views);
+          early_mirrors = true;
+        }
+      }
+    }
+  }
+  if (!ready) {
+    worker->wait_for_world();
+    if (worker->failure) {
+      mirrors.reset();
+      std::rethrow_exception(worker->failure);
+    }
+    ready = worker->result;
+  }
+  const auto &plan = *ready;
+  if (!early_shadow) {
+    images.prefetch(f, plan);
+    images.read_ahead(f, planner);
+  }
+  Stats stats = plan.stats();
+  if (has_background) {
+    if (f.environment.shadows && !early_shadow)
+      shadow_map(f, plan.casters);
+    if (!early_mirrors && !f.mirrors.empty())
+      render_mirrors(f, plan.mirrors);
     render_primary(f, plan.main);
   }
+  images.finish_world();
   interface(f);
   frozen_valid = cache;
-  stats.resident_meshes = geometry.size();
+  stats.resident_meshes = indirect ? arena.size() : geometry.size();
   stats.textures = images.size();
   stats.missing_textures = images.errors;
   return stats;

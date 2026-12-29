@@ -585,6 +585,79 @@ void profiles(const Content& content) {
     check(vm.locals.empty() && vm.system.size()==1,"traffic wrote to the player's VM");
 }
 
+void approaching_profiles(const Content& content) {
+    Mixer staged(content,content.require("pa.bus"));
+    Mixer direct(content,content.require("pa.bus"));
+    for(auto* mixer : {&staged,&direct})
+        mixer->configure({});
+    const auto before=staged.stats();
+    const auto stage=[&](const fs::path& file) {
+        const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while(!staged.prefetch_profile(file)) {
+            check(std::chrono::steady_clock::now()<end,"profile reader did not complete");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    const auto train=content.require("Vehicles/Rail/train.ovh");
+    const auto wheel=content.require("Vehicles/Rail/wheel.ovh");
+    const auto coach=content.require("Vehicles/BR146_X10/DBpza780.ovh");
+    // Stage in the opposite order to demand, including two scripts using
+    // one graph. An unreadable file must not claim an ID or record an error.
+    staged.prefetch_profile("../escaped.ovh");
+    stage(coach);
+    stage(wheel);
+    stage("Vehicles/Rail/missing.ovh");
+    stage(train);
+    check(staged.stats().profiles==0 && !staged.stats().profile_errors &&
+          !staged.stats().traffic_script_errors && staged.stats().loaded==before.loaded &&
+          staged.stats().bytes==before.bytes && staged.stats().missing==before.missing,
+          "a hint published audio state before demand");
+    const auto demand=[&](const fs::path& file, ScriptPolicy policy=ScriptPolicy::Installed) {
+        const auto id=staged.profile(file,policy);
+        check(id==direct.profile(file,policy),"read-ahead changed profile identity");
+        const auto& a=staged.stats();
+        const auto& b=direct.stats();
+        check(a.loaded==b.loaded && a.missing==b.missing && a.bytes==b.bytes &&
+              a.profiles==b.profiles && a.profile_errors==b.profile_errors &&
+              a.traffic_script_errors==b.traffic_script_errors,
+              "read-ahead changed a clip budget or diagnostic");
+        return id;
+    };
+    const auto driver=demand(train);
+    check(driver && staged.prefetch_profile(train) && demand("Vehicles/Rail/train.ovh")==driver,
+          "repeated prepared profile or canonical alias");
+    check(demand("Vehicles/Rail/missing.ovh") && staged.stats().traffic_script_errors==1,
+          "bad prepared controller lost its shared graph");
+    const auto rolling=demand(wheel);
+    check(rolling && !demand(coach,ScriptPolicy::Strict) && demand(coach) &&
+          !demand("../escaped.ovh"),"profile read policy or containment");
+    check(staged.stats().profiles_prefetched==4 && !direct.stats().profiles_prefetched,
+          "only completed matching profile requests count as read-ahead");
+    check(staged.stats().loaded==before.loaded+1,"a shared WAV was decoded into multiple live clips");
+    std::array actors{Mobile{1,false,Mat4::translation({4,0,0}),5,1,false,driver,true,true},
+                      Mobile{2,false,Mat4::translation({-4,0,0}),5,1,false,rolling,true,false}};
+    Scene scene;
+    scene.traffic=actors;
+    Machine vm;
+    std::array<float,9600> a{},b{};
+    bool heard_train=false;
+    for(int i=0;i<7;++i) {
+        vm.system["gettime"]=float(i)*.02f;
+        staged.update(vm,{},false,1,false,scene);
+        direct.update(vm,{},false,1,false,scene);
+        staged.render(a);
+        direct.render(b);
+        check(a==b,"a prepared profile changed mixed samples");
+        heard_train|=a[4097]>.04f;
+    }
+    check(heard_train,"prepared rail script did not trigger");
+    // Demand can win a race with the reader. Destruction may also happen
+    // while a request is waiting, for instance on a change of service.
+    staged.prefetch_profile("Vehicles/Rail/road.ovh");
+    check(demand("Vehicles/Rail/road.ovh")!=0,"immediate demand after a profile hint");
+    staged.prefetch_profile("traffic.bus");
+}
+
 void traffic_alerts(const Content& content) {
     Mixer mixer(content,content.require("pa.bus"));
     mixer.configure({});
@@ -867,6 +940,7 @@ int main(int argc, char** argv) try {
     scenery(content);
     scenery_alias(directory);
     profiles(content);
+    approaching_profiles(content);
     script_cadence(content);
     traffic_alerts(content);
     doppler(content);

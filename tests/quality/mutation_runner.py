@@ -15,12 +15,12 @@ def catalog(root, suite):
     folder = root / "tests/quality"
     groups = []
     if suite in ("core", "all"):
-        groups.append({"domain": "core", "targets": ["script-test", "omsi-core"],
-                       "tests": ["script", "quality-data"], "desktop": False,
+        groups.append({"domain": "core", "targets": ["script-test", "script-benchmark", "omsi-core"],
+                       "tests": ["script", "script-repeatability", "quality-data"], "desktop": False,
                        "mutations": json.loads((folder / "mutations.json").read_text(encoding="utf-8"))})
     if suite in ("render", "all"):
-        groups.append({"domain": "render", "targets": ["plan-test", "display-test"],
-                       "tests": ["render-plan", "display"], "desktop": True,
+        groups.append({"domain": "render", "targets": ["plan-test", "plan-benchmark", "display-test"],
+                       "tests": ["render-plan", "render-repeatability", "display", "display-direct"], "desktop": True,
                        "mutations": json.loads((folder / "render_mutations.json").read_text(encoding="utf-8"))})
     if suite in ("systems", "desktop", "all"):
         configured = json.loads((folder / "system_mutations.json").read_text(encoding="utf-8"))
