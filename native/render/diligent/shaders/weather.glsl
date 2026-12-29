@@ -6,4 +6,5 @@ layout(std140, binding=0) uniform Params {
     vec3 vehicleForward; float amount;
     vec3 wind; bool snow;
     bool hasSprite;
+    float snowEffect; float snowSize;
 };

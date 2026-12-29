@@ -194,6 +194,13 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--ui-scale",
         "--supersampling",
         "--no-supersampling",
+        "--smaa", "--no-smaa", "--smaa-threshold", "--smaa-steps",
+        "--taa", "--ao", "--ao-radius", "--screen-wetness", "--reflection-range",
+        "--gi", "--gi-radius", "--auto-exposure", "--exposure-speed",
+        "--cascades", "--no-cascades", "--cascade-extent",
+        "--hdr", "--no-hdr", "--exposure", "--bloom", "--bloom-threshold",
+        "--bloom-radius", "--surface-wetness", "--scattering", "--height-fog", "--fog-height",
+        "--snow-effect", "--snow-size",
         "--edge-aa",
         "--no-edge-aa",
         "--fsr1",
@@ -597,6 +604,56 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.ui_scale = parse_number(k, next(), 75, 150);
     else if (k == "--supersampling" || k == "--no-supersampling")
       o.supersampling = k == "--supersampling";
+    else if (k == "--smaa" || k == "--no-smaa")
+      o.smaa = k=="--smaa";
+    else if (k == "--smaa-threshold")
+      o.smaa_threshold = scalar(.05f,.25f);
+    else if (k == "--smaa-steps")
+      o.smaa_steps = parse_number(k,next(),4,32);
+    else if (k == "--taa")
+      o.taa = scalar(0,.95f);
+    else if (k == "--ao")
+      o.ao = scalar();
+    else if (k == "--ao-radius")
+      o.ao_radius = scalar(.25f,5);
+    else if (k == "--screen-wetness")
+      o.screen_wetness = scalar();
+    else if (k == "--reflection-range")
+      o.reflection_range = scalar(4,40);
+    else if (k == "--gi")
+      o.gi = scalar();
+    else if (k == "--gi-radius")
+      o.gi_radius = scalar(.5f,8);
+    else if (k == "--auto-exposure")
+      o.auto_exposure = scalar();
+    else if (k == "--exposure-speed")
+      o.exposure_speed = scalar(.25f,4);
+    else if (k == "--cascades" || k == "--no-cascades")
+      o.cascades = k == "--cascades";
+    else if (k == "--cascade-extent")
+      o.cascade_extent = scalar(8, 48);
+    else if (k == "--hdr" || k == "--no-hdr")
+      o.hdr = k == "--hdr";
+    else if (k == "--exposure")
+      o.exposure = scalar(-4, 4);
+    else if (k == "--bloom")
+      o.bloom = scalar();
+    else if (k == "--bloom-threshold")
+      o.bloom_threshold = scalar(0, 4);
+    else if (k == "--bloom-radius")
+      o.bloom_radius = scalar(1, 16);
+    else if (k == "--surface-wetness")
+      o.wetness = scalar();
+    else if (k == "--scattering")
+      o.scattering = scalar();
+    else if (k == "--height-fog")
+      o.height_fog = scalar();
+    else if (k == "--fog-height")
+      o.fog_height = scalar(5, 100);
+    else if (k == "--snow-effect")
+      o.snow_effect = scalar();
+    else if (k == "--snow-size")
+      o.snow_size = scalar(.5f, 2);
     else if (k == "--edge-aa" || k == "--no-edge-aa")
       o.edge_aa = k == "--edge-aa";
     else if (k == "--dlss" || k == "--no-dlss")
@@ -699,12 +756,14 @@ Options Options::parse(std::span<const std::string_view> args) {
         o.sheet = Sheet::Weather;
       else if (sheet == "settings" || sheet == "settings-general" ||
                sheet == "settings-mirrors" || sheet == "settings-sound" ||
-               sheet == "settings-traffic") {
+               sheet == "settings-traffic" || sheet == "settings-effects" || sheet == "settings-post-effects") {
         o.sheet = Sheet::Settings;
         o.settings_tab = sheet == "settings-general"   ? SettingsTab::General
                          : sheet == "settings-mirrors" ? SettingsTab::Mirrors
                          : sheet == "settings-sound"   ? SettingsTab::Sound
                          : sheet == "settings-traffic" ? SettingsTab::Traffic
+                         : sheet == "settings-effects" ? SettingsTab::Effects
+                         : sheet == "settings-post-effects" ? SettingsTab::PostEffects
                                                        : SettingsTab::Graphics;
       } else if (sheet == "inspector")
         o.sheet = Sheet::Inspector;
@@ -722,7 +781,7 @@ Options Options::parse(std::span<const std::string_view> args) {
         throw std::invalid_argument(
             "choose --sheet timetable, destination, report, equipment, doors, "
             "climate, weather, maintenance, settings, settings-general, "
-            "settings-mirrors, settings-sound, settings-traffic, save, load, "
+            "settings-mirrors, settings-sound, settings-traffic, settings-effects, settings-post-effects, save, load, "
             "drivers, "
             "duties, inspector, actions, labels or pause");
     } else if (k == "--size") {
@@ -1390,7 +1449,7 @@ Presentation
   --sheet NAME               Open timetable, destination, report, equipment, doors,
                              climate, weather, maintenance, settings (graphics),
                              settings-general, settings-mirrors, settings-sound,
-                             settings-traffic, save,
+                             settings-traffic, settings-effects, settings-post-effects, save,
                              load, drivers, duties, inspector, actions, labels or pause
   --terminal                 Show the live IBIS or EFAD console and printer
   --list-inputs              Enumerate SDL devices without opening a map
@@ -1439,6 +1498,23 @@ Presentation
   --anisotropy 1..16        Maximum texture anisotropy (default 8)
   --render-scale 50..200    World resolution percentage (default 100)
   --supersampling / --no-supersampling  2x supersampling (default off)
+  --smaa / --no-smaa          SMAA 1x (default off)
+  --smaa-threshold 0.05..0.25 --smaa-steps 4..32
+  --taa 0..0.95              Native temporal history weight (default off)
+  --ao 0..1 --ao-radius 0.25..5
+  --screen-wetness 0..1 --reflection-range 4..40
+  --gi 0..1 --gi-radius 0.5..8
+  --auto-exposure 0..1 --exposure-speed 0.25..4
+  --cascades / --no-cascades  Two cascaded shadow maps (default off)
+  --cascade-extent 8..48     Near cascade radius in metres
+  --hdr / --no-hdr           Floating-point HDR world with filmic tone mapping (default off)
+  --exposure EV              HDR exposure compensation (-4 to 4)
+  --bloom 0..1               Highlight diffusion (default 0)
+  --bloom-threshold 0..4 --bloom-radius 1..16
+  --surface-wetness 0..1     Enhanced weather-driven ground wetness (default 0)
+  --scattering 0..1          Atmospheric light scattering (default 0)
+  --height-fog 0..1 --fog-height 5..100
+  --snow-effect 0..1 --snow-size 0.5..2
   --edge-aa / --no-edge-aa   Spatial edge smoothing (default off)
   --frame-generation / --no-frame-generation
                              AMD FSR 3 frame generation, optional SDK (default off)

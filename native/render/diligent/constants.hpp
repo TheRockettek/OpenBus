@@ -37,10 +37,13 @@ struct alignas(16) Lighting {
   std::array<Color, max_contact_shadows> contact_center, contact_shape,
       contact_strength;
   Point3 camera_origin;
+  alignas(16) Color enhancement; // wetness, scattering, fog density, height
+  float fog_ground, cascade_scale;
 };
 static_assert(offsetof(Lighting, light_position) == 272 &&
               offsetof(Lighting, camera_origin) == 2448 &&
-              sizeof(Lighting) == 2464);
+              offsetof(Lighting, enhancement) == 2464 &&
+              sizeof(Lighting) == 2496);
 
 struct alignas(16) SurfaceParams {
   Color diffuse;
@@ -83,7 +86,7 @@ struct alignas(16) MotionParams {
   float repeat_scale, opacity, alpha_reference = cutout_reference;
   Flag cutout, reverse_u, use_alpha_map, use_coverage, use_border;
   Color border;
-  Flag valid, transparent, blended, reserved;
+  Flag valid, transparent, blended, surface_flags;
   Float2 jitter;
 };
 static_assert(offsetof(MotionParams, border) == 304 &&
@@ -110,6 +113,7 @@ struct alignas(16) SkyParams {
   Point3 cloud_origin;
   Flag has_clouds;
   Flag solid_cloud;
+  float scattering;
 };
 static_assert(sizeof(SkyParams) == 224);
 
@@ -158,6 +162,7 @@ struct alignas(16) WeatherParams {
   Point3 wind;
   Flag snow;
   Flag has_sprite;
+  float snow_effect, snow_size;
 };
 static_assert(sizeof(WeatherParams) == 160);
 

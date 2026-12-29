@@ -70,6 +70,7 @@ template <class Params> class Indirect : private Program {
 
 public:
   using Textures = std::array<dg::ITextureView *, slot_count>;
+  using Program::enhancement;
   Indirect(const Context &, MeshArena &);
   void begin(std::size_t count, dg::ITextureView *white,
              dg::ITextureView *depth = nullptr, const Lighting *lights = nullptr);

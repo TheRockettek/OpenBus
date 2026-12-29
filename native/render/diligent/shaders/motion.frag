@@ -22,5 +22,5 @@ void main(){
     vec2 previousNDC=previousClip.xy/max(previousClip.w,.00001);
     valid=valid && all(lessThanEqual(abs(previousNDC),vec2(1.)));
     vec2 velocity=(previousNDC-currentClip.xy/currentClip.w)*params.extent*vec2(.5,-.5);
-    field=vec4(valid?velocity:vec2(0.),gl_FragCoord.z,valid?1.:0.);
+    field=vec4(valid?velocity:vec2(0.),gl_FragCoord.z,(valid?1.:0.)+((params.reservedFlags&1)!=0? .125:0.)+((params.reservedFlags&2)!=0? .25:0.));
 }

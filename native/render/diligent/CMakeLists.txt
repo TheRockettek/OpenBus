@@ -15,14 +15,18 @@ endif()
 set(shader_headers)
 set(openbus_texture_slots 512)
 set(openbus_packet_bits 18)
-foreach(program surface shadow sky stars particle flare weather overlay ui_mesh fsr motion temporal_inputs indirect_surface indirect_shadow)
+foreach(program surface shadow sky stars particle flare weather overlay ui_mesh fsr motion temporal_inputs post meter smaa_edges smaa_weights smaa_blend indirect_surface indirect_shadow enhanced_surface enhanced_indirect_surface enhanced_sky enhanced_weather enhanced_overlay)
     foreach(stage vert frag)
-        string(REGEX REPLACE "^indirect_" "" base "${program}")
+        string(REGEX REPLACE "^enhanced_" "" base_program "${program}")
+        string(REGEX REPLACE "^indirect_" "" base "${base_program}")
         set(source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${base}.${stage}")
         set(definitions)
-        if(program MATCHES "^indirect_")
+        if(program MATCHES "^enhanced_")
+            list(APPEND definitions -DOPENBUS_ENHANCED=1)
+        endif()
+        if(base_program MATCHES "^indirect_")
             list(APPEND definitions --target-env vulkan1.1 "-DOPENBUS_TEXTURE_SLOTS=${openbus_texture_slots}")
-            if(program STREQUAL "indirect_surface")
+            if(base_program STREQUAL "indirect_surface")
                 list(APPEND definitions "-DOPENBUS_PACKET_BITS=${openbus_packet_bits}")
             endif()
             if(stage STREQUAL "vert")
@@ -42,7 +46,11 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/shaders/fsr1/LICENSE.txt"
     "${CMAKE_BINARY_DIR}/fsr-licenses/LICENSE.txt" COPYONLY)
 install(DIRECTORY "${CMAKE_BINARY_DIR}/fsr-licenses" DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 
-add_library(omsi_graphics device.cpp resources.cpp pipelines.cpp context.cpp indirect.cpp dlss.cpp fsr3.cpp xess.cpp
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/shaders/smaa/LICENSE.txt"
+    "${CMAKE_BINARY_DIR}/smaa-licenses/LICENSE.txt" COPYONLY)
+install(DIRECTORY "${CMAKE_BINARY_DIR}/smaa-licenses" DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+
+add_library(omsi_graphics smaa.cpp device.cpp resources.cpp pipelines.cpp context.cpp indirect.cpp dlss.cpp fsr3.cpp xess.cpp
     ../../platform/diligent_desktop.cpp ${shader_headers})
 target_compile_definitions(omsi_graphics PRIVATE OPENBUS_TEXTURE_SLOTS=${openbus_texture_slots}
     OPENBUS_PACKET_BITS=${openbus_packet_bits})

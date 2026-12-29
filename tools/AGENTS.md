@@ -12,8 +12,8 @@ Resolve inputs from explicit paths. Keep generated outputs separate from origina
 
 ## Work Guidance
 
-- Include native CMake helpers, Vulkan GLSL stages and shared includes, and root build launchers in the rebuildable source inventory.
-- tools/package_windows.py reads Windows x64 imports with GNU or LLVM objdump and packages runtime dependencies and notices. Include staged DiligentCore, Dear ImGui and AMD FSR 1 notices when built. Supply runtime dependency folders explicitly.
+- Include native CMake helpers, Vulkan GLSL stages and shared includes, pinned SMAA source and lookup data, and root build launchers in the rebuildable source inventory. Decode the upstream Latin-1 SMAA shader only for the manual viewer; preserve its bytes in archives.
+- tools/package_windows.py reads Windows x64 imports with GNU or LLVM objdump and packages runtime dependencies and notices. Include staged DiligentCore, Dear ImGui and AMD FSR 1 and SMAA notices when built. Supply runtime dependency folders explicitly.
 
 ## Verification
 

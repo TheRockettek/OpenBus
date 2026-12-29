@@ -353,7 +353,7 @@ void startup_menu() {
         // repeats the selected label alongside current and default values.
         std::vector<std::string> labels;
         const dialog::Layout form(width,height,960,582);
-        for (int page=0;page<5;++page) {
+        for (int page=0;page<=static_cast<int>(SettingsTab::PostEffects);++page) {
             for (const auto& op:f.ui.items) {
                 if (op.kind!=render::Overlay::Kind::Text ||
                     !form.inside({20,60,920,398},op.x,op.y)) continue;
@@ -441,6 +441,24 @@ void setting_profiles() {
           configured.minimap_buildings && configured.baked_minimap && configured.batch_opaque_scenery &&
           configured.adaptive_traffic && configured.mirror_range==350 && configured.static_occlusion,
           "driving aid, scenery, mirror and traffic preferences round trip");
+    const auto vanilla_effects=Options{}.graphics_effects();
+    check(!vanilla_effects.hdr && !vanilla_effects.cascades && !vanilla_effects.smaa &&
+          !vanilla_effects.screen_space() && vanilla_effects.auto_exposure==0 && vanilla_effects.bloom==0 &&
+          vanilla_effects.wetness==0 && vanilla_effects.scattering==0 &&
+          vanilla_effects.height_fog==0 && vanilla_effects.snow==0,
+          "world enhancements default off");
+    const auto enhanced=Options::parse(std::to_array<std::string_view>({
+        "--hdr","--exposure","1.25","--bloom",".4","--surface-wetness",".5",
+        "--scattering",".7","--height-fog",".2","--snow-effect",".8",
+        "--smaa","--smaa-steps","24","--cascades","--taa",".85","--ao",".5",
+        "--screen-wetness",".6","--gi",".3","--auto-exposure",".8"}));
+    Preferences::current(enhanced).save(content,saved);
+    check(Preferences::read(saved).values.graphics_effects()==enhanced.graphics_effects(),
+          "world enhancements preference round trip");
+    const auto threshold=std::ranges::find(preferences(),"smaa-threshold",&Preference::name);
+    const auto bloom_strength=std::ranges::find(preferences(),"bloom",&Preference::name);
+    check(threshold->display(enhanced)=="0.100" && bloom_strength->display(enhanced)=="40 %" &&
+          bloom_strength->display(Options{})=="Off","fine-grained graphics settings display");
     auto cadence=Options::parse(std::array<std::string_view,8>{
         "--ai-script-interval","3","--ai-script-near","35",
         "--scenery-script-interval","4","--scenery-script-near","80"});
@@ -887,7 +905,8 @@ void parsing() {
     check(parse({"--sheet","settings-traffic"}).settings_tab==SettingsTab::Traffic &&
           parse({"--sheet","settings-mirrors"}).settings_tab==SettingsTab::Mirrors &&
           parse({"--sheet","settings-sound"}).settings_tab==SettingsTab::Sound &&
-          parse({"--sheet","settings-general"}).settings_tab==SettingsTab::General,
+          parse({"--sheet","settings-general"}).settings_tab==SettingsTab::General &&
+          parse({"--sheet","settings-effects"}).settings_tab==SettingsTab::Effects,
           "direct preferences tabs");
     const auto culling=parse({"--min-object-size","0.013","--min-mirror-object-size","0.046","--mirror-min-pixels","3","--max-complexity","2"});
     check(close(culling.min_object_size,.013f) && close(culling.min_mirror_object_size,.046f) && culling.mirror_min_pixels==3 && culling.max_complexity==2,"independent graphics culling options");

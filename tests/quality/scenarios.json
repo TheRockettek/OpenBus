@@ -996,6 +996,58 @@
       "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20"]
     },
     {
+      "id": "kowloon-enhanced-lighting",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--hdr", "--bloom", ".35", "--scattering", ".5", "--height-fog", ".15"]
+    },
+    {
+      "id": "kowloon-rain-reference",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--rain", ".7", "--precipitation", "rain", "--wetness", ".8"]
+    },
+    {
+      "id": "kowloon-rain-enhanced",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--rain", ".7", "--precipitation", "rain", "--wetness", ".8", "--surface-wetness", ".7"]
+    },
+    {
+      "id": "grundorf-snow-reference",
+      "args": ["--map", "Grundorf", "--camera", "cab", "--rain", ".7", "--precipitation", "snow"]
+    },
+    {
+      "id": "grundorf-snow-enhanced",
+      "args": ["--map", "Grundorf", "--camera", "cab", "--rain", ".7", "--precipitation", "snow", "--snow-effect", ".8", "--snow-size", "1.2"]
+    },
+    {
+      "id": "kowloon-cascades",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--cascades"]
+    },
+    {
+      "id": "kowloon-smaa",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--smaa"]
+    },
+    {
+      "id": "kowloon-taa",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--taa", ".85"]
+    },
+    {
+      "id": "kowloon-ao-gi",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--ao", ".6", "--gi", ".4"]
+    },
+    {
+      "id": "kowloon-screen-wetness",
+      "map_case": "kowloon-cab",
+      "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--rain", ".7", "--precipitation", "rain", "--wetness", ".8", "--screen-wetness", ".7"]
+    },
+    {
+      "id": "grundorf-exposure",
+      "args": ["--map", "Grundorf", "--camera", "cab", "--auto-exposure", "1"]
+    },
+    {
       "id": "kowloon-ui-baked",
       "map_case": "kowloon-cab",
       "args": ["--autodrive", "--buses", "50", "--passenger-factor", "20", "--baked-minimap"]

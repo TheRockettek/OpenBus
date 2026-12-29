@@ -4,6 +4,6 @@ layout(std140,binding=0) uniform Params {
     float repeatScale, opacity, alphaReference;
     bool cutout, reverseU, useAlphaMap, useCoverage, useBorder;
     vec4 border;
-    bool valid, transparent, blended; int reserved;
+    bool valid, transparent, blended; int reservedFlags;
     vec2 jitter;
 } params;

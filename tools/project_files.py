@@ -20,6 +20,10 @@ FIXTURES = {
     "tests/vehicle/manual.osc", "tests/vehicle/middle.bus", "tests/vehicle/tail.bus",
     "tests/vehicle/test.bus", "tests/vehicle/test.osc",
     "native/render/diligent/shaders/fsr1/LICENSE.txt",
+    "native/render/diligent/shaders/smaa/LICENSE.txt",
+    "native/render/diligent/shaders/smaa/SMAA.hlsl",
+    "native/render/diligent/shaders/smaa/AreaTex.h",
+    "native/render/diligent/shaders/smaa/SearchTex.h",
     "docs/early-test-writes.tsv", "tools/win32-abi.tsv", "tools/browser.html",
     "tools/manual.html", "tools/form_view.html",
 }
@@ -45,4 +49,7 @@ def project_files(manual=False):
 def source_texts():
     for name, file in project_files():
         if (file.suffix != ".md" and name != ".gitignore") or name == "tests/quality/README.md":
-            yield name, file.read_text(encoding="utf-8")
+            # The pinned upstream shader contains Latin-1 annotation bytes.
+            # Preserve the distributed source bytes and decode only for the viewer.
+            encoding = "latin-1" if name == "native/render/diligent/shaders/smaa/SMAA.hlsl" else "utf-8"
+            yield name, file.read_text(encoding=encoding)

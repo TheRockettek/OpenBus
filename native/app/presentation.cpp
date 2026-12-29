@@ -1572,6 +1572,7 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
   f.render_scale = sim.options.render_scale;
   f.supersampling = sim.options.supersampling;
   f.edge_aa = sim.options.edge_aa;
+  f.effects = sim.options.graphics_effects();
   f.fsr1 = sim.options.fsr1;
   f.motion_vectors = sim.options.motion_vectors;
   f.temporal_upscaler = sim.options.temporal_upscaler;

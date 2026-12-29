@@ -12,6 +12,8 @@ Follow README.md here. Read and write JSON manifests, reports and logs as explic
 
 ## Work Guidance
 
+- Use driving enhancement scenarios to compare HDR/bloom/atmosphere, cascaded shadows, SMAA, TAA, AO/GI, rainfall surface and screen-space wetness, exposure and snow. Pair rain and snow runs with matching-weather controls. Keep GPU and host samples and compare default cases against the pre-change baseline.
+
 - Select an explicit CMake toolchain preset for Windows mutation campaigns. Initialize the Clang-cl environment before selecting its preset.
 
 - Use separate immutable capture references for each operating system, graphics driver and renderer.

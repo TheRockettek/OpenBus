@@ -6,6 +6,16 @@
 namespace openbus::render::diligent {
 using namespace Diligent;
 namespace {
+#include "enhanced_indirect_surface.frag.h"
+#include "enhanced_indirect_surface.vert.h"
+#include "enhanced_overlay.frag.h"
+#include "enhanced_overlay.vert.h"
+#include "enhanced_sky.frag.h"
+#include "enhanced_sky.vert.h"
+#include "enhanced_surface.frag.h"
+#include "enhanced_surface.vert.h"
+#include "enhanced_weather.frag.h"
+#include "enhanced_weather.vert.h"
 #include "flare.frag.h"
 #include "flare.vert.h"
 #include "fsr.frag.h"
@@ -14,16 +24,26 @@ namespace {
 #include "indirect_shadow.vert.h"
 #include "indirect_surface.frag.h"
 #include "indirect_surface.vert.h"
+#include "meter.frag.h"
+#include "meter.vert.h"
 #include "motion.frag.h"
 #include "motion.vert.h"
 #include "overlay.frag.h"
 #include "overlay.vert.h"
 #include "particle.frag.h"
 #include "particle.vert.h"
+#include "post.frag.h"
+#include "post.vert.h"
 #include "shadow.frag.h"
 #include "shadow.vert.h"
 #include "sky.frag.h"
 #include "sky.vert.h"
+#include "smaa_blend.frag.h"
+#include "smaa_blend.vert.h"
+#include "smaa_edges.frag.h"
+#include "smaa_edges.vert.h"
+#include "smaa_weights.frag.h"
+#include "smaa_weights.vert.h"
 #include "stars.frag.h"
 #include "stars.vert.h"
 #include "surface.frag.h"
@@ -40,7 +60,23 @@ struct Stages {
   std::span<const std::uint32_t> vertex, fragment;
 };
 
-Stages stages(Pass pass) {
+Stages stages(Pass pass, bool enhanced = false) {
+  if (enhanced) {
+    switch (pass) {
+    case Pass::Surface:
+      return {"Enhanced surface", enhanced_surface_vert, enhanced_surface_frag};
+    case Pass::IndirectSurface:
+      return {"Enhanced indirect surface", enhanced_indirect_surface_vert,
+              enhanced_indirect_surface_frag};
+    case Pass::Sky:
+      return {"Enhanced sky", enhanced_sky_vert, enhanced_sky_frag};
+    case Pass::Weather:
+      return {"Enhanced precipitation", enhanced_weather_vert,
+              enhanced_weather_frag};
+    default:
+      throw std::logic_error("Unsupported enhanced shader variant");
+    }
+  }
   switch (pass) {
   case Pass::Surface:
     return {"Surface", surface_vert, surface_frag};
@@ -62,12 +98,24 @@ Stages stages(Pass pass) {
     return {"Precipitation", weather_vert, weather_frag};
   case Pass::Overlay:
     return {"Overlay", overlay_vert, overlay_frag};
+  case Pass::EnhancedOverlay:
+    return {"Enhanced overlay", enhanced_overlay_vert, enhanced_overlay_frag};
   case Pass::UiMesh:
     return {"Indexed UI", ui_mesh_vert, ui_mesh_frag};
   case Pass::Fsr:
     return {"FidelityFX FSR 1", fsr_vert, fsr_frag};
   case Pass::Motion:
     return {"Temporal motion and depth", motion_vert, motion_frag};
+  case Pass::SmaaEdges:
+    return {"SMAA edge detection", smaa_edges_vert, smaa_edges_frag};
+  case Pass::SmaaWeights:
+    return {"SMAA blend weights", smaa_weights_vert, smaa_weights_frag};
+  case Pass::SmaaBlend:
+    return {"SMAA neighborhood blend", smaa_blend_vert, smaa_blend_frag};
+  case Pass::Post:
+    return {"Screen-space effects", post_vert, post_frag};
+  case Pass::Meter:
+    return {"Exposure meter", meter_vert, meter_frag};
   case Pass::TemporalInputs:
     return {"Temporal inputs", temporal_inputs_vert, temporal_inputs_frag};
   }
@@ -150,6 +198,7 @@ InputLayoutDesc layout(Pass pass) {
   case Pass::Particle:
     return {particles, std::size(particles)};
   case Pass::Overlay:
+  case Pass::EnhancedOverlay:
     return {overlay, std::size(overlay)};
   case Pass::UiMesh:
     return {ui_mesh, std::size(ui_mesh)};
@@ -168,8 +217,8 @@ Program::Program(const Context &context, Pass type, std::size_t bytes,
   vertex = shader(gpu, name, SHADER_TYPE_VERTEX, code.vertex);
   fragment = shader(gpu, name, SHADER_TYPE_PIXEL, code.fragment);
   if (pass != Pass::Surface && pass != Pass::Shadow && pass != Pass::Overlay &&
-      pass != Pass::IndirectSurface && pass != Pass::IndirectShadow &&
-      pass != Pass::Motion)
+      pass != Pass::EnhancedOverlay && pass != Pass::IndirectSurface &&
+      pass != Pass::IndirectShadow && pass != Pass::Motion)
     constants = buffer(gpu, name, BIND_UNIFORM_BUFFER, bytes);
   if (pass == Pass::Surface || pass == Pass::IndirectSurface) {
     block_size += surface_tail;
@@ -195,7 +244,10 @@ bool Program::reserve_constants(std::size_t bytes) {
 }
 
 IPipelineState *Program::pipeline(RasterState raster) {
-  auto &state = states[raster.index()];
+  const bool hdr = gpu.target_format == TEX_FORMAT_RGBA16_FLOAT &&
+                   pass != Pass::Shadow && pass != Pass::IndirectShadow &&
+                   pass != Pass::Motion && pass != Pass::TemporalInputs;
+  auto &state = states[raster.index() + (hdr ? 16 : 0) + enhanced_offset];
   if (!state)
     state = create_pipeline(raster);
   return state;
@@ -206,8 +258,14 @@ Handle<IPipelineState> Program::create_pipeline(RasterState raster) {
   info.PSODesc.Name = name;
   info.PSODesc.ResourceLayout.DefaultVariableType =
       SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
-  info.pVS = vertex;
-  info.pPS = fragment;
+  if (enhanced_offset && !enhanced_vertex) {
+    const auto code = stages(pass, true);
+    enhanced_vertex = shader(gpu, code.name, SHADER_TYPE_VERTEX, code.vertex);
+    enhanced_fragment =
+        shader(gpu, code.name, SHADER_TYPE_PIXEL, code.fragment);
+  }
+  info.pVS = enhanced_offset ? enhanced_vertex : vertex;
+  info.pPS = enhanced_offset ? enhanced_fragment : fragment;
   auto &pipeline = info.GraphicsPipeline;
   pipeline.InputLayout = layout(pass);
   pipeline.PrimitiveTopology =
@@ -230,11 +288,21 @@ Handle<IPipelineState> Program::create_pipeline(RasterState raster) {
     pipeline.RasterizerDesc.SlopeScaledDepthBias = 1.7f;
   } else {
     pipeline.NumRenderTargets = 1;
-    pipeline.RTVFormats[0] =
-        pass == Pass::Motion ? TEX_FORMAT_RGBA32_FLOAT : gpu.color_format;
+    pipeline.RTVFormats[0] = pass == Pass::Motion ? TEX_FORMAT_RGBA32_FLOAT
+                             : gpu.target_format == TEX_FORMAT_RGBA16_FLOAT
+                                 ? TEX_FORMAT_RGBA16_FLOAT
+                                 : gpu.color_format;
     // The diagnostic field uses conventional top-left rows, reversing winding.
     if (pass == Pass::Motion)
       pipeline.RasterizerDesc.FrontCounterClockwise = false;
+  }
+  if (pass == Pass::Post || pass == Pass::Meter || pass == Pass::SmaaBlend) {
+    pipeline.RTVFormats[0] = TEX_FORMAT_RGBA16_FLOAT;
+    pipeline.DSVFormat = TEX_FORMAT_UNKNOWN;
+  }
+  if (pass == Pass::SmaaEdges || pass == Pass::SmaaWeights) {
+    pipeline.RTVFormats[0] = TEX_FORMAT_RGBA8_UNORM;
+    pipeline.DSVFormat = TEX_FORMAT_UNKNOWN;
   }
   if (pass == Pass::TemporalInputs) {
     pipeline.NumRenderTargets = 5;

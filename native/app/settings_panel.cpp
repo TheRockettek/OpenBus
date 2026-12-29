@@ -10,7 +10,7 @@ namespace {
 using dialog::Rect;
 constexpr int width = 960, height = 582;
 constexpr std::array names{"General", "Graphics", "Mirrors", "Sound",
-                           "Traffic"};
+                           "Traffic", "Effects",  "Post FX"};
 constexpr auto tab_count = static_cast<int>(names.size());
 constexpr Rect ok{772, 528, 168, 38}, cancel{644, 528, 118, 38},
     defaults{20, 528, 145, 38};
@@ -20,6 +20,19 @@ constexpr std::size_t per_column = 11;
 constexpr float arrow_width = 32;
 
 SettingsTab tab_for(const Preference &field) {
+  constexpr std::array post{
+      "smaa", "smaa-threshold", "smaa-steps",     "taa",
+      "ao",   "ao-radius",      "screen-wetness", "reflection-range",
+      "gi",   "gi-radius",      "auto-exposure",  "exposure-speed"};
+  if (std::ranges::find(post, field.name) != post.end())
+    return SettingsTab::PostEffects;
+  constexpr std::array effects{
+      "cascades",   "cascade-extent",  "hdr",          "exposure",
+      "bloom",      "bloom-threshold", "bloom-radius", "surface-wetness",
+      "scattering", "height-fog",      "fog-height",   "snow-effect",
+      "snow-size"};
+  if (std::ranges::find(effects, field.name) != effects.end())
+    return SettingsTab::Effects;
   if (field.name.contains("mirror"))
     return SettingsTab::Mirrors;
   // Streaming distance is a graphics control that applies on the next drive.
@@ -41,11 +54,16 @@ bool slider(const Preference &field) {
          field.name == "mirror-range" || field.name == "particle-limit";
 }
 Rect tab(std::size_t index) {
-  return {20 + 108 * static_cast<float>(index), 2, 107, 42};
+  return {20 + 77 * static_cast<float>(index), 2, 76, 42};
 }
-Rect row_bounds(std::size_t index) {
-  return {index >= per_column ? 492.f : 20.f,
-          60 + 37 * static_cast<float>(index % per_column), 448, 36};
+std::size_t column_rows(SettingsTab page, std::size_t count) {
+  if (page == SettingsTab::Effects || page == SettingsTab::PostEffects)
+    return (count + 1) / 2;
+  return per_column;
+}
+Rect row_bounds(std::size_t index, std::size_t rows_per_column) {
+  return {index >= rows_per_column ? 492.f : 20.f,
+          60 + 37 * static_cast<float>(index % rows_per_column), 448, 36};
 }
 Rect value_bounds(Rect row) { return {row.x + 224, row.y + 2, 222, row.h - 4}; }
 void arrows(const dialog::Form &form, Rect r, std::string label,
@@ -225,7 +243,7 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
     }
   }
   for (std::size_t i = 0; i < rows.size(); ++i) {
-    const auto row = row_bounds(i);
+    const auto row = row_bounds(i, column_rows(page, rows.size()));
     if (!hit(row))
       continue;
     selected = static_cast<int>(i);
@@ -265,11 +283,13 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   form.fill({20, 43, 920, 1}, theme::line);
   for (std::size_t i = 0; i < names.size(); ++i)
     form.tabs(tab(i), names[i], static_cast<SettingsTab>(i) == page);
-  const bool columns = rows.size() > per_column;
+  const bool columns = rows.size() > column_rows(page, rows.size());
   if (columns)
     form.fill({479, 60, 1, 398}, theme::line);
   const auto note =
-      page == SettingsTab::Graphics  ? "View distance applies on the next drive"
+      page == SettingsTab::Graphics ? "View distance applies on the next drive"
+      : (page == SettingsTab::Effects || page == SettingsTab::PostEffects)
+          ? "Changes apply when you choose Apply"
       : page == SettingsTab::Mirrors ? "Changes apply when you choose Apply"
       : page == SettingsTab::Sound
           ? (s.options.audio ? "Changes apply when you choose Apply"
@@ -279,7 +299,7 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
 
   for (std::size_t i = 0; i < rows.size(); ++i) {
     const auto &field = *rows[i];
-    auto row = row_bounds(i);
+    auto row = row_bounds(i, column_rows(page, rows.size()));
     const auto r = value_bounds(row);
     const bool active = static_cast<int>(i) == selected;
     const bool changed = field.get(s.options) != field.get(draft.values);

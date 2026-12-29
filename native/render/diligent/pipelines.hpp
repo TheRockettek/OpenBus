@@ -19,8 +19,16 @@ enum class Pass {
   Flare,
   Weather,
   Overlay,
+  EnhancedOverlay,
   UiMesh,
-  Fsr, Motion, TemporalInputs
+  Fsr,
+  Motion,
+  TemporalInputs,
+  Post,
+  Meter,
+  SmaaEdges,
+  SmaaWeights,
+  SmaaBlend
 };
 
 struct RasterState {
@@ -48,6 +56,7 @@ protected:
   OPENBUS_TRACE_LEAF dg::IPipelineState *pipeline(RasterState);
   Binding bind(dg::IPipelineState *, std::span<dg::ITextureView *const>);
   bool reserve_constants(std::size_t bytes);
+  void enhancement(bool enabled) { enhanced_offset = enabled ? 32u : 0u; }
 
 private:
   Pass pass;
@@ -55,7 +64,9 @@ private:
   std::size_t block_size;
   std::vector<const char *> names;
   Handle<dg::IShader> vertex, fragment;
-  std::array<Handle<dg::IPipelineState>, 16> states;
+  Handle<dg::IShader> enhanced_vertex, enhanced_fragment;
+  unsigned enhanced_offset = 0;
+  std::array<Handle<dg::IPipelineState>, 64> states;
   Handle<dg::IPipelineState> create_pipeline(RasterState);
 };
 
@@ -64,6 +75,7 @@ template <class Params, std::size_t N = 0> class Technique : protected Program {
 
 public:
   using Textures = std::array<dg::ITextureView *, N>;
+  using Program::enhancement;
   Technique(const Context &context, Pass type,
             const std::array<const char *, N> &texture_names = {})
       : Program(context, type, sizeof(Params), texture_names) {}

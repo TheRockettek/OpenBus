@@ -29,6 +29,7 @@ public:
   bool dlss_extensions = false, dlss_generation_extensions = false,
        xess_extensions = false;
   dg::TEXTURE_FORMAT color_format = dg::TEX_FORMAT_RGBA8_UNORM;
+  mutable dg::TEXTURE_FORMAT target_format = dg::TEX_FORMAT_RGBA8_UNORM;
   dg::TEXTURE_FORMAT depth_format = dg::TEX_FORMAT_D24_UNORM_S8_UINT;
 
   std::string adapter() const;
@@ -43,7 +44,9 @@ public:
   void bind_and_clear(dg::ITextureView *color, dg::ITextureView *depth) const;
   void bind_primary(bool clear = false) const;
   void bind_output_image(dg::ITextureView *) const;
-  void bind_world(dg::ISampler *, int width, int height, bool clear = true);
+  void bind_world(dg::ISampler *, int width, int height, bool clear = true,
+                  bool hdr = false, bool sampled_depth = false);
+  dg::ITextureView *world_depth_view() const;
   dg::ITextureView *world_view() const;
   Image capture() const;
   void set_vsync(bool enabled);

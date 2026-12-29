@@ -30,7 +30,7 @@ New interactive buses start cold by default. Enable **Start new buses** in Gener
 
 ### Panel controls
 
-Options has five tabs. The footer describes the selected control and shows when changes take effect.
+Options has seven tabs. The footer describes the selected control and shows when changes take effect.
 
 | Tab | Controls |
 |---|---|
@@ -39,6 +39,8 @@ Options has five tabs. The footer describes the selected control and shows when 
 | Mirrors | Reflected distance, size, detail, update rate and staggering |
 | Sound | Volume, ambient sources, script rates and near ranges |
 | Traffic | Car following, seamless car spawning, civilian update interval, vehicle and pedestrian counts, parking and boarding |
+| Effects | HDR and bloom, cascaded shadows, surface wetness, atmospheric scattering, height fog and snowfall |
+| Post FX | SMAA, temporal AA, ambient occlusion, screen-space wetness, diffuse GI and automatic exposure |
 
 | Input | Effect |
 |---|---|
@@ -46,7 +48,7 @@ Options has five tabs. The footer describes the selected control and shows when 
 | Up and Down or mouse wheel | Change the selected control |
 | Left and Right | Adjust the selected value. With a pointer use its slider, checkbox or arrows |
 | [ and ] | Cycle the current values and installed profiles. The profile strip can also be clicked on the left or right |
-| Home | Preview native defaults on all five tabs |
+| Home | Preview native defaults on all seven tabs |
 | Ctrl + L | Preview the locally saved profile |
 | Ctrl + S | Write the preview to the local profile. Esc afterwards cancels the live changes while keeping that file |
 | Enter | Save the preview, apply display and sound values, and retain simulation changes for F10 |
@@ -98,6 +100,28 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--scenery-audio`, `--no-scenery-audio` | Enabled by default | Sound emitters on map objects, including editor-only audio markers. Cabin and weather tracks are independent |
 
 The interactive loop accounts for time spent processing inputs, rendering and presenting before deciding how much of the frame period is left. The limit uses a monotonic SDL clock in nanoseconds. The simulator advances in 20 ms ticks. Lowering the frame cap changes the number of fixed updates collected per frame. A sustained stall beyond the catch-up bound can slow simulated time. The [benchmark procedure](validation.md) should use the same camera, frame count and backend settings when comparing builds.
+
+### Optional graphics effects
+
+Each effect defaults to Off. A strength of zero disables the effect. Shared passes run only when an enabled effect needs them. The HDR, cascaded shadows and SMAA controls use checkboxes with separate quality settings. Other graphics preferences can still be changed with the effects enabled. Apply these settings during a journey or preview them in a saved profile.
+
+| Effect | CLI switch and range | Additional controls |
+|---|---|---|
+| HDR tone mapping | `--hdr` / `--no-hdr` | `--exposure EV` (-4 to 4 stops, default 0) |
+| Cascaded shadows | `--cascades` / `--no-cascades` | `--cascade-extent M` (8?48 m, default 24) |
+| Bloom | `--bloom N` (0?1) | `--bloom-threshold N` (0?4, default 0.8), `--bloom-radius PX` (1?16, default 4) |
+| Surface wetness | `--surface-wetness N` (0?1) | Response to rain and the road wetness setting |
+| Atmospheric scattering | `--scattering N` (0?1) | Directional sky and aerial scattering |
+| Volumetric height fog | `--height-fog N` (0?1) | `--fog-height M` (5?100 m, default 30) |
+| Enhanced snowfall | `--snow-effect N` (0?1) | `--snow-size N` (0.5?2, default 1) |
+| SMAA | `--smaa` / `--no-smaa` | `--smaa-threshold N` (0.05?0.25, default 0.1), `--smaa-steps N` (4?32, default 16) |
+| TAA | `--taa N` (0?0.95) | History sample weight |
+| Ambient occlusion | `--ao N` (0?1) | `--ao-radius M` (0.25?5 m, default 1.5) |
+| Screen-space wetness | `--screen-wetness N` (0?1) | `--reflection-range M` (4?40 m, default 18) |
+| Dynamic screen-space GI | `--gi N` (0?1) | `--gi-radius M` (0.5?8 m, default 3) |
+| Automatic exposure | `--auto-exposure N` (0?1) | `--exposure-speed N` (0.25?4 per second, default 1.5) |
+
+See [the renderer details](rendering.md) for effect composition, support and the native resolve's precedence over vendor upscalers and frame generation.
 
 ### Diagnostic logging
 

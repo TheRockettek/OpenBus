@@ -289,6 +289,7 @@ ITextureView *Context::current_depth() const {
 }
 
 void Context::bind_and_clear(ITextureView *view, ITextureView *z) const {
+  target_format = view->GetDesc().Format;
   commands->SetRenderTargets(1, &view, z, transition);
   constexpr float black[] = {0, 0, 0, 1};
   commands->ClearRenderTarget(view, black, transition);
@@ -297,6 +298,7 @@ void Context::bind_and_clear(ITextureView *view, ITextureView *z) const {
 
 void Context::bind_primary(bool clear) const {
   auto *view = current_color();
+  target_format = view->GetDesc().Format;
   auto *z = current_depth();
   if (clear)
     bind_and_clear(view, z);
@@ -305,33 +307,49 @@ void Context::bind_primary(bool clear) const {
 }
 
 void Context::bind_output_image(ITextureView *view) const {
+  target_format = view->GetDesc().Format;
   commands->SetRenderTargets(1, &view, current_depth(), transition);
 }
 
-void Context::bind_world(ISampler *sampler, int width, int height, bool clear) {
-  if (!world || world->GetDesc().Width != static_cast<Uint32>(width) ||
+void Context::bind_world(ISampler *sampler, int width, int height, bool clear,
+                         bool hdr, bool sampled_depth) {
+  const auto format = hdr ? TEX_FORMAT_RGBA16_FLOAT : color_format;
+  if (!world || world->GetDesc().Format != format ||
+      world->GetDesc().Width != static_cast<Uint32>(width) ||
       world->GetDesc().Height != static_cast<Uint32>(height)) {
-    world = attachment("World background", width, height, color_format,
+    world = attachment("World background", width, height, format,
                        BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
     world_view()->SetSampler(sampler);
   }
   const auto &output = current_color()->GetTexture()->GetDesc();
   const bool native = output.Width == static_cast<Uint32>(width) &&
                       output.Height == static_cast<Uint32>(height);
-  if (native)
+  const bool separate_depth = !native || sampled_depth;
+  const auto depth_bindings =
+      BIND_DEPTH_STENCIL | (sampled_depth ? BIND_SHADER_RESOURCE : BIND_NONE);
+  if (!separate_depth)
     world_depth.Release();
-  else if (!world_depth ||
+  else if (!world_depth || world_depth->GetDesc().BindFlags != depth_bindings ||
            world_depth->GetDesc().Width != static_cast<Uint32>(width) ||
-           world_depth->GetDesc().Height != static_cast<Uint32>(height))
-    world_depth = attachment("Scaled world depth", width, height, depth_format,
-                             BIND_DEPTH_STENCIL);
+           world_depth->GetDesc().Height != static_cast<Uint32>(height)) {
+    world_depth =
+        attachment("World depth", width, height, depth_format, depth_bindings);
+    if (sampled_depth)
+      world_depth_view()->SetSampler(sampler);
+  }
   auto *target = world->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
-  auto *z = native ? current_depth()
-                   : world_depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+  target_format = format;
+  auto *z = separate_depth
+                ? world_depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL)
+                : current_depth();
   if (clear)
     bind_and_clear(target, z);
   else
     commands->SetRenderTargets(1, &target, z, transition);
+}
+
+ITextureView *Context::world_depth_view() const {
+  return world_depth->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
 }
 
 ITextureView *Context::world_view() const {

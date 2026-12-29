@@ -86,6 +86,7 @@ Default section order:
 
 - Use synchronized host-frame and GPU timings with matching primary and reflected workloads to identify the limiting stage. Prioritize reducing CPU work when it remains the graphics bottleneck.
 - Limit each performance investigation run to five minutes. Iterate with UI-on drives on Kowloon and other maps, include varying workloads and retain the captures, sample counts and tail timings that support decisions.
+- Keep all advanced graphics effects independently opt-in with strength or quality controls and disabled by default. Compare matching synchronized CPU/GPU workloads with the default and enabled paths.
 - Expose substantial graphics features as opt-in graphics preferences alongside the existing Vanilla path. Preserve native UI composition and authoritative simulation ticks when changing world resolution or presentation cadence.
 - Keep operator screens consistent, readable and functional. Use Dear ImGui for desktop debug viewing. Preserve the Vanilla driving model alongside alternative civilian traffic behavior.
 - Build pinned Dear ImGui for built-in desktop diagnostics by default. Keep `OPENBUS_ENABLE_IMGUI=OFF`, headless and alternate-provider builds independent of that dependency. SDL3 owns the native windows, input, audio and Vulkan surfaces.

@@ -4,6 +4,7 @@
 #include "duty.hpp"
 #include "passengers/demand.hpp"
 #include "render/layers.hpp"
+#include "render/effects.hpp"
 #include "vehicle/vehicle.hpp"
 
 #include <span>
@@ -16,7 +17,7 @@ namespace openbus::app {
 namespace fs=std::filesystem;
 enum class View { Cab, Exterior, Passenger, Map, Free };
 enum class Sheet { None, Timetable, Destination, Equipment, Report, Climate, Doors, Weather, Maintenance, Settings, Save, Load, Drivers, Duties, Inspector, Actions, Labels, Pause };
-enum class SettingsTab { General, Graphics, Mirrors, Sound, Traffic };
+enum class SettingsTab { General, Graphics, Mirrors, Sound, Traffic, Effects, PostEffects };
 enum class SetupPage { Service,Conditions,Situations,Tutorials,Daytime };
 
 struct SavedPose {
@@ -64,6 +65,23 @@ struct Options {
     int anisotropy=8, render_scale=100, ui_scale=100;
     bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false;
     int temporal_upscaler=0, frame_generation=0;
+    bool hdr=false;
+    float exposure=0, bloom=0, bloom_threshold=.8f, bloom_radius=4;
+    float wetness=0, scattering=0, height_fog=0, fog_height=30;
+    float snow_effect=0, snow_size=1;
+    bool cascades=false;
+    float cascade_extent=24;
+    float taa=0, ao=0, ao_radius=1.5f, screen_wetness=0, reflection_range=18;
+    float gi=0, gi_radius=3, auto_exposure=0, exposure_speed=1.5f;
+    bool smaa=false;
+    float smaa_threshold=.1f;
+    int smaa_steps=16;
+    render::GraphicsEffects graphics_effects() const {
+        return {hdr, exposure, bloom, bloom_threshold, bloom_radius,
+                wetness, scattering, height_fog, fog_height, snow_effect, snow_size, cascades, cascade_extent,
+                taa, ao, ao_radius, screen_wetness, reflection_range,
+                gi, gi_radius, auto_exposure, exposure_speed, smaa, smaa_threshold, smaa_steps};
+    }
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
     bool scenery_audio=true,traffic_audio=true;

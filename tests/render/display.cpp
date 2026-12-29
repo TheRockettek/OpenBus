@@ -1318,6 +1318,25 @@ void addressing(Device& device) {
     device.render(frame);
     const auto full_shadow=device.capture();
     check(clear>pixel(full_shadow,240,150,0)+75,"solid card casts a shadow");
+    frame.effects.cascades=true;
+    frame.effects.cascade_extent=16;
+    device.render(frame);
+    const auto cascade=device.capture();
+    check(clear>pixel(cascade,240,150,0)+75,"near shadow cascade retains solid caster");
+    frame.effects={};
+    device.render(frame);
+    check(device.capture().rgba==full_shadow.rgba,"cascade disable restores Vanilla shadow");
+    frame.draws.front().ground=true;
+    frame.environment.ground_wetness=.8f;
+    device.render(frame);
+    const auto wet=device.capture();
+    frame.effects.wetness=.8f;
+    device.render(frame);
+    check(device.capture().rgba!=wet.rgba,"enhanced wet material changes wet ground");
+    frame.effects={};
+    frame.environment.ground_wetness=0;
+    frame.draws.front().ground=false;
+
     for(bool gap:{false,true}) {
         auto split=std::make_shared<Mesh>(*solid_card);
         split->materials.push_back(split->materials.front());
@@ -1746,6 +1765,68 @@ int main(int argc,char** argv) try {
     check(smoothed.rgba!=first.rgba && pixel(smoothed,240,150,1)>130 &&
           pixel(smoothed,400,40,1)==pixel(first,400,40,1), "edge filter smooths world and preserves native UI");
     f.edge_aa=false;
+    f.effects.hdr=true;
+    f.effects.exposure=-1;
+    dev->render_frozen(f,false);
+    const auto hdr=dev->capture();
+    check(hdr.rgba!=first.rgba && pixel(hdr,400,40,1)==pixel(first,400,40,1),
+          "HDR changes world colour before native UI");
+    f.effects.exposure=1;
+    dev->render_frozen(f,true);
+    check(dev->capture().rgba!=hdr.rgba,"HDR exposure changes invalidate frozen world");
+    f.effects={};
+    f.effects.bloom=.8f;
+    f.effects.bloom_threshold=.15f;
+    dev->render_frozen(f,true);
+    const auto bloom=dev->capture();
+    check(bloom.rgba!=first.rgba && pixel(bloom,400,40,1)==pixel(first,400,40,1),
+          "bloom diffuses highlights before native UI");
+    f.effects={};
+    dev->render_frozen(f,true);
+    check(dev->capture().rgba==first.rgba,"disabled HDR and bloom restore exact Vanilla pixels");
+    f.effects.scattering=.7f;
+    dev->render_frozen(f,true);
+    check(dev->capture().rgba!=first.rgba,"atmospheric scattering changes world");
+    f.effects={};
+    f.effects.height_fog=.8f;
+    dev->render_frozen(f,true);
+    check(dev->capture().rgba!=first.rgba,"height fog changes world");
+    f.effects={};
+    dev->render_frozen(f,true);
+    check(dev->capture().rgba==first.rgba,"disabled atmosphere restores exact Vanilla pixels");
+    f.effects.smaa=true;
+    dev->render_frozen(f,true);
+    const auto smaa=dev->capture();
+    check(smaa.rgba!=first.rgba && pixel(smaa,400,40,1)==pixel(first,400,40,1),
+          "SMAA smooths world edges before UI");
+    f.effects={};
+    f.effects.auto_exposure=1;
+    dev->render_frozen(f,true);
+    check(dev->capture().rgba!=first.rgba,"metered exposure changes world");
+    f.effects={};
+    const auto original_transform=f.draws.front().world;
+    f.draws.front().world=Mat4::rotation({0,0,1},.17f)*original_transform;
+    dev->render(f);
+    const auto diagonal=dev->capture();
+    f.effects.taa=.85f;
+    bool temporal_changed=false;
+    for(int sample=0;sample<8;++sample) {
+        dev->render(f);
+        const auto taa=dev->capture();
+        temporal_changed|=taa.rgba!=diagonal.rgba;
+        check(pixel(taa,400,40,1)==pixel(first,400,40,1),"TAA preserves native UI");
+    }
+    check(temporal_changed,"TAA changes diagonal edge samples");
+    f.draws.front().world=original_transform;
+    f.effects={};
+    f.effects.ao=.6f;
+    f.effects.gi=.4f;
+    dev->render(f);
+    check(pixel(dev->capture(),400,40,1)==pixel(first,400,40,1),
+          "screen-space depth effects preserve native UI");
+    f.effects={};
+    dev->render_frozen(f,false);
+    check(dev->capture().rgba==first.rgba,"post effects restore Vanilla");
     f.render_scale=75;
     dev->render(f);
     const auto linear_scale=dev->capture();

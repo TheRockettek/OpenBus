@@ -11,6 +11,7 @@ layout(std140, binding=0) uniform Params {
     vec3 moon; bool hasSun;
     vec3 cloudOrigin; bool hasClouds;
     bool solidCloud;
+    float scattering;
 };
 layout(binding=2) uniform sampler2D skyBase;
 layout(binding=3) uniform sampler2D skyOverlay;
@@ -57,6 +58,19 @@ void main() {
         float weight=mix((.72-.51*overcast)*smoothstep(0.,.065,h),1.,night);
         sky=mix(sky,panorama*skyExposure,weight);
     }
+#ifdef OPENBUS_ENHANCED
+    if(scattering>0.) {
+        float mu=dot(v,sun);
+        float airMass=1./max(.08,h+.12);
+        vec3 trans=exp(-vec3(.12,.24,.50)*airMass);
+        const float g=.76;
+        float rayleigh=.75*(1.+mu*mu);
+        float mie=(1.-g*g)/pow(max(.05,1.+g*g-2.*g*mu),1.5);
+        vec3 scattered=vec3(.24,.48,1.)*(1.-trans)*rayleigh+
+                       sunlight*.04*mie*(1.-exp(-.25*airMass));
+        sky=mix(sky,scattered*sunlight*smoothstep(-.12,.12,sun.y),scattering*(1.-overcast*.65));
+    }
+#endif
     float transmission=starlight*smoothstep(.025,.25,h);
     float air=smoothstep(-.02,.025,v.y);
     float sunRadius=length(v-sun);

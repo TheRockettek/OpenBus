@@ -57,10 +57,31 @@ float contactTransmission(vec3 n) {
     }
     return 1.-occluded*smoothstep(.2,.8,n.y);
 }
+#ifdef OPENBUS_ENHANCED
+float cascadeFilter(vec3 l,float tile,float cosine) {
+    l.z-=max(.000065,.00045*(1.-cosine));
+    vec2 stepSize=1./vec2(textureSize(shadowMap,0));
+    l.x=(l.x+tile)*.5;
+    float result=0.;
+    for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++)
+        result+=texture(shadowMap,l+vec3(vec2(i,j)*stepSize,0.));
+    return result/9.;
+}
+#endif
 float occlusion(float cosine){
     vec3 l=lightSpace;
     float fade=smoothstep(.40,.49,max(abs(l.x-.5),abs(l.y-.5)));
     if(!shadows || fade>=1. || l.z<=0. || l.z>=1.) return 1.;
+#ifdef OPENBUS_ENHANCED
+    if(cascadeScale>0.) {
+        vec3 nearL=vec3((l.xy-.5)*cascadeScale+.5,l.z);
+        float edge=max(abs(nearL.x-.5),abs(nearL.y-.5));
+        float nearWeight=1.-smoothstep(.36,.48,edge);
+        float farShadow=nearWeight<1. ? cascadeFilter(l,0.,cosine):1.;
+        float nearShadow=nearWeight>0. ? cascadeFilter(nearL,1.,cosine):1.;
+        return mix(mix(farShadow,nearShadow,nearWeight),1.,fade);
+    }
+#endif
     l.z-=max(.000065,.00045*(1.-cosine));
     vec2 stepSize=1./vec2(textureSize(shadowMap,0));
     float value=0.;
@@ -168,8 +189,45 @@ void main() {
     }
     float grazing=pow(1.-clamp(dot(n,V),0.,1.),4.);
     rgb=mix(rgb,horizon,.26*wet*grazing*max(0.,n.y));
+#ifdef OPENBUS_ENHANCED
+    if(enhancement.x>0. && params.ground) {
+        // Water darkens diffuse road colour and adds a rough dielectric
+        // Fresnel reflection. It follows authored precipitation and wetness.
+        float water=clamp(wet*enhancement.x*max(n.y,0.),0.,1.);
+        float fresnel=.02+.98*pow(1.-clamp(dot(n,V),0.,1.),5.);
+        float glint=pow(max(0.,dot(n,normalize(V+sun))),96.)*shade;
+        rgb=mix(rgb*(1.-.36*water),horizon,water*fresnel*.65);
+        rgb+=sunlight*water*glint*.35;
+    }
+#endif
     float haze=distanceToEye*fog;
     vec3 fogColor=displayLighting?pow(clamp(ambient+.5*(overhead+sunlight),0.,1.),vec3(2.2)):horizon;
     rgb=mix(fogColor,rgb,exp(-haze*haze));
+#ifdef OPENBUS_ENHANCED
+    if(enhancement.y>0.) {
+        // Single scattering along the view ray, with separate molecular
+        // Rayleigh and forward aerosol phase terms.
+        float mu=dot(-V,sun);
+        float rayleigh=.75*(1.+mu*mu);
+        const float g=.76;
+        float mie=(1.-g*g)/pow(max(.05,1.+g*g-2.*g*mu),1.5);
+        vec3 extinction=vec3(.32,.56,1.)*distanceToEye*.00035*enhancement.y;
+        vec3 transmission=exp(-extinction);
+        vec3 air=horizon*rayleigh*.55+sunlight*mie*.07;
+        rgb=rgb*transmission+air*(1.-transmission);
+    }
+    if(enhancement.z>0.) {
+        // Integrate exponential height density analytically along the
+        // segment. The ground reference follows the local road elevation.
+        float scale=enhancement.w;
+        float y0=max(-fogGround,0.);
+        float y1=max(P.y-fogGround,0.);
+        float delta=(y1-y0)/scale;
+        float density=abs(delta)<.001 ? exp(-y0/scale) :
+            (exp(-y0/scale)-exp(-y1/scale))/delta;
+        float depth=distanceToEye*max(density,0.)*enhancement.z*.012;
+        rgb=mix(fogColor,rgb,exp(-depth));
+    }
+#endif
     color=vec4(pow(max(vec3(0),rgb),vec3(1./2.2)),params.blending ? alpha:1.);
 }

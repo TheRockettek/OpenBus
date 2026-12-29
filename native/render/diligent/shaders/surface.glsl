@@ -37,4 +37,6 @@ layout(std140, binding=1) uniform Lighting {
     vec4 lightPosition[20], lightColor[20];
     vec4 contactCenter[32], contactShape[32], contactStrength[32];
     vec3 cameraOrigin;
+    vec4 enhancement;
+    float fogGround; float cascadeScale;
 };

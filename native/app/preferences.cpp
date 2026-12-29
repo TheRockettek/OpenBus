@@ -20,7 +20,8 @@ constexpr Preference fields[] = {
      "Limit interactive drawing. Zero leaves pacing to the display and "
      "renderer.",
      display, &O::max_fps, 0, 500, 5},
-    {"vsync", "VSync", "Synchronize presentation with the display refresh. Applies immediately.",
+    {"vsync", "VSync",
+     "Synchronize presentation with the display refresh. Applies immediately.",
      display, &O::vsync, 0, 1, 1},
     {"mirrors", "Live mirrors",
      "Render the vehicle's mirror cameras when looking through the cab.",
@@ -172,10 +173,12 @@ constexpr Preference fields[] = {
      "UI.",
      display, &O::edge_aa, 0, 1, 1},
     {"temporal-upscaler", "Temporal upscaler",
-     "Optional Vulkan SDKs; quality follows render scale. Falls back when unavailable.",
+     "Optional Vulkan SDKs; quality follows render scale. Falls back when "
+     "unavailable.",
      display, &O::temporal_upscaler, 0, 3, 1},
     {"frame-generation", "Frame generation",
-     "Optional vendor frame interpolation with native UI composition; requires supported SDK and device.",
+     "Optional vendor frame interpolation with native UI composition; requires "
+     "supported SDK and device.",
      display, &O::frame_generation, 0, 2, 1},
     {"motion-vectors", "Motion vector debug",
      "Visualize previous-frame pixel displacement and invalid history.",
@@ -184,6 +187,71 @@ constexpr Preference fields[] = {
      "AMD FSR 1 (EASU + RCAS) for effective world scales below 100%. Replaces "
      "linear resolve and edge smoothing.",
      display, &O::fsr1, 0, 1, 1},
+    {"cascades", "Cascaded shadows",
+     "Two nested directional shadow maps with a blended transition.", display,
+     &O::cascades, 0, 1, 1},
+    {"cascade-extent", "Near cascade radius (m)",
+     "Smaller radii increase nearby shadow detail.", display,
+     &O::cascade_extent, 8, 48, 2},
+    {"smaa", "SMAA 1x", "Reference subpixel morphological antialiasing.",
+     display, &O::smaa, 0, 1, 1},
+    {"smaa-threshold", "SMAA edge threshold",
+     "Lower values detect weaker edges.", display, &O::smaa_threshold, .05, .25,
+     .025},
+    {"smaa-steps", "SMAA search steps",
+     "Maximum horizontal and vertical pattern search steps.", display,
+     &O::smaa_steps, 4, 32, 4},
+    {"taa", "Temporal AA history",
+     "Jittered world samples with motion reprojection. Zero disables.", display,
+     &O::taa, 0, .95, .05},
+    {"ao", "Ambient occlusion",
+     "Screen-space contact occlusion. Zero disables.", display, &O::ao, 0, 1,
+     .05},
+    {"ao-radius", "AO radius (m)", "Occlusion sampling radius in metres.",
+     display, &O::ao_radius, .25, 5, .25},
+    {"screen-wetness", "Screen-space wetness",
+     "Ray-marched reflections on wet ground. Zero disables.", display,
+     &O::screen_wetness, 0, 1, .05},
+    {"reflection-range", "Reflection range (m)",
+     "Maximum screen-space ray length.", display, &O::reflection_range, 4, 40,
+     2},
+    {"gi", "Screen-space GI",
+     "Dynamic nearby diffuse colour bounce. Zero disables.", display, &O::gi, 0,
+     1, .05},
+    {"gi-radius", "GI radius (m)", "Diffuse bounce sampling radius in metres.",
+     display, &O::gi_radius, .5, 8, .5},
+    {"auto-exposure", "Auto exposure",
+     "Adapt to metered scene luminance. Zero disables.", display,
+     &O::auto_exposure, 0, 1, .05},
+    {"exposure-speed", "Exposure speed", "Adaptation rate per second.", display,
+     &O::exposure_speed, .25, 4, .25},
+    {"hdr", "HDR tone mapping",
+     "Floating-point world colour and filmic SDR output. Spatial resolve.",
+     display, &O::hdr, 0, 1, 1},
+    {"exposure", "HDR exposure (EV)", "Manual exposure compensation in stops.",
+     display, &O::exposure, -4, 4, .25},
+    {"bloom", "Bloom strength", "Highlight diffusion. Zero disables bloom.",
+     display, &O::bloom, 0, 1, .05},
+    {"bloom-threshold", "Bloom threshold", "Linear highlight threshold.",
+     display, &O::bloom_threshold, 0, 4, .1},
+    {"bloom-radius", "Bloom radius (px)", "Radius in world render pixels.",
+     display, &O::bloom_radius, 1, 16, 1},
+    {"surface-wetness", "Surface wetness",
+     "Weather-driven ground darkening and water sheen. Zero disables.", display,
+     &O::wetness, 0, 1, .05},
+    {"scattering", "Atmospheric scattering",
+     "Directional molecular and aerosol light scattering. Zero disables.",
+     display, &O::scattering, 0, 1, .05},
+    {"height-fog", "Height fog",
+     "Density of analytically integrated ground fog. Zero disables.", display,
+     &O::height_fog, 0, 1, .05},
+    {"fog-height", "Fog height (m)", "Vertical density scale in metres.",
+     display, &O::fog_height, 5, 100, 5},
+    {"snow-effect", "Enhanced snowfall",
+     "Variable flake size and turbulence. Zero disables.", display,
+     &O::snow_effect, 0, 1, .05},
+    {"snow-size", "Snowflake size", "Size multiplier for enhanced snowfall.",
+     display, &O::snow_size, .5, 2, .1},
     {"ui-scale", "Interface scale",
      "Adjust menu and HUD size within the available screen area.", display,
      &O::ui_scale, 75, 150, 5},
@@ -348,6 +416,36 @@ std::string Preference::display(const Options &o) const {
   }
   if ((name == "max-fps" || name == "mirror-fps") && get(o) == 0)
     return "Unlimited";
+  constexpr std::array strengths{"bloom",       "surface-wetness",
+                                 "scattering",  "height-fog",
+                                 "snow-effect", "taa",
+                                 "ao",          "screen-wetness",
+                                 "gi",          "auto-exposure"};
+  if (std::ranges::find(strengths, name) != strengths.end())
+    return get(o) == 0 ? "Off"
+                       : std::to_string(std::lround(get(o) * 100)) + " %";
+  if (name == "bloom-radius")
+    return std::to_string(std::lround(get(o))) + " px";
+  constexpr std::array effect_values{
+      "smaa-threshold", "exposure",      "cascade-extent",   "bloom-threshold",
+      "fog-height",     "ao-radius",     "reflection-range", "gi-radius",
+      "snow-size",      "exposure-speed"};
+  if (std::ranges::find(effect_values, name) != effect_values.end()) {
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(name == "smaa-threshold" ? 3 : 2)
+        << get(o);
+    if (name == "exposure")
+      out << " EV";
+    else if (name == "cascade-extent" || name == "fog-height" ||
+             name == "ao-radius" || name == "reflection-range" ||
+             name == "gi-radius")
+      out << " m";
+    else if (name == "snow-size")
+      out << "x";
+    else if (name == "exposure-speed")
+      out << "/s";
+    return out.str();
+  }
   const auto suffix = name == "range"                               ? " m"
                       : (name == "max-fps" || name == "mirror-fps") ? " fps"
                       : name == "mirror-size"                       ? " px"

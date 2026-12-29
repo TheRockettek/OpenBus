@@ -18,6 +18,39 @@ Times are milliseconds. Host time includes presentation. GPU work overlaps host 
 
 The primary and reflected workloads matched on every row. The strict comparison passed Kowloon, Grundorf and Berlin. It flagged Porto and London for two fewer overlay items on every frame. Those starts have no service line. The [driving header](../native/app/interface.cpp) omits the empty line badge and its placeholder text. Keep the original captures and record this difference when reviewing a new baseline. These figures describe one machine and a short route segment.
 
+## Opt-in lighting, weather and screen-space effects
+
+The Windows Clang-cl Release build used the RTX 3080 Ti at 1366 ? 768 with driving aids enabled, one 20 ms tick per frame, 500 m scenery, staggered two-frame mirrors with no FPS cap, audio and VSync disabled. Kowloon ran the automatic 8A service with the driving manifest's traffic targets. Grundorf used the starting cab. Each run recorded 48 warmup and 180 paired host/GPU samples. The pre-change and final default runs had exact per-sample agreement in ticks, visible and culled draws, primary triangles and calls, mirror triangles and overlay counts.
+
+| Map / default | Pre-change host median / p95 / p99 (ms) | Final host median / p95 / p99 (ms) | Pre-change GPU median / p95 (ms) | Final GPU median / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Kowloon | 1.051 / 1.443 / 8.355 | 1.079 / 1.667 / 5.629 | 0.585 / 0.720 | 0.544 / 0.749 |
+| Grundorf | 0.829 / 1.105 / 1.361 | 0.850 / 1.123 / 1.450 | 0.351 / 0.410 | 0.357 / 0.413 |
+
+Kowloon's host p95 increased 15.5% in the isolated final default run, triggering the 10% comparison review threshold. Its host median rose 2.6% and GPU median decreased 7.0%. The second final sweep recorded 1.082 / 1.611 / 5.333 ms host median / p95 / p99 for Kowloon and 0.840 / 1.150 / 1.361 ms on Grundorf. GPU timing varied across the sweeps. Preserve both results and investigate the Kowloon host tail in a longer controlled run. Separate enhanced surface, sky, precipitation and overlay programs remove enhancement-only shader branches from the Vanilla path.
+
+The final enhancement sweep used the same workloads. The rain and snow pairs used matching authored weather rather than comparing with dry daylight. Each row has 180 paired samples.
+
+| Case | Host median / p95 (ms) | GPU median / p95 (ms) | Median primary calls | Median reflected triangles |
+| --- | ---: | ---: | ---: | ---: |
+| Kowloon default | 1.082 / 1.611 | 0.771 / 1.744 | 1,414 | 436,506 |
+| HDR, bloom, scattering, height fog | 1.110 / 1.968 | 1.092 / 1.518 | 1,414 | 436,506 |
+| Cascaded shadows | 1.104 / 1.849 | 0.677 / 1.227 | 1,414 | 436,506 |
+| SMAA | 1.104 / 1.722 | 0.980 / 1.677 | 1,414 | 436,506 |
+| TAA | 3.160 / 4.049 | 0.812 / 1.485 | 1,414 | 436,506 |
+| AO and screen-space GI | 1.201 / 2.446 | 0.780 / 2.356 | 1,414 | 436,506 |
+| Kowloon rain reference | 1.260 / 1.696 | 0.670 / 0.964 | 1,403 | 436,558 |
+| Enhanced surface wetness | 1.271 / 1.806 | 0.628 / 0.930 | 1,403 | 436,558 |
+| Screen-space wetness | 1.669 / 2.279 | 0.825 / 1.023 | 1,403 | 436,558 |
+| Grundorf default | 0.840 / 1.150 | 0.355 / 0.415 | 233 | 145,526 |
+| Automatic exposure | 0.834 / 1.110 | 0.367 / 0.426 | 233 | 145,526 |
+| Grundorf snow reference | 0.967 / 1.271 | 0.347 / 0.418 | 233 | 145,526 |
+| Enhanced snowfall | 0.967 / 1.215 | 0.357 / 0.418 | 233 | 145,526 |
+
+The intermediate implementation submitted an extra motion/depth pass for every screen-space effect. AO/GI's Kowloon host median was 3.013 ms and screen-space wetness was 3.247 ms. Sampling the main depth attachment directly for AO/GI and omitting motion history construction for wet reflections reduced their final medians to 1.201 and 1.669 ms. Native TAA remains CPU-limited by the additional moving-object geometry submission. A final wet-cab follow-up preserved opaque depth behind blended glass in wet-reflection-only views. It recorded 1.710 / 2.235 ms host and 1.227 / 2.293 ms GPU median / p95 for Kowloon wet reflections, with matching rain-reference host 1.257 / 1.827 ms and GPU 1.033 / 1.887 ms. Its default host medians / p95 were 1.088 / 1.577 ms on Kowloon and 0.839 / 1.257 ms on Grundorf, illustrating the tail variability. Sky, shadow and native UI quality retain their authored default settings.
+
+The local captures, SVG timing charts and paired CSV data are retained under `build/quality/enhancements-before`, `enhancements-phase1-default`, `enhancements-phase1-enabled`, `enhancements-phase2`, `enhancements-final`, `enhancements-final-default-repeat`, `enhancements-vanilla-variants-default`, `enhancements-vanilla-variants-enabled` and `enhancements-wet-cab-final`. The default comparison report is in `enhancements-vanilla-variants-comparison`. The `enhancements-final-visual-candidate/preserved-comparison.json` comparison verified 11 preserved Grundorf and Berlin images, including rain, snow, fog, sunrise and night, with zero changed pixels and matching workloads. Each original successful image was checked against its recorded SHA-256 because the earlier full capture suite was incomplete. No original baseline was replaced. The 960 ? 540 enabled-effect captures under `enhancements-captures` also include the exterior cascade and reflection controls, the full effect combination, and both settings tabs. The corrected wet-cab view changed 26,605 pixels against the matching rain reference. The exterior cascade view changed 43,006 pixels against its clear-weather control. These are visible effects at the tested camera positions.
+
 ## World render scale and spawn-policy smoke comparison
 
 The Windows Clang-cl Release build ran hardware Vulkan on the GeForce RTX 3080 Ti at a 1280 x 720 output. Each case used 20 warmup frames and 120 measured frames with four fixed ticks per frame (11.2 simulated seconds including warmup). Driving aids were enabled, audio and VSync disabled, 500 m range, all mirrors every frame with no mirror FPS cap. Kowloon used the 8A automatic service with 100 cars, 100 walkers, 50 scheduled bus targets and 20% passenger demand. Grundorf used the automatic tutorial service with 24 cars, 20 walkers and eight scheduled bus targets. The hidden hardware captures avoid desktop compositor variability. All five runs completed in under four wall-clock seconds each.

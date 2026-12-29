@@ -636,6 +636,7 @@ struct Ride {
         fresh.render_scale = sim.options.render_scale;
         fresh.supersampling = sim.options.supersampling;
         fresh.edge_aa = sim.options.edge_aa;
+        fresh.effects = sim.options.graphics_effects();
         fresh.fsr1 = sim.options.fsr1;
         fresh.motion_vectors = sim.options.motion_vectors;
         fresh.temporal_upscaler = sim.options.temporal_upscaler;
@@ -653,6 +654,7 @@ struct Ride {
     frame.render_scale = sim.options.render_scale;
     frame.supersampling = sim.options.supersampling;
     frame.edge_aa = sim.options.edge_aa;
+    frame.effects = sim.options.graphics_effects();
     frame.fsr1 = sim.options.fsr1;
     frame.motion_vectors = sim.options.motion_vectors;
     frame.temporal_upscaler = sim.options.temporal_upscaler;
@@ -959,6 +961,7 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
         frame.render_scale = options.render_scale;
         frame.supersampling = options.supersampling;
         frame.edge_aa = options.edge_aa;
+        frame.effects = options.graphics_effects();
         frame.fsr1 = options.fsr1;
         frame.motion_vectors = options.motion_vectors;
         frame.temporal_upscaler = options.temporal_upscaler;

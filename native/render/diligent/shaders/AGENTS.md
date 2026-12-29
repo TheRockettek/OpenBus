@@ -14,6 +14,11 @@ Owns GLSL vertex and fragment stages and their shared definitions.
 - Overlay instances preserve item order and top-left pixel coordinates. The minimap tile uses a rotated normalized UV basis and linear filtering. Keep glyphs and generated images independent of world texture mipmaps.
 - Indexed UI uses a normalized RGBA8 vertex tint. Sample the font atlas in display space and convert linear mirror previews to display space exactly once.
 - Match alpha testing, UV addressing and coverage between the surface and shadow passes.
+- Guard enhancement-only shader math with OPENBUS_ENHANCED and compile separate program variants. Keep Vanilla equations free of enhancement branches.
+- Enhanced ground wetness uses authored rain and road wetness, atmospheric scattering uses molecular and aerosol phase terms, and height fog integrates exponential density along the camera ray. Enhanced snow varies flake size and trajectory. Zero strengths preserve the authored equations.
+- HDR resolve decodes extended display radiance to linear light, diffuses highlights at the selected threshold and radius, applies adapted exposure and a filmic tone curve when enabled. Native overlays remain in display space.
+- Cascaded shadow sampling addresses the far and near atlas tiles with a transition wholly inside the near coverage. Vanilla retains the single-map PCF.
+- Screen-space effects reconstruct view positions and normals from top-left depth, sample nearby geometry for occlusion and diffuse bounce, trace ground reflection rays and reproject clamped valid TAA history. Meter exposure from a fixed log-luminance sample grid. SMAA wrappers call the reference SMAA 1x stages at texel centres using linear lookup textures.
 - Motion stages use unjittered current and previous transforms and a previous vertex stream where topology is stable, rasterized with current jitter into top-left rows. Pack current-to-previous pixel displacement, device depth and validity; the temporal input stage flips primary color once, marks effects reactive and emits the separate NGX invalid-motion sentinel.
 
 ## Work Guidance
@@ -27,4 +32,5 @@ Owns GLSL vertex and fragment stages and their shared definitions.
 
 ## Child DOX Index
 
+- [smaa/AGENTS.md](smaa/AGENTS.md) covers the pinned SMAA source, lookup textures and license.
 - [fsr1/AGENTS.md](fsr1/AGENTS.md) covers the pinned AMD FSR 1 shader source and license.

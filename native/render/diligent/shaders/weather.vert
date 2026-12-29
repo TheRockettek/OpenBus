@@ -16,7 +16,15 @@ void main() {
     float fall=snow?1.1111112:2.+3.*amount;
     float tick=mod(seconds,1024.);
     vec3 center=box*rand+tick*vec3(wind.x,-fall*(.9+.2*rand.z),wind.z);
+#ifdef OPENBUS_ENHANCED
+    if(snow) {
+        center.xz+=vec2(sin(tick+id),cos(tick*1.7+id))*.38;
+        if(snowEffect>0.)
+            center.xz+=snowEffect*vec2(sin(tick*.9+rand.x*23.),cos(tick*.64+rand.y*19.))*(.5+rand.z);
+    }
+#else
     if(snow) center.xz+=vec2(sin(tick+id),cos(tick*1.7+id))*.38;
+#endif
     vec3 p=eye+mod(center-eye+.5*box,box)-.5*box;
     vec2 corner=2.*vec2(gl_VertexIndex & 1,gl_VertexIndex >> 1)-1.;
     uv=corner;
@@ -30,6 +38,16 @@ void main() {
     gl_Position=vp*vec4(p,1.);
     // TPartikel.Render scales each square by startSize / viewDepth
     // in projected coordinates. Clip-space W supplies that division.
+#ifdef OPENBUS_ENHANCED
+    float size=snow?.05:.01;
+    if(snow && snowEffect>0.) {
+        size*=mix(1.,snowSize*(.45+1.1*rand.x),snowEffect);
+        float angle=tick*(.45+rand.y)+rand.z*6.283185;
+        corner=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*corner;
+    }
+    gl_Position.xy+=vec2(corner.x/aspect,corner.y)*size;
+#else
     gl_Position.xy+=vec2(corner.x/aspect,corner.y)*(snow?.05:.01);
+#endif
     gl_Position.y=-gl_Position.y;
 }
