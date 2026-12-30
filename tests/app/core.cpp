@@ -77,6 +77,66 @@ void logging() {
     fails([&]{ log::Sink sink; sink.open_file(unrelated); }, "protect unrelated log file");
 }
 
+void hanover_sign_layout() {
+    Workspace w;
+    fs::create_directories(w.root/"Model");
+    fs::create_directories(w.root/"HANOVER_ORANGE_FULL");
+    std::ofstream(w.root/"Model/vehicle.cfg")<<"fixture";
+    const auto legacy=w.root/"Model/rollband.tga";
+    const auto full=w.root/"HANOVER_ORANGE_FULL/route.tga";
+    const auto texture=[](const fs::path& file,int width,int height,bool atlas) {
+        std::array<unsigned char,18> header{};
+        header[2]=2; header[12]=static_cast<unsigned char>(width);
+        header[13]=static_cast<unsigned char>(width>>8);
+        header[14]=static_cast<unsigned char>(height);
+        header[15]=static_cast<unsigned char>(height>>8);
+        header[16]=32; header[17]=0x28;
+        std::vector<unsigned char> pixels(static_cast<std::size_t>(width)*static_cast<std::size_t>(height)*4);
+        for(int y=0;y<height;++y) for(int x=0;x<width;++x) {
+            const auto i=4*(static_cast<std::size_t>(y)*static_cast<std::size_t>(width)+static_cast<std::size_t>(x));
+            pixels[i]=atlas && y>=256?255:0;
+            pixels[i+1]=atlas && y>=128 && y<256?255:0;
+            pixels[i+2]=atlas && y<128?255:0;
+            pixels[i+3]=atlas && y>=256?128:255;
+        }
+        std::ofstream out(file,std::ios::binary);
+        out.write(reinterpret_cast<const char*>(header.data()),header.size());
+        out.write(reinterpret_cast<const char*>(pixels.data()),static_cast<std::streamsize>(pixels.size()));
+    };
+    texture(legacy,675,136,false);
+    texture(full,512,512,true);
+    Content content(w.root);
+    assets::Library library(content);
+    Displays displays(library);
+    assets::ModelInfo model;
+    model.source=w.root/"Model/vehicle.cfg";
+    render::Draw draw;
+    draw.overrides.resize(1);
+    draw.bindings.emplace_back().texture_variable="rollband_tex_v";
+    draw.bindings.front().v_offset=.125f;
+    const std::unordered_map<std::string,Text> strings{{"rollband_tex_v",u"../HANOVER_ORANGE_FULL/route.tga"}};
+    render::Frame frame;
+    draw.overrides[0].texture=legacy;
+    displays.apply(frame,draw,model,"legacy",strings);
+    const auto image=frame.images.at(draw.material(0).texture);
+    check(image->width==675 && image->height==136,"legacy sign atlas size");
+    const auto rgba=[&](int x,int y) {
+        const auto first=image->rgba.begin()+4*(y*image->width+x);
+        return std::array<unsigned char,4>{*first,*(first+1),*(first+2),*(first+3)};
+    };
+    check(rgba(200,60)==std::array<unsigned char,4>{255,0,0,255},"front board samples full atlas first row");
+    check(rgba(550,60)==std::array<unsigned char,4>{0,0,255,128},"number boards sample rear row and preserve alpha");
+    check(rgba(420,60)==std::array<unsigned char,4>{0,0,0,255},"legacy panel margins are blank");
+    check(draw.bindings.front().v_offset==.125f,"keep authored sign UV animation");
+    draw.overrides[0].texture=legacy;
+    displays.next_frame();
+    displays.apply(frame,draw,model,"another-bus",strings);
+    check(frame.images.at(draw.material(0).texture)==image,"share converted atlas across buses");
+    draw.overrides[0].texture=full;
+    displays.apply(frame,draw,model,"full",strings);
+    check(draw.material(0).texture==content.require(full),"full-size native atlas remains authored");
+}
+
 void text_filtering() {
     const Workspace w;
     fs::create_directories(w.root/"Fonts");
@@ -2003,7 +2063,59 @@ void body_geometry() {
 }
 }
 
+// Verify the installed roster, actual authored free-texture bindings and
+// atlas conversion without changing the content or requiring a display.
+void kowloon_signs(const fs::path& root) {
+    Options options;
+    options.root=root;
+    options.map="HK West Kowloon";
+    options.bus="Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus";
+    options.hof="Vehicles/Dennis_Enviro500MMC/HK West Kowloon.hof";
+    options.schedule="none";
+    options.spawn=6;
+    options.range=150;
+    options.cars=options.walkers=options.trains=0;
+    options.buses=1;
+    options.headless=true;
+    options.inspect_frame=true;
+    options.time=21*3600;
+    Session sim(options);
+    Fleet fleet(sim);
+    Displays displays(sim.library);
+    const auto inspect=[&](const std::string& line,const std::string& destination,const std::string& group) {
+        ScheduledBus bus;
+        bus.id=123;
+        bus.line=line; bus.destination=destination; bus.group=group;
+        bus.trip_name=destination;
+        auto& unit=fleet.update(bus,0,true);
+        check(bool(unit.model),"Kowloon scheduled model");
+        const auto sign=unit.signs.find("rollband_tex_v");
+        check(sign!=unit.signs.end() && !sign->second.empty(),"authored scheduled destination texture");
+        const auto path=sim.library.texture(unit.model->info().source,platform::path(to_utf8(sign->second)));
+        check(!path.empty(),"installed scheduled destination bitmap");
+        render::Frame frame;
+        std::size_t boards=0;
+        for(const auto& part:unit.model->instances(unit.variables,1,assets::View::AI)) {
+            render::Draw draw;
+            draw.mesh=part.mesh; draw.overrides=part.materials; draw.bindings=part.bindings;
+            displays.apply(frame,draw,unit.model->info(),"service123",unit.signs,unit.scripts);
+            for(std::size_t i=0;i<draw.bindings.size();++i)
+                if(draw.bindings[i].texture_variable=="rollband_tex_v") {
+                    ++boards;
+                    const auto image=frame.images.at(draw.material(i).texture);
+                    check(image->width==675 && image->height==136,"installed legacy Enviro sign atlas");
+                }
+        }
+        check(boards>=2,"front and supplementary destination boards");
+        std::cout<<line<<" "<<destination<<": "<<boards<<" compatible boards\n";
+    };
+    inspect("8P","8P Tsim Sha Tsui (Circular)","HKWK KMB_8A_8P AVBE");
+    inspect("8P","8P Laguna Verde","HKWK KMB_8A_8P AVBE");
+    inspect("6","6 Star Ferry","HKWK KMB_6_6A ATENU");
+}
+
 int main(int argc, char** argv) try {
+    if(argc==3 && std::string_view(argv[1])=="--kowloon-signs") {kowloon_signs(platform::path(argv[2]));return 0;}
     if (argc == 2 && std::string_view(argv[1]) == "--launcher-menu") {
         launcher_menu();
         std::cout<<"Windows launcher main menu passed\n";
@@ -2032,6 +2144,7 @@ int main(int argc, char** argv) try {
     filesystem();
     logging();
     text_filtering();
+    hanover_sign_layout();
     setting_profiles();
     map_asset_audit();
     startup_menu();

@@ -34,6 +34,7 @@ struct Guide {
     std::optional<float> start, end;
     std::size_t references{};
     float largest_gap{};
+    std::string failure; // first missing or disconnected authored reference
     Point3 sample(float distance) const;
     // For a displaced stand, project only onto the most recently appended
     // lane. The caller supplies a nominal station on this guide.

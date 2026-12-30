@@ -18,6 +18,7 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 
 - Use the `openbus` C++ namespace for project APIs.
 - Document function contracts for non-obvious work, particularly ownership, ordering, coordinate conventions and hot paths. Explain the reason for an optimization near its implementation.
+- Installed script compatibility retains reverse-linked conditional and shared-suffix behavior. Report ignored unmatched closing tags with their block name and report linked suffix entries without altering their execution.
 - Keep script execution and run boundaries visible in focused traces. Aggregate individual VM operations and stack manipulation into those scopes.
 - Numeric instruction indices are lookup hints. Compare the complete variable name on every indexed hit. Preserve implicit zero insertion and callbacks, invalidate borrowed nodes on erasure or replacement, and give copied machines independent storage.
 - A paired numeric load and binary operation must follow the linked successor, charge both instructions separately and preserve all eight stack slots, signed zero and source diagnostics at the budget boundary.

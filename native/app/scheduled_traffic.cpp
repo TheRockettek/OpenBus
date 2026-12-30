@@ -73,8 +73,9 @@ struct Track {
           part.references != route.legs[leg].size())
         valid_from = leg + 1;
       if (!part.start || !part.end || *part.end <= *part.start)
-        throw std::runtime_error("incomplete service path at leg " +
-                                 std::to_string(leg));
+        throw std::runtime_error(
+            "incomplete service path at leg " + std::to_string(leg) +
+            (part.failure.empty() ? "" : ": " + part.failure));
       float begin = *part.start, end = *part.end;
       if (leg == 1)
         begin = std::max(0.f, begin - vehicle_length);

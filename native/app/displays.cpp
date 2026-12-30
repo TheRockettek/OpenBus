@@ -14,6 +14,40 @@ int snap(int position, int grid) {
   return grid > 1 ? static_cast<int>(std::round(double(position) / grid)) * grid
                   : position;
 }
+// The legacy Hanover front and number-only boards share a horizontal
+// 675 x 136 texture. The newer atlas has separate vertically stacked
+// front, side and rear boards. Copy the front and rear UV regions into
+// the legacy slots, retaining the original dots and alpha coverage.
+std::shared_ptr<Image> legacy_hanover(const Image &source) {
+  if (source.width != 512 || source.height != 512 ||
+      source.rgba.size() != 512u * 512u * 4u)
+    return {};
+  auto image = std::make_shared<Image>();
+  image->width = 675;
+  image->height = 136;
+  image->rgba.resize(675u * 136u * 4u, 0);
+  for (std::size_t i = 3; i < image->rgba.size(); i += 4)
+    image->rgba[i] = 255;
+  struct Panel {
+    int x, y, w, h;
+  };
+  const auto copy = [&](Panel from, Panel to) {
+    for (int y = 0; y < to.h; ++y)
+      for (int x = 0; x < to.w; ++x) {
+        const int sx = from.x + (2 * x + 1) * from.w / (2 * to.w);
+        const int sy = from.y + (2 * y + 1) * from.h / (2 * to.h);
+        const auto src = 4u * (static_cast<std::size_t>(sy) * 512u +
+                               static_cast<std::size_t>(sx));
+        const auto dst = 4u * (static_cast<std::size_t>(to.y + y) * 675u +
+                               static_cast<std::size_t>(to.x + x));
+        std::copy_n(source.rgba.data() + src, 4, image->rgba.data() + dst);
+      }
+  };
+  // Pixel bounds are derived from the authored front and rear mesh UVs.
+  copy({17, 17, 389, 101}, {20, 18, 386, 99});
+  copy({20, 268, 228, 144}, {443, 16, 216, 108});
+  return image;
+}
 } // namespace
 
 std::shared_ptr<Image> text_image(assets::Library &lib,
@@ -134,6 +168,44 @@ Displays::texture(const std::filesystem::path &source, const Text &name) {
   return it->second.path;
 }
 
+std::filesystem::path
+Displays::hanover_texture(render::Frame &f, const std::filesystem::path &base,
+                          const std::filesystem::path &source) {
+  if (base.empty() || !std::ranges::any_of(source, [](const auto &part) {
+        return key(platform::utf8(part)) == "hanover_orange_full";
+      }))
+    return source;
+  try {
+    auto [layout, fresh] = legacy_hanover_layouts.try_emplace(base);
+    if (fresh) {
+      const auto dimensions = assets.image(base);
+      layout->second =
+          dimensions && dimensions->width == 675 && dimensions->height == 136;
+    }
+    if (!layout->second)
+      return source;
+    // Every bus showing the same destination can share these immutable
+    // pixels. The source is canonical and belongs to this asset library.
+    const auto name = platform::path(":hanover") / source.relative_path();
+    auto &slot = slots[name];
+    if (!slot.image) {
+      const auto original = assets.image(source);
+      if (!original)
+        return source;
+      auto converted = legacy_hanover(*original);
+      if (!converted)
+        return source;
+      slot.image = std::move(converted);
+    }
+    slot.generation = frame;
+    f.images[name] = slot.image;
+    return name;
+  } catch (const std::exception &) {
+    // Leave unresolved or invalid source artwork to ordinary asset diagnostics.
+    return source;
+  }
+}
+
 void Displays::apply(render::Frame &f, render::Draw &draw,
                      const assets::ModelInfo &model, const std::string &id,
                      const std::unordered_map<std::string, Text> &strings,
@@ -164,8 +236,13 @@ void Displays::apply(render::Frame &f, render::Draw &draw,
       const auto &file = lookup(b.texture_variable);
       if (!file.empty()) {
         const auto &path = texture(model.source, file);
-        if (!path.empty())
-          edit().texture = path;
+        if (!path.empty()) {
+          const auto resolved =
+              b.texture_variable.starts_with("rollband_tex_")
+                  ? hanover_texture(f, draw.material(i).texture, path)
+                  : path;
+          edit().texture = resolved;
+        }
       }
     }
     bind_script(b.script_alpha_index,

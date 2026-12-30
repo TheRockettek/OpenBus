@@ -21,7 +21,7 @@ Point3 xzy(Reader &r) {
 Spline read_segment(Reader &r, int version, bool with_height) {
   r.integer<int>(); // reserved priority field
   Spline s;
-  s.file = r.text();
+  s.file = platform::path(r.text());
   s.id = r.integer();
   s.previous = r.integer();
   s.next = r.integer();
@@ -56,7 +56,7 @@ Placement read_placement(Reader &r, const std::string &tag, int version) {
     if (p.offset < 0)
       r.fail("negative repeat offset");
   }
-  obj.file = r.text();
+  obj.file = platform::path(r.text());
   obj.id = r.integer();
   if (tag == "[object]") {
     p.position = xzy(r);
@@ -134,9 +134,25 @@ std::vector<Mat4> read_attachments(const fs::path &file) {
 
 fs::path texture(const Content &content, const fs::path &dir,
                  const std::string &name) {
-  auto result = content.find(dir / "texture", name);
-  if (result.empty())
-    result = content.find("Texture", name);
+  const auto find = [&](std::string_view text) {
+    const auto path = platform::path(text);
+    auto result = content.find(dir / "texture", path);
+    if (result.empty())
+      result = content.find("Texture", path);
+    // Some installed spline definitions give a root-relative texture path.
+    if (result.empty())
+      result = content.find(path);
+    return result;
+  };
+  auto result = find(name);
+  if (result.empty()) {
+    const auto first = name.find_first_not_of(" \t");
+    if (first != std::string::npos) {
+      const auto last = name.find_last_not_of(" \t");
+      if (first || last + 1 != name.size())
+        result = find(std::string_view(name).substr(first, last - first + 1));
+    }
+  }
   return result;
 }
 
@@ -215,7 +231,7 @@ void append_layout(const fs::path &file, Tile &tile, Layout &layout,
       else if (!current.missing)
         r.fail("Chrono delete has no owner");
     } else if (changes && tag == "[typ]") {
-      const fs::path path(r.text());
+      const auto path = platform::path(r.text());
       if (current.missing)
         continue;
       if (!current.rules)
@@ -358,7 +374,7 @@ SplineDefinition read_spline(const Content &content, const fs::path &file) {
 static std::vector<WaitingPlace> read_waiting_places(const Content &content,
                                                      const fs::path &file,
                                                      const std::string &name) {
-  const auto path = content.find(file.parent_path(), name);
+  const auto path = content.find(file.parent_path(), platform::path(name));
   if (path.empty())
     throw std::runtime_error("missing passenger cabin " + name);
   Reader cabin(path);
@@ -432,14 +448,15 @@ ObjectDefinition read_object(const Content &content, const fs::path &file) {
       result.box_centre = xzy(r);
     } else if (tag == "[collision_mesh]") {
       explicit_mesh = true;
-      result.collision = content.find(file.parent_path() / "model", r.text());
+      result.collision =
+          content.find(file.parent_path() / "model", platform::path(r.text()));
     } else if (tag == "[newanim]")
       animated = true;
     else if (tag == "[mesh]" && first_model.empty())
-      first_model = r.text();
+      first_model = platform::path(r.text());
     else if (tag == "[splinehelper]") {
       SplineHelper helper;
-      helper.file = content.find(r.text());
+      helper.file = content.find(platform::path(r.text()));
       helper.position = xyz(r);
       helper.heading = r.number();
       if (!helper.file.empty())
@@ -530,8 +547,8 @@ std::vector<GroundLayer> read_ground(const Content &content,
       if (layers.size() >= 256)
         r.fail("too many ground layers");
       GroundLayer layer;
-      layer.texture = content.find(r.text());
-      layer.detail = content.find(r.text());
+      layer.texture = content.find(platform::path(r.text()));
+      layer.detail = content.find(platform::path(r.text()));
       layer.resolution_log2 = r.integer<int>();
       layer.scale = r.number();
       layer.detail_scale = r.number();

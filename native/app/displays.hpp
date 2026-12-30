@@ -19,6 +19,9 @@ class Displays {
     };
     using Textures = std::unordered_map<Text,Resolved>;
     std::unordered_map<std::filesystem::path,Textures> textures;
+    std::map<std::filesystem::path,bool> legacy_hanover_layouts;
+    std::filesystem::path hanover_texture(render::Frame&,const std::filesystem::path& base,
+                                          const std::filesystem::path& source);
     const std::filesystem::path& texture(const std::filesystem::path&, const Text&);
     std::uint64_t frame{};
     assets::Library& assets;

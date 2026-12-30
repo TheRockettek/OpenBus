@@ -278,7 +278,9 @@ void link(Block &block, std::vector<std::string> &notes, ScriptPolicy policy,
   }
   block.first = next;
   for (const auto &dangling : pending)
-    notes.push_back(at_line(block.source, dangling.line, "unlinked {endif}"));
+    notes.push_back(
+        at_line(block.source, dangling.line,
+                "ignored unlinked {endif} in " + std::string(entry)));
 }
 
 void read_constants(Program &program, View source, const std::string &name,
@@ -415,8 +417,8 @@ void read_script(Program &program, View source, const std::string &name,
             if (labels.size() >= 256)
               throw std::runtime_error("script alias count limit");
             if (!labels.empty())
-              program.notes.push_back(
-                  at_line(name, lineno, "shared script suffix at " + active));
+              program.notes.push_back(at_line(
+                  name, lineno, "linked shared script suffix at " + active));
             labels.push_back({active, code.size()});
             continue;
           }

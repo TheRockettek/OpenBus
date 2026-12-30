@@ -135,6 +135,20 @@ void test(const fs::path& root) {
     f.strict_reject("expected a number");
     m.run(f.load(),"frame");
     require(m.string_vars.at("joined")==u"ab" && m.stack[0]==3,"joined operator and variable");
+    // Installed cockpit switches can end with a dangling closing tag.
+    // Both toggles must execute, without linking the orphan as a branch.
+    f.source("{trigger:toggle} (L.L.switch) ! (S.L.switch) {endif} {end}\n"
+             "{trigger:prefix} 1 (S.L.prefix) {trigger:next} 2 (S.L.next) {end}");
+    const auto cockpit=f.load();
+    Machine switches;
+    switches.run(cockpit,"trigger:toggle");
+    require(switches.locals.at("switch")==1,"unlinked endif preserves toggle");
+    switches.run(cockpit,"trigger:toggle");
+    require(switches.locals.at("switch")==0,"unlinked endif preserves release");
+    switches.run(cockpit,"trigger:next");
+    require(!switches.locals.contains("prefix") && switches.locals.at("next")==2,"suffix does not execute prefix");
+    switches.run(cockpit,"trigger:prefix");
+    require(switches.locals.at("prefix")==1 && switches.locals.at("next")==2,"prefix retains shared suffix");
     f.source("{macro:button} 0 {if} 4 {else} 7 {end}");
     f.strict_reject("unmatched {else}");
     m.run(f.load(),"macro:button");

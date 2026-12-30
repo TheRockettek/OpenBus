@@ -322,6 +322,10 @@ void lane_change() {
     for(auto& p:tiles[0].tile.paths) p.spline=false;
     route.bind(tiles,schedule);
     CHECK(!guide.end && guide.largest_gap>39);
+    auto legacy=schedule;
+    legacy.tracks.emplace_back().stations.resize(2);
+    route.bind(tiles,legacy);
+    CHECK(guide.end && guide.references==2 && guide.sample(*guide.end).x>2.9f);
     tiles.clear();
     route.bind(tiles,schedule);
     CHECK(!guide.start && guide.points.empty() && route.lines[1].empty());
@@ -630,6 +634,70 @@ void updated_junction() {
     CHECK(!bind().guides[1].end); // ambiguous motor path
 }
 
+void recover_stale_track() {
+    Schedule schedule;
+    schedule.stops.resize(2);
+    schedule.tracks.emplace_back().stations.resize(2);
+    schedule.stops[0].object_id=101;
+    schedule.stops[1].object_id=102;
+    std::map<std::size_t,app::Region> regions;
+    auto& tile=regions[0].tile;
+    world::Stop start,end;
+    start.id=101; start.position={0,0,2};
+    end.id=102; end.position={0,0,28};
+    tile.stops={start,end};
+    const auto lane=[&](std::uint32_t id,float a,float b,float height=0) {
+        world::Path path;
+        path.object_id=id;
+        path.points={{0,height,a},{0,height,b}};
+        tile.paths.push_back(path);
+    };
+    lane(1,0,10); lane(2,10,20); lane(3,20,30);
+    const auto bind=[&](std::vector<app::LegPath> entries) {
+        app::Route route;
+        route.legs={{},std::move(entries)};
+        route.links={{},{26,0,0,2,8,0,route.legs[1].size()-1}};
+        route.guides.resize(2); route.lines.resize(2); route.stands.resize(2);
+        route.bind(regions,schedule);
+        return route;
+    };
+    const std::vector<app::LegPath> stale{{1,0,0,10},{99,0,0,10},{3,0,0,10}};
+    auto repaired=bind(stale);
+    CHECK(repaired.legs[1][1].object==2 && repaired.guides[1].references==3);
+    CHECK(repaired.guides[1].start==2 && repaired.guides[1].end==28);
+    auto duplicate=bind({{1,0,0,10},{1,0,0,10},{2,0,0,10},{3,0,0,10}});
+    CHECK(duplicate.guides[1].references==duplicate.legs[1].size() &&
+          duplicate.guides[1].end==28);
+    lane(6,2000,2005);
+    tile.paths.back().kind=1; tile.paths.back().direction=2; // stray pedestrian path
+    lane(7,15,20);
+    const auto outlier=bind({{1,0,0,10},{6,0,0,5},{7,0,0,5},{3,0,0,10}});
+    CHECK(outlier.legs[1].size()==3 && outlier.legs[1][1].object==2);
+    CHECK(outlier.guides[1].end==28);
+    lane(4,10,20,2); // a deck above the road cannot substitute the lane
+    CHECK(bind(stale).legs[1][1].object==2);
+    // The missing owner can also carry a shared passenger station.
+    Schedule berth=schedule;
+    berth.stops.insert(berth.stops.begin()+1,ScheduledStop{});
+    berth.stops[1].object_id=103;
+    berth.tracks.front().stations.resize(3);
+    world::Stop middle;
+    middle.id=103; middle.position={0,0,15};
+    tile.stops.push_back(middle);
+    app::Route restored;
+    restored.legs={{},{{1,0,0,10},{99,0,0,10}},{{99,0,0,10},{3,0,0,10}}};
+    restored.links={{},{13,0,0,2,5,0,1},{13,0,0,5,8,0,1}};
+    restored.guides.resize(3); restored.lines.resize(3); restored.stands.resize(3);
+    restored.bind(regions,berth);
+    CHECK(restored.legs[1].back().object==2 && restored.legs[2].front().object==2);
+    CHECK(restored.guides[1].end==15 && restored.guides[2].start==5);
+    CHECK(length(restored.lines[1].back()-restored.lines[2].front())<.001f);
+    lane(5,10,20);
+    auto ambiguous=bind(stale);
+    CHECK(ambiguous.legs[1][1].object==99 && !ambiguous.guides[1].end);
+    CHECK(ambiguous.guides[1].failure.find("object 99")!=std::string::npos);
+}
+
 void test() {
     Fixture fixture;
     Content content(fixture.root);
@@ -665,7 +733,7 @@ void test() {
 
 int main() {
     try {
-        test(); calendar(); berth_approach(); lane_change(); legacy_track(); timetable_layers(); updated_junction();
+        test(); calendar(); berth_approach(); lane_change(); legacy_track(); timetable_layers(); updated_junction(); recover_stale_track();
         common_projection(); platform_start(); short_approach(); joined_tour(); rail_offsets(); duty_search();
     }
     catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

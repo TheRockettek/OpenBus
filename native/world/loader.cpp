@@ -1,5 +1,6 @@
 #include "chrono.hpp"
 #include "detail.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -292,7 +293,7 @@ struct Loader::Data {
       const auto reference = s.file;
       s.file = resolve(reference);
       if (s.file.empty()) {
-        warn("Missing spline " + reference.string());
+        warn("Missing spline " + platform::utf8(reference));
         continue;
       }
       try {
@@ -314,7 +315,7 @@ struct Loader::Data {
       auto &obj = p.object;
       auto resolved = resolve(obj.file);
       if (resolved.empty()) {
-        warn("Missing scenery object " + obj.file.string());
+        warn("Missing scenery object " + platform::utf8(obj.file));
         continue;
       }
       obj.file = std::move(resolved);

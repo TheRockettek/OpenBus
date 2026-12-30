@@ -376,6 +376,263 @@ void restore_crossing(const std::map<std::size_t, Region> &regions,
   departure.last = departure.last - end + tail.size();
 }
 
+const world::Path *referenced_path(const std::map<std::size_t, Region> &regions,
+                                   const LegPath &ref) {
+  const auto region = regions.find(ref.tile);
+  if (region == regions.end())
+    return nullptr;
+  const world::Path *found = nullptr;
+  for (const auto &path : region->second.tile.paths)
+    if (path.object_id == ref.object && path.index == ref.slot &&
+        path.points.size() >= 2) {
+      if (found)
+        return nullptr;
+      found = &path;
+    }
+  return found;
+}
+
+const world::Path *motor_path(const std::map<std::size_t, Region> &regions,
+                              const LegPath &ref) {
+  const auto *path = referenced_path(regions, ref);
+  return path && path->kind == 0 && path->direction != 2 ? path : nullptr;
+}
+
+bool has_motor_path(const std::map<std::size_t, Region> &regions,
+                    const LegPath &ref) {
+  const auto region = regions.find(ref.tile);
+  return region != regions.end() &&
+         std::ranges::any_of(region->second.tile.paths, [&](const auto &path) {
+           return path.object_id == ref.object && path.index == ref.slot &&
+                  path.kind == 0 && path.points.size() >= 2;
+         });
+}
+
+// Repair an interior stale track entry only between directed, existing
+// neighbour lanes. All replacement points come from actual map paths.
+void repair_track_entry(const std::map<std::size_t, Region> &regions,
+                        StationLink &link, Segments &leg) {
+  if (link.first >= link.last || link.last >= leg.size())
+    return;
+  for (std::size_t i = link.first + 1; i < link.last; ++i) {
+    const auto before = leg[i - 1], original = leg[i];
+    if (!regions.contains(original.tile))
+      continue;
+    const auto *a = motor_path(regions, before);
+    const auto *old = motor_path(regions, original);
+    if (!a || (!old && has_motor_path(regions, original)))
+      continue;
+    std::size_t next = i + 1;
+    auto *b = motor_path(regions, leg[next]);
+    // Adjacent deleted entries can have no individually usable anchors.
+    // Bound recovery to a short interior sequence in loaded regions.
+    if (!old)
+      while (!b && next < link.last && next - i < 8 &&
+             regions.contains(leg[next].tile) &&
+             !has_motor_path(regions, leg[next]))
+        b = motor_path(regions, leg[++next]);
+    if (!b)
+      continue;
+    const auto from = endpoint(*a, regions.at(before.tile).origin, false);
+    // A stray entry from a distant tile can precede another obsolete
+    // lane. Include that next lane only when neither end of the stray
+    // is near the route and the immediate anchors do not join.
+    const auto *recorded = referenced_path(regions, original);
+    if (recorded && next == i + 1 && next < link.last) {
+      const auto origin = regions.at(original.tile).origin;
+      const auto following =
+          endpoint(*b, regions.at(leg[next].tile).origin, true);
+      if (horizontal(from.position,
+                     endpoint(*recorded, origin, true).position) > 100 &&
+          horizontal(endpoint(*recorded, origin, false).position,
+                     following.position) > 100 &&
+          !from.connects(following)) {
+        if (const auto *anchor = motor_path(regions, leg[next + 1])) {
+          ++next;
+          b = anchor;
+        }
+      }
+    }
+    const auto after = leg[next];
+    const auto to = endpoint(*b, regions.at(after.tile).origin, true);
+    if (old) {
+      const auto origin = regions.at(original.tile).origin;
+      if (horizontal(from.position, endpoint(*old, origin, true).position) <=
+              3 &&
+          horizontal(endpoint(*old, origin, false).position, to.position) <= 3)
+        continue;
+      // Adjacent lanes on the same owner may describe a lane change,
+      // which is handled when the guide samples its blended path.
+      const auto parallel = [&](const LegPath &ref, const world::Path &path) {
+        return ref.tile == original.tile && ref.object == original.object &&
+               horizontal(path.points.front(), old->points.front()) <= 6 &&
+               horizontal(path.points.back(), old->points.back()) <= 6;
+      };
+      if (parallel(before, *a) || parallel(after, *b))
+        continue;
+    }
+    float declared = 0;
+    std::set tiles{before.tile, after.tile};
+    for (auto j = i; j < next; ++j) {
+      declared += std::max(0.f, leg[j].length);
+      tiles.insert(leg[j].tile);
+    }
+    const float budget = std::clamp(declared * 1.4f + 6.f, 12.f, 100.f);
+    if (horizontal(from.position, to.position) > budget || tiles.size() > 3)
+      continue;
+    std::vector<Passage> candidates;
+    for (const auto tile : tiles) {
+      const auto &region = regions.at(tile);
+      for (const auto &path : region.tile.paths) {
+        if (&path == a || &path == b || path.kind != 0 || path.direction == 2 ||
+            path.points.size() < 2)
+          continue;
+        const auto start = endpoint(path, region.origin, true);
+        const auto end = endpoint(path, region.origin, false);
+        if (horizontal(start.position, from.position) > budget ||
+            horizontal(end.position, to.position) > budget)
+          continue;
+        float length = 0;
+        for (std::size_t j = 1; j < path.points.size(); ++j)
+          length += horizontal(path.points[j - 1], path.points[j]);
+        const LegPath ref{path.object_id, path.index, tile, length};
+        if (length > .001f && length <= budget &&
+            motor_path(regions, ref) == &path)
+          candidates.push_back({start, end, ref, false});
+      }
+    }
+    if (candidates.size() > 256)
+      continue;
+    Segments chain, replacement;
+    std::vector<bool> used(candidates.size());
+    bool found = false, ambiguous = false;
+    std::size_t visits = 0;
+    const auto search = [&](auto &&self, const End &here,
+                            float remaining) -> void {
+      if (++visits > 1024 || chain.size() > 16) {
+        ambiguous = true;
+        return;
+      }
+      if (here.connects(to)) {
+        if (found)
+          ambiguous = true;
+        else {
+          found = true;
+          replacement = chain;
+        }
+        return;
+      }
+      for (std::size_t j = 0; j < candidates.size() && !ambiguous; ++j) {
+        const auto &candidate = candidates[j];
+        if (used[j] || candidate.ref.length > remaining ||
+            !here.connects(candidate.start))
+          continue;
+        used[j] = true;
+        chain.push_back(candidate.ref);
+        self(self, candidate.end, remaining - candidate.ref.length);
+        chain.pop_back();
+        used[j] = false;
+      }
+    };
+    search(search, from, budget);
+    if (!found || ambiguous)
+      continue;
+    const auto removed = next - i;
+    leg.erase(leg.begin() + static_cast<std::ptrdiff_t>(i),
+              leg.begin() + static_cast<std::ptrdiff_t>(next));
+    leg.insert(leg.begin() + static_cast<std::ptrdiff_t>(i),
+               replacement.begin(), replacement.end());
+    link.last = link.last - removed + replacement.size();
+    // The replacement is already connected end to end, including both anchors.
+    i = i - 1 + replacement.size();
+  }
+}
+
+// When a deleted lane carried a formal shared station, recover the
+// connecting paths first, then let the actual platform constrain the new
+// station parameter. Never move the marker or bypass a passenger call.
+void restore_missing_berth(const std::map<std::size_t, Region> &regions,
+                           const Stand &stand, StationLink &arrival,
+                           Segments &a, StationLink &departure, Segments &b) {
+  if (!stand.located || a.size() < 2 || b.size() < 2 ||
+      arrival.last != a.size() - 1 || arrival.first >= arrival.last ||
+      departure.first != 0 || !departure.last || departure.last >= b.size() ||
+      !same_lane(a.back(), b.front()) || !regions.contains(a.back().tile) ||
+      has_motor_path(regions, a.back()))
+    return;
+  if (!motor_path(regions, a[a.size() - 2]))
+    return;
+  std::size_t next = 1;
+  while (next < departure.last && next < 8 && regions.contains(b[next].tile) &&
+         !has_motor_path(regions, b[next]))
+    ++next;
+  if (!motor_path(regions, b[next]))
+    return;
+  Segments chain{a[a.size() - 2], a.back()};
+  chain.insert(chain.end(), b.begin() + 1,
+               b.begin() + static_cast<std::ptrdiff_t>(next + 1));
+  StationLink probe{};
+  probe.last = chain.size() - 1;
+  repair_track_entry(regions, probe, chain);
+  if (std::ranges::any_of(
+          chain, [&](const auto &ref) { return !motor_path(regions, ref); }))
+    return;
+  const float heading = stand.stop.heading * std::numbers::pi_v<float> / 180.f;
+  const Point3 forward{std::sin(heading), 0, std::cos(heading)};
+  std::optional<std::size_t> marker;
+  float along = 0, best = 6;
+  bool ambiguous = false;
+  for (std::size_t i = 0; i < chain.size(); ++i) {
+    const auto &ref = chain[i];
+    const auto &path = *motor_path(regions, ref);
+    const auto origin = regions.at(ref.tile).origin;
+    float length = 0, distance = 0, nearest = 6;
+    for (std::size_t j = 1; j < path.points.size(); ++j) {
+      const auto p = origin + travel(path, j - 1), q = origin + travel(path, j);
+      const auto run = q - p;
+      const float horizontal_length = horizontal(p, q);
+      if (horizontal_length <= .001f)
+        continue;
+      const float t =
+          std::clamp(dot(stand.position - p, run) / dot(run, run), 0.f, 1.f);
+      const auto point = p + run * t, offset = stand.position - point;
+      const float gap = horizontal(point, stand.position);
+      if (gap < nearest && std::abs(offset.y) <= 1.5f &&
+          std::abs(dot(offset, forward)) <= 2 &&
+          dot(normalized(run), forward) >= .85f) {
+        nearest = gap;
+        distance = length + horizontal_length * t;
+      }
+      length += horizontal_length;
+    }
+    if (nearest >= 6 || length <= .001f)
+      continue;
+    if (marker && std::abs(best - nearest) < .3f)
+      ambiguous = true;
+    if (nearest < best - .3f || !marker) {
+      marker = i;
+      best = nearest;
+      along = ref.length > 0 ? distance * ref.length / length : distance;
+      ambiguous = false;
+    }
+  }
+  if (!marker || ambiguous)
+    return;
+  a.resize(a.size() - 2);
+  a.insert(a.end(), chain.begin(),
+           chain.begin() + static_cast<std::ptrdiff_t>(*marker + 1));
+  arrival.last = a.size() - 1;
+  arrival.along_end = along;
+  Segments outgoing(chain.begin() + static_cast<std::ptrdiff_t>(*marker),
+                    chain.end());
+  const auto added = outgoing.size();
+  outgoing.insert(outgoing.end(),
+                  b.begin() + static_cast<std::ptrdiff_t>(next + 1), b.end());
+  b = std::move(outgoing);
+  departure.last = departure.last - next + added - 1;
+  departure.along_start = along;
+}
+
 world::RoadReading road_ahead(const Route &route, Point3 nose, Point3 forward) {
   const auto leg = std::max<std::size_t>(1, route.index);
   if (leg >= route.guides.size() || route.complete)
@@ -911,6 +1168,18 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
   for (std::size_t i = 1; i + 1 < legs.size(); ++i)
     restore_crossing(regions, stands[i], links[i], legs[i], links[i + 1],
                      legs[i + 1]);
+  std::vector<bool> legacy(legs.size());
+  for (const auto &track : schedule.tracks)
+    for (std::size_t j = 1; j < track.stations.size(); ++j)
+      if (track.first_stop + j < legacy.size())
+        legacy[track.first_stop + j] = true;
+  for (std::size_t i = 1; i + 1 < legs.size(); ++i)
+    if (legacy[i] && legacy[i + 1])
+      restore_missing_berth(regions, stands[i], links[i], legs[i], links[i + 1],
+                            legs[i + 1]);
+  for (std::size_t i = 1; i < legs.size(); ++i)
+    if (legacy[i])
+      repair_track_entry(regions, links[i], legs[i]);
   paths_found = 0;
   ++line_revision;
   for (std::size_t i = 0; i < legs.size(); ++i) {
@@ -918,8 +1187,11 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
     line.clear();
     auto &guide = guides[i];
     guide = {};
-    if (legs[i].empty())
+    if (legs[i].empty()) {
+      if (i)
+        guide.failure = "no authored path references";
       continue;
+    }
     const auto &link = links[i];
     std::optional<Point3> previous;
     if (i && stands[i - 1].located)
@@ -927,8 +1199,14 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
     bool interrupted = false;
     for (std::size_t segment = 0; segment < legs[i].size(); ++segment) {
       const auto &ref = legs[i][segment];
+      const auto describe = [&] {
+        return "tile " + std::to_string(ref.tile) + " object " +
+               std::to_string(ref.object) + " path " + std::to_string(ref.slot);
+      };
       auto ti = regions.find(ref.tile);
       if (ti == regions.end()) {
+        if (guide.failure.empty())
+          guide.failure = "missing " + describe();
         interrupted = !guide.points.empty();
         continue;
       }
@@ -941,6 +1219,8 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
       };
       auto part = find(ref.slot);
       if (part == paths.end() || part->points.size() < 2) {
+        if (guide.failure.empty())
+          guide.failure = "missing or empty " + describe();
         interrupted = !guide.points.empty();
         continue;
       }
@@ -949,19 +1229,37 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
         continue;
       const auto first = segment;
       auto exit = part;
-      while (part->spline && segment + 1 < legs[i].size()) {
+      while (segment + 1 < legs[i].size()) {
         const auto &next = legs[i][segment + 1];
-        if (next.tile != ref.tile || next.object != ref.object ||
-            next.slot == exit->index)
+        if (next.tile != ref.tile || next.object != ref.object)
           break;
-        auto lane = find(next.slot);
-        if (lane == paths.end() || !lane->spline || lane->kind != part->kind ||
-            lane->direction != part->direction ||
-            lane->points.size() != part->points.size() ||
-            horizontal(lane->points.front(), exit->points.front()) > 6 ||
-            horizontal(lane->points.back(), exit->points.back()) > 6)
-          break;
-        exit = lane;
+        if (next.slot == exit->index) {
+          // A repeated open lane is one physical traversal. A closed
+          // path could genuinely be traversed again.
+          if (!legacy[i] ||
+              horizontal(exit->points.front(), exit->points.back()) <= .65f)
+            break;
+        } else {
+          auto lane = find(next.slot);
+          if (lane == paths.end() || lane->spline != part->spline ||
+              lane->kind != part->kind || lane->direction != part->direction ||
+              lane->points.size() != part->points.size() ||
+              horizontal(lane->points.front(), exit->points.front()) > 6 ||
+              horizontal(lane->points.back(), exit->points.back()) > 6)
+            break;
+          // An object can author lane changes just like a spline. Do
+          // not merge distinct connected junction arcs or crossing lanes.
+          if (!part->spline &&
+              (!legacy[i] || lane->kind != 0 || lane->direction == 2 ||
+               horizontal(travel(*exit, exit->points.size() - 1),
+                          travel(*lane, 0)) <= 3 ||
+               dot(endpoint(*exit, {}, true).heading,
+                   endpoint(*lane, {}, true).heading) < .85f ||
+               dot(endpoint(*exit, {}, false).heading,
+                   endpoint(*lane, {}, false).heading) < .85f))
+            break;
+          exit = lane;
+        }
         ++segment;
         ++paths_found;
       }
@@ -994,6 +1292,9 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
           if (j == 0) {
             guide.largest_gap = std::max(guide.largest_gap, delta);
             if (delta > 3) {
+              if (guide.failure.empty())
+                guide.failure =
+                    "gap " + std::to_string(delta) + " m before " + describe();
               interrupted = true;
               break;
             }
@@ -1042,6 +1343,12 @@ void Route::bind(const std::map<std::size_t, Region> &regions,
       guide.lanes.push_back({begin, end, limit, part->object_id, part->signal});
       guide.references += segment - first + 1;
     }
+    if (guide.failure.empty() &&
+        (!guide.start || !guide.end || *guide.end <= *guide.start))
+      guide.failure =
+          "invalid station offsets " + std::to_string(link.along_start) +
+          " to " + std::to_string(link.along_end) + " at references " +
+          std::to_string(link.first) + " to " + std::to_string(link.last);
     if (guide.points.size() < 2)
       continue;
     const float start = guide.start.value_or(0),

@@ -1,5 +1,6 @@
 #include "world/traffic.hpp"
 #include "join_checks.hpp"
+#include "platform/platform.hpp"
 
 #include <bit>
 #include <chrono>
@@ -78,6 +79,26 @@ struct Fixture {
     }
     ~Fixture() { std::error_code ec; fs::remove_all(root,ec); }
 };
+
+void test_accented_references() {
+    Fixture files;
+    const auto scenery=platform::path("Scenery/Br\xc3\xbc" "cke.sco");
+    const auto spline=platform::path("Splines/Rua_Le\xc3\xa7" "a.sli");
+    write(files.root/scenery,"[busstop]\n");
+    write(files.root/spline,"[path]\n0\n1\n0.1\n2\n0\n"
+          "[texture]\n Splines/texture/Le\xe7" "a.bmp \n");
+    write(files.root/platform::path("Splines/texture/Le\xc3\xa7" "a.bmp"),"");
+    // Legacy CP1252 map data is decoded to UTF-8 before path construction.
+    write(files.map/"tile_0_0.map","[version]\n14\n"
+          "[spline]\n0\nSplines/Rua_Le\xe7" "a.sli\n10\n0\n0\n0\n10\n0\n0\n12\n0\n0\n0\n0\n0\n0\n0\n0\n0\n\n"
+          "[object]\n0\nScenery/Br\xfc" "cke.sco\n20\n3\n4\n0\n0\n0\n0\n0\n");
+    Content content(files.root);
+    auto map=TerrainMap::load(files.map);
+    world::Loader loader(content,files.map,map);
+    const auto tile=loader.load(0);
+    CHECK(tile.warnings.empty() && tile.objects.size()==1 && tile.paths.size()==1);
+    CHECK(tile.objects[0].file==content.require(scenery) && tile.splines[0].file==content.require(spline));
+}
 
 void test_waiting_areas() {
     Fixture files;
@@ -648,7 +669,7 @@ void test_layout() {
 } // namespace
 
 int main() {
-    try { test_geometry(); test_layout(); test_waiting_areas(); test_rail_detector(); test_graded_junction(); test_junction_pavement();
+    try { test_geometry(); test_layout(); test_accented_references(); test_waiting_areas(); test_rail_detector(); test_graded_junction(); test_junction_pavement();
           test_junction_mouth(); test_parallel_lanes();
           test_junction_decks(); test_junction_corners(); test_junction_outlier(); test_bridge_detector(); test_extended_decks(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

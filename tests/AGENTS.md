@@ -10,6 +10,7 @@ Owns tests/ and its unlisted descendants.
 
 Keep default CTest offline with synthetic fixtures. Verify resolved symbolic links that leave and stay within a data directory when link creation is supported. Gate installation tests on explicit local content. Use temporary output directories. Construct Unicode filesystem test paths with UTF-8 literals or platform::path. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
+- Verify accented CP1252 scenery, spline and root-relative texture references on native filesystems. Check legacy repeated open lanes, parallel object lane changes, unique stale-path and distant pedestrian outlier replacement, shared platform projection and rejection of ambiguous or vertically separated paths. Exercise installed unmatched conditional closure and shared trigger suffix execution.
 - Asset opacity tests cover reflective body paint with an empty transparency map, distant paint with an environment mask, and explicit blend overrides.
 - Host contact regression exercises manual impact, AUTO passage through the same wall, and manual takeover with a second impact. Check surface sampling, contact counters, script triggers and retained collision preference.
 - Check authored help-arrow visibility independently of F8 and overlay visibility, quick Aids action toggling, editor-helper exclusion, placement transforms, shadow exclusion and toggling on a reused frame without streaming again.
@@ -64,6 +65,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 - Asset and host regressions cover scenery bounds across hidden meshes, offset origins, unknown animation envelopes, reflected visibility, retained shadows and UK LED signal phase channels, map light influence, ICU400 script opacity and blind selection. Navigation regressions cover the lateral berth target for a long vehicle on a late lane change, short station links, and distinct terminal transfer geometry.
 
+- Check Hanover full-to-legacy destination atlas conversion, front and rear panel coverage, alpha, shared cached images and native full-atlas passthrough. The optional host-test --kowloon-signs GAME_ROOT probe verifies actual installed 8P and 6 AI boards.
 - Verify rear-only exit availability, accepted-transfer exit selection, Kowloon fare-point approach and middle-door alighting, legacy and modern AI depot/HOF roster parsing, and free-texture retention across sign material light states. The optional installed Kowloon journey verifies all five 8P calls with a 250 m scenery range.
 - Verify Panini strength and squeeze preference round trips, forward/inverse mapping at 16:9, 21:9 and 32:9, frozen and FSR world resolve, native UI placement and exact Vanilla restoration.
 
