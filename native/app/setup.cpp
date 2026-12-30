@@ -1434,6 +1434,7 @@ void Setup::preferences(const Options &options) {
   for (auto page : {Page::Display, Page::Sound, Page::Simulation})
     values.copy_page(data->settings, page);
   data->settings.cold = !options.auto_start_bus;
+  data->settings.controls = options.controls;
 }
 void Setup::page(int offset) {
   if (data->daytime)

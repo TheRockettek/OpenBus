@@ -510,10 +510,16 @@ void Landscape::Assembly::place(Region &region, const world::Instance &obj,
         if (inserted)
           it->second = assets.model(obj.file);
         if (it->second)
-          region.route_markers.push_back({
-              it->second, Mat4::translation(region.origin) * obj.transform,
-              obj.id, obj.variable_parent, obj.signal, obj.labels,
-              false, obj.complexity, {}});
+          region.route_markers.push_back(
+              {it->second,
+               Mat4::translation(region.origin) * obj.transform,
+               obj.id,
+               obj.variable_parent,
+               obj.signal,
+               obj.labels,
+               false,
+               obj.complexity,
+               {}});
       } catch (const std::exception &ex) {
         warn(ex.what());
       }

@@ -510,17 +510,21 @@ void prepare_resume(Options &o) {
 
 Journey::Journey(Options options, Progress progress)
     : initial(options),
-      sim(std::move(options), progress ? Progress([&](std::string_view phase, float fraction) {
-        progress(phase, fraction * (initial.checkpoint ? .55f : .88f));
-      }) : Progress{}),
+      sim(std::move(options),
+          progress ? Progress([&](std::string_view phase, float fraction) {
+            progress(phase, fraction * (initial.checkpoint ? .55f : .88f));
+          })
+                   : Progress{}),
       automatic(initial.autodrive) {
   const bool fresh = !initial.checkpoint;
   if (initial.checkpoint) {
     if (progress)
       progress("Restoring saved journey", .55f);
-    restore(*initial.checkpoint, progress ? Progress([&](std::string_view phase, float fraction) {
-      progress(phase, .55f + .33f * fraction);
-    }) : Progress{});
+    restore(*initial.checkpoint,
+            progress ? Progress([&](std::string_view phase, float fraction) {
+              progress(phase, .55f + .33f * fraction);
+            })
+                     : Progress{});
     sim.options.checkpoint.reset();
     initial.checkpoint.reset();
   }

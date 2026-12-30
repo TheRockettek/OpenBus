@@ -80,6 +80,7 @@ struct Scene {
     std::span<const Emitter> emitters{};
     float listener_height=-1; // metres above surface, negative for unknown
     ScriptCadence traffic_scripts{}, scenery_scripts{};
+    bool doppler=true;
 };
 
 struct Stats {

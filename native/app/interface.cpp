@@ -456,10 +456,12 @@ render::Frame loading_screen(int w, int h, std::string_view label,
   c.box(x, y + 86, width * completed, 12, theme::accent, 3);
   c.text(x, y + 112, 16, std::string(label), theme::text, width);
   const auto ticks = std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now().time_since_epoch()).count();
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
   c.text(x, y + 138, 14,
-         "Estimated progress " + std::to_string(static_cast<int>(completed * 100)) +
-             "% " + std::string(static_cast<std::size_t>(ticks / 300 % 4), '.'),
+         "Estimated progress " +
+             std::to_string(static_cast<int>(completed * 100)) + "% " +
+             std::string(static_cast<std::size_t>(ticks / 300 % 4), '.'),
          theme::muted, width);
   return f;
 }

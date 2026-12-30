@@ -249,6 +249,8 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--static-occlusion",
         "--no-static-occlusion",
         "--particle-limit",
+        "--sound-doppler",
+        "--no-sound-doppler",
         "--traffic-audio",
         "--no-traffic-audio",
         "--scenery-audio",
@@ -707,6 +709,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.static_occlusion = k == "--static-occlusion";
     else if (k == "--particle-limit")
       o.particle_limit = static_cast<int>(count(2048));
+    else if (k == "--sound-doppler" || k == "--no-sound-doppler")
+      o.sound_doppler = k == "--sound-doppler";
     else if (k == "--traffic-audio" || k == "--no-traffic-audio")
       o.traffic_audio = k == "--traffic-audio";
     else if (k == "--scenery-audio" || k == "--no-scenery-audio")
@@ -784,18 +788,21 @@ Options Options::parse(std::span<const std::string_view> args) {
       else if (sheet == "weather")
         o.sheet = Sheet::Weather;
       else if (sheet == "settings" || sheet == "settings-general" ||
+               sheet == "settings-controls" || sheet == "settings-interface" ||
                sheet == "settings-mirrors" || sheet == "settings-sound" ||
                sheet == "settings-traffic" || sheet == "settings-effects" ||
                sheet == "settings-post-effects") {
         o.sheet = Sheet::Settings;
-        o.settings_tab = sheet == "settings-general"   ? SettingsTab::General
-                         : sheet == "settings-mirrors" ? SettingsTab::Mirrors
-                         : sheet == "settings-sound"   ? SettingsTab::Sound
-                         : sheet == "settings-traffic" ? SettingsTab::Traffic
-                         : sheet == "settings-effects" ? SettingsTab::Effects
-                         : sheet == "settings-post-effects"
-                             ? SettingsTab::PostEffects
-                             : SettingsTab::Graphics;
+        o.settings_tab =
+            sheet == "settings-general"        ? SettingsTab::General
+            : sheet == "settings-controls"     ? SettingsTab::Controls
+            : sheet == "settings-interface"    ? SettingsTab::Interface
+            : sheet == "settings-mirrors"      ? SettingsTab::Mirrors
+            : sheet == "settings-sound"        ? SettingsTab::Sound
+            : sheet == "settings-traffic"      ? SettingsTab::Traffic
+            : sheet == "settings-effects"      ? SettingsTab::Effects
+            : sheet == "settings-post-effects" ? SettingsTab::PostEffects
+                                               : SettingsTab::Graphics;
       } else if (sheet == "inspector")
         o.sheet = Sheet::Inspector;
       else if (sheet == "duties")
@@ -812,7 +819,8 @@ Options Options::parse(std::span<const std::string_view> args) {
         throw std::invalid_argument(
             "choose --sheet timetable, destination, report, equipment, doors, "
             "climate, weather, maintenance, settings, settings-general, "
-            "settings-mirrors, settings-sound, settings-traffic, "
+            "settings-controls, settings-interface, settings-mirrors, "
+            "settings-sound, settings-traffic, "
             "settings-effects, settings-post-effects, save, load, "
             "drivers, "
             "duties, inspector, actions, labels or pause");
@@ -1482,7 +1490,8 @@ Presentation
   --load-slot NAME           Resume a named journal (quick for the quick save)
   --sheet NAME               Open timetable, destination, report, equipment, doors,
                              climate, weather, maintenance, settings (graphics),
-                             settings-general, settings-mirrors, settings-sound,
+                             settings-general, settings-controls, settings-interface,
+                             settings-mirrors, settings-sound,
                              settings-traffic, settings-effects, settings-post-effects, save,
                              load, drivers, duties, inspector, actions, labels or pause
   --terminal                 Show the live IBIS or EFAD console and printer
@@ -1566,6 +1575,7 @@ Presentation
   --batch-opaque-scenery / --no-batch-opaque-scenery  Group opaque scenery geometry (default Vanilla)
   --static-occlusion / --no-static-occlusion  Skip scenery hidden behind opaque faces (default off)
   --particle-limit N         Maximum rendered smoke and spray particles (0 to 2048)
+  --no-sound-doppler         Disable moving traffic pitch shifts
   --no-traffic-audio         Mute nearby vehicle engines, brakes and train sounds
   --no-scenery-audio         Disable object sound sources in streamed regions
   --ai-script-interval N     Distant vehicle sound script interval, 1..5 ticks (default 5)

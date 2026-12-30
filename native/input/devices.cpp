@@ -123,8 +123,8 @@ void Devices::configure(Profile profile) {
   for (const auto &k : profile.keys) {
     const auto code = SDL_GetScancodeFromName(k.scancode.c_str());
     const int slot = k.modifiers == -1 ? 8 : k.modifiers;
-    if (reserved(code, k.modifiers) || code >= SDL_SCANCODE_COUNT ||
-        slot < 0 || slot > 8 || !pending_keys[code][static_cast<std::size_t>(slot)].empty())
+    if (reserved(code, k.modifiers) || code >= SDL_SCANCODE_COUNT || slot < 0 ||
+        slot > 8 || !pending_keys[code][static_cast<std::size_t>(slot)].empty())
       throw std::invalid_argument(
           "unknown, reserved or duplicate physical key: " + k.scancode);
     pending_keys[code][static_cast<std::size_t>(slot)] = k.action;
@@ -188,13 +188,15 @@ std::size_t Devices::edit_device(std::size_t index, Profile &draft) const {
 }
 bool Devices::assigned(SDL_Scancode code) const {
   return code > SDL_SCANCODE_UNKNOWN && code < SDL_SCANCODE_COUNT &&
-         std::ranges::any_of(keys[code], [](const auto &action) { return !action.empty(); });
+         std::ranges::any_of(
+             keys[code], [](const auto &action) { return !action.empty(); });
 }
 int Devices::key_slot(SDL_Scancode code, SDL_Keymod mod) const {
   if (!assigned(code))
     return -1;
   const auto index = static_cast<std::size_t>(bool(mod & SDL_KMOD_SHIFT) +
-                    2 * bool(mod & SDL_KMOD_CTRL) + 4 * bool(mod & SDL_KMOD_ALT));
+                                              2 * bool(mod & SDL_KMOD_CTRL) +
+                                              4 * bool(mod & SDL_KMOD_ALT));
   if (!keys[code][index].empty())
     return static_cast<int>(index);
   // SDL reports a modifier key as already active on its own press. Accept
@@ -210,9 +212,11 @@ int Devices::key_slot(SDL_Scancode code, SDL_Keymod mod) const {
     return static_cast<int>(index & ~own);
   return keys[code][8].empty() ? -1 : 8;
 }
-std::string_view Devices::keyboard_action(SDL_Scancode code, SDL_Keymod mod) const {
+std::string_view Devices::keyboard_action(SDL_Scancode code,
+                                          SDL_Keymod mod) const {
   const int slot = key_slot(code, mod);
-  return slot < 0 ? std::string_view{} : keys[code][static_cast<std::size_t>(slot)];
+  return slot < 0 ? std::string_view{}
+                  : keys[code][static_cast<std::size_t>(slot)];
 }
 Values Devices::values(bool with_keys) const {
   Values v;
@@ -319,8 +323,10 @@ KeyboardImport desktop_omsi_keyboard(const std::filesystem::path &file) {
 }
 
 int list_devices(const std::filesystem::path &file, int frames) {
-  return list_devices(file.empty() ? Profile::defaults()
-                      : file == "none" ? Profile{} : Profile::load(file), frames);
+  return list_devices(file.empty()     ? Profile::defaults()
+                      : file == "none" ? Profile{}
+                                       : Profile::load(file),
+                      frames);
 }
 
 int list_devices(Profile profile, int frames) {

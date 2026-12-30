@@ -1118,17 +1118,20 @@ void Presentation::scenery(render::Frame &f, Landscape::StaticDraws *reuse) {
         std::unordered_map<std::string, Text> values;
         for (std::size_t i = 0;
              i < info.text_textures.size() && i < marker.labels.size(); ++i)
-          values[key(info.text_textures[i].variable)] = from_utf8(marker.labels[i]);
+          values[key(info.text_textures[i].variable)] =
+              from_utf8(marker.labels[i]);
         for (auto &part : marker.model->route_marker_instances()) {
           auto draw = draw_instance(marker.transform, std::move(part));
           draw.source = {render::Layer::Scenery, marker.id};
           draw.placement = marker.id;
           draw.stage = info.render_stage;
-          draw.casts_shadow = draw.receives_headlights = draw.receives_map_light = false;
+          draw.casts_shadow = draw.receives_headlights =
+              draw.receives_map_light = false;
           if (!values.empty())
             scenery_displays.apply(f, draw, info,
                                    "route-marker" + std::to_string(tile) + "/" +
-                                       std::to_string(marker.id), values);
+                                       std::to_string(marker.id),
+                                   values);
           publish(std::move(draw));
         }
       }
@@ -1813,7 +1816,8 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
 
 std::string Presentation::pick(float x, float y) const {
   const auto source = last_projection.inverse(x, y);
-  return cameras.inside() ? intersect(last_camera, clickable, source[0], source[1])
-                          : std::string{};
+  return cameras.inside()
+             ? intersect(last_camera, clickable, source[0], source[1])
+             : std::string{};
 }
 } // namespace openbus::app

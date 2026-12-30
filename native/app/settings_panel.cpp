@@ -9,8 +9,10 @@ namespace openbus::app {
 namespace {
 using dialog::Rect;
 constexpr int width = 960, height = 582;
-constexpr std::array names{"General", "Graphics", "Mirrors", "Sound",
-                           "Traffic", "Effects",  "Post FX"};
+constexpr std::array names{"General",  "Controls", "Interface",
+                           "Graphics", "Mirrors",  "Sound",
+                           "Traffic",  "Effects",  "Post FX"};
+constexpr Rect edit_controls{20, 60, 448, 42};
 constexpr auto tab_count = static_cast<int>(names.size());
 constexpr Rect ok{772, 528, 168, 38}, cancel{644, 528, 118, 38},
     defaults{20, 528, 145, 38};
@@ -33,6 +35,11 @@ SettingsTab tab_for(const Preference &field) {
       "snow-size"};
   if (std::ranges::find(effects, field.name) != effects.end())
     return SettingsTab::Effects;
+  constexpr std::array interface_fields{
+      "ui-scale", "minimap-3d",     "minimap-buildings", "baked-minimap",
+      "panini",   "panini-squeeze", "route-markers"};
+  if (std::ranges::find(interface_fields, field.name) != interface_fields.end())
+    return SettingsTab::Interface;
   if (field.name.contains("mirror"))
     return SettingsTab::Mirrors;
   // Streaming distance is a graphics control that applies on the next drive.
@@ -54,16 +61,19 @@ bool slider(const Preference &field) {
          field.name == "mirror-range" || field.name == "particle-limit";
 }
 Rect tab(std::size_t index) {
-  return {20 + 77 * static_cast<float>(index), 2, 76, 42};
+  return {20 + 102 * static_cast<float>(index), 2, 101, 42};
 }
 std::size_t column_rows(SettingsTab page, std::size_t count) {
   if (page == SettingsTab::Effects || page == SettingsTab::PostEffects)
     return (count + 1) / 2;
-  return per_column;
+  return std::max(per_column, (count + 1) / 2);
 }
 Rect row_bounds(std::size_t index, std::size_t rows_per_column) {
+  const float pitch =
+      std::min(37.f, 398.f / static_cast<float>(rows_per_column));
   return {index >= rows_per_column ? 492.f : 20.f,
-          60 + 37 * static_cast<float>(index % rows_per_column), 448, 36};
+          60 + pitch * static_cast<float>(index % rows_per_column), 448,
+          pitch - 1};
 }
 Rect value_bounds(Rect row) { return {row.x + 224, row.y + 2, 222, row.h - 4}; }
 void arrows(const dialog::Form &form, Rect r, std::string label,
@@ -96,6 +106,7 @@ void SettingsPanel::apply_next(Options &o) const {
 void SettingsPanel::show(const MenuContext &s, SettingsTab initial) {
   status.clear();
   visible = true;
+  controls_requested = false;
   files.clear();
   profile = 0;
   select(initial);
@@ -128,6 +139,16 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
   if (!visible)
     return;
   const int count = static_cast<int>(rows.size());
+  if (k == Key::Confirm) {
+    if (page == SettingsTab::Controls) {
+      controls_requested = true;
+      return;
+    }
+    k = Key::Accept;
+  }
+  if (!count &&
+      (k == Key::Up || k == Key::Down || k == Key::Left || k == Key::Right))
+    return;
   status.clear();
   try {
     switch (k) {
@@ -172,6 +193,7 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
                  user_folder(s.content, true, true) / "preferences.omsp");
       status = "Saved preferences for the next interactive launch.";
       break;
+    case Key::Confirm:
     case Key::Accept: {
       draft.save(s.content,
                  user_folder(s.content, true, true) / "preferences.omsp");
@@ -227,6 +249,10 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
       status.clear();
       return;
     }
+  if (page == SettingsTab::Controls && hit(edit_controls)) {
+    controls_requested = true;
+    return;
+  }
   if (page == SettingsTab::General) {
     if (hit(preset)) {
       action(s, x < form.left(preset.x + preset.w * .5f) ? Key::PrevPreset
@@ -283,23 +309,28 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   form.fill({20, 43, 920, 1}, theme::line);
   for (std::size_t i = 0; i < names.size(); ++i)
     form.tabs(tab(i), names[i], static_cast<SettingsTab>(i) == page);
-  const bool columns = rows.size() > column_rows(page, rows.size());
+  const auto rows_per_column = column_rows(page, rows.size());
+  const bool columns = rows.size() > rows_per_column;
   if (columns)
     form.fill({479, 60, 1, 398}, theme::line);
-  const auto note =
-      page == SettingsTab::Graphics ? "View distance applies on the next drive"
-      : (page == SettingsTab::Effects || page == SettingsTab::PostEffects)
-          ? "Changes apply when you choose Apply"
-      : page == SettingsTab::Mirrors ? "Changes apply when you choose Apply"
-      : page == SettingsTab::Sound
-          ? (s.options.audio ? "Changes apply when you choose Apply"
-                             : "Audio is disabled for this session")
-          : "Changes apply on the next drive";
-  form.label(567, 15, note, 372, theme::muted, 14, dialog::Align::Right);
+  if (page == SettingsTab::Controls) {
+    form.button(edit_controls, "Enter    Edit keybindings and controllers",
+                true);
+    form.label(
+        20, 120,
+        "Assign keyboard actions and calibrate wheel, pedals or joystick.",
+        918);
+    form.label(
+        20, 150,
+        "Import the installed OMSI keyboard or save your own controls profile.",
+        918, theme::muted);
+    form.label(20, 180, "Controls are applied separately in the input editor.",
+               918, theme::muted);
+  }
 
   for (std::size_t i = 0; i < rows.size(); ++i) {
     const auto &field = *rows[i];
-    auto row = row_bounds(i, column_rows(page, rows.size()));
+    auto row = row_bounds(i, rows_per_column);
     const auto r = value_bounds(row);
     const bool active = static_cast<int>(i) == selected;
     const bool changed = field.get(s.options) != field.get(draft.values);
@@ -346,13 +377,18 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
                "keeps the current drive unchanged.",
                918, theme::muted);
   }
-  const auto &field = *rows.at(static_cast<std::size_t>(selected));
   form.fill({20, 469, 920, 43}, theme::well);
   if (!status.empty())
     form.label(32, 481, status, 893);
+  else if (rows.empty())
+    form.label(32, 481, "Open the input editor to change or import controls.",
+               893, theme::muted);
   else if (columns)
-    form.label(32, 481, std::string(field.hint), 893, theme::muted);
+    form.label(32, 481,
+               std::string(rows.at(static_cast<std::size_t>(selected))->hint),
+               893, theme::muted);
   else {
+    const auto &field = *rows.at(static_cast<std::size_t>(selected));
     form.label(32, 481, std::string(field.label), 212);
     form.label(255, 481, "Current    " + field.display(s.options), 315,
                theme::muted);
@@ -363,6 +399,8 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   form.label(185, 538, "Tab    Page       ↑ ↓    Select       ← →    Adjust",
              435, theme::muted, 14);
   form.button(cancel, "Esc    Cancel");
-  form.button(ok, "Enter    Apply", true);
+  form.button(
+      ok, page == SettingsTab::Controls ? "Apply settings" : "Enter    Apply",
+      true);
 }
 } // namespace openbus::app

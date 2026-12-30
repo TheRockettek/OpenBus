@@ -616,8 +616,8 @@ std::vector<Instance> Model::instances(const Numbers &vars, float screen_ratio,
 std::vector<Instance> Model::route_marker_instances() const {
   if (!info().helper_arrow)
     return {};
-  return data_->sample({}, 1, View::Exterior, nullptr, 0, -1, nullptr,
-                       nullptr, true);
+  return data_->sample({}, 1, View::Exterior, nullptr, 0, -1, nullptr, nullptr,
+                       true);
 }
 
 std::optional<std::vector<Instance>>

@@ -652,18 +652,20 @@ void StartScreen::begin_audit() {
   audit_result.reset();
   audit_lines.clear();
   audit_status = std::make_shared<AuditStatus>();
-  audit_job = std::async(std::launch::async, [root = content, folder, status = audit_status] {
-    try {
-      return audit_map(root, folder, [&](AuditPhase phase, std::size_t checked) {
-        status->checked.store(checked, std::memory_order_relaxed);
-        status->phase.store(phase, std::memory_order_relaxed);
+  audit_job = std::async(
+      std::launch::async, [root = content, folder, status = audit_status] {
+        try {
+          return audit_map(
+              root, folder, [&](AuditPhase phase, std::size_t checked) {
+                status->checked.store(checked, std::memory_order_relaxed);
+                status->phase.store(phase, std::memory_order_relaxed);
+              });
+        } catch (const std::exception &e) {
+          MapAudit failed;
+          failed.warnings.push_back(e.what());
+          return failed;
+        }
       });
-    } catch (const std::exception &e) {
-      MapAudit failed;
-      failed.warnings.push_back(e.what());
-      return failed;
-    }
-  });
   audit_visible = true;
 }
 
@@ -736,8 +738,10 @@ void StartScreen::draw_audit(render::Frame &frame) const {
       append("Warning | " + issue, true);
   }
   if (!audit_result) {
-    const auto stage = std::min(static_cast<std::size_t>(
-        audit_status->phase.load(std::memory_order_relaxed)), std::size_t{3});
+    const auto stage =
+        std::min(static_cast<std::size_t>(
+                     audit_status->phase.load(std::memory_order_relaxed)),
+                 std::size_t{3});
     constexpr std::array labels{"Checking map tiles and dependencies",
                                 "Checking vehicle and human lists",
                                 "Checking Chrono layers",
@@ -747,18 +751,21 @@ void StartScreen::draw_audit(render::Frame &frame) const {
     // phases and activity within the current phase without guessing a total.
     constexpr float left = 180, segment = 157, gap = 4;
     const auto ticks = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+                           std::chrono::steady_clock::now().time_since_epoch())
+                           .count();
     const float motion = static_cast<float>(ticks % 1200) / 1200.f;
     for (std::size_t i = 0; i < labels.size(); ++i) {
       const float x = left + static_cast<float>(i) * (segment + gap);
-      form.fill({x, 304, segment, 12}, i < stage ? theme::accent : theme::control);
+      form.fill({x, 304, segment, 12},
+                i < stage ? theme::accent : theme::control);
       if (i == stage)
         form.fill({x + (segment - 42) * motion, 304, 42, 12}, theme::accent);
     }
-    form.center({180, 332, 640, 38},
-                std::to_string(audit_status->checked.load(std::memory_order_relaxed)) +
-                    " unique asset references found",
-                theme::muted, 18);
+    form.center(
+        {180, 332, 640, 38},
+        std::to_string(audit_status->checked.load(std::memory_order_relaxed)) +
+            " unique asset references found",
+        theme::muted, 18);
     return;
   }
   const auto &report = *audit_result;

@@ -17,7 +17,7 @@ namespace openbus::app {
 namespace fs=std::filesystem;
 enum class View { Cab, Exterior, Passenger, Map, Free };
 enum class Sheet { None, Timetable, Destination, Equipment, Report, Climate, Doors, Weather, Maintenance, Settings, Save, Load, Drivers, Duties, Inspector, Actions, Labels, Pause };
-enum class SettingsTab { General, Graphics, Mirrors, Sound, Traffic, Effects, PostEffects };
+enum class SettingsTab { General, Controls, Interface, Graphics, Mirrors, Sound, Traffic, Effects, PostEffects };
 enum class SetupPage { Service,Conditions,Situations,Tutorials,Daytime };
 
 struct SavedPose {
@@ -85,7 +85,7 @@ struct Options {
     }
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
-    bool scenery_audio=true,traffic_audio=true;
+    bool scenery_audio=true,traffic_audio=true,sound_doppler=true;
     unsigned ai_script_interval=5,scenery_script_interval=5;
     float ai_script_near=0,scenery_script_near=0;
     unsigned player_script_hz=60; // fixed for the lifetime of a journey

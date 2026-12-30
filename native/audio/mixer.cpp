@@ -544,7 +544,7 @@ struct Environment {
                                    : .35f) *
                           (cab ? .12f + .55f * outside : 1) * fade;
       c.player.update(*variables, now, a.transform, listener, right, false, 0,
-                      level, true, c.state.doppler);
+                      level, true, scene.doppler ? c.state.doppler : 1.f);
     }
     for (auto &c : channels)
       if (!c.used && c.state.assigned) {

@@ -251,7 +251,7 @@ void settings_event(SettingsPanel &panel, const MenuContext &context,
       break;
     case SDL_SCANCODE_RETURN:
     case SDL_SCANCODE_KP_ENTER:
-      press(K::Accept);
+      press(K::Confirm);
       break;
     default:
       break;
@@ -271,7 +271,7 @@ void settings_event(SettingsPanel &panel, const MenuContext &context,
       press(K::Right);
       break;
     case SDL_GAMEPAD_BUTTON_SOUTH:
-      press(K::Accept);
+      press(K::Confirm);
       break;
     case SDL_GAMEPAD_BUTTON_EAST:
     case SDL_GAMEPAD_BUTTON_START:
@@ -539,6 +539,7 @@ struct Ride {
     }
     if (!chooser) {
       input.event(e);
+      input.settings_controls();
       if (ui.saves.pending())
         request = ui.saves.apply(journey, scene.cameras.view);
       if (ui.duties.pending()) {
@@ -554,10 +555,13 @@ struct Ride {
     }
     if (ui.drivers.open() || ui.settings.open()) {
       input.event(e);
+      input.settings_controls();
       if (!ui.drivers.open() && !ui.settings.open()) {
         auto next = sim.options;
         ui.drivers.apply_next(next);
+        ui.settings.apply_next(next);
         chooser->driver(next);
+        chooser->preferences(next);
       }
       return;
     }
@@ -626,10 +630,11 @@ struct Ride {
       loaded_season = sim.season;
     }
     const bool cache = static_menu() && !final && !bench && !sim.options.frames;
-    const bool reuse = cache && frozen_frame && frozen_frame->width == w &&
-                       frozen_frame->height == h &&
-                       frozen_frame->effects.panini == sim.options.panini &&
-                       frozen_frame->effects.panini_squeeze == sim.options.panini_squeeze;
+    const bool reuse =
+        cache && frozen_frame && frozen_frame->width == w &&
+        frozen_frame->height == h &&
+        frozen_frame->effects.panini == sim.options.panini &&
+        frozen_frame->effects.panini_squeeze == sim.options.panini_squeeze;
     render::Frame fresh;
     auto *active = &fresh;
     if (!reuse) {
@@ -752,6 +757,7 @@ struct Ride {
           nearby,
           extra_sections,
           walkers};
+      audio_scene.doppler = sim.options.sound_doppler;
       audio_scene.traffic_scripts = {sim.options.ai_script_interval,
                                      sim.options.ai_script_near};
       audio_scene.scenery_scripts = {sim.options.scenery_script_interval,
@@ -769,14 +775,14 @@ struct Ride {
 #ifdef OPENBUS_IMGUI
     bool measure = false;
 #endif
-    if (chooser && chooser->home()) {
+    if (ui.configuring)
+      input.draw_setup(frame);
+    else if (chooser && chooser->home()) {
       chooser->draw(frame);
       if (ui.drivers.open() || ui.settings.open())
         ui.draw(frame, sim, scene);
     } else if (chooser && !ui.drivers.open() && !ui.settings.open())
       chooser->draw(frame);
-    else if (ui.configuring)
-      input.draw_setup(frame);
     else {
       if (final && ui.stats && !ui.last.calls) {
         // A single diagnostic capture needs real view counters. Reuse
@@ -903,6 +909,8 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
   report.preview(content, options);
   DriverPanel drivers;
   SettingsPanel settings;
+  std::unique_ptr<input::Devices> controls_devices;
+  std::unique_ptr<DeviceSetup> controls_editor;
   std::optional<Options> request;
   bool quit = false, dirty = true;
   // Open controllers so SDL delivers button events before Input exists.
@@ -924,12 +932,33 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
       pads.erase(e.gdevice.which);
     dirty = dirty || menu_redraw(e);
     MenuContext context(content, options, report);
-    if (drivers.open()) {
+    if (controls_editor) {
+      if (e.type == SDL_EVENT_JOYSTICK_ADDED ||
+          e.type == SDL_EVENT_JOYSTICK_REMOVED) {
+        controls_devices->scan();
+        controls_editor->disconnected();
+      } else if (controls_editor->event(e, window)) {
+        controls_editor.reset();
+        controls_devices.reset();
+        chooser.preferences(options);
+      }
+    } else if (drivers.open()) {
       driver_panel_event(drivers, context, window, e);
       if (!drivers.open())
         chooser.driver(options);
     } else if (settings.open()) {
       settings_event(settings, context, window, e);
+      if (settings.take_controls_request()) {
+        try {
+          controls_devices =
+              std::make_unique<input::Devices>(load_profile(content, options));
+          controls_editor =
+              std::make_unique<DeviceSetup>(context, *controls_devices, true);
+        } catch (const std::exception &ex) {
+          settings.close();
+          chooser.error(ex.what());
+        }
+      }
       if (!settings.open())
         chooser.preferences(options);
     } else {
@@ -980,6 +1009,8 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
           drivers.draw(frame, context);
         if (settings.open())
           settings.draw(frame, context);
+        if (controls_editor)
+          controls_editor->draw(frame);
         device.render(frame);
         device.present();
       }

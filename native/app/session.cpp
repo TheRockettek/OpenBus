@@ -148,7 +148,9 @@ Session::Session(Options o, Progress progress)
       landscape(content, selection, options, library) {
   validate_duty(content, options, selection, landscape);
   std::set<fs::path> outputs;
-  const auto controls = options.controls.empty() || options.controls == "none" || options.controls == "omsi"
+  const auto controls = options.controls.empty() ||
+                                options.controls == "none" ||
+                                options.controls == "omsi"
                             ? default_config_file("controls.conf")
                             : options.controls;
   for (const auto &file :
@@ -191,9 +193,12 @@ Session::Session(Options o, Progress progress)
   stream_center = start.position;
   if (progress)
     progress("Loading nearby map tiles", .08f);
-  landscape.stream(stream_center, progress ? Progress([&](std::string_view phase, float fraction) {
-    progress(phase, .08f + .52f * fraction);
-  }) : Progress{});
+  landscape.stream(stream_center,
+                   progress
+                       ? Progress([&](std::string_view phase, float fraction) {
+                           progress(phase, .08f + .52f * fraction);
+                         })
+                       : Progress{});
   if (!landscape.tile_at(stream_center))
     throw std::runtime_error("no terrain at selected entry point");
   if (options.verify_trip && options.ticket_mode == 2)

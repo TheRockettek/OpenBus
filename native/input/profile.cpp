@@ -18,26 +18,32 @@ constexpr std::array<std::string_view, 4> directions{"up", "right", "down",
                                                      "left"};
 constexpr std::size_t limit = 256 * 1024;
 constexpr std::string_view controls[] = {
-    "steer-left",  "steer-right", "throttle",  "brake",         "clutch",
-    "parking",     "engine",      "front",     "rear",          "request",
-    "left",        "right",       "off",       "hazards",       "horn",
-    "headlights",  "high",        "cab-light", "lights",        "wiper",
-    "next",        "previous",    "drive",     "neutral",       "reverse",
-    "gear1",       "gear2",       "gear3",     "gear4",         "gear5",
-    "gear6",       "gearR",       "shift-up",  "shift-down",    "view",
-    "map",         "cab",         "exterior",  "passenger",     "zoom-in",
-    "zoom-out",    "look-center", "timetable", "destination",   "terminal",
-    "automatic",   "tickets",     "hello",     "thanks",        "pardon",
-    "kneel-down",  "kneel-up",    "retarder",  "retarder-more", "retarder-less",
-    "doors",       "door1",       "door2",     "door3",         "door4",
-    "door5",       "range1",      "range2",    "range3",        "range-next",
-    "report",      "climate",     "lesson",    "wiper-more",    "wiper-less",
-    "wiper-off",   "washer",      "heater",    "fan-more",      "fan-less",
-    "temp-more",   "temp-less",   "defrost",   "aircon",        "stop-brake",
-    "mouse-drive", "pause", "camera-next", "camera-previous", "free-camera",
-    "steer-center", "select-gear0", "select-gear1", "select-gear2", "select-gear3",
-    "select-gear4", "select-gear5", "select-gear6", "select-gearR",
-    "auto-drive", "auto-neutral", "auto-reverse", "aids", "fare-issue", "fare-complete", "none"};
+    "steer-left",   "steer-right",   "throttle",      "brake",
+    "clutch",       "parking",       "engine",        "front",
+    "rear",         "request",       "left",          "right",
+    "off",          "hazards",       "horn",          "headlights",
+    "high",         "cab-light",     "lights",        "wiper",
+    "next",         "previous",      "drive",         "neutral",
+    "reverse",      "gear1",         "gear2",         "gear3",
+    "gear4",        "gear5",         "gear6",         "gearR",
+    "shift-up",     "shift-down",    "view",          "map",
+    "cab",          "exterior",      "passenger",     "zoom-in",
+    "zoom-out",     "look-center",   "timetable",     "destination",
+    "terminal",     "automatic",     "tickets",       "hello",
+    "thanks",       "pardon",        "kneel-down",    "kneel-up",
+    "retarder",     "retarder-more", "retarder-less", "doors",
+    "door1",        "door2",         "door3",         "door4",
+    "door5",        "range1",        "range2",        "range3",
+    "range-next",   "report",        "climate",       "lesson",
+    "wiper-more",   "wiper-less",    "wiper-off",     "washer",
+    "heater",       "fan-more",      "fan-less",      "temp-more",
+    "temp-less",    "defrost",       "aircon",        "stop-brake",
+    "mouse-drive",  "pause",         "camera-next",   "camera-previous",
+    "free-camera",  "steer-center",  "select-gear0",  "select-gear1",
+    "select-gear2", "select-gear3",  "select-gear4",  "select-gear5",
+    "select-gear6", "select-gearR",  "auto-drive",    "auto-neutral",
+    "auto-reverse", "aids",          "fare-issue",    "fare-complete",
+    "none"};
 bool identifier(std::string_view id) {
   return !id.empty() && id.size() <= 160 &&
          std::all_of(id.begin(), id.end(), [](unsigned char c) {
@@ -157,9 +163,11 @@ Profile Profile::parse(std::string_view text) {
         check(bool(s >> k.modifiers) && k.modifiers >= 0 && k.modifiers <= 7,
               "invalid keyboard modifiers");
       check(p.keys.size() < 512 &&
-                !std::ranges::any_of(
-                    p.keys, [&](auto &a) { return a.scancode == k.scancode &&
-                                                   a.modifiers == k.modifiers; }),
+                !std::ranges::any_of(p.keys,
+                                     [&](auto &a) {
+                                       return a.scancode == k.scancode &&
+                                              a.modifiers == k.modifiers;
+                                     }),
             "duplicate key or too many bindings");
       p.keys.push_back(std::move(k));
     } else if (op == "device") {
@@ -233,75 +241,196 @@ namespace {
 // OMSI stores DirectInput scan codes, which are physical key positions. Use
 // portable SDL names in the native profile without linking SDL in the reader.
 std::string_view dik_name(int code) {
-  static constexpr std::string_view standard[] = {
-      "", "Escape", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
-      "-", "=", "Backspace", "Tab", "Q", "W", "E", "R", "T", "Y", "U",
-      "I", "O", "P", "[", "]", "Return", "Left Ctrl", "A", "S", "D",
-      "F", "G", "H", "J", "K", "L", ";", "'", "`", "Left Shift",
-      "\\", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/",
-      "Right Shift", "Keypad *", "Left Alt", "Space", "CapsLock",
-      "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10",
-      "Numlock", "ScrollLock", "Keypad 7", "Keypad 8", "Keypad 9",
-      "Keypad -", "Keypad 4", "Keypad 5", "Keypad 6", "Keypad +",
-      "Keypad 1", "Keypad 2", "Keypad 3", "Keypad 0", "Keypad .",
-      "", "", "NonUSBackslash", "F11", "F12"};
+  static constexpr std::string_view standard[] = {"",
+                                                  "Escape",
+                                                  "1",
+                                                  "2",
+                                                  "3",
+                                                  "4",
+                                                  "5",
+                                                  "6",
+                                                  "7",
+                                                  "8",
+                                                  "9",
+                                                  "0",
+                                                  "-",
+                                                  "=",
+                                                  "Backspace",
+                                                  "Tab",
+                                                  "Q",
+                                                  "W",
+                                                  "E",
+                                                  "R",
+                                                  "T",
+                                                  "Y",
+                                                  "U",
+                                                  "I",
+                                                  "O",
+                                                  "P",
+                                                  "[",
+                                                  "]",
+                                                  "Return",
+                                                  "Left Ctrl",
+                                                  "A",
+                                                  "S",
+                                                  "D",
+                                                  "F",
+                                                  "G",
+                                                  "H",
+                                                  "J",
+                                                  "K",
+                                                  "L",
+                                                  ";",
+                                                  "'",
+                                                  "`",
+                                                  "Left Shift",
+                                                  "\\",
+                                                  "Z",
+                                                  "X",
+                                                  "C",
+                                                  "V",
+                                                  "B",
+                                                  "N",
+                                                  "M",
+                                                  ",",
+                                                  ".",
+                                                  "/",
+                                                  "Right Shift",
+                                                  "Keypad *",
+                                                  "Left Alt",
+                                                  "Space",
+                                                  "CapsLock",
+                                                  "F1",
+                                                  "F2",
+                                                  "F3",
+                                                  "F4",
+                                                  "F5",
+                                                  "F6",
+                                                  "F7",
+                                                  "F8",
+                                                  "F9",
+                                                  "F10",
+                                                  "Numlock",
+                                                  "ScrollLock",
+                                                  "Keypad 7",
+                                                  "Keypad 8",
+                                                  "Keypad 9",
+                                                  "Keypad -",
+                                                  "Keypad 4",
+                                                  "Keypad 5",
+                                                  "Keypad 6",
+                                                  "Keypad +",
+                                                  "Keypad 1",
+                                                  "Keypad 2",
+                                                  "Keypad 3",
+                                                  "Keypad 0",
+                                                  "Keypad .",
+                                                  "",
+                                                  "",
+                                                  "NonUSBackslash",
+                                                  "F11",
+                                                  "F12"};
   if (code >= 0 && static_cast<std::size_t>(code) < std::size(standard))
     return standard[static_cast<std::size_t>(code)];
   switch (code) {
-  case 156: return "Keypad Enter";
-  case 157: return "Right Ctrl";
-  case 181: return "Keypad /";
-  case 183: return "PrintScreen";
-  case 184: return "Right Alt";
-  case 197: return "Pause";
-  case 199: return "Home";
-  case 200: return "Up";
-  case 201: return "PageUp";
-  case 203: return "Left";
-  case 205: return "Right";
-  case 207: return "End";
-  case 208: return "Down";
-  case 209: return "PageDown";
-  case 210: return "Insert";
-  case 211: return "Delete";
-  default: return {};
+  case 156:
+    return "Keypad Enter";
+  case 157:
+    return "Right Ctrl";
+  case 181:
+    return "Keypad /";
+  case 183:
+    return "PrintScreen";
+  case 184:
+    return "Right Alt";
+  case 197:
+    return "Pause";
+  case 199:
+    return "Home";
+  case 200:
+    return "Up";
+  case 201:
+    return "PageUp";
+  case 203:
+    return "Left";
+  case 205:
+    return "Right";
+  case 207:
+    return "End";
+  case 208:
+    return "Down";
+  case 209:
+    return "PageDown";
+  case 210:
+    return "Insert";
+  case 211:
+    return "Delete";
+  default:
+    return {};
   }
 }
 
 std::string omsi_action(std::string_view event) {
   static constexpr std::pair<std::string_view, std::string_view> aliases[] = {
-      {"throttle", "throttle"}, {"throttle_amplify", "throttle"},
-      {"brake", "brake"}, {"clutch", "clutch"},
-      {"steering_left", "steer-left"}, {"steering_right", "steer-right"},
-      {"steering_neutral", "steer-center"}, {"parking_brake_toggle", "parking"},
-      {"horn", "horn"}, {"blinker_left_set", "left"}, {"blinker_right_set", "right"},
-      {"blinker_off", "off"}, {"blinker_warn_toggle", "hazards"},
-      {"kw_scheinwerfer_toggle", "headlights"}, {"kw_fernlicht_toggle", "high"},
-      {"kw_m_enginestart", "engine"}, {"kw_wipermode_up", "wiper"},
+      {"throttle", "throttle"},
+      {"throttle_amplify", "throttle"},
+      {"brake", "brake"},
+      {"clutch", "clutch"},
+      {"steering_left", "steer-left"},
+      {"steering_right", "steer-right"},
+      {"steering_neutral", "steer-center"},
+      {"parking_brake_toggle", "parking"},
+      {"horn", "horn"},
+      {"blinker_left_set", "left"},
+      {"blinker_right_set", "right"},
+      {"blinker_off", "off"},
+      {"blinker_warn_toggle", "hazards"},
+      {"kw_scheinwerfer_toggle", "headlights"},
+      {"kw_fernlicht_toggle", "high"},
+      {"kw_m_enginestart", "engine"},
+      {"kw_wipermode_up", "wiper"},
       {"cp_fahrerlicht_toggle", "cab-light"},
-      {"kw_s_R", "select-gearR"}, {"kw_s_N", "select-gear0"}, {"kw_s_1", "select-gear1"},
-      {"kw_s_2", "select-gear2"}, {"kw_s_3", "select-gear3"}, {"kw_s_4", "select-gear4"},
-      {"kw_s_5", "select-gear5"}, {"kw_s_6", "select-gear6"}, {"kw_s_plus", "shift-up"},
-      {"kw_s_minus", "shift-down"}, {"automatic_R", "auto-reverse"},
-      {"automatic_N", "auto-neutral"}, {"automatic_D", "auto-drive"},
-      {"automatic_1", "range1"}, {"automatic_2", "range2"},
-      {"bus_dooraft", "rear"}, {"view_set_driver", "cab"},
-      {"view_set_passenger", "passenger"}, {"view_set_outside", "exterior"},
-      {"view_set_map", "map"}, {"view_set_ego", "free-camera"},
-      {"view_toggle_viewpoint", "view"}, {"view_set_schedule", "timetable"},
-      {"view_set_ticketselling", "terminal"}, {"view_reset_direction", "look-center"},
+      {"kw_s_R", "select-gearR"},
+      {"kw_s_N", "select-gear0"},
+      {"kw_s_1", "select-gear1"},
+      {"kw_s_2", "select-gear2"},
+      {"kw_s_3", "select-gear3"},
+      {"kw_s_4", "select-gear4"},
+      {"kw_s_5", "select-gear5"},
+      {"kw_s_6", "select-gear6"},
+      {"kw_s_plus", "shift-up"},
+      {"kw_s_minus", "shift-down"},
+      {"automatic_R", "auto-reverse"},
+      {"automatic_N", "auto-neutral"},
+      {"automatic_D", "auto-drive"},
+      {"automatic_1", "range1"},
+      {"automatic_2", "range2"},
+      {"bus_dooraft", "rear"},
+      {"view_set_driver", "cab"},
+      {"view_set_passenger", "passenger"},
+      {"view_set_outside", "exterior"},
+      {"view_set_map", "map"},
+      {"view_set_ego", "free-camera"},
+      {"view_toggle_viewpoint", "view"},
+      {"view_set_schedule", "timetable"},
+      {"view_set_ticketselling", "terminal"},
+      {"view_reset_direction", "look-center"},
       {"view_reset_all_directions", "look-center"},
       {"view_interiorcam_minus", "camera-previous"},
-      {"view_interiorcam_plus", "camera-next"}, {"sim_pause", "pause"},
-      {"toggel_mouse_ctrl", "mouse-drive"}, {"view_toggle_informationdisplay", "aids"},
-      {"ticket_give", "fare-issue"}, {"change_give", "fare-complete"}};
+      {"view_interiorcam_plus", "camera-next"},
+      {"sim_pause", "pause"},
+      {"toggel_mouse_ctrl", "mouse-drive"},
+      {"view_toggle_informationdisplay", "aids"},
+      {"ticket_give", "fare-issue"},
+      {"change_give", "fare-complete"}};
   for (const auto &[source, action] : aliases)
     if (source == event)
       return std::string(action);
   // Vehicle-specific authored script events retain their exact trigger names.
-  if (identifier(event) && (event.starts_with("cp_") || event.starts_with("bus_") ||
-      event.starts_with("kw_") || event.starts_with("IBIS_") ||
-      event.starts_with("cashdesk_") || event.starts_with("taster_")))
+  if (identifier(event) &&
+      (event.starts_with("cp_") || event.starts_with("bus_") ||
+       event.starts_with("kw_") || event.starts_with("IBIS_") ||
+       event.starts_with("cashdesk_") || event.starts_with("taster_")))
     return "trigger:" + std::string(event);
   return {};
 }
@@ -327,7 +456,8 @@ KeyboardImport parse_omsi_keyboard(std::string_view text) {
   };
   const auto integer = [](const std::string &value) {
     int n = 0;
-    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), n);
+    const auto [end, error] =
+        std::from_chars(value.data(), value.data() + value.size(), n);
     if (error != std::errc{} || end != value.data() + value.size())
       throw std::invalid_argument("invalid OMSI keyboard scan code or flags");
     return n;
@@ -350,7 +480,8 @@ KeyboardImport parse_omsi_keyboard(std::string_view text) {
     // Shift and Ctrl. Native continuous actions and trigger releases own holds.
     const int modifiers = flags >> 1;
     const bool reserved = code == 1 || code == 65 || code == 68 || code == 88 ||
-                          code == 55 || code == 197 || (code == 59 && modifiers != 0);
+                          code == 55 || code == 197 ||
+                          (code == 59 && modifiers != 0);
     if (action.empty() || name.empty() || reserved || flags < 0 || flags > 7 ||
         std::ranges::any_of(result.keys, [&](const Key &k) {
           return k.scancode == name && k.modifiers == modifiers;
@@ -368,7 +499,8 @@ KeyboardImport parse_omsi_keyboard(std::string_view text) {
 }
 
 KeyboardImport load_omsi_keyboard(const std::filesystem::path &path) {
-  if (!std::filesystem::is_regular_file(path) || std::filesystem::file_size(path) > limit)
+  if (!std::filesystem::is_regular_file(path) ||
+      std::filesystem::file_size(path) > limit)
     throw std::invalid_argument("expected OMSI Inputs/keyboard.cfg");
   std::ifstream file(path, std::ios::binary);
   std::string text(limit + 1, '\0');

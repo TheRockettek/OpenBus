@@ -127,8 +127,9 @@ void CommandMenu::draw_grid(render::Frame &frame, const Session &s,
     const bool focus = highlight_icon && icon == i;
     const bool blocked =
         item.command == A::None || !enabled(item.command, s, ui);
-    const bool on = (item.command == A::Autodrive && ui.autodrive) ||
-                    (item.command == A::RouteMarkers && s.options.route_markers);
+    const bool on =
+        (item.command == A::Autodrive && ui.autodrive) ||
+        (item.command == A::RouteMarkers && s.options.route_markers);
     const auto state = blocked                 ? MenuIcons::Disabled
                        : focus && pressed == i ? MenuIcons::Active
                        : focus                 ? MenuIcons::Hover

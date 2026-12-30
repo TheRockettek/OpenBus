@@ -366,8 +366,10 @@ void startup_menu() {
         };
         draw();
         click("VSync");
+        click("Interface");
         click("Top-down roads");
         locate(f,"Baked");
+        click("Graphics");
         click("Scenery occlusion");
         locate(f,"Opaque walls");
         click("Mirrors");
@@ -377,6 +379,11 @@ void startup_menu() {
         locate(f,"Adaptive (IDM)");
         click("Sound");
         locate(f,"Master volume");
+        click("Controls");
+        click("Enter    Edit keybindings and controllers");
+        check(settings.take_controls_request() && settings.open(), "controls editor request preserves preferences draft");
+        settings.action(context,SettingsPanel::Key::Confirm);
+        check(settings.take_controls_request() && settings.open(), "keyboard opens controls editor");
         click("General");
         locate(f,"Start new buses");
         // Count editable rows separately from the footer. The footer
@@ -384,10 +391,17 @@ void startup_menu() {
         std::vector<std::string> labels;
         const dialog::Layout form(width,height,960,582);
         for (int page=0;page<=static_cast<int>(SettingsTab::PostEffects);++page) {
+            std::vector<std::pair<float,float>> row_positions;
             for (const auto& op:f.ui.items) {
                 if (op.kind!=render::Overlay::Kind::Text ||
                     !form.inside({20,60,920,398},op.x,op.y)) continue;
                 labels.push_back(op.text);
+                if (std::ranges::find(preferences(),op.text,&Preference::label)!=preferences().end()) {
+                    const auto position=std::pair{op.x,op.y};
+                    check(std::ranges::find(row_positions,position)==row_positions.end(),
+                          "settings labels must not share a row origin");
+                    row_positions.push_back(position);
+                }
             }
             settings.action(context,SettingsPanel::Key::Next);
             draw();
@@ -444,6 +458,7 @@ void setting_profiles() {
           "[performance_minObjSize]\n0.013\n[performance_minObjSizeRefl]\n0.046\n[maxcomplexity]\n2\n"
           "[smokesystems]\n1\n345\n1\n0\n[AIPassFactor]\n115\n[ticketselling]\n2\n"
           "[no_collision]\n[wear_lifespan]\n1\n[shadow_stencil]\noff\n"
+          "[sound_doppler]\noff\n[texFilter]\n3\n16\n"
           "[last_driver]\nprivate label\n[radio]\nprivate location\n";
     std::ofstream(game/"options.cfg")<<"[maxFPS]\n30\n";
     Content content(game);
@@ -454,6 +469,7 @@ void setting_profiles() {
           v.ticket_mode==2 && v.passenger_factor==115 && v.wear_lifespan==1 && !v.collisions,"preset counts");
     check(!v.shadows && v.range==1200 && close(v.volume,.25f) && v.mirror_size==512 &&
           v.particle_limit==345 && close(v.min_object_size,.013f) && close(v.min_mirror_object_size,.046f) && v.max_complexity==2 && v.scenery_audio && !v.traffic_audio && v.mirror_interval==2,"preset display and audio");
+    check(!v.sound_doppler && v.anisotropy==16, "OMSI Doppler and anisotropic filtering import");
     profile.save(content,saved);
     check(profile.encode().find("private")==std::string::npos,"stored personal data");
     for(const auto& s:profile.notes) check(s.find("private")==std::string::npos,"printed personal data");

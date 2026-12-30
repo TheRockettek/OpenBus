@@ -43,8 +43,8 @@ const Calibration *calibration(const Device *d, std::size_t i) {
 }
 } // namespace
 
-DeviceSetup::DeviceSetup(Session &s, Devices &d)
-    : sim(s), devices(d), draft(d.profile()) {
+DeviceSetup::DeviceSetup(const MenuContext &menu, Devices &d, bool keyboard)
+    : context(menu), devices(d), draft(d.profile()), buttons(keyboard) {
   refresh_actions();
   if (!devices.warnings().empty())
     message(devices.warnings().front(), true);
@@ -130,10 +130,13 @@ void DeviceSetup::disconnected() {
 
 void DeviceSetup::confirm() {
   const auto *p = current();
+  if (!p && buttons) {
+    step = Step::Key;
+    message("");
+    return;
+  }
   if (!p) {
-    message(
-        "Connect a controller or press Tab and K to assign keyboard controls",
-        true);
+    message("Connect a controller or select Buttons and keyboard", true);
     return;
   }
   if (buttons) {
@@ -206,31 +209,34 @@ void DeviceSetup::bind(Binding b) {
   cancel();
   message(binding(b) + " now controls " + label(b.action));
 }
-void DeviceSetup::bind(SDL_Scancode keycode) {
+void DeviceSetup::bind(SDL_Scancode keycode, int modifiers) {
   std::string key = SDL_GetScancodeName(keycode);
-  if (reserved(keycode) || key.empty()) {
+  if (reserved(keycode, modifiers) || key.empty()) {
     message("This key is reserved for the host. Choose another key.", true);
     return;
   }
   const auto action = action_choices[item];
   std::erase_if(draft.keys, [&](const auto &k) {
-    return SDL_GetScancodeFromName(k.scancode.c_str()) == keycode;
+    return SDL_GetScancodeFromName(k.scancode.c_str()) == keycode &&
+           k.modifiers == modifiers;
   });
-  draft.keys.push_back({key, std::string(action)});
+  draft.keys.push_back({key, std::string(action), modifiers});
   modified = true;
   cancel();
   message("Keyboard " + key + " now controls " + label(action));
 }
 void DeviceSetup::clear() {
   if (buttons)
-    std::erase_if(draft.keys,
-                  [&](const auto &k) { return k.action == action_choices[item]; });
+    std::erase_if(draft.keys, [&](const auto &k) {
+      return k.action == action_choices[item];
+    });
   if (mapping()) {
     auto index = devices.edit_device(port, draft);
     auto &d = draft.devices[index];
     if (buttons)
-      std::erase_if(d.buttons,
-                    [&](const auto &b) { return b.action == action_choices[item]; });
+      std::erase_if(d.buttons, [&](const auto &b) {
+        return b.action == action_choices[item];
+      });
     else
       std::erase_if(d.axes, [&](const auto &c) {
         return c.axis == static_cast<Axis>(item);
@@ -261,20 +267,26 @@ void DeviceSetup::adjust(bool curve, int direction) {
 
 void DeviceSetup::import_keyboard() {
   try {
-    auto imported = input::desktop_omsi_keyboard(sim.content.find("Inputs/keyboard.cfg"));
+    auto imported = input::desktop_omsi_keyboard(
+        context.content.find("Inputs/keyboard.cfg"));
     draft.keys = std::move(imported.keys);
     refresh_actions();
     item = 0;
     modified = true;
     page(true);
     message("Imported " + std::to_string(draft.keys.size()) +
-            " OMSI bindings. Skipped " + std::to_string(imported.skipped.size()) +
+            " OMSI bindings. Skipped " +
+            std::to_string(imported.skipped.size()) +
             " unsupported or conflicting entries. Apply or save to use them.");
   } catch (const std::exception &ex) {
     message(ex.what(), true);
   }
 }
 bool DeviceSetup::apply(bool save) {
+  if (!save && !context.session) {
+    message("Save the profile to use it in your next journey.", true);
+    return false;
+  }
   try {
     const auto bytes = draft.encode();
     auto checked = Profile::parse(bytes);
@@ -282,19 +294,19 @@ bool DeviceSetup::apply(bool save) {
     devices.configure(std::move(checked));
     if (save) {
       try {
-        auto path = sim.options.controls;
+        auto path = context.options.controls;
         if (path.empty() || path == "none" || path == "omsi")
-          path = user_folder(sim.content, true, true) / "controls.conf";
-        write_user_file(sim.content, path, bytes, [](std::string_view first) {
-          return first == input::magic;
-        });
-        sim.options.controls = path;
+          path = user_folder(context.content, true, true) / "controls.conf";
+        write_user_file(
+            context.content, path, bytes,
+            [](std::string_view first) { return first == input::magic; });
+        context.edit_options().controls = path;
       } catch (...) {
         devices.configure(std::move(previous));
         throw;
       }
     }
-    sim.message(save ? "Controls saved" : "Controls active for this drive");
+    context.message(save ? "Controls saved" : "Controls active for this drive");
     return true;
   } catch (const std::exception &ex) {
     message(ex.what(), true);
@@ -307,7 +319,7 @@ bool DeviceSetup::key(SDL_Scancode k) {
       return true;
     cancel();
   } else if (step == Step::Key)
-    bind(k);
+    bind(k, 0);
   else if (step == Step::Button) {
     if (k == SDL_SCANCODE_K) {
       step = Step::Key;
@@ -388,10 +400,12 @@ bool DeviceSetup::click(float x, float y) {
   if (y >= 554 && y < 602) {
     if (x >= 814 && x <= 973)
       return apply(true);
-    if (x >= 628 && x <= 808)
+    if (context.session && x >= 628 && x <= 808)
       return apply(false);
     if (x >= 467 && x <= 616)
       return key(SDL_SCANCODE_RETURN);
+    if (buttons && x >= 265 && x <= 453)
+      return key(SDL_SCANCODE_K);
     if (x >= 27 && x <= 256) {
       import_keyboard();
       return false;
@@ -415,6 +429,23 @@ bool DeviceSetup::click(float x, float y) {
   return false;
 }
 bool DeviceSetup::event(const SDL_Event &e, SDL_Window *w) {
+  if (step == Step::Key &&
+      (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&
+      e.key.scancode != SDL_SCANCODE_ESCAPE && !e.key.repeat) {
+    const auto code = e.key.scancode;
+    const bool modifier =
+        code == SDL_SCANCODE_LSHIFT || code == SDL_SCANCODE_RSHIFT ||
+        code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL ||
+        code == SDL_SCANCODE_LALT || code == SDL_SCANCODE_RALT;
+    if (modifier ? e.type == SDL_EVENT_KEY_UP : e.type == SDL_EVENT_KEY_DOWN) {
+      const auto mod = e.key.mod;
+      const int chord = (mod & SDL_KMOD_SHIFT ? 1 : 0) |
+                        (mod & SDL_KMOD_CTRL ? 2 : 0) |
+                        (mod & SDL_KMOD_ALT ? 4 : 0);
+      bind(code, chord);
+    }
+    return false;
+  }
   if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat)
     return key(e.key.scancode);
   if (e.type == SDL_EVENT_MOUSE_WHEEL && step == Step::Choose)
@@ -457,7 +488,8 @@ void DeviceSetup::draw(render::Frame &frame) const {
   c.text(x + 28, y + 17, 26, "Input devices");
   if (modified)
     c.text(x + 237, y + 27, 13, "Unsaved changes", theme::warning, 142);
-  c.text(x + 431, y + 27, 13, "SETUP    /    SIMULATION PAUSED", theme::muted);
+  c.text(x + 431, y + 27, 13,
+         context.session ? "SIMULATION PAUSED" : "START MENU", theme::muted);
   button(885, 17, 88, "Esc   Back");
   c.line(x + 27, y + 68, x + 973, y + 68, theme::control);
   button(27, 84, 126, "Axes", !buttons);
@@ -488,9 +520,12 @@ void DeviceSetup::draw(render::Frame &frame) const {
           if (!value.empty())
             value += "   /   ";
           if (k.modifiers >= 0) {
-            if (k.modifiers & 1) value += "Shift+";
-            if (k.modifiers & 2) value += "Ctrl+";
-            if (k.modifiers & 4) value += "Alt+";
+            if (k.modifiers & 1)
+              value += "Shift+";
+            if (k.modifiers & 2)
+              value += "Ctrl+";
+            if (k.modifiers & 4)
+              value += "Alt+";
           }
           value += k.scancode;
         }
@@ -604,7 +639,7 @@ void DeviceSetup::draw(render::Frame &frame) const {
                "device. Esc to cancel.";
       break;
     case Step::Key:
-      prompt = "Press the physical key to bind. Esc cancels.";
+      prompt = "Press a key or Shift/Ctrl/Alt chord. Esc cancels.";
       break;
     }
   c.box(x + 27, y + 493, 946, 49, theme::control);
@@ -612,9 +647,14 @@ void DeviceSetup::draw(render::Frame &frame) const {
          911);
   if (step == Step::Choose) {
     button(27, 557, 230, "I   Import OMSI keyboard");
-    c.text(x + 265, y + 566, 14, "Tab / PgUp / PgDn", theme::muted, 188);
-    button(467, 557, 150, "Enter   Set");
-    button(628, 557, 178, "A   Apply once");
+    if (buttons)
+      button(265, 557, 188, "K   Bind keyboard");
+    else
+      c.text(x + 265, y + 566, 14, "Tab / PgUp / PgDn", theme::muted, 188);
+    button(467, 557, 150,
+           buttons && current() ? "Enter   Bind button" : "Enter   Set");
+    if (context.session)
+      button(628, 557, 178, "A   Apply once");
     button(814, 557, 159, "S   Save profile", true);
   } else
     c.text(x + 28, y + 566, 14,

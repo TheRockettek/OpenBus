@@ -1,6 +1,6 @@
 #pragma once
 
-#include "session.hpp"
+#include "menu_context.hpp"
 #include "input/devices.hpp"
 #include "render/frame.hpp"
 
@@ -8,7 +8,7 @@ namespace openbus::app {
 
 class DeviceSetup {
     enum class Step { Choose, First, Right, Button, Key };
-    Session& sim;
+    MenuContext context;
     input::Devices& devices;
     input::Profile draft;
     std::vector<std::string> action_choices;
@@ -31,7 +31,7 @@ class DeviceSetup {
     void page(bool keys);
     void confirm();
     void bind(input::Binding);
-    void bind(SDL_Scancode);
+    void bind(SDL_Scancode,int modifiers);
     void clear();
     void adjust(bool curve,int direction);
     bool apply(bool save);
@@ -39,7 +39,7 @@ class DeviceSetup {
     bool key(SDL_Scancode);
     bool click(float x,float y);
 public:
-    explicit DeviceSetup(Session& s,input::Devices& d);
+    explicit DeviceSetup(const MenuContext& context,input::Devices& d,bool keyboard=false);
     void disconnected();
     // Return true to close and return to the current journey.
     bool event(const SDL_Event&,SDL_Window*);

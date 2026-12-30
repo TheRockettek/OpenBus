@@ -143,8 +143,10 @@ int run(Options options) {
   }
   if (!options.help && !options.check_controls.empty()) {
     if (options.check_controls == "omsi") {
-      const Content content(options.root.empty() ? discover_game() : options.root);
-      auto imported = input::load_omsi_keyboard(content.find("Inputs/keyboard.cfg"));
+      const Content content(options.root.empty() ? discover_game()
+                                                 : options.root);
+      auto imported =
+          input::load_omsi_keyboard(content.find("Inputs/keyboard.cfg"));
       auto profile = input::Profile::defaults();
       profile.keys = std::move(imported.keys);
       std::cout << profile.encode();
@@ -162,11 +164,17 @@ int run(Options options) {
         options.controls = path;
     }
     if (options.controls == "omsi") {
-      const Content content(options.root.empty() ? discover_game() : options.root);
+      const Content content(options.root.empty() ? discover_game()
+                                                 : options.root);
       auto profile = input::Profile::defaults();
-      profile.keys = input::desktop_omsi_keyboard(content.find("Inputs/keyboard.cfg")).keys;
-      return input::list_devices(std::move(profile), options.monitor_inputs ?
-          (options.explicit_frames ? options.frames : 500) : 0);
+      profile.keys =
+          input::desktop_omsi_keyboard(content.find("Inputs/keyboard.cfg"))
+              .keys;
+      return input::list_devices(
+          std::move(profile),
+          options.monitor_inputs
+              ? (options.explicit_frames ? options.frames : 500)
+              : 0);
     }
     return input::list_devices(
         options.controls, options.monitor_inputs

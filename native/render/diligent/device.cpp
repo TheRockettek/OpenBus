@@ -1131,8 +1131,9 @@ void Renderer::upscale_world(ITextureView *target) {
 
 void Renderer::interface(const Frame &f, ITextureView *target,
                          ITextureView *background_override, bool include_ui) {
-  const PaniniProjection panini(f.camera, include_ui && !f.motion_vectors ? f.effects.panini : 0.f,
-                                f.effects.panini_squeeze);
+  const PaniniProjection panini(
+      f.camera, include_ui && !f.motion_vectors ? f.effects.panini : 0.f,
+      f.effects.panini_squeeze);
   bool spatial_upscale = false;
   if (has_background && f.fsr1 && !hdr_world && !native_post && !smaa_active &&
       f.effects.bloom <= 0 && !f.motion_vectors && !temporal_ready &&
@@ -1147,14 +1148,16 @@ void Renderer::interface(const Frame &f, ITextureView *target,
     if (!panini_fsr_output ||
         panini_fsr_output->GetDesc().Width != static_cast<Uint32>(width) ||
         panini_fsr_output->GetDesc().Height != static_cast<Uint32>(height)) {
-      panini_fsr_output = gpu.attachment(
-          "Panini FSR output", width, height, gpu.color_format,
-          BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
+      panini_fsr_output =
+          gpu.attachment("Panini FSR output", width, height, gpu.color_format,
+                         BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
       panini_fsr_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE)
           ->SetSampler(images.samplers.get(Sampling::Edge, false));
     }
-    upscale_world(panini_fsr_output->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
-    background_override = panini_fsr_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    upscale_world(
+        panini_fsr_output->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET));
+    background_override =
+        panini_fsr_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
   } else {
     panini_fsr_output.Release();
     if (spatial_upscale)
@@ -1214,7 +1217,8 @@ void Renderer::interface(const Frame &f, ITextureView *target,
     const auto &world = gpu.world_view()->GetTexture()->GetDesc();
     const bool native = world.Width == static_cast<Uint32>(width) &&
                         world.Height == static_cast<Uint32>(height);
-    params.panini = {panini.distance, panini.horizontal, panini.fit, panini.squeeze};
+    params.panini = {panini.distance, panini.horizontal, panini.fit,
+                     panini.squeeze};
     params.mode = f.edge_aa ? 6 : native ? 3 : 5;
     if (params.mode == 3 && panini.distance > 0)
       params.mode = 5;

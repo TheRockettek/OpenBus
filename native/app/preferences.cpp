@@ -55,6 +55,9 @@ constexpr Preference fields[] = {
     {"volume", "Master volume",
      "Change master output. No sound is opened when starting with --no-audio.",
      sound, &O::volume, 0, 1, .05},
+    {"sound-doppler", "Doppler effect",
+     "Shift nearby moving vehicle sound pitch with relative speed.", sound,
+     &O::sound_doppler, 0, 1, 1},
     {"traffic-audio", "Vehicle sounds",
      "Include nearby road vehicles, buses and trains in the sound mix.", sound,
      &O::traffic_audio, 0, 1, 1},
@@ -165,10 +168,12 @@ constexpr Preference fields[] = {
      "native.",
      display, &O::render_scale, 50, 200, 10},
     {"panini", "Panini projection",
-     "Compress wide-angle edge stretching. Preserves horizontal field of view. Vanilla at 0%.",
+     "Compress wide-angle edge stretching. Preserves horizontal field of view. "
+     "Vanilla at 0%.",
      display, &O::panini, 0, 1, .1},
     {"panini-squeeze", "Panini vertical squeeze",
-     "Reduce vertical cropping of the dashboard and curved horizontal lines. 100% retains original vertical framing.",
+     "Reduce vertical cropping of the dashboard and curved horizontal lines. "
+     "100% retains original vertical framing.",
      display, &O::panini_squeeze, 0, 1, .1},
     {"supersampling", "Anti-aliasing",
      "Render with twice the selected world resolution (up to 200%) and resolve "
@@ -258,6 +263,9 @@ constexpr Preference fields[] = {
      &O::snow_effect, 0, 1, .05},
     {"snow-size", "Snowflake size", "Size multiplier for enhanced snowfall.",
      display, &O::snow_size, .5, 2, .1},
+    {"route-markers", "Route help arrows",
+     "Display the map's authored route guidance arrows.", display,
+     &O::route_markers, 0, 1, 1},
     {"ui-scale", "Interface scale",
      "Adjust menu and HUD size within the available screen area.", display,
      &O::ui_scale, 75, 150, 5},
@@ -360,7 +368,8 @@ void Preference::change(Options &o, int direction) const {
 }
 std::string Preference::display(const Options &o) const {
   if (name == "panini")
-    return o.panini == 0 ? "Vanilla" : std::to_string(std::lround(o.panini * 100)) + " %";
+    return o.panini == 0 ? "Vanilla"
+                         : std::to_string(std::lround(o.panini * 100)) + " %";
   if (name == "panini-squeeze")
     return std::to_string(std::lround(o.panini_squeeze * 100)) + " %";
   if (name == "supersampling")
@@ -585,6 +594,13 @@ Preferences Preferences::preset(const Content &content, const fs::path &name) {
     };
     if (k == "sound_vol_master")
       assign("volume", number(value()));
+    else if (k == "sound_doppler") {
+      const auto mode = key(value());
+      if (mode != "on" && mode != "off")
+        throw std::invalid_argument("invalid Doppler toggle");
+      assign("sound-doppler", mode == "on");
+    } else if (k == "texfilter" && number(value()) == 3)
+      assign("anisotropy", number(value(1)));
     else if (k == "sound_ai")
       assign("traffic-audio", 1);
     else if (k == "sound_scenery")

@@ -706,13 +706,14 @@ void traffic_alerts(const Content& content) {
 }
 
 void doppler(const Content& content) {
-    const auto duration=[&](float source,float listener,double dt=.1) {
+    const auto duration=[&](float source,float listener,double dt=.1,bool enabled=true) {
         Mixer mixer(content,content.require("sample.bus"));
         mixer.configure({{},"traffic.bus",false});
         Machine vm;
         std::array traffic{Mobile{42,true,Mat4::translation({0,0,12})}};
         Scene scene;
         scene.traffic=traffic;
+        scene.doppler=enabled;
         vm.system["gettime"]=0;
         mixer.update(vm,{},false,1,false,scene);
         traffic[0].doors=.2f;
@@ -726,6 +727,8 @@ void doppler(const Content& content) {
         return end;
     };
     check(duration(0,0)==4800,"stationary vehicle");
+    check(duration(-3.43f,0,.1,false)==4800 && duration(3.43f,0,.1,false)==4800,
+          "disabled Doppler keeps native playback duration");
     const auto approach=duration(-3.43f,0), retreat=duration(3.43f,0);
     check(approach>=4319 && approach<=4321 && retreat>=5279 && retreat<=5281,
           "Doppler shift of moving source");

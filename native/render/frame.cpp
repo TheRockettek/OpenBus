@@ -47,7 +47,7 @@ Point3 Camera::ray(float x, float y) const {
 }
 
 PaniniProjection::PaniniProjection(const Camera &camera, float strength,
-                                    float vertical_squeeze)
+                                   float vertical_squeeze)
     : distance(std::clamp(strength, 0.f, 1.f)),
       horizontal(std::tan(camera.vertical_fov * pi / 360) * camera.aspect),
       squeeze(std::clamp(vertical_squeeze, 0.f, 1.f)) {
@@ -76,8 +76,9 @@ std::array<float, 2> PaniniProjection::inverse(float x, float y) const {
   // Solve sin(theta) = q * (distance + cos(theta)) for the front-facing ray.
   const float q = x * fit * horizontal / (1 + distance);
   const float q2 = q * q;
-  const float cosine = (std::sqrt(1 + (1 - distance * distance) * q2) -
-                        distance * q2) / (1 + q2);
+  const float cosine =
+      (std::sqrt(1 + (1 - distance * distance) * q2) - distance * q2) /
+      (1 + q2);
   const float scale = fit * (distance + cosine) / ((1 + distance) * cosine);
   return {x * scale, y * scale / std::lerp(1.f, scale, squeeze)};
 }
