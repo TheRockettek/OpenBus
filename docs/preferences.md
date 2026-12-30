@@ -28,14 +28,17 @@ To work entirely inside the desktop program, use `./omsi-linux --sheet settings`
 
 New interactive buses start cold by default. Enable **Start new buses** in General settings (or use `--auto-start-bus`) for service-ready startup with the driver light when supported. Conditions also allows choosing Cold start or Service ready for an individual journey. In Graphics settings, enable **Perspective minimap** and optionally **Minimap buildings** to see the horizon and classified buildings. The corresponding command-line options are `--minimap-3d` and `--minimap-buildings`.
 
-General also includes four independently enabled driving assists for the next journey. All start disabled.
+General also includes five independently enabled driving assists for the next journey. All start disabled.
 
 | Assist | Behavior | CLI |
 |---|---|---|
 | Indicator cancellation | Arms at 30% steering in the signalled direction and cancels when steering returns to 8% or crosses centre. Hazards are preserved. | `--auto-indicators` |
 | Automatic heating | Targets 17°C through supported heating, fan and air conditioning controls, opening supported passenger windows above 24°C and closing them below 22°C. | `--auto-heating` |
+| Automatic headlights | Dipped beams below 2 degrees solar altitude, off at 5 degrees. Full beams dip for vehicles within 200 m in a narrow forward cone. | `--auto-lights` |
 | Automatic interior lights | Switches supported passenger compartment lights on below 2° solar altitude and off above 5°. | `--auto-interior-lights` |
 | Automatic doors | Opens doors at stationary scheduled passenger calls. Holds the service brake and closes doors after exchange and observed crossings finish. | `--auto-doors` |
+
+Enable **Use nearest METAR** for [NOAA weather](conditions.md) on new journeys. This defaults off. AUTO signals steering turns independently of manual indicator cancellation. Scheduled buses anticipate bends and cars anticipate marked turns and bends on their planned lanes.
 
 The assists use installed vehicle controls, so available functions depend on the vehicle. AUTO continues to manage doors as part of automatic driving. Prefix the CLI switches with `--no-` to override an enabled saved preference.
 
@@ -163,7 +166,7 @@ Interactive desktop runs open a timestamped `openbus-<milliseconds>.log` file in
 
 **Passenger demand** is evaluated before admission and capacity checks. The original control allowed percentages up to 200. The larger native range is useful for stress testing. Actual passenger counts depend on the stand, direction, time, seed, boarding state, remaining route and room. The host prints `passenger_factor`, `map_demand` and the current `demand_multiplier`. The last value is a snapshot. Each stop can have a different multiplier. For example, the Grundorf curve evaluated to 1.2 at 07:00 and approximately 0.68 at noon.
 
-**Ticket mode** and **manual assistance** are different. At level 0 a passenger can already have a ticket or need a stamp. New purchases are suppressed. Level 1 is the native default. It allows automatic service or interactive operation with `--manual-sales`. At level 2 the operator needs to issue the selected product and handle change. The automatic trip verifier rejects level 2 because there is no operator to make those choices. Choose `--ticket-mode 1` when checking an installed preset that requests advanced sales. A finite headless test can inspect a pending sale with `fare_pending=1`. See [Ticketing](ticketing.md).
+**Ticket selling** defaults to Easy. Off skips sales. In Easy, issue the requested ticket and the desk returns change. Advanced also requires correct change. AUTO serves customers in both modes. See [Ticketing](ticketing.md).
 
 ```sh
 ./omsi-linux --ticket-mode 2 --autodrive --camera cab

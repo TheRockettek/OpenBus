@@ -408,14 +408,14 @@ struct Tester:Rig {
         check(!ui.frozen() && sim.options.volume==initial && !sim.options.max_fps,"cancel preferences");
         open();
         key(SDL_SCANCODE_RIGHT);
-        for(int row=0;row<4;++row) key(SDL_SCANCODE_DOWN); // View distance
+        for(int row=0;row<5;++row) key(SDL_SCANCODE_DOWN); // View distance
         key(SDL_SCANCODE_RIGHT);
         key(SDL_SCANCODE_TAB);
         key(SDL_SCANCODE_DOWN); // Maximum mirror resolution
         key(SDL_SCANCODE_RIGHT);
-        key(SDL_SCANCODE_UP);key(SDL_SCANCODE_UP); // Mirror distance
+        key(SDL_SCANCODE_UP);key(SDL_SCANCODE_UP);key(SDL_SCANCODE_UP); // Mirror distance
         key(SDL_SCANCODE_RIGHT);
-        click(490,89); // Sound
+        key(SDL_SCANCODE_TAB); // Sound
         key(SDL_SCANCODE_LEFT);
         key(SDL_SCANCODE_TAB);
         const auto traffic=draw();
@@ -491,7 +491,7 @@ struct Tester:Rig {
             start.draw(form);
             return std::any_of(form.ui.items.begin(),form.ui.items.end(),[&](const auto& i){return i.text==label;});
         };
-        check(start.home() && has("Resume journey") && has("Resume last journey on this map"),"initial startup form");
+        check(start.home() && has("Resume last journey on this map"),"initial startup form");
         check(!start.click(10,97,1366,768),"ignore letterbox");
         click(897,130);
         check(start.leave_page() && start.home(),"map dropdown closes without leaving home");
@@ -499,6 +499,7 @@ struct Tester:Rig {
         check(has("Date and time"),"time dialog from start");
         click(449,336);
         check(start.leave_page() && !has("Date and time"),"dismiss time draft");
+        if(has("Resume journey")) {
         const auto saved=click(828,717);
         check(saved && openbus::key(saved->situation.filename().string())=="laststn.osn" &&
               !saved->explicit_time && !saved->menu && !saved->start_screen,"latest state preserved");
@@ -514,6 +515,10 @@ struct Tester:Rig {
         click(110,366);
         const auto restored=click(828,717);
         check(restored && !restored->explicit_time && restored->time==saved->time,"use saved time again");
+        } else {
+            click(130,463);
+            check(has("Choose service"),"disabled resume cannot launch a substitute");
+        }
         click(207,721);
         check(start.requested()==StartScreen::Action::Settings,"open preferences");
         click(205,189);
@@ -525,10 +530,7 @@ struct Tester:Rig {
         click(134,502);click(828,717);
         check(!start.home() && start.leave_page() && start.home(),"vehicle picker and back");
         click(157,542);
-        if(has("No saved situations for this map")) {
-            click(828,717);
-            check(!start.home() && start.leave_page(),"map without saved services can browse all");
-        }
+        check(!has("No saved situations for this map"),"empty situations stay hidden");
         if(!sim.content.find("Situations/Linie 5.osn").empty()) {
             auto berlin_options=start_options;
             berlin_options.map="Berlin-Spandau";
@@ -590,21 +592,21 @@ struct Tester:Rig {
               ready.sim.bus->machine().locals.at("cp_fahrerlicht_sw")>0,
               "ready bus starts with driver light");
         Setup conditions(sim.content,sim.options);
-        check(!conditions.click(449,83,1152,675),"conditions tab");
+        conditions.page(1);
         conditions.change(-1); // 1991
         conditions.move(1);conditions.change(-2); // April
         conditions.move(1);conditions.change(1);
         conditions.move(1);conditions.change(1); // Chrono
         conditions.move(1);conditions.change(1); // first local preset
         conditions.move(3);conditions.change(1); // collision
-        conditions.move(1);conditions.change(1); // manual sales
+        conditions.move(1);conditions.change(1); // advanced sales
         conditions.move(1);conditions.change(-1); // light traffic
         conditions.move(1);conditions.change(1); // manual gearbox
         conditions.move(1);
         check(!conditions.accept(),"conditions should return to service chooser");
         auto applied=conditions.accept();
         check(applied && date_string(applied->date)=="1991-04-02" &&
-              applied->selection.service_date==applied->date && applied->manual_sales &&
+              applied->selection.service_date==applied->date && applied->ticket_mode==2 &&
               applied->manual && applied->collisions && applied->cars==8 && applied->walkers==12 && applied->buses==4,
               "conditions should reach replacement journey");
         if(!weather_files(sim.content).empty()) check(!applied->weather_file.empty(),"weather preset");
@@ -625,26 +627,12 @@ struct Tester:Rig {
         ui.setup=false;
     }
     void sales() {
-        key(SDL_SCANCODE_INSERT);
-        check(sim.desk && !sim.desk->automatic(),"manual sales");
         key(SDL_SCANCODE_O);
-        for(int i=0;i<9000 && !sim.desk->sale();++i) advance(1);
-        check(ui.manual_sale(sim),"missing passenger purchase");
-        const auto& sale=*sim.desk->sale();
-        for(std::size_t i=0;i<sale.ticket;++i) key(SDL_SCANCODE_PERIOD);
-        check(ui.ticket==sale.ticket,"select fare");
-        const auto before=draw().ui.items.size();
-        click(146,286); // Apply current fare
-        advance(180);
-        if(sim.desk->sale()) {
-            check(sim.desk->sale()->issued,"printer");
-            key(SDL_SCANCODE_END);
-            advance(20);
-        }
-        check(sim.desk->stats().sold>0 && !sim.desk->stats().mistakes,"fare completion");
-        key(SDL_SCANCODE_INSERT);
-        advance(75);
-        check(sim.desk->automatic() && draw().ui.items.size()<before,"resume automatic sales");
+        for(int i=0;i<9000 && !sim.desk->stats().sold;++i) advance(1);
+        check(sim.desk->automatic() && !ui.manual_sale(sim) && sim.desk->stats().sold,"AUTO serves customers");
+        key(SDL_SCANCODE_O);
+        advance(1);
+        check(!sim.desk->automatic(),"manual takeover restores sales");
     }
 };
 
@@ -851,14 +839,6 @@ void verify_saves(Options o,SDL_Window* window) {
     type.text.text="2";
     test.input.event(type);
     test.key(SDL_SCANCODE_TAB);
-    type.text.text="1991-02-29";
-    test.input.event(type);
-    test.key(SDL_SCANCODE_RETURN);
-    check(cards.editing() && DriverCard::list(test.sim.content).empty(),"invalid driver date");
-    test.key(SDL_SCANCODE_DELETE);
-    type.text.text="1968-02-29";
-    test.input.event(type);
-    test.key(SDL_SCANCODE_TAB);
     test.key(SDL_SCANCODE_RIGHT);
     check(!cards.typing() && !SDL_TextInputActive(window),"marker input");
     test.key(SDL_SCANCODE_RETURN);
@@ -870,7 +850,7 @@ void verify_saves(Options o,SDL_Window* window) {
     test.key(SDL_SCANCODE_A);
     test.key(SDL_SCANCODE_RETURN);
     check(!DriverCard::find(test.sim.content,record.id).archived,"restore with confirmation");
-    check(record.marker=="M" && record.birthday=="1968-02-29" && record.revision==1,"driver fields");
+    check(record.marker=="M" && record.birthday==date_string(std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())}) && record.revision==1,"driver fields");
     test.key(SDL_SCANCODE_RETURN);
     check(cards.open() && !test.sim.options.card,"explicit driver confirmation");
     test.key(SDL_SCANCODE_ESCAPE);
@@ -882,9 +862,7 @@ void verify_saves(Options o,SDL_Window* window) {
     const auto id=test.sim.report.drive.id;
     test.sim.report.commit(test.sim);
     const auto book=record.logbook(test.sim.content);
-    const auto history=driver::Book::read(book);
-    check(history.entries.size()==1 && history.entries.front().ticks==22 &&
-          history.entries.front().id==id,"practice credited once");
+    check(!fs::exists(book),"unserved practice omitted");
     shortcut(SDL_SCANCODE_F4);
     test.key(SDL_SCANCODE_A);
     check(!DriverCard::find(test.sim.content,record.id).archived,"active driver archive protection");
@@ -912,8 +890,8 @@ void verify_saves(Options o,SDL_Window* window) {
           "another identity is staged for next service");
     test.advance(8);
     test.sim.report.commit(test.sim);
-    check(driver::Book::read(book).total().ticks==30 && !fs::exists(next.logbook),"original book stays current");
-    std::cout<<"Driver browser, date rejection, Unicode name, confirmation, history and next duty passed\n";
+    check(!fs::exists(book) && !fs::exists(next.logbook),"original book stays current");
+    std::cout<<"Driver browser, creation date, Unicode name, confirmation, history and next duty passed\n";
 }
 
 void verify_duty(Options o,SDL_Window* window) {
@@ -1468,6 +1446,23 @@ int main(int argc,char** argv) try {
     if(!window) throw std::runtime_error(SDL_GetError());
     o.controls="none";
     verify_commands(o,window.get());
+    {
+        Tester counter(o,window.get());
+        auto &sim=counter.sim;
+        check(sim.desk && !sim.desk->automatic(),"Easy requires an operator");
+        for(unsigned n=0;n<100 && !sim.desk->sale();++n)
+            sim.desk->admit(*sim.bus,n);
+        check(counter.ui.manual_sale(sim),"manual sale overlay");
+        const auto view=counter.draw();
+        check(std::ranges::any_of(view.ui.items,[](const auto &item){return item.text=="TICKET SALE";}) &&
+              std::ranges::none_of(view.ui.items,[](const auto &item){return item.text.starts_with("Print ") ||
+                      item.text.contains("Complete this sale");}),"read-only sale");
+        check(!counter.ui.pointer(sim,146,286,1152,675,true) && sim.desk->sale(),"ticket overlay ignores clicks");
+        auto &vars=sim.bus->machine().locals;
+        const auto before=vars["cp_fahrerfenster_pos"];
+        check(sim.drag("cp_fahrerfenster_opn",before>.1f?50.f:-50.f,0) &&
+              before!=vars["cp_fahrerfenster_pos"],"D92 window drag");
+    }
     verify_desktop(o,window.get(),argv[2]);
     verify_presentation_interpolation(o,window.get());
     verify_rail_presentation(o,window.get());

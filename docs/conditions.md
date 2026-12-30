@@ -4,6 +4,16 @@
 
 There are three points at which you can set conditions. Startup options give a reproducible first tick. **F10 → Conditions** prepares a new service and can select the date-specific map and timetable. **Shift + F6** or the **Weather** button on the Left Alt grid edits the current journey. For a clock-only change use **Time** on that grid. The start screen offers the same compact date and time dialog with `--menu-page daytime`. The last option is useful when driving the same bus through different weather or comparing two light levels without losing the route.
 
+## NOAA station weather
+
+Enable **Settings > General > Use nearest METAR** or `--auto-metar` to request one NOAA observation when starting a fresh journey. Installed situations, explicit weather files and restored journeys keep their weather. A failed request keeps the existing conditions. The simulator records applied weather in the journey for offline replay.
+
+Open **Shift + F6 > METAR** or `--sheet metar`. The dropdown starts at the closest station to the bus on a `[worldcoordinates]` map. Other maps use the sky location. Type a four-character code or use the arrows and select a row. **Nearest** restores the suggestion. **F5** fetches the preview. Review the other tabs and press **Apply**. The observation time is UTC and does not change the journey clock.
+
+The reader uses [NOAA station reports](https://tgftp.nws.noaa.gov/data/observations/metar/stations/) named `CODE.TXT`. It reads temperature, dew point, wind, visibility, pressure, cloud cover and base, and approximates precipitation intensity. It ignores trends and remarks. Reports older than 30 days or with the wrong station are rejected. Windows uses WinHTTP. Linux builds need libcurl discoverable via pkg-config for downloads.
+
+The 30 December 2026 catalogue contains 5,708 of 7,320 supplied stations with NOAA file updates in the preceding 30 days. HKGO also had a recent update but lacked valid coordinates in the supplied list. To refresh, save the NOAA directory listing and run `python tools/metar_stations.py metar_station_details.csv build/metar-index.html native/app/metar_stations.inc` before rebuilding.
+
 ## Change conditions during a drive
 
 ```sh

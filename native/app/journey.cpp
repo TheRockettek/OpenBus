@@ -1,5 +1,7 @@
 #include "journey.hpp"
 #include "editor/project.hpp"
+#include "metar.hpp"
+#include "platform/metar.hpp"
 #include "preferences.hpp"
 #include "save_slots.hpp"
 #include "user_files.hpp"
@@ -24,13 +26,15 @@ constexpr std::string_view script_version = "OMSI_NATIVE_JOURNEY 10";
 constexpr std::string_view rate_version = "OMSI_NATIVE_JOURNEY 11";
 constexpr std::string_view traffic_version = "OMSI_NATIVE_JOURNEY 12";
 constexpr std::string_view spawn_version = "OMSI_NATIVE_JOURNEY 13";
+constexpr std::string_view light_version = "OMSI_NATIVE_JOURNEY 15";
 constexpr std::string_view assist_version = "OMSI_NATIVE_JOURNEY 14";
 bool supported(std::string_view header) {
-  return header == assist_version || header == spawn_version ||
-         header == traffic_version || header == rate_version ||
-         header == script_version || header == version || header == v8 ||
-         header == v7 || header == v6 || header == v5 || header == v4 ||
-         header == v3 || header == v2 || header == legacy;
+  return header == light_version || header == assist_version ||
+         header == spawn_version || header == traffic_version ||
+         header == rate_version || header == script_version ||
+         header == version || header == v8 || header == v7 || header == v6 ||
+         header == v5 || header == v4 || header == v3 || header == v2 ||
+         header == legacy;
 }
 constexpr int max_ticks = 20000000;
 constexpr std::size_t max_entries = 1000000, max_size = 128 * 1024 * 1024;
@@ -106,7 +110,8 @@ SavePreview preview_journey(const fs::path &path) {
   };
   const auto header = line();
   require(supported(header), "unsupported journal version");
-  info.version = header == assist_version    ? 14
+  info.version = header == light_version     ? 15
+                 : header == assist_version  ? 14
                  : header == spawn_version   ? 13
                  : header == traffic_version ? 12
                  : header == rate_version    ? 11
@@ -188,7 +193,8 @@ void prepare_resume(Options &o) {
   std::ifstream file(o.resume);
   const auto header = record(file);
   require(supported(header), "unrecognized native save version");
-  state->format = header == assist_version    ? 14
+  state->format = header == light_version     ? 15
+                  : header == assist_version  ? 14
                   : header == spawn_version   ? 13
                   : header == traffic_version ? 12
                   : header == rate_version    ? 11
@@ -244,6 +250,7 @@ void prepare_resume(Options &o) {
   o.seamless_traffic = false;
   o.auto_indicators = o.auto_heating = o.auto_interior_lights = o.auto_doors =
       false;
+  o.auto_lights = state->format >= 15;
   if (state->format >= 14)
     parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
           o.manual_sales, o.trains, o.traffic_interval, o.player_script_hz,
@@ -539,6 +546,22 @@ Journey::Journey(Options options, Progress progress)
     initial.checkpoint.reset();
   }
   sim.recording = !sim.options.headless || !sim.options.save.empty();
+  // Save the weather observation as a tick-zero event. Replay stays offline.
+  if (fresh && initial.auto_metar && initial.situation.empty() &&
+      initial.weather_file.empty() && initial.user_weather.empty()) {
+    const std::string code = stations()[nearest_station(sim)].code;
+    if (progress)
+      progress("Fetching NOAA weather for " + code, .89f);
+    try {
+      const auto text = platform::metar_report(code);
+      sim.conditions(
+          decode_metar(code, text, std::chrono::system_clock::now()));
+      sim.message("METAR   " + code);
+    } catch (const std::exception &e) {
+      sim.message(code + "   " + e.what());
+      sim.landscape.warn(code + "   " + e.what());
+    }
+  }
   // Use the existing tick-zero action journal, so a restored journey
   // replays exactly the same authored light switch operation.
   if (fresh && !initial.cold && initial.situation.empty() && !initial.duty &&
@@ -730,9 +753,10 @@ void Journey::save(const fs::path &path) const {
                             ? optional(v.schedule)
                             : v.schedule.filename().string();
   std::ostringstream out;
-  const bool assists = o.auto_indicators || o.auto_heating ||
+  const bool assists = o.auto_lights || o.auto_indicators || o.auto_heating ||
                        o.auto_interior_lights || o.auto_doors;
-  out << (assists                    ? assist_version
+  out << (o.auto_lights              ? light_version
+          : assists                  ? assist_version
           : o.seamless_traffic       ? spawn_version
           : o.adaptive_traffic       ? traffic_version
           : o.player_script_hz == 60 ? rate_version

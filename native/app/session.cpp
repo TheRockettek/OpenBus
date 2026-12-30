@@ -202,9 +202,6 @@ Session::Session(Options o, Progress progress)
                        : Progress{});
   if (!landscape.tile_at(stream_center))
     throw std::runtime_error("no terrain at selected entry point");
-  if (options.verify_trip && options.ticket_mode == 2)
-    throw std::invalid_argument(
-        "--verify-trip needs automated fares. Use --ticket-mode 1 or 0");
   if (progress)
     progress("Preparing player vehicle", .62f);
   auto &config = selection.vehicle;
@@ -351,7 +348,7 @@ Session::Session(Options o, Progress progress)
       desk = std::make_unique<ticketing::Desk>(content, selection.money,
                                                config.tickets, options.seed);
       desk->mode(static_cast<ticketing::Mode>(options.ticket_mode));
-      desk->automatic(!options.manual_sales && options.ticket_mode == 1);
+      desk->automatic(options.autodrive);
     } catch (const std::exception &ex) {
       landscape.warn(std::string("Ticketing: ") + ex.what());
     }
@@ -512,6 +509,40 @@ bool Session::trigger(std::string name) {
   remember("trigger", name);
   return send_trigger(name);
 }
+bool Session::drag(std::string_view name, float dx, float dy) {
+  const auto event = key(name) + "_drag";
+  if (!bus->program().blocks.contains("trigger:" + event))
+    return false;
+  if (recording) {
+    std::ostringstream args;
+    args << std::setprecision(9) << dx << ' ' << dy << ' ' << name;
+    remember("drag", args.str());
+  }
+  return send_drag(event, dx, dy);
+}
+
+bool Session::send_drag(std::string_view event, float dx, float dy) {
+  auto &system = bus->machine().system;
+  // Movement is relative to this event, never the next script frame.
+  struct Motion {
+    Numbers &vars;
+    std::string name;
+    bool present;
+    float value;
+    ~Motion() {
+      if (present)
+        vars[name] = value;
+      else
+        vars.erase(name);
+    }
+  };
+  Motion x{system, "mouse_x", system.contains("mouse_x"), system["mouse_x"]};
+  Motion y{system, "mouse_y", system.contains("mouse_y"), system["mouse_y"]};
+  system["mouse_x"] = dx;
+  system["mouse_y"] = dy;
+  return bus->trigger(event);
+}
+
 bool Session::send_trigger(std::string_view name) {
   auto action = key(name);
   if (action.starts_with("trigger:"))
@@ -585,6 +616,7 @@ void Session::reset(std::size_t id) {
   if (desk)
     desk->reset();
   route.start(landscape, *bus, selection.vehicle.schedule);
+  auto_signal = signal_hold = 0;
   assist_indicator = 0;
   assist_turned = false;
   assist_doors = DoorAssist::Idle;
@@ -724,7 +756,15 @@ void Session::execute(const Command &c) {
     ok = bus->set_gear(Gear::Reverse);
   else if (k == "neutral")
     ok = bus->set_gear(Gear::Neutral);
-  else if (k == "trigger")
+  else if (k == "drag") {
+    std::istringstream args(c.parameter);
+    float x{}, y{};
+    std::string name;
+    if (!(args >> x >> y >> std::ws) || !std::getline(args, name) ||
+        !std::isfinite(x) || !std::isfinite(y))
+      throw std::invalid_argument("invalid cab movement");
+    ok = send_drag(key(name) + "_drag", x, y);
+  } else if (k == "trigger")
     ok = send_trigger(c.parameter);
   else if (auto it = actions.find(k); it != actions.end())
     ok = bus->command(it->second);
@@ -750,9 +790,62 @@ Mat4 Session::presentation_pose(float fraction, std::size_t section) const {
   return world::interpolate_pose(previous_poses[0][section], current, fraction);
 }
 
+bool Session::in_beam(const vehicle::State &s, Point3 target) {
+  const auto delta = target - s.position;
+  const float dx = std::sin(s.heading), dz = std::cos(s.heading);
+  const float ahead = delta.x * dx + delta.z * dz;
+  // Allow one vehicle width close to the cab, then widen by about 7 degrees.
+  return ahead > 0 && ahead <= 200 && std::abs(delta.y) < 4 + ahead * .08f &&
+         std::abs(delta.x * dz - delta.z * dx) < 2 + ahead * .12f;
+}
+
 void Session::apply_assists(vehicle::Controls &c, bool automatic) {
   const auto &s = state();
-  if (options.auto_indicators) {
+  if (options.auto_lights && frame % 5 == 0) {
+    const float altitude = sky.altitude(s.date, s.time);
+    const bool dark = altitude < 2 || (altitude < 5 && s.headlights);
+    const auto &locals = bus->machine().locals;
+    const auto high = locals.find("lights_sw_fern");
+    const bool full = high != locals.end() && high->second > .5f;
+    const bool clear =
+        dark && s.headlights &&
+        std::ranges::none_of(landscape.traffic.agents(),
+                             [&](const auto &a) {
+                               return a.kind != 1 &&
+                                      in_beam(s, a.transform.point({}));
+                             }) &&
+        std::ranges::none_of(
+            scheduled.buses(),
+            [&](const auto &a) { return in_beam(s, a.transform.point({})); }) &&
+        std::ranges::none_of(
+            landscape.loaded,
+            [&](const auto &entry) {
+              return std::ranges::any_of(
+                  entry.second.parked_bodies, [&](const auto &car) {
+                    return in_beam(s, car.world.point(car.centre));
+                  });
+            }) &&
+        std::ranges::none_of(scheduled.trains(), [&](const auto &train) {
+          return std::ranges::any_of(train.cars, [&](const auto &car) {
+            return in_beam(s, car.transform.point({}));
+          });
+        });
+    if (high != locals.end() && full != clear)
+      bus->command(Action::ToggleHighBeam);
+    if (dark != s.headlights && !full)
+      bus->command(Action::ToggleHeadlights);
+  }
+  if (automatic) {
+    if (std::abs(c.steer) >= .32f) {
+      auto_signal = c.steer < 0 ? -1 : 1;
+      signal_hold = 40;
+    } else if (signal_hold > 0 && --signal_hold == 0)
+      auto_signal = 0;
+    if (frame % 5 == 0 && bus->indicator_direction() != auto_signal)
+      bus->command(auto_signal < 0   ? Action::IndicatorLeft
+                   : auto_signal > 0 ? Action::IndicatorRight
+                                     : Action::IndicatorsOff);
+  } else if (options.auto_indicators) {
     const int direction = bus->indicator_direction();
     if (direction != assist_indicator) {
       assist_indicator = direction;
@@ -881,8 +974,11 @@ void Session::step(vehicle::Controls c, bool automatic) {
     execute(commands[cursor++]);
   if (!commands.empty())
     c = scripted;
-  if (options.auto_indicators || options.auto_heating ||
-      options.auto_interior_lights || options.auto_doors)
+  if (desk)
+    desk->automatic(automatic);
+  if (automatic || options.auto_lights || options.auto_indicators ||
+      options.auto_heating || options.auto_interior_lights ||
+      options.auto_doors)
     apply_assists(c, automatic);
   // AUTO retains the world index for road guidance but never sweeps the
   // player body. Reinstall the configured query on manual takeover.
@@ -890,6 +986,11 @@ void Session::step(vehicle::Controls c, bool automatic) {
     bus->set_collision_query(automatic ? vehicle::SweepQuery{}
                                        : selection.vehicle.collision_query);
     collision_bypassed = automatic;
+  }
+  if (!automatic && auto_signal) {
+    if (bus->indicator_direction() == auto_signal)
+      bus->command(Action::IndicatorsOff);
+    auto_signal = signal_hold = 0;
   }
   last = c;
   const auto date = state().date;

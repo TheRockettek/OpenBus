@@ -253,7 +253,7 @@ void ServiceSheet::draw(render::Frame &f, const Session &s) const {
          sign ? theme::accent : theme::muted);
   c.text(x + 410, y + 18, 21, "Report", report ? theme::accent : theme::muted);
   c.text(x + 546, y + 24, 14,
-         date_string(state.date) + "    " + clock_string(state.time),
+         display_date(state.date) + "    " + clock_string(state.time),
          theme::muted, 198);
   c.text(x + 785, y + 13, 27, "×", theme::text);
   c.line(x + 26, y + 57, x + 806, y + 57, theme::control);

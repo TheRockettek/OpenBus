@@ -96,6 +96,8 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 ## Work Guidance
 
+- Keep METAR decoding, station choice, settings layout, cab motion, light and signal checks offline. Use `host-test --metar CODE` only for explicit live checks. Exercise the new-driver, METAR and General sheets in installed captures.
+
 - Compare cached scripts, light layouts and published civilian clearance with independent evaluations. Exercise colliding variable names, callback erasure, changing lamp attachments, signal phases and population replacement.
 - Compare linked numeric operands against explicit push and operate calls, including signed zero, full stack tails, linked branches and an instruction budget expiring between operations.
 - Check caster publication, ordering, cancellation and error recovery against a synchronous plan. Exercise uneven visible intervals and a partial final chunk in main and mirror plans. Check GPU geometry retirement and compaction with a surviving prefix, including on the direct path.

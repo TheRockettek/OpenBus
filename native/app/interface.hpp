@@ -54,7 +54,7 @@ struct Interface {
     bool menu=false,setup=false,help=false,stats=false,paused=false,quit=false,autodrive=false;
     bool configuring=false,equipment_help=false,new_game=false,aids=false;
     LessonPanel lesson;
-    WeatherPanel atmosphere;
+    mutable WeatherPanel atmosphere;
     MaintenancePanel maintenance;
     SettingsPanel settings;
     SavePanel saves;

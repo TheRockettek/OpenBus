@@ -37,6 +37,8 @@ Bound input sizes. Report missing and substituted resources separately. Keep ima
 
 ## Work Guidance
 
+- Skip an empty animation variable without consuming the next origin command. Retain strict diagnostics for malformed numeric factors.
+
 - Track roadwork flashes through visibility, animation, material and lamp inputs. Keep cached vehicle lights local to each caller and resample on model, view, LOD, lamp variable or attachment-chain animation changes.
 
 - Convert decoded UTF-8 asset references to native paths through platform::path before lookup. Use platform::utf8 when converting path names back to asset text.

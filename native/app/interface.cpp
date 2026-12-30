@@ -556,7 +556,12 @@ Interface::Interface(const Session &s)
     inspector.show();
   else if (s.options.sheet == Sheet::Duties)
     duties.show(s);
-  else if (s.options.sheet == Sheet::Drivers)
+  else if (s.options.sheet == Sheet::NewDriver) {
+    drivers.show(s);
+    drivers.action(s, DriverPanel::Key::New);
+  } else if (s.options.sheet == Sheet::Metar) {
+    atmosphere.show(s, true);
+  } else if (s.options.sheet == Sheet::Drivers)
     drivers.show(s);
   else if (s.options.sheet == Sheet::Save || s.options.sheet == Sheet::Load)
     saves.show(s.content, s.options.sheet == Sheet::Save);
@@ -693,17 +698,7 @@ bool Interface::pointer(Session &s, float x, float y, int width, int height,
       menu_pressed = selected;
     return true;
   }
-  if (paused || !manual_sale(s))
-    return false;
-  const float local_x = x / scale - 22,
-              local_y = y / scale - (stats ? 177 : 135);
-  if (local_x < 0 || local_x > 366 || local_y < 0 || local_y > 250)
-    return false;
-  if (down && local_y >= 133 && local_y <= 179)
-    fare_control(s, local_x < 57 ? -1 : (local_x >= 309 ? 1 : 0));
-  if (down && local_y >= 190 && local_y <= 228)
-    fare_control(s, 2);
-  return true;
+  return false;
 }
 
 namespace {
@@ -779,9 +774,9 @@ void draw_sale(Canvas c, const Session &s, const Interface &ui) {
   const auto &sale = *desk.sale();
   const auto &fare = desk.tickets().at(sale.ticket);
   const float x = 22, y = ui.stats ? 177 : 135;
-  c.box(x, y, 366, 250, theme::surface);
+  c.box(x, y, 366, 164, theme::surface);
   c.text(x + 18, y + 14, 13, "TICKET SALE", theme::accent);
-  c.text(x + 234, y + 14, 13, "T    Automatic", theme::muted, 119);
+
   c.text(x + 18, y + 40, 19, fare.english.empty() ? fare.name : fare.english,
          theme::text, 326);
   c.text(x + 18, y + 77, 13, "Fare", theme::muted);
@@ -791,24 +786,14 @@ void draw_sale(Canvas c, const Session &s, const Interface &ui) {
   c.text(x + 126, y + 96, 16, desk.format(sale.paid), theme::text, 103);
   c.text(x + 235, y + 96, 16, desk.format(sale.due()),
          sale.due() ? theme::warning : theme::accent, 110);
-  c.box(x + 16, y + 133, 37, 43, theme::control);
-  c.box(x + 313, y + 133, 37, 43, theme::control);
-  c.text(x + 28, y + 136, 25, "‹", theme::text);
-  c.text(x + 325, y + 136, 25, "›", theme::text);
-  std::string choice;
-  if (sale.issued && !desk.currency().coins.empty())
-    choice = "Return " + desk.format(desk.currency().coins.at(ui.coin).value);
-  else {
-    const auto &selected = desk.tickets().at(ui.ticket);
-    choice = "Print " +
-             (selected.english.empty() ? selected.name : selected.english);
+  std::string selected;
+  if (sale.issued && ui.coin < desk.currency().coins.size())
+    selected = desk.format(desk.currency().coins[ui.coin].value);
+  else if (ui.ticket < desk.tickets().size()) {
+    const auto &item = desk.tickets()[ui.ticket];
+    selected = item.english.empty() ? item.name : item.english;
   }
-  c.box(x + 59, y + 133, 248, 43, theme::accent);
-  c.text(x + 71, y + 145, 15, choice, theme::surface, 222);
-  c.box(x + 16, y + 188, 334, 34, theme::control);
-  c.text(x + 29, y + 195, 14, "End    Complete this sale", theme::text, 305);
-  c.text(x + 21, y + 226, 12, "Comma / period   Choose       Enter   Apply",
-         theme::muted, 329);
+  c.text(x + 18, y + 133, 14, "Selected    " + selected, theme::muted, 326);
 }
 } // namespace
 

@@ -12,6 +12,8 @@ Keep integer currency arithmetic and preserve authored denomination indices. Tes
 
 ## Work Guidance
 
+- Manual Easy sales require ticket issue and then return change automatically. Advanced requires explicit change. AUTO can complete both modes. Off bypasses purchases.
+
 ## Verification
 
 - `ctest --preset desktop -R "ticketing"`

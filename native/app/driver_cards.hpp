@@ -26,6 +26,7 @@ struct DriverCard {
     void select(const Content&,Options&) const;
 };
 
+void remember_driver(const Content&,const Options&);
 bool resolve_cards(Options&);
 
 } // namespace openbus::app

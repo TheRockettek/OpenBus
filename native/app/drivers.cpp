@@ -342,7 +342,7 @@ void DrivingReport::print() const {
 
 void DrivingReport::commit(const Session &s) const {
   const auto &file = s.options.logbook;
-  if (file.empty() || !drive.ticks)
+  if (file.empty() || !drive.ticks || !drive.stops)
     return;
   FolderLock lock(file);
   verify_output(s.content, file);

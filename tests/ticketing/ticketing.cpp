@@ -73,7 +73,7 @@ void sales_modes(const Content& content) {
         if (kind=="sound" && cue=="ev_ticketsale_giveticket") ++handovers;
         desk.event(kind,cue);
     });
-    check(desk.mode()==Mode::Easy && desk.automatic(),"default sales level");
+    check(desk.mode()==Mode::Easy && !desk.automatic(),"default sales level");
     check(!desk.mode(static_cast<Mode>(3)) && desk.mode()==Mode::Easy,"invalid level");
     check(desk.mode(Mode::None) && !desk.automatic(),"disabled level");
     desk.automatic(true);
@@ -99,7 +99,7 @@ void sales_modes(const Content& content) {
     }
     check(changed && handovers==16 && prints==0 && desk.stats().sold==16,"easy direct handover");
     check(desk.mode(Mode::Advanced),"advanced sales level");
-    desk.automatic(true);
+    desk.automatic(false);
     check(!desk.automatic() && !desk.admit(bus,32) && !desk.give_ticket(bus) &&
           !desk.give_change(bus) && !desk.complete(bus),"advanced blocks assistance");
     check(desk.issue(bus,0) && prints==1 && !desk.sale()->issued,"advanced printer");
@@ -109,6 +109,27 @@ void sales_modes(const Content& content) {
     check(desk.admit(bus,32) && !desk.sale() && desk.stats().sold==17,"advanced release");
     desk.reset();
     check(desk.mode()==Mode::Advanced && !desk.automatic(),"reset preserves sales policy");
+    desk.automatic(true);
+    check(desk.automatic(),"AUTO can sell advanced fares");
+    desk.admit(bus,33);
+    for(int i=0;i<200 && desk.sale();++i) {
+        bus.step(.02f,{});
+        desk.update(.02f,bus);
+    }
+    check(!desk.sale(),"AUTO completes advanced sale");
+    desk.automatic(false);
+    desk.reset();
+    check(desk.mode(Mode::Easy),"select manual Easy");
+    bool had_change=false;
+    for(unsigned customer=0;customer<32 && !had_change;++customer) {
+        check(!desk.admit(bus,customer),"Easy waits for issue");
+        had_change=desk.sale()->due()>0;
+        check(desk.give_ticket(bus),"issue easy fare");
+        desk.update(.02f,bus);
+        check(!desk.sale(),"Easy returns exact change after issue");
+    }
+    check(had_change,"Easy exercised overpayment");
+    desk.reset();
     desk.stations(true,false);
     check(desk.admit(bus,0) && desk.stats().passes==1,"absent counter");
 

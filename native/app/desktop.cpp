@@ -1370,8 +1370,9 @@ int desktop(Options options) {
       if (ride->static_menu()) {
         if (wheel)
           wheel->release();
-        if (ride->chooser && (ride->chooser->audit_pending() ||
-                              ride->chooser->preview_pending())) {
+        if ((ride->ui.atmosphere.open() && ride->ui.atmosphere.loading()) ||
+            (ride->chooser && (ride->chooser->audit_pending() ||
+                               ride->chooser->preview_pending()))) {
           if (SDL_WaitEventTimeout(&event, 100))
             dispatch(event);
           redraw = true;

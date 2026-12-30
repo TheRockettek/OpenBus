@@ -12,6 +12,8 @@ Resolve inputs from explicit paths. Keep generated outputs separate from origina
 
 ## Work Guidance
 
+- `metar_stations.py` filters a supplied station CSV against the NOAA directory modification dates for the previous 30 days. Refresh the compiled catalogue and document its validation date together.
+
 - Include native CMake helpers, Vulkan GLSL vertex, fragment and compute stages and shared includes, pinned SMAA source and lookup data, and root build launchers in the rebuildable source inventory. Decode the upstream Latin-1 SMAA shader only for the manual viewer; preserve its bytes in archives.
 - tools/package_windows.py reads Windows x64 imports with GNU or LLVM objdump and packages runtime dependencies and notices. Include staged DiligentCore, Dear ImGui, AMD FSR 1, SMAA and meshoptimizer notices when built. Supply runtime dependency folders explicitly.
 

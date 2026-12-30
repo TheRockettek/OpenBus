@@ -1734,6 +1734,25 @@ struct Traffic::Data {
       slice_motion = std::max(slice_motion, moved);
       agent.travelled += direction * moved;
     }
+    if (car) {
+      // Anticipate authored turn markers before entering the junction.
+      const auto &lane = graph[move.lane];
+      float ahead = lane.total() - move.progress;
+      agent.blinker = lane.blinker;
+      auto forward = lane.tangent(move.progress);
+      for (auto next_lane : move.route) {
+        if (agent.blinker || ahead > 25)
+          break;
+        const auto &next_path = graph[next_lane];
+        agent.blinker = next_path.blinker;
+        const auto turn =
+            next_path.tangent(std::min(next_path.total(), 25.f - ahead));
+        const float side = forward.z * turn.x - forward.x * turn.z;
+        if (!agent.blinker && std::abs(side) > .45f)
+          agent.blinker = side < 0 ? 1 : 2;
+        ahead += next_path.total();
+      }
+    }
     return true;
   }
 

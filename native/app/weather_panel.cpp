@@ -1,5 +1,7 @@
 #include "weather_panel.hpp"
 #include "canvas.hpp"
+#include "metar.hpp"
+#include "platform/metar.hpp"
 #include "platform/platform.hpp"
 #include "user_files.hpp"
 
@@ -11,8 +13,9 @@
 namespace openbus::app {
 namespace {
 constexpr float width = 964, height = 602, top = 126, step = 43;
-constexpr std::array pages{"Date and time", "Sky and air", "Precipitation"};
-constexpr std::array tabs{30.f, 242.f, 426.f};
+constexpr std::array pages{"Date and time", "Sky and air", "Precipitation",
+                           "METAR"};
+constexpr std::array tabs{30.f, 242.f, 426.f, 606.f};
 constexpr std::array labels{
     std::array{"Local preset", "Year", "Month", "Day", "Hour", "Minute",
                "Second", "Quarter hour"},
@@ -62,13 +65,18 @@ void date_delta(std::chrono::year_month_day &date, int index, int direction) {
 }
 } // namespace
 
-void WeatherPanel::show(const Session &s) {
+void WeatherPanel::show(const Session &s, bool metar) {
   feedback.clear();
+  discard = pending.valid();
+  expanded = false;
+  prefix.clear();
+  nearest = station = nearest_station(s);
   original = working = Atmosphere::current(s.options);
   date = s.state().date;
   clock = s.state().time;
   wind_from = working.bearing();
-  page = row = 0;
+  page = metar ? 3 : 0;
+  row = 0;
   preset = 0;
   visible = true;
   try {
@@ -78,6 +86,60 @@ void WeatherPanel::show(const Session &s) {
     feedback = ex.what();
   }
 }
+bool WeatherPanel::search(char letter) {
+  if (page != 3 || loading())
+    return false;
+  if (prefix.size() == 4)
+    prefix.clear();
+  prefix += letter;
+  auto list = stations();
+  auto it = std::ranges::find_if(list, [&](const auto &entry) {
+    return std::string_view(entry.code).starts_with(prefix);
+  });
+  if (it == list.end()) {
+    prefix.clear();
+    feedback = "Unknown station. Type the station code again.";
+  } else {
+    station = static_cast<std::size_t>(it - list.begin());
+    expanded = true;
+    feedback = "Station code   " + prefix;
+  }
+  return true;
+}
+
+void WeatherPanel::fetch() {
+  if (loading())
+    return;
+  expanded = false;
+  prefix.clear();
+  discard = false;
+  std::string code = stations()[station].code;
+  feedback = "Fetching " + code + " from NOAA...";
+  pending = std::async(std::launch::async, [code] {
+    const auto text = platform::metar_report(code);
+    return decode_metar(code, text, std::chrono::system_clock::now());
+  });
+}
+
+void WeatherPanel::poll() {
+  if (!loading() ||
+      pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return;
+  try {
+    auto result = pending.get();
+    if (!discard) {
+      working = std::move(result);
+      preset = 0;
+      wind_from = working.bearing();
+      feedback = std::string(stations()[station].code) +
+                 " loaded. Review the preview and press Apply.";
+    }
+  } catch (const std::exception &e) {
+    if (!discard)
+      feedback = e.what();
+  }
+}
+
 void WeatherPanel::adjust(const Session &s, int direction) {
   auto &a = working.air;
   const float delta = static_cast<float>(direction);
@@ -197,7 +259,27 @@ void WeatherPanel::action(Session &s, Key key) {
     return;
   feedback.clear();
   try {
+    if (loading() && key != Key::Cancel)
+      return;
+    if (page == 3) {
+      if (key == Key::Up || key == Key::Down || key == Key::Left ||
+          key == Key::Right) {
+        prefix.clear();
+        expanded = true;
+        station = cycle(station, key == Key::Up || key == Key::Left ? -1 : 1,
+                        stations().size());
+        return;
+      }
+      if (expanded && (key == Key::Apply || key == Key::Cancel)) {
+        expanded = false;
+        return;
+      }
+    }
     switch (key) {
+    case Key::Fetch:
+      if (page == 3)
+        fetch();
+      break;
     case Key::Up:
       row = (row + 7) % 8;
       break;
@@ -210,7 +292,7 @@ void WeatherPanel::action(Session &s, Key key) {
       break;
     case Key::Previous:
     case Key::Next:
-      page = (page + (key == Key::Previous ? 2 : 1)) % 3;
+      page = (page + (key == Key::Previous ? 3 : 1)) % 4;
       row = 0;
       break;
     case Key::Apply:
@@ -250,12 +332,29 @@ void WeatherPanel::pointer(Session &s, float x, float y, bool down) {
     return;
   x += width / 2;
   y += height / 2;
+  if (page == 3 && x >= 24 && x <= 565 && y >= top && y < top + 8 * step) {
+    if (!down || loading())
+      return;
+    const auto item = static_cast<std::size_t>((y - top) / step);
+    if (!item) {
+      expanded = !expanded;
+      prefix.clear();
+    } else if (expanded) {
+      station = (station + stations().size() + item - 4) % stations().size();
+      expanded = false;
+      prefix.clear();
+    } else if (item == 2)
+      station = nearest;
+    else if (item == 4)
+      fetch();
+    return;
+  }
   if (x >= 24 && x <= 565 && y >= top && y < top + 8 * step) {
     row = static_cast<int>((y - top) / step);
     if (down)
       action(s, x < 267 ? Key::Left : Key::Right);
-  } else if (down && y >= 62 && y < 109 && x >= 20 && x < 603) {
-    page = x < 224 ? 0 : x < 409 ? 1 : 2;
+  } else if (down && y >= 62 && y < 109 && x >= 20 && x < 745 && !loading()) {
+    page = x < 224 ? 0 : x < 409 ? 1 : x < 596 ? 2 : 3;
     row = 0;
   } else if (down && y >= 525 && y <= 573) {
     if (x >= 25 && x < 220)
@@ -269,7 +368,8 @@ void WeatherPanel::pointer(Session &s, float x, float y, bool down) {
   }
 }
 
-void WeatherPanel::draw(render::Frame &f, const Session &s) const {
+void WeatherPanel::draw(render::Frame &f, const Session &s) {
+  poll();
   if (!visible)
     return;
   Canvas c(f);
@@ -278,7 +378,7 @@ void WeatherPanel::draw(render::Frame &f, const Session &s) const {
   c.window(x, y, width, height);
   c.text(x + 30, y + 22, 14, "LOCAL CONDITIONS    /    PREVIEW", theme::accent);
   c.text(x + 651, y + 20, 17,
-         date_string(date) + "      " + clock_string(clock), theme::text, 285);
+         display_date(date) + "      " + clock_string(clock), theme::text, 285);
   for (std::size_t i = 0; i < pages.size(); ++i) {
     const bool active = static_cast<int>(i) == page;
     c.text(x + tabs[i], y + 67, 21, pages[i],
@@ -287,57 +387,88 @@ void WeatherPanel::draw(render::Frame &f, const Session &s) const {
       c.line(x + tabs[i], y + 102, x + tabs[i] + 145, y + 102, theme::accent,
              3);
   }
-  c.text(x + 688, y + 71, 14, "Page Up / Down   Change tab", theme::muted, 248);
+  c.text(x + 765, y + 71, 14, "PgUp / PgDn   Tabs", theme::muted, 174);
   c.line(x + 24, y + 106, x + 940, y + 106, theme::hover);
-  std::array<std::string, 8> values;
-  const auto time = static_cast<int>(clock);
-  if (page == 0) {
-    values = {preset ? platform::utf8(presets.at(preset - 1).stem())
-              : working.encode() == original.encode() ? "Current weather"
-                                                      : "Custom",
-              std::to_string(int(date.year())),
-              two(static_cast<int>(unsigned(date.month()))),
-              two(static_cast<int>(unsigned(date.day()))),
-              two(time / 3600),
-              two((time / 60) % 60),
-              two(time % 60),
-              clock_string(clock, false)};
-  } else if (page == 1) {
-    values = {fixed(working.temperature) + " °C",
-              a.dewpoint ? fixed(*a.dewpoint) + " °C" : "Auto",
-              fixed(a.pressure, 0) + " hPa",
-              fixed(working.speed()) + " m/s",
-              fixed(wind_from, 0) + "°",
-              layer_name(a.cloud_type),
-              fixed(a.cloud_height, 0) + " m",
-              percent(working.cloud)};
+  if (page == 3) {
+    auto entry = [&](std::size_t index) {
+      const auto &item = stations()[index];
+      return std::string(item.code) + "    " + item.name;
+    };
+    auto option = [&](int slot, const std::string &label, bool active = false) {
+      const float r = y + top + static_cast<float>(slot) * step;
+      c.box(x + 24, r, 541, step - 3, active ? theme::accent : theme::control);
+      c.text(x + 40, r + 9, 17, label, active ? theme::surface : theme::text,
+             500);
+    };
+    option(0, entry(station));
+    c.text(x + 530, y + top + 9, 16, expanded ? "^" : "v", theme::accent);
+    if (expanded) {
+      for (int i = 1; i <= 7; ++i)
+        option(i,
+               entry((station + stations().size() +
+                      static_cast<std::size_t>(i) - 4) %
+                     stations().size()),
+               i == 4);
+    } else {
+      option(2, "Nearest    " + entry(nearest));
+      option(4, loading() ? "Fetching..." : "F5    Fetch NOAA observation",
+             true);
+      c.text(x + 32, y + top + 6 * step, 15,
+             "Type a station code or use the arrow keys.", theme::text, 520);
+      c.text(x + 32, y + top + 7 * step, 15,
+             "Fetch updates the preview. Apply sets the weather.", theme::muted,
+             520);
+    }
   } else {
-    values = {type_name(a.precipitation),
-              percent(working.rain),
-              a.visibility > 0 ? fixed(a.visibility, 0) + " m" : "Auto",
-              percent(a.lightness),
-              percent(a.wetness),
-              a.snowy_road ? "Ground and road"
-              : a.snow     ? "Ground"
-                           : "Off",
-              fixed(a.ground_moisture, 0) + " / 255",
-              fixed(a.ground_coverage, 0) + " / 255"};
-  }
-  for (std::size_t i = 0; i < values.size(); ++i) {
-    auto r = y + top + step * static_cast<float>(i);
-    bool focus = static_cast<int>(i) == row;
-    if (focus || i % 2 == 1)
-      c.box(x + 24, r, 541, step - 3, focus ? theme::accent : theme::control);
-    c.text(x + 40, r + 9, 17, labels[static_cast<std::size_t>(page)][i],
-           focus ? theme::surface : theme::text, 195);
-    c.text(x + 287, r + 9, 17, values[i], focus ? theme::surface : theme::text,
-           235);
-    if (focus) {
-      c.text(x + 244, r + 6, 22, "‹", theme::surface);
-      c.text(x + 536, r + 6, 22, "›", theme::surface);
+    std::array<std::string, 8> values;
+    const auto time = static_cast<int>(clock);
+    if (page == 0) {
+      values = {preset ? platform::utf8(presets.at(preset - 1).stem())
+                : working.encode() == original.encode() ? "Current weather"
+                                                        : "Custom",
+                std::to_string(int(date.year())),
+                two(static_cast<int>(unsigned(date.month()))),
+                two(static_cast<int>(unsigned(date.day()))),
+                two(time / 3600),
+                two((time / 60) % 60),
+                two(time % 60),
+                clock_string(clock, false)};
+    } else if (page == 1) {
+      values = {fixed(working.temperature) + " °C",
+                a.dewpoint ? fixed(*a.dewpoint) + " °C" : "Auto",
+                fixed(a.pressure, 0) + " hPa",
+                fixed(working.speed()) + " m/s",
+                fixed(wind_from, 0) + "°",
+                layer_name(a.cloud_type),
+                fixed(a.cloud_height, 0) + " m",
+                percent(working.cloud)};
+    } else {
+      values = {type_name(a.precipitation),
+                percent(working.rain),
+                a.visibility > 0 ? fixed(a.visibility, 0) + " m" : "Auto",
+                percent(a.lightness),
+                percent(a.wetness),
+                a.snowy_road ? "Ground and road"
+                : a.snow     ? "Ground"
+                             : "Off",
+                fixed(a.ground_moisture, 0) + " / 255",
+                fixed(a.ground_coverage, 0) + " / 255"};
+    }
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      auto r = y + top + step * static_cast<float>(i);
+      bool focus = static_cast<int>(i) == row;
+      if (focus || i % 2 == 1)
+        c.box(x + 24, r, 541, step - 3, focus ? theme::accent : theme::control);
+      c.text(x + 40, r + 9, 17, labels[static_cast<std::size_t>(page)][i],
+             focus ? theme::surface : theme::text, 195);
+      c.text(x + 287, r + 9, 17, values[i],
+             focus ? theme::surface : theme::text, 235);
+      if (focus) {
+        c.text(x + 244, r + 6, 22, "‹", theme::surface);
+        c.text(x + 536, r + 6, 22, "›", theme::surface);
+      }
     }
   }
-
   c.box(x + 586, y + top, 354, 340, theme::control);
   const float angle = s.sky.altitude(date, clock);
   c.text(x + 606, y + 142, 14, "SOLAR ELEVATION", theme::muted);
@@ -378,7 +509,9 @@ void WeatherPanel::draw(render::Frame &f, const Session &s) const {
   c.text(x + 607, y + 435, 15, "Clouds", theme::muted);
   c.text(x + 760, y + 435, 15, layer_name(a.cloud_type), theme::text, 154);
   const auto note =
-      page == 0   ? "Time changes update the sky and traffic. Start a new "
+      page == 3
+          ? "NOAA METAR observations use UTC. The journey clock stays local."
+      : page == 0 ? "Time changes update the sky and traffic. Start a new "
                     "service for date-specific map changes."
       : page == 1 ? "Wind direction is the bearing the air comes from. The "
                     "vehicle clamps dew point to air temperature."

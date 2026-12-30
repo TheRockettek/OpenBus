@@ -25,7 +25,7 @@ public:
     bool click(float x,float y,int w,int h);
     void hover(float x,float y,int w,int h);
     bool back();
-    void scroll(int);
+    void scroll(int, std::string_view message = {});
     Action activate();
     Mode mode() const {return choice;}
     std::size_t map() const {return map_index;}

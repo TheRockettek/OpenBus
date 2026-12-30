@@ -465,6 +465,16 @@ Fleet::Unit &Fleet::update(const ScheduledBus &bus, float dt, bool night) {
   vars["elec_busbar_avail"] = 1;
   vars["lights_stand"] = vars["lights_abbl"] = vars["ai_light"] =
       night ? 1.f : 0.f;
+  const bool blink = std::fmod(sim.state().time, .75f) < .38f;
+  const float left = bus.blinker == 1 && blink ? 1.f : 0.f;
+  const float right = bus.blinker == 2 && blink ? 1.f : 0.f;
+  vars["lights_blinker_l"] = vars["ai_blinker_l"] = left;
+  vars["lights_blinker_r"] = vars["ai_blinker_r"] = right;
+  // SD202 models bind individual front, side and rear lamps.
+  for (char bulb = '1'; bulb <= '5'; ++bulb) {
+    vars[std::string("lights_blinker_l_bulb_") + bulb] = left;
+    vars[std::string("lights_blinker_r_bulb_") + bulb] = right;
+  }
   vars["lights_brems"] = vars["ai_brakelights"] = bus.braking ? 1.f : 0.f;
   for (auto name : {"door_0", "door_1", "door_2", "door_3"})
     vars[name] = bus.doors;

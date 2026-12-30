@@ -207,15 +207,15 @@ std::vector<Point3> tile_origins(const TerrainMap &map, std::size_t reference) {
 // inputs. Only the session publishes a completed region to traffic and physics.
 struct Landscape::Assembly {
   struct Settings {
-    bool scene, collisions, shadows, standins;
+    bool scene, collisions, shadows, standins, auto_lights;
     unsigned seed;
     float parking;
 
     fs::path folder;
     Settings(const Options &o, const fs::path &cache)
         : scene(o.needs_scene()), collisions(o.collisions), shadows(o.shadows),
-          standins(o.standins), seed(o.seed), parking(o.parking),
-          folder(o.terrain_cache ? cache : fs::path{}) {}
+          standins(o.standins), auto_lights(o.auto_lights), seed(o.seed),
+          parking(o.parking), folder(o.terrain_cache ? cache : fs::path{}) {}
     bool operator==(const Settings &) const = default;
   };
   Settings options;
@@ -624,7 +624,8 @@ void Landscape::Assembly::place(Region &region, const world::Instance &obj,
     }
     return;
   }
-  if (obj.carpark_p && (options.scene || options.collisions)) {
+  if (obj.carpark_p &&
+      (options.scene || options.collisions || options.auto_lights)) {
     try {
       const auto marker = obj.labels.empty()
                               ? std::string_view{}
@@ -634,7 +635,8 @@ void Landscape::Assembly::place(Region &region, const world::Instance &obj,
       const auto pose = Mat4::translation(region.origin) * obj.transform;
       if (!parts.empty())
         ++region.parked;
-      if ((options.collisions || (options.scene && options.shadows)) &&
+      if ((options.collisions || options.auto_lights ||
+           (options.scene && options.shadows)) &&
           !parts.empty()) {
         constexpr auto high = std::numeric_limits<float>::max();
         Point3 lo{high, high, high}, hi{-high, -high, -high};

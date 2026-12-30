@@ -324,7 +324,7 @@ void SavePanel::draw(render::Frame &frame, const Session &sim) const {
     c.text(a, y + 307, 16, platform::utf8(sim.selection.vehicle.bus.filename()),
            theme::muted, 420);
     c.text(a, y + 346, 15,
-           date_string(state.date) + "      " + clock_string(state.time) +
+           display_date(state.date) + "      " + clock_string(state.time) +
                "      " + distance(state.distance),
            theme::text, 420);
     c.text(a, y + 407, 14, "A matching slot needs a second confirmation.",
@@ -345,7 +345,9 @@ void SavePanel::draw(render::Frame &frame, const Session &sim) const {
     const auto time = slot ? clock_string(static_cast<float>(slot->seconds))
                            : clock_string(state.time);
     c.text(a, y + 178, 16,
-           (slot ? slot->date : date_string(state.date)) + "     " + time,
+           (slot ? display_date(parse_date(slot->date))
+                 : display_date(state.date)) +
+               "     " + time,
            theme::muted, 418);
     const auto line = slot ? slot->line : state.line;
     const auto destination = slot ? slot->destination : state.destination;

@@ -44,8 +44,8 @@ constexpr Item items[]{
      "Enter a line and destination or choose one from the depot."},
     {1, A::Terminal, "Onboard terminal", "Grave",
      "Use the IBIS keypad, printer and change dispenser in real time."},
-    {1, A::Sales, "Automatic ticket sales", "Insert",
-     "Switch between serving customers and automatic issue."},
+    {1, A::Sales, "Ticket machine", "Insert",
+     "Open the onboard terminal for ticket sales."},
     {1, A::Report, "Driving report", "/",
      "View progress, passenger activity, fares and driving assessment."},
     {1, A::Autodrive, "Automatic driver", "O",
@@ -149,7 +149,9 @@ std::string status(A a, const Session &s, const Interface &ui) {
   case A::Pause:
     return ui.paused ? "Paused" : "Running";
   case A::Sales:
-    return s.desk->automatic() ? "On" : "Off";
+    return s.desk->mode() == ticketing::Mode::None   ? "Off"
+           : s.desk->mode() == ticketing::Mode::Easy ? "Easy"
+                                                     : "Advanced";
   case A::Autodrive:
     return ui.autodrive ? "On" : "Off";
   case A::Coupling:

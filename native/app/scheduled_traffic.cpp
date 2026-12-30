@@ -815,6 +815,9 @@ struct ScheduledTraffic::Data : TimetableRoutes {
     const auto &path = actor.path();
     const auto &pattern = *actor.pattern;
     const auto i = bus.stop;
+    const auto future = path.pose(actor.station + 18).vector({0, 0, 1});
+    const float side = dot(future, bus.transform.vector({1, 0, 0}));
+    bus.blinker = side < -.4f ? 1 : side > .4f ? 2 : 0;
     const float elapsed = float(clock - actor.start);
     if (actor.holding) {
       bus.speed = 0;

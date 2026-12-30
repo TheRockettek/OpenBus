@@ -174,7 +174,7 @@ void MaintenancePanel::draw(render::Frame &f, const Session &s) const {
          "VEHICLE MAINTENANCE    /    " + s.bus->spec().model, theme::accent,
          551);
   c.text(x + 592, y + 19, 16,
-         date_string(bus.date) + "     " + clock_string(bus.time), theme::text,
+         display_date(bus.date) + "     " + clock_string(bus.time), theme::text,
          253);
   c.text(x + 29, y + 55, 23, "Service", tests ? theme::muted : theme::accent);
   c.text(x + 190, y + 55, 23, "Fault tests",

@@ -1296,6 +1296,7 @@ void spline_seam() {
     auto first=lane(1,0,30);
     auto continuation=lane(2,0,90);
     continuation.points.front().z=30.95f;
+    continuation.blinker=1;
     first.spline=continuation.spline=true;
     auto other=lane(3,2.5f,100);
     other.points.front().z=30.95f;
@@ -1308,15 +1309,16 @@ void spline_seam() {
     traffic.spawn(1,0,{0,0,10},9);
     CHECK(traffic.agents().size()==1 && traffic.agents().front().object_id==1);
     const auto id=traffic.agents().front().id;
-    bool continued=false;
+    bool continued=false, signalled=false;
     for(int i=0;i<180 && !continued;++i) {
         const auto before=position(traffic);
         traffic.step(.02f,Mat4::translation({50,0,15}));
         CHECK(traffic.agents().size()==1 && traffic.agents().front().id==id);
         CHECK(length(position(traffic)-before)<.4f);
         continued=traffic.agents().front().object_id==2;
+        signalled |= !continued && traffic.agents().front().blinker==1;
     }
-    CHECK(continued);
+    CHECK(continued && signalled);
 }
 
 } // namespace

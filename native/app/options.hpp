@@ -16,7 +16,7 @@ namespace openbus::editor {class Project;}
 namespace openbus::app {
 namespace fs=std::filesystem;
 enum class View { Cab, Exterior, Passenger, Map, Free };
-enum class Sheet { None, Timetable, Destination, Equipment, Report, Climate, Doors, Weather, Maintenance, Settings, Save, Load, Drivers, Duties, Inspector, Actions, Labels, Pause };
+enum class Sheet { None, Timetable, Destination, Equipment, Report, Climate, Doors, Weather, Metar, NewDriver, Maintenance, Settings, Save, Load, Drivers, Duties, Inspector, Actions, Labels, Pause };
 enum class SettingsTab { General, Controls, Interface, Graphics, Mirrors, Sound, Traffic, Effects, PostEffects };
 enum class SetupPage { Service,Conditions,Situations,Tutorials,Daytime };
 
@@ -102,7 +102,7 @@ struct Options {
     unsigned player_script_hz=60; // fixed for the lifetime of a journey
     bool auto_start_bus=false, minimap_3d=false, minimap_buildings=false, baked_minimap=false;
     int speed_units=0; // 0 auto, 1 mph, 2 km/h
-    bool auto_indicators=false, auto_heating=false, auto_interior_lights=false, auto_doors=false;
+    bool auto_metar=false, auto_lights=false, auto_indicators=false, auto_heating=false, auto_interior_lights=false, auto_doors=false;
     fs::path project_file;
     std::shared_ptr<const editor::Project> project;
     fs::path timetable_project;
@@ -197,6 +197,7 @@ void prepare_course(const Content&,Options&);
 bool import_or_list(const Content&,Options&);
 std::vector<fs::path> weather_files(const Content&);
 std::string_view help();
+std::string display_date(std::chrono::year_month_day);
 std::string date_string(std::chrono::year_month_day);
 std::string service_time(float seconds);
 std::string clock_string(float seconds,bool precise=true);

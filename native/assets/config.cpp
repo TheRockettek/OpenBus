@@ -452,6 +452,11 @@ struct Config {
       anim->origin = anim->origin * Mat4::rotation(axis, real() * radians);
     } else if (op == "anim_rot" || op == "anim_trans") {
       const auto variable = key(arg());
+      // An abandoned animation can precede more origin commands (E200 MMC).
+      if (variable.empty()) {
+        incomplete(op);
+        return;
+      }
       const auto factor = has_arg() ? arg() : std::string{};
       if (factor.empty()) {
         incomplete(op);

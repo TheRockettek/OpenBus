@@ -113,20 +113,20 @@ def test(game, build, out, desktop, berlin):
     saved_data = saved_card.read_bytes()
     require(("card-" + identity).encode() in saved_data and b"1968-02-29" not in saved_data and
             "Route Ü".encode() not in saved_data and str(book).encode() not in saved_data, "saved driver metadata")
-    first = book.read_bytes()
+    require(not book.exists(), "zero-stop drive recorded")
     run("--create-card", "Second")
     run("--headless", "--driver-card", "Second", "--resume", saved_card, "--frames", 5, status=1)
     run("--headless", "--resume", saved_card, "--frames", 5)
-    require(book.read_bytes() == first, "unexpected recording")
+    require(not book.exists(), "unexpected recording")
     metrics(run("--edit-card", identity, "--card-name", "Evening"), portrait=1, revision=2)
     run("--headless", "--driver-card", "Evening", "--resume", saved_card, "--frames", 20)
-    metrics(run("--driver-card", identity, "--inspect-driver"), native_journeys=1, native_ticks=200,
+    metrics(run("--driver-card", identity, "--inspect-driver"), native_journeys=0, native_ticks=0,
             revision=2, portrait=1, marker="F", hired="1990-01-01", birthday="1968-02-29")
-    history = book.read_bytes()
+    require(not book.exists(), "zero-stop continuation recorded")
     metrics(run("--edit-card", "Evening", "--archived", "yes"), revision=3, archived=1)
     run("--driver-card", "Evening", "--headless", "--frames", 1, status=1)
     metrics(run("--edit-card", identity, "--archived", "no"), revision=4, archived=0, portrait=1)
-    require(book.read_bytes() == history, "archive affected logbook")
+    require(not book.exists(), "archive affected logbook")
     listing = run("--list-cards")
     require("Evening" in listing and "Route Ü" not in listing and "1968-02-29" not in listing, "card list privacy")
     print("Driver cards, portrait, identity, interrupted duty and checkpoint privacy passed", flush=True)
@@ -446,14 +446,13 @@ def test(game, build, out, desktop, berlin):
     require(abs(float(active["native_metres"])-float(logged["distance_m"])) < .002, "log mileage")
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(lambda n: run("--headless", "--frames", n, *shared), [3, 5]))
-    metrics(run("--inspect-driver", *shared), native_journeys=3, native_ticks=int(logged["ticks"])+8)
+    metrics(run("--inspect-driver", *shared), native_journeys=1, native_ticks=int(logged["ticks"]))
     print("Driver import, climate, timed calls, logbook merge, concurrent writers and rewind passed", flush=True)
 
     metrics(run("--headless", "--no-map-demand", "--frames", 1), map_demand=0, demand_multiplier=1)
     morning=metrics(run("--headless", "--time", "07:00", "--frames", 1), map_demand=1)
     require(abs(float(morning["demand_multiplier"])-1.2)<.01, "morning demand")
-    run("--ticket-mode", 2, "--verify-trip", status=1)
-    metrics(run("--ticket-mode", 2, "--headless", "--autodrive", "--frames", 3100), fare_pending=1)
+    metrics(run("--ticket-mode", 2, "--headless", "--autodrive", "--frames", 3100), tickets_sold=1, fare_pending=0)
     metrics(run("--ticket-mode", 0, "--headless", "--autodrive", "--frames", 3100), tickets_sold=0, fare_pending=0)
     metrics(run("--passenger-factor", 0, "--headless", "--autodrive", "--frames", 3100), boarded=0, tickets_sold=0)
     through = ["--match-trip", "--trip-count", 2, "--autodrive"]
@@ -610,7 +609,10 @@ def test(game, build, out, desktop, berlin):
     _, cab = capture("cab", "--camera", "cab", "--diagnostics", mirrors=1)
     require(int(cab["interactions"]) > 40 and int(cab["sound_nodes"]) > 10 and
             int(cab["clips"]) > 10, "D92 clickables and sound")
-    capture("sale", "--manual-sales", "--autodrive", "--frames", 2750, "--camera", "cab", fare_pending=1)
+    capture("sale", "--ticket-mode", 2, "--autodrive", "--frames", 3100, "--camera", "cab", fare_pending=0)
+    forms = [capture(sheet, "--sheet", sheet, "--no-audio", ticks=0)[0]
+             for sheet in ("new-driver", "metar", "settings-general")]
+    require(len(set(forms)) == len(forms), "driver, station and assistance panels must differ")
     setup, _ = capture("setup", "--menu", "--no-audio", ticks=0)
     settings, _ = capture("conditions", "--menu-page", "conditions", "--no-audio", ticks=0)
     saved, _ = capture("situations", "--menu-page", "situations", "--no-audio", ticks=0)

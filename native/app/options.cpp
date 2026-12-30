@@ -635,6 +635,10 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.auto_indicators = k == "--auto-indicators";
     else if (k == "--auto-heating" || k == "--no-auto-heating")
       o.auto_heating = k == "--auto-heating";
+    else if (k == "--auto-metar" || k == "--no-auto-metar")
+      o.auto_metar = k == "--auto-metar";
+    else if (k == "--auto-lights" || k == "--no-auto-lights")
+      o.auto_lights = k == "--auto-lights";
     else if (k == "--auto-interior-lights" || k == "--no-auto-interior-lights")
       o.auto_interior_lights = k == "--auto-interior-lights";
     else if (k == "--speed-units") {
@@ -837,6 +841,10 @@ Options Options::parse(std::span<const std::string_view> args) {
         o.sheet = Sheet::Doors;
       else if (sheet == "climate")
         o.sheet = Sheet::Climate;
+      else if (sheet == "metar")
+        o.sheet = Sheet::Metar;
+      else if (sheet == "new-driver")
+        o.sheet = Sheet::NewDriver;
       else if (sheet == "weather")
         o.sheet = Sheet::Weather;
       else if (sheet == "settings" || sheet == "settings-general" ||
@@ -1389,6 +1397,16 @@ Selection select(const Content &content, const Options &o) {
   return s;
 }
 
+std::string display_date(std::chrono::year_month_day date) {
+  constexpr std::array months{"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  if (!date.ok())
+    return date_string(date);
+  return std::to_string(unsigned(date.day())) + " " +
+         months[unsigned(date.month()) - 1] + " " +
+         std::to_string(int(date.year()));
+}
+
 std::string date_string(std::chrono::year_month_day date) {
   char buf[20];
   std::snprintf(buf, sizeof buf, "%04d-%02u-%02u", int(date.year()),
@@ -1529,7 +1547,7 @@ Content
   --profile N                Zero-based profile for a .ttp file
   --tickets FILE             Ticket pack relative to root, or none
   --manual                   Select a supported manual gearbox and clutch
-  --manual-sales             Operate the fare desk instead of automatic sales
+  --manual-sales             Compatibility flag requiring a fare desk
   --departure HH:MM[:SS]     Override scheduled departure
 
 Presentation
@@ -1541,7 +1559,7 @@ Presentation
   --save-slot NAME           Write a named journal to the user state directory
   --load-slot NAME           Resume a named journal (quick for the quick save)
   --sheet NAME               Open timetable, destination, report, equipment, doors,
-                             climate, weather, maintenance, settings (graphics),
+                             climate, weather, metar, new-driver, maintenance, settings (graphics),
                              settings-general, settings-controls, settings-interface,
                              settings-mirrors, settings-sound,
                              settings-traffic, settings-effects, settings-post-effects, save,
@@ -1649,6 +1667,8 @@ Presentation
   --auto-start-bus            Start new menu-selected buses with driver light
   --auto-indicators           Cancel turn indicators after steering returns
   --auto-heating              Manage cabin temperature towards 17 C
+  --auto-metar                Fetch nearest NOAA weather on new journeys (off)
+  --auto-lights               Automatic dipped and full beams (default off)
   --auto-interior-lights      Switch passenger lighting at dusk and dawn
   --speed-units auto|mph|km/h  Speed display units (default auto)
   --auto-doors                Serve scheduled stops with automatic doors

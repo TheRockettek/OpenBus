@@ -1050,7 +1050,7 @@ void seasons_and_config_variants(const Fixture& f) {
     f.put("Art/Nested.bus", "[model]\nModel\\Configuration\\Nested.cfg\n");
     f.put("Art/Model/Configuration/Nested.cfg",
           "[mesh]\none.o3d\n[matl_change]\nGrass.bmp\n0\n[matl_lightmap]\nGrass.bmp\n"
-          "[newanim]\nanim_rot\nEmpty\n\nanim_trans\nSlide\n2\n[visible]\nNoValue\n");
+          "[newanim]\nanim_rot\nEmpty\n\nanim_rot\n\norigin_rot_x\n0\nanim_trans\nSlide\n2\n[visible]\nNoValue\n");
     f.put("Art/Invalid.bus", "[model]\nModel\\Configuration\\Invalid.cfg\n");
     f.put("Art/Model/Configuration/Invalid.cfg", "[mesh]\n");
     f.put("Art/Texture/night/Grass.bmp", bmp());

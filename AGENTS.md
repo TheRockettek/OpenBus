@@ -96,6 +96,8 @@ When the user requests a durable behavior change, record it here or in the relev
 
 ## Maintenance requirements
 
+- Keep METAR downloads optional. Link WinHTTP on Windows and detect libcurl via pkg-config on Linux. Preserve offline simulation and synthetic tests.
+
 - Preserve a reproducible baseline for visual and behavioral comparisons. Use data-driven regressions, targeted mutation checks and repeatable graphics and AI benchmarks for subsequent development.
 - Keep native function tracing opt-in through `OPENBUS_ENABLE_TRACING` (default OFF). Tracing builds record completed calls of at least 1 µs in Perfetto-compatible JSON, with generated symbol maps alongside executables. Focused desktop traces limit repeated short spans per function and thread within a frame, retain slow project spans, and provide an unlimited setting. Aggregate high-frequency leaves, standard library implementations and compiler utilities into their callers by default. Preserve named CPU preparation, submission and worker synchronization boundaries and a detailed build option for investigating the excluded calls. Keep normal builds free of instrumentation.
 - Analyze completed Perfetto captures locally with SQL through the native Trace Processor. On Windows, keep the executable at `build/perfetto/trace_processor_shell.exe`. Batch queries or reuse a loopback session for large captures, and inspect raw JSON only when diagnosing import or instrumentation problems.

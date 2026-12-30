@@ -30,6 +30,7 @@ struct ScheduledBus {
     std::size_t tour{}, trip{}, stop{};
     float speed{}, delay{}, doors{};
     bool stopped{}, boarding{}, braking{};
+    int blinker{};
 };
 
 struct Duty : ScheduledBus {

@@ -81,8 +81,26 @@ std::vector<std::string> wrap(std::string_view text) {
         row += ' ';
         width += 4;
       }
-      row += word;
-      width += add;
+      // A single file path can exceed the entire memo. Keep UTF-8 intact.
+      if (add > 350) {
+        for (std::size_t i = 0; i < word.size();) {
+          auto end = i + 1;
+          while (end < word.size() &&
+                 (static_cast<unsigned char>(word[end]) & 0xc0) == 0x80)
+            ++end;
+          if (width + 10 > 350) {
+            lines.push_back(std::move(row));
+            row.clear();
+            width = 0;
+          }
+          row.append(word, i, end - i);
+          width += 10;
+          i = end;
+        }
+      } else {
+        row += word;
+        width += add;
+      }
     }
     lines.push_back(std::move(row));
   }
@@ -242,8 +260,8 @@ void StartScreen::select(Index index) {
   last.reset();
   if (auto path = content.find(folder, "laststn.osn"); !path.empty())
     try {
-      const auto entry = situation::load(content, path, language, {{}, true});
-      if (!entry.map.empty() &&
+      const auto entry = situation::load(content, path, language);
+      if (entry.vehicle && !entry.vehicle->bus.empty() && !entry.map.empty() &&
           key(maps.at(index)) == key(platform::utf8(entry.map.filename())))
         last = File{path,           entry.name, entry.description,
                     maps.at(index), entry.date, entry.time};
@@ -251,8 +269,9 @@ void StartScreen::select(Index index) {
     }
   if (!last && choice == Mode::Last)
     choice = Mode::Service;
-  if (choice == Mode::Situation)
-    inventory();
+  inventory();
+  if (choice == Mode::Situation && on_map.empty())
+    choice = Mode::Service;
 }
 void StartScreen::select_file(Index i) {
   selected = i;
@@ -270,12 +289,11 @@ fs::path StartScreen::situation() const {
   return record ? record->path : fs::path{};
 }
 void StartScreen::set_mode(Mode next) {
-  if (next == Mode::Last && !last)
+  if ((next == Mode::Last && !last) ||
+      (next == Mode::Situation && on_map.empty()))
     return;
   choice = next;
   time_top = 0;
-  if (choice == Mode::Situation)
-    inventory();
 }
 
 void StartScreen::move(int delta) {
@@ -298,8 +316,10 @@ void StartScreen::tab(int delta) {
   drop = Drop::None;
   focus = static_cast<Control>(cycle(static_cast<Index>(focus), delta,
                                      static_cast<Index>(Control::Count)));
-  if (focus == Control::Situations &&
-      (choice != Mode::Situation || on_map.empty()))
+  if ((focus == Control::Saved && on_map.empty()) ||
+      (focus == Control::Latest && !last) ||
+      (focus == Control::Situations &&
+       (choice != Mode::Situation || on_map.empty())))
     tab(delta < 0 ? -1 : 1);
 }
 void StartScreen::change(int delta) {
@@ -318,9 +338,10 @@ void StartScreen::change(int delta) {
       select_file(cycle(selected, delta, on_map.size()));
     focus = Control::Saved;
   } else if (focus >= Control::Latest && focus <= Control::Saved) {
-    const auto next =
-        cycle(static_cast<Index>(focus) - static_cast<Index>(Control::Latest),
-              delta, 3);
+    auto next = static_cast<Index>(focus) - static_cast<Index>(Control::Latest);
+    do {
+      next = cycle(next, delta < 0 ? -1 : 1, 3);
+    } while ((next == 0 && !last) || (next == 2 && on_map.empty()));
     focus = static_cast<Control>(static_cast<Index>(Control::Latest) + next);
     set_mode(static_cast<Mode>(next));
   } else if (focus == Control::Date || focus == Control::UseDate) {
@@ -422,7 +443,7 @@ bool StartScreen::back() {
   drop = Drop::None;
   return true;
 }
-void StartScreen::scroll(int delta) {
+void StartScreen::scroll(int delta, std::string_view message) {
   if (audit_visible) {
     audit_scroll(delta);
     return;
@@ -435,7 +456,8 @@ void StartScreen::scroll(int delta) {
     auto &pos = memo_map.contains(mx, my) ? description_top : time_top;
     const bool map = memo_map.contains(mx, my);
     const auto record = current();
-    const auto lines = wrap(map      ? description
+    const auto lines = wrap(map                ? description
+                            : !message.empty() ? message
                             : record ? record->name + "\n" + record->description
                                      : "")
                            .size();
@@ -554,7 +576,7 @@ void StartScreen::draw(render::Frame &frame, const Options &settings,
   const auto *record = current();
   const auto [date, time] = displayed_time(settings);
   form.label(32, 234, "Departure", 435, theme::text, 20);
-  form.label(32, 267, date_string(date), 195, theme::text, 19);
+  form.label(32, 267, display_date(date), 195, theme::text, 19);
   form.label(262, 267, clock_string(time), 206, theme::text, 19,
              dialog::Align::Right);
   form.choice(dates[0], "Choose date and time", hot(Control::Date, dates[0]),
@@ -564,11 +586,12 @@ void StartScreen::draw(render::Frame &frame, const Options &settings,
               hot(Control::UseDate, dates[1]), !date_edit);
 
   form.label(32, 410, "Journey", 436, theme::text, 20);
-  const std::array names{last ? "Resume last journey on this map"
-                              : "No previous journey on this map",
+  const std::array names{"Resume last journey on this map",
                          "Choose vehicle and service",
                          "Load a saved situation"};
   for (Index i = 0; i < choices.size(); ++i) {
+    if (i == 2 && on_map.empty())
+      continue;
     const auto cmd =
         static_cast<Control>(static_cast<Index>(Control::Latest) + i);
     form.choice(choices[i], names[i], hot(cmd, choices[i]),

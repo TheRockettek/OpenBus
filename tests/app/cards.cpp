@@ -82,6 +82,11 @@ void run() {
     fails([&]{DriverCard::find(game,stale.name);},"old display name after rename");
     auto updated=DriverCard::find(game,card.id);
     updated.select(game,choices);
+    remember_driver(game,choices);
+    Options reopened;
+    reopened.menu=true;
+    reopened.root=game.root();
+    check(!resolve_cards(reopened) && reopened.driver==choices.driver && reopened.logbook==book,"restore selected card");
     check(choices.driver==card.identity() && choices.card->revision==2 && choices.card->name==card.name &&
           choices.logbook==book && updated.portrait->rgba==pixels,"stable identity");
     // A v1 card has no archive bit. A normal edit promotes it to v2.

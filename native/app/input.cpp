@@ -398,6 +398,17 @@ void Input::key(SDL_Scancode code, bool down) {
   }
   if (ui.atmosphere.open()) {
     using K = WeatherPanel::Key;
+    if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z &&
+        ui.atmosphere.search(static_cast<char>('A' + code - SDL_SCANCODE_A)))
+      return;
+    if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_0 &&
+        ui.atmosphere.search(
+            static_cast<char>('0' + (code - SDL_SCANCODE_1 + 1) % 10)))
+      return;
+    if (code == SDL_SCANCODE_F5) {
+      ui.atmosphere.action(sim, K::Fetch);
+      return;
+    }
     auto press = [&](K k) { ui.atmosphere.action(sim, k); };
     switch (code) {
     case SDL_SCANCODE_ESCAPE:
@@ -553,10 +564,6 @@ void Input::key(SDL_Scancode code, bool down) {
       case SDL_SCANCODE_RIGHTBRACKET:
         press("code_next");
         break;
-      case SDL_SCANCODE_T:
-      case SDL_SCANCODE_INSERT:
-        press("auto");
-        break;
       case SDL_SCANCODE_P:
         press("print");
         break;
@@ -576,7 +583,7 @@ void Input::key(SDL_Scancode code, bool down) {
         press("coin_right");
         break;
       case SDL_SCANCODE_END:
-        press("finish");
+        ui.fare_control(sim, 2);
         break;
       case SDL_SCANCODE_RETURN:
       case SDL_SCANCODE_KP_ENTER:
@@ -872,8 +879,7 @@ void Input::key(SDL_Scancode code, bool down) {
   }
   if (code == SDL_SCANCODE_INSERT ||
       (code == SDL_SCANCODE_T && cams.view != View::Free)) {
-    sim.fare(Session::FareAction::Automatic,
-             sim.desk && !sim.desk->automatic() ? 1 : 0);
+    ui.terminal.show();
     return;
   }
   if (ui.manual_sale(sim)) {
@@ -1400,6 +1406,9 @@ void Input::event(const SDL_Event &e) {
     }
     break;
   case SDL_EVENT_MOUSE_MOTION: {
+    if (!held.empty() && (e.motion.state & SDL_BUTTON_LMASK) && !ui.frozen() &&
+        sim.drag(held, e.motion.xrel, e.motion.yrel))
+      break;
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(window, &w, &h);
     const auto ratio = SDL_GetWindowPixelDensity(window);
@@ -1457,7 +1466,9 @@ void Input::event(const SDL_Event &e) {
           gear(Gear::Neutral);
         else if (hit == "@reverse")
           gear(Gear::Reverse);
-        else if (sim.trigger(hit))
+        else if (sim.trigger(hit) ||
+                 sim.bus->program().blocks.contains(
+                     "trigger:" + openbus::key(hit) + "_drag"))
           held = hit;
         else
           sim.message("Unavailable   •   " + hit);

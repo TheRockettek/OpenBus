@@ -72,6 +72,9 @@ public:
     enum class FareAction { Automatic, Issue, Coin, Complete };
     bool fare(FareAction,std::size_t index=0);
     bool trigger(std::string name);
+    bool drag(std::string_view name,float dx,float dy);
+    static bool in_beam(const vehicle::State&,Point3);
+
     bool scripted_drive() const {return !commands.empty();}
     void reset(std::size_t spawn);
     bool snow() const;
@@ -87,6 +90,7 @@ public:
 private:
     std::array<std::vector<Mat4>,2> previous_poses;
     bool collision_bypassed=false;
+    int auto_signal=0,signal_hold=0;
     int assist_indicator=0;
     bool assist_turned=false;
     enum class DoorAssist { Idle, Loading, Closing };
@@ -102,6 +106,7 @@ private:
     void start_trace();
     void apply_conditions();
     void set_calendar(std::chrono::year_month_day,float);
+    bool send_drag(std::string_view event,float dx,float dy);
     bool send_trigger(std::string_view name);
     std::size_t cursor=0;
     vehicle::Controls scripted{};

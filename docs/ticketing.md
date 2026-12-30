@@ -4,42 +4,42 @@ The `omsi_ticketing` C++23 library connects a route's passenger count to the ins
 
 ## Operating the counter
 
-The desktop application selects the map's `[moneysystem]` and `[ticketpack]` by default. The session needs both files to construct a desk. `--tickets FILE` selects a ticket pack relative to the installation. `--tickets none` suppresses the desk. `--manual-sales` starts a desktop session in manual mode and requires a working desk. The default service uses Easy mode with automatic assistance.
+The simulator loads the map's `[moneysystem]` and `[ticketpack]` by default. `--tickets FILE` selects a pack relative to the installation. `--tickets none` removes the desk. `--manual-sales` remains a compatibility check that requires a working desk. Choose **Settings > General > Ticket selling** or use the Conditions page. AUTO handles both tickets and change. Taking over restores the selected manual workflow.
 
-At a route stop, brake to a standstill and open the front entrance. The first person in line may show a pass, stamp an existing ticket or buy a new fare. Passes and stamping require no driver action. For a buyer, watch the manual panel for fare, tendered amount and outstanding change. Select the requested fare and wait for the printer. Once it is issued, select a coin and repeat until the remaining balance reaches zero. Keep the entrance open to let the rider board. The queue then advances.
+At a route stop, brake to a standstill and open the front entrance. The first person in line may show a pass, stamp an existing ticket or buy a new fare. Passes and stamping require no driver action. For a buyer, watch the manual panel for fare, tendered amount and outstanding change. Select the requested fare and wait for the printer. In Advanced, once it is issued, select a coin and repeat until the remaining balance reaches zero. Keep the entrance open to let the rider board. The queue then advances.
 
 | Control | Effect |
 | --- | --- |
-| Insert | Switch between assisted and manual sales in Easy mode |
+| Insert | Open the onboard terminal |
 | T | Same control outside free camera mode |
 | Comma and period | Previous and next fare or change coin while a manual sale is active |
 | Enter or keypad Enter | Select the displayed fare or give one selected coin |
 | End | In Easy mode, have the desk finish the current sale, preserving the manual setting for the next customer |
 | 4, 5 and 6 | Driver greeting, thanks and request to repeat, where local voices are available |
 
-The selectable fare order and denomination order come from the files. The first visible fare is internal index zero. Receipts are recorded only when the right ticket is issued and change is exact. An incorrect ticket or impossible change increments the error counter. The transaction remains open for correction. The overlay can also dispatch the same operations through the pointer. A vehicle's own changer and printer triggers use the same transaction state.
+The selectable fare order and denomination order come from the files. The first visible fare is internal index zero. Receipts are recorded only when the right ticket is issued and change is exact. An incorrect ticket or impossible change increments the error counter. The transaction remains open for correction. The sale overlay is read-only. Use the cab, terminal or keyboard. A vehicle's own changer and printer triggers use the same transaction state.
 
 The [on-board computer](terminal.md#make-a-sale) is a second input surface. Open it with the grave key or keypad divide. Press Tab to focus the printer, use 1–5 to select a fare and P to print. The button grid calls the actual script controls. When a passenger is waiting the desk collects the completed ticket automatically on a subsequent update. During a demonstration with no passenger, K can take an available ticket. Selecting and printing by themselves create no passenger, revenue or boarding. Return change using the displayed coin selector. In Easy mode, End can finish the current sale. The clock and scripts keep running with this panel open.
 
 ### Ticket selling levels
 
-The executable stores `[ticketselling]` as a byte. The [options loader](../recovered/src/mc_Form_Main/TForm_main.c#L3756) reads the value, and the [save path](../recovered/src/mc_Form_Main/TForm_main.c#L2582) writes it. The [options control](../recovered/metadata/controls.tsv#L773) connects `ComboBox22` at form offset `0x6ac` to this setting. The [form applies the selected index](../recovered/src/by_address/0065.c#L2032) directly to the same byte. The three choices are None, Easy and Advanced. The original [initial value](../recovered/src/mc_Form_Main/TForm_main.c#L3493) is zero. The native host defaults to Easy with continuous assistance so that a headless service can carry buyers.
+The executable stores `[ticketselling]` as a byte. The [options loader](../recovered/src/mc_Form_Main/TForm_main.c#L3756) reads the value, and the [save path](../recovered/src/mc_Form_Main/TForm_main.c#L2582) writes it. The [options control](../recovered/metadata/controls.tsv#L773) connects `ComboBox22` at form offset `0x6ac` to this setting. The [form applies the selected index](../recovered/src/by_address/0065.c#L2032) directly to the same byte. The three choices are None, Easy and Advanced. The original [initial value](../recovered/src/mc_Form_Main/TForm_main.c#L3493) is zero. The native host defaults to Easy.
 
 | CLI value | C++ mode | Boarding and controls |
 | --- | --- | --- |
 | `--ticket-mode 0` | `Mode::None` | Keeps existing passes and the validator. A rider who might have bought a ticket can board without a purchase. There is no pending fare, printer request or sale revenue |
-| `--ticket-mode 1` | `Mode::Easy` | Supports normal printer and coin input plus individual shortcuts, a one-customer completion operation and continuous assistance. Use `--manual-sales` on the desktop to start with assistance off |
-| `--ticket-mode 2` | `Mode::Advanced` | Requires a fare selection and the correct change. The automatic setting and Easy shortcuts stay disabled. Closing the doors does not finish a pending purchase |
+| `--ticket-mode 1` | `Mode::Easy` | Default. Issue the requested ticket. The desk returns the correct change after issue. |
+| `--ticket-mode 2` | `Mode::Advanced` | Issue the requested product and return exact change using the coin controls. Closing the doors leaves the purchase pending. |
 
 The desk is still present at level zero. `--tickets none` removes the pack and desk entirely, so no sales, validation or pass counts are produced by it. The passenger volume is a separate [station demand setting](passengers.md#station-demand-and-time-of-day).
 
-For an embedded host, call `desk.mode(openbus::ticketing::Mode::Advanced)` before the first boarding. The setter returns false for unknown values or a switch to a different mode during an open transaction. `desk.mode()` returns the current selection. Moving away from Easy disables automation. Moving back permits explicit reactivation with `desk.automatic(true)`. `reset()` clears receipts, pending state and random streams while keeping the selected level, station flags and assistance preference.
+For an embedded host, call `desk.mode(openbus::ticketing::Mode::Advanced)` before the first boarding. The setter returns false for unknown values or a switch to a different mode during an open transaction. `desk.mode()` returns the current selection. Call `desk.automatic(true)` after setting Easy or Advanced to let the automatic driver handle customers. `reset()` clears receipts, pending state and random streams while keeping the selected level, station flags and assistance preference.
 
 The [original ticket choice](../recovered/src/mc_passcabin/TPassengerCabin.c#L42) checks validator existence before trying to stamp, then the sales point and nonzero level before requesting a purchase. `Desk::stations(validator, sale)` exposes the same independent physical gates for hosts using a [cabin layout](passengers.md#layout-reader). Both default to available to support a host without explicit cabin metadata. Changing them affects future customers. A customer already at the counter keeps the same purchase. The session can use `layout.validator.has_value()` and `layout.ticket_sale.has_value()` when the cabin metadata is authoritative.
 
-The [original shortcut branches](../recovered/src/mc_roadvehicle/TRoadVehicleInst.c#L14330) accept `ticket_give` and `change_give` only at level one with a customer. The native methods `desk.give_ticket(bus)` and `desk.give_change(bus)` are separate actions. The first hands the requested ticket directly to the rider without requiring a powered printer. The second returns exactly the outstanding amount using the till's eligible denominations. They can run in either order. Changing a ticket already issued, interrupting an active print or giving change when none is due returns false. The existing `complete(bus)` follows the printer when available, then supplies change. It remains an Easy-only operation. In Advanced use `issue(bus, ticket_index)` and `coin(bus, coin_index)` or the equivalent installed panel controls.
+The [original shortcut branches](../recovered/src/mc_roadvehicle/TRoadVehicleInst.c#L14330) accept `ticket_give` and `change_give` only at level one with a customer. The native methods `desk.give_ticket(bus)` and `desk.give_change(bus)` are separate actions. The first hands the requested ticket directly to the rider without requiring a powered printer. The second returns exactly the outstanding amount using the till's eligible denominations. They can run in either order. Changing a ticket already issued, interrupting an active print or giving change when none is due returns false. The existing `complete(bus)` follows the printer when available, then supplies change. For a manual driver this shortcut is Easy-only. In Advanced use `issue(bus, ticket_index)` and `coin(bus, coin_index)` or the equivalent installed panel controls.
 
-An unattended `--verify-trip` run rejects level two because the verification driver cannot make manual fare decisions. A bounded `--headless --autodrive --frames N --ticket-mode 2` run can inspect a pending sale. `fare_pending=1` indicates that the customer is still waiting. It does not count that customer in `boarded`. Use level zero or one to check a complete unattended route.
+`--verify-trip` uses the automatic driver at all levels. `fare_pending` may briefly be one while a printer runs. A completed purchase is counted once.
 
 ### Installed mode comparisons
 
@@ -58,10 +58,10 @@ For the integrated comparison, run these commands with `OPENBUS_DIR` pointing at
 ```sh
 build/native/omsi-native --verify-trip --ticket-mode 0
 build/native/omsi-native --verify-trip --ticket-mode 1
-build/native/omsi-native --headless --autodrive --frames 10000 --ticket-mode 2
+build/native/omsi-native --verify-trip --ticket-mode 2
 ```
 
-The two unattended runs served all eight stops and parked. Each carried 17 boarders and 17 alighters with no pending fares or accounting mistakes at the end. None recorded six stamps and 11 passes. Easy recorded seven sales, five stamps and five passes with 1,690 minor currency units in receipts. Easy uses the automatic workflow here, including the active installed printer. At tick 10,000 the finite Advanced observation showed an open front entrance, one customer at the counter, two still outside and zero accepted boardings. The vehicle was waiting for the first purchase. Running `--verify-trip --ticket-mode 2` instead exited with status 1 and identified the required automated fare setting. These checks include the [map demand curve](passengers.md#station-demand-and-time-of-day).
+Compare stops, boardings, `tickets_sold`, `fare_pending` and `fare_mistakes` with the same seed and [map demand curve](passengers.md#station-demand-and-time-of-day).
 
 ## File readers and units
 
@@ -114,7 +114,7 @@ The balance invariant is `sale.due() == sale.paid - sale.price - sale.returned`.
 5. Call [`cabin.buyer(desk.sale() != nullptr)`](passengers.md) before updating the cabin. A waiting buyer can walk to the counter without consuming a seat or contributing payload until admitted.
 6. Read the current `Sale` and `Stats` to construct the UI. The `Sale*` is borrowed. Any action, event collection, reset or update can finish a sale and invalidate the pointer. Retain copied values across calls.
 
-`Desk::automatic(true)` enables assisted service by default. `complete(bus)` asks the desk to start issuance if necessary and to return outstanding change. A successful call can leave a physical printer running. The authoritative completion check is `sale() == nullptr`, followed by a successful admission for the same ordinal.
+The desk starts in manual Easy mode. `Desk::automatic(true)` enables assisted service. `complete(bus)` asks the desk to start issuance if necessary and to return outstanding change. A successful call can leave a physical printer running. The authoritative completion check is `sale() == nullptr`, followed by a successful admission for the same ordinal.
 
 ### Issuing the ticket
 
@@ -140,7 +140,7 @@ The driver's normal controls and the passenger counter share the following proto
 | Hamburg ATRON | On screen 2 the driver enters the sales menu with R2. Product indices 0 through 5 use R3, R4, R5, L2, L5 and R2. Product 6 has no matching key. Products 7 and 8 use L3 and L4 | A latched `atron_t_ok` on screen 3 or `atron_printer` marks the job busy. `atron_toggleticket` collects the ticket |
 | AFR4 | Category 0 uses physical slots 0, 2, 4, 1, 3 for fare indices 0, 1, 2, 3, 4. `afr4_bt_ok_klein` confirms on panel 12 | `afr4_ticket_druckt` controls busy and `afr4_bt_ticket` takes an available ticket |
 
-Simple tear-off blocks hand over a fare directly. When an identified printer cannot accept a job, explicit assisted completion can use the same handover. A manual issue request to an inactive printer returns false. Check electrical power and printer readiness, or complete that passenger's sale with End. A printer already reporting busy keeps control of its own timing. There is no generic deadline forcing a sale through after a fixed number of frames.
+Simple tear-off blocks hand over a fare directly. When an identified printer cannot accept a job, explicit assisted completion can use the same handover. A manual issue request to an inactive printer returns false. Check electrical power and printer readiness, or use End in Easy mode. A printer already reporting busy keeps control of its own timing. There is no generic deadline forcing a sale through after a fixed number of frames.
 
 ### VIX start sequence
 

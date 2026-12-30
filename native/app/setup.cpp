@@ -820,7 +820,7 @@ struct Setup::Data {
         saved.name = s.name.empty() ? label(file) : s.name;
         saved.map =
             s.map.empty() ? s.map_reference : platform::utf8(s.map.filename());
-        saved.date = date_string(s.date);
+        saved.date = display_date(s.date);
         saved.time = clock_string(s.time);
         saved.weather = s.weather ? s.weather->name : "Default weather";
         if (saved.vehicle_index)
@@ -993,7 +993,7 @@ struct Setup::Data {
       settings.collisions = !settings.collisions;
       break;
     case 8:
-      settings.manual_sales = !settings.manual_sales;
+      settings.ticket_mode = (settings.ticket_mode + offset % 3 + 3) % 3;
       break;
     case 10:
       settings.manual = !settings.manual;
@@ -1030,7 +1030,8 @@ struct Setup::Data {
             std::to_string(std::lround(settings.temperature)) + " °C",
             settings.cold ? "Cold start" : "Service ready",
             settings.collisions ? "Contacts enabled" : "Contacts disabled",
-            settings.manual_sales ? "Manual" : "Automatic",
+            std::array{"Off", "Easy", "Advanced"}.at(
+                static_cast<Index>(settings.ticket_mode)),
             traffic,
             settings.manual ? "Manual gearbox   •   Requires compatible vehicle"
                             : "Vehicle default",
@@ -1343,7 +1344,7 @@ void Setup::digit(int value) {
 bool Setup::home() const { return data->home; }
 void Setup::wheel(int offset) {
   if (home() && !data->daytime)
-    data->start->scroll(offset);
+    data->start->scroll(offset, data->feedback);
   else
     move(offset);
 }
@@ -1367,6 +1368,12 @@ void Setup::scheduled_buses(const Session &sim) {
 void Setup::release_map() { data->dragging = false; }
 void Setup::zoom(float amount, float x, float y, int w, int h) {
   auto &d = *data;
+  if (home()) {
+    d.start->hover(x, y, w, h);
+    if (amount != 0)
+      wheel(amount > 0 ? -1 : 1);
+    return;
+  }
   const auto p = d.local(x, y, w, h);
   if (!d.on_preview(p)) {
     if (amount != 0)

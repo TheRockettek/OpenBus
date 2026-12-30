@@ -127,7 +127,8 @@ constexpr Preference fields[] = {
      "body contacts. Road surfaces stay active.",
      simulation, &O::collisions, 0, 1, 1},
     {"ticket-mode", "Ticket selling",
-     "Select the sale workflow. Manual fare assistance is a separate switch.",
+     "Easy returns change for you. Advanced requires change. AUTO handles "
+     "both.",
      simulation, &O::ticket_mode, 0, 2, 1},
     {"map-demand", "Demand by time",
      "Use this map's passenger density curve when evaluating arrivals.",
@@ -148,6 +149,13 @@ constexpr Preference fields[] = {
     {"auto-heating", "Automatic heating",
      "Target 17 C and open supported windows above 24 C. Next journey.",
      simulation, &O::auto_heating, 0, 1, 1},
+    {"auto-metar", "Use nearest METAR",
+     "Fetch NOAA weather for a new journey. Choose another station in Weather.",
+     simulation, &O::auto_metar, 0, 1, 1},
+    {"auto-lights", "Automatic headlights",
+     "Use dipped beams in darkness and full beams when the road ahead is "
+     "clear.",
+     simulation, &O::auto_lights, 0, 1, 1},
     {"auto-interior-lights", "Automatic interior lights",
      "Switch passenger lighting at dusk and dawn. Next journey.", simulation,
      &O::auto_interior_lights, 0, 1, 1},

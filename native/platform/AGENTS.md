@@ -27,6 +27,8 @@ Keep Windows and Linux semantics aligned for root containment, temporary files, 
 
 ## Work Guidance
 
+- Fetch bounded HTTPS reports only from the NOAA station endpoint using four uppercase alphanumeric station codes and timeouts.
+
 - Use wide Windows APIs for filesystem operations. Keep content and command strings UTF-8 at the engine boundary.
 - Keep platform headers independent of SDL and the graphics backend.
 

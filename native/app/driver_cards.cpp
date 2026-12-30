@@ -50,6 +50,8 @@ DriverCard DriverCard::create(std::string display,
   result.name = std::move(display);
   result.id = driver::new_id();
   result.hired = date_string(date);
+  result.birthday = date_string(std::chrono::year_month_day{
+      std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())});
   return result;
 }
 
@@ -225,11 +227,51 @@ void DriverCard::select(const Content &content, Options &o) const {
   o.logbook = std::move(file);
 }
 
+static bool selection_header(std::string_view line) {
+  return line == "OPENBUS_DRIVER 1";
+}
+
+void remember_driver(const Content &content, const Options &o) {
+  const auto path = directory(content, true) / "selected.txt";
+  FolderLock lock(path);
+  write_user_file(content, path,
+                  "OPENBUS_DRIVER 1\n" +
+                      (o.card ? o.card->identity() : o.driver) + "\n",
+                  selection_header);
+}
+
+static void restore_driver(Options &o) {
+  try {
+    const Content content(o.root.empty() ? discover_game() : o.root);
+    const auto file = directory(content, false) / "selected.txt";
+    if (!fs::is_regular_file(file) || fs::is_symlink(file) ||
+        fs::file_size(file) > 1024)
+      return;
+    std::ifstream input(file);
+    std::string header_line, id;
+    if (!std::getline(input, header_line) || !selection_header(header_line) ||
+        !std::getline(input, id) || id.empty())
+      return;
+    if (id.starts_with("card-") && driver::valid_id(id.substr(5)))
+      DriverCard::find(content, id.substr(5)).select(content, o);
+    else if (platform::path(id).filename() == platform::path(id)) {
+      driver::Original::load(content, platform::path(id));
+      o.driver = id;
+    }
+  } catch (const std::exception &e) {
+    std::cerr << "Previous driver unavailable: " << e.what() << '\n';
+  }
+}
+
 bool resolve_cards(Options &o) {
   auto &request = o.cards;
   if (request.use.empty() && request.create.empty() && request.edit.empty() &&
-      !request.list)
+      !request.list) {
+    if (o.menu && !o.frames && o.resume.empty() && o.driver.empty() &&
+        !o.card && o.logbook.empty())
+      restore_driver(o);
     return false;
+  }
   const Content content(o.root.empty() ? discover_game() : o.root);
   if (request.list) {
     std::cout << "id\tname\trevision\tarchived\n";

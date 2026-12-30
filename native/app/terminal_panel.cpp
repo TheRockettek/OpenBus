@@ -47,13 +47,13 @@ constexpr Key keys[rows][columns] = {{{"1", "1"},
                                       {"enter", "Enter"},
                                       {"next", "Next", "PgDn"},
                                       {"fare_3", "Ticket 4"},
-                                      {"auto", "Sales", "T"}},
+                                      {"coin_right", "Next coin", "."}},
                                      {{"previous", "Back"},
                                       {"silent", "Silent"},
                                       {"code_prev", "Code ‹"},
                                       {"code_next", "Next code", "]"},
                                       {"fare_4", "Ticket 5"},
-                                      {"finish", "Finish", "End"}}};
+                                      {"coin_left", "Prev coin", ","}}};
 std::string clipped_text(std::string_view value, std::size_t row) {
   while (row--) {
     const auto pos = value.find('\n');
@@ -82,10 +82,8 @@ bool available(const Session &s, const vehicle::Terminal &t,
                std::string_view name, int fare) {
   if (name.starts_with("code_"))
     return s.bus->host().depot && !s.bus->host().depot->routes.empty();
-  if (name == "auto")
-    return bool(s.desk);
-  if (name == "finish")
-    return s.desk && s.desk->sale() && !s.desk->automatic();
+  if (name == "coin_right" || name == "coin_left")
+    return s.desk && !s.desk->currency().coins.empty();
   if (name == "cancel" || name == "take" || name == "print")
     return t.printer;
   if (name.starts_with("fare_")) {
@@ -130,12 +128,10 @@ void TerminalPanel::press(Session &sim) {
   route_hint.reset();
   if (name.starts_with("fare_"))
     rejected = !sim.trigger("terminal_fare_" + std::to_string(fare));
-  else if (name == "auto")
-    rejected = !sim.fare(Session::FareAction::Automatic,
-                         sim.desk->automatic() ? 0 : 1);
-  else if (name == "finish")
-    rejected = !sim.fare(Session::FareAction::Complete);
-  else
+  else if (name == "coin_right" || name == "coin_left") {
+    rejected = false;
+    key(sim, name);
+  } else
     rejected = !sim.trigger("terminal_" + std::string(name));
 }
 void TerminalPanel::digit(Session &sim, unsigned n) {
@@ -323,8 +319,6 @@ void TerminalPanel::draw(render::Frame &frame, const Session &s) const {
           c.text(a + 14, b + 12, 16, k.label, fg, 62);
       } else {
         std::string label = k.label;
-        if (std::string_view(k.name) == "auto" && s.desk)
-          label = s.desk->automatic() ? "Auto sale" : "Manual";
         c.text(a + 12, b + 12, 16, label, fg, w - 63);
         c.text(a + w - 43, b + 15, 13, k.shortcut, fg, 37);
       }

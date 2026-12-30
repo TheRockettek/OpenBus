@@ -71,7 +71,7 @@ The original prose and pictures describe a Windows layout. Use the Linux guide f
 | Stops and doors | F and G request front and rear operation, B requests a stop. Shift + G opens the individual door controls |
 | Interior views | C resets the view. The mouse wheel zooms. Right drag changes direction. Use the square brackets to cycle viewpoints |
 | Timetable and sign | Backspace shows the working timetable. Delete opens the sign editor |
-| On-board controller | The grave key or keypad divide opens the console. Press Insert to change automatic sales |
+| On-board controller | The grave key or keypad divide opens the console. Insert also opens the terminal |
 | Lighting and climate | L selects headlights, J controls cab lighting, U controls interior lights, V cycles wipers, Y opens the climate controls |
 | Special actions | F1 then Tab lists equipment. Some installed vehicles omit equipment used later in the original lesson |
 

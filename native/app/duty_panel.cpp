@@ -356,7 +356,7 @@ void DutyPanel::draw(render::Frame &frame, const Session &sim,
   c.text(x + 29, y + 66, 17, sim.landscape.map.friendly_name, theme::muted,
          550);
   c.text(x + 29, y + 95, 15,
-         date_string(sim.state().date) + "     /     " +
+         display_date(sim.state().date) + "     /     " +
              clock_string(live ? sim.state().time : time, true) +
              "      •      " + std::to_string(rows.size()) +
              (rows.size() == 1 ? " service" : " services"),
@@ -408,7 +408,7 @@ void DutyPanel::draw(render::Frame &frame, const Session &sim,
                std::to_string(d->trip),
            theme::muted, 485);
     c.text(x + 487, y + 209, 14,
-           "Service day    " + date_string(d->service_day) + "    •    " +
+           "Service day    " + display_date(d->service_day) + "    •    " +
                d->group,
            theme::muted, 485);
     c.box(x + 487, y + 243, 487, 1, theme::control);

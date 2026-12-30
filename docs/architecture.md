@@ -179,7 +179,7 @@ Version 10 uses the same records with one additional integer `player_script_inte
 
 Version 11 replaces that interval field with `player_script_hz` and is emitted for the new 60 Hz default. Old journals preserve their original 50 or 25 Hz cadence independently of the new launch defaults.
 
-Version 12 appends the Boolean `adaptive_traffic` after `player_script_hz` for journeys using Adaptive car following. Earlier formats replay Vanilla. Version 13 adds `seamless_traffic` after `adaptive_traffic` when seamless spawning is enabled. Earlier formats use the original spawning policy. Version 14 appends four Boolean fields after `seamless_traffic`: `auto_indicators`, `auto_heating`, `auto_interior_lights`, and `auto_doors`. It is used when any driving assist is enabled. Earlier versions restore all four assists disabled. The traffic preferences, driving assists and player script rate determine which of versions 9–14 the writer uses.
+Version 12 appends the Boolean `adaptive_traffic` after `player_script_hz` for journeys using Adaptive car following. Earlier formats replay Vanilla. Version 13 adds `seamless_traffic` after `adaptive_traffic` when seamless spawning is enabled. Earlier formats use the original spawning policy. Version 14 appends four Boolean fields after `seamless_traffic`: `auto_indicators`, `auto_heating`, `auto_interior_lights`, and `auto_doors`. Version 15 retains that layout and enables automatic headlights by its header. Older versions leave headlights manual. Versions before 14 disable the four earlier assists.
 
 | Record | Fields in file order | Notes |
 |---|---|---|
@@ -228,7 +228,8 @@ Lists must be in nondecreasing tick order. Within a tick, preserve input order. 
 | `axes` | Four space-separated numbers in a single quoted value | Replace throttle, brake, steering and clutch together. Steering is −1 to +1, the others 0 to 1 |
 | `automatic` | `0` or `1` | Switch drivers and reset the route controller |
 | `sign` | Integer code, a space and the line string | Look up a destination and change the vehicle signs |
-| `fare-auto` | `0` or `1` | Choose manual or automatic sales |
+| `fare-auto` | `0` or `1` | Legacy sale command. Driver state controls sales at the next tick. |
+| `drag` | `dx dy control` | Relative pointer displacement for an authored drag trigger |
 | `fare-issue`, `fare-coin` | Nonnegative item index | Issue the selected product or return one denomination |
 | `fare-complete` | Empty | Attempt to finish the current exchange |
 | `reset` | Nonnegative entry-point index | Reposition through the same session reset path |

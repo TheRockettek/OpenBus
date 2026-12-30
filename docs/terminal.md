@@ -66,10 +66,10 @@ Click a key to use it, move the pointer to change the selection or use an arrow 
 | [ and ] | Preview HOF entries without applying a change |
 | Arrow keys, mouse wheel | Move focus. Horizontal focus wraps between the two control groups |
 | Space | Press the outlined key. The parking brake shortcut is inactive inside the console |
-| T, Insert | Change between manual and automatic sales |
+| T, Insert | Open the terminal from the driving view |
 | P, K, C | Print, take or cancel through installed printer actions |
 | Comma, period | Select a smaller-index or larger-index currency entry in the loaded coin list |
-| End | Ask the fare desk to complete the current manual sale |
+| End | Complete the current sale in Easy mode |
 | F7, F12, F10 | Save, load or change service through the desktop host |
 
 Use Escape to close the console before using **P** for pause. When the console is open, that key is assigned to the printer. The close button at the upper right is another way to return to the cab. Blue-gray inactive keys indicate an unavailable device or operation. An amber flash means the active controller declined that key. The ability to call a trigger does not guarantee that the vehicle accepted the number. Inspect the mode and display after confirming.
@@ -80,11 +80,11 @@ Press the right stick to open. The directional pad selects a key. South presses 
 
 ### Make a sale
 
-1. Select manual sales with **T**. Wait until a passenger requests a product at the front. The lower right shows the requested fare, amount paid and change due. A sale is associated with a boarding. A script demonstration without a passenger does not create the same transaction.
+1. Choose Easy or Advanced in General settings before the drive. Wait until a passenger requests a product at the front. The lower right shows the requested fare, amount paid and change due. A sale is associated with a boarding. A script demonstration without a passenger does not create the same transaction.
 2. Move to the printer with Tab or click a fare row. With focus on the right, change product pages with **PgUp / PgDn** or the small arrow controls above the printer. Use **1–5** to select a row on the current page. The display and any selected-fare highlight come from the running script.
 3. Press **P** or click **Print**. Wait for printing to finish. Press **K** or **Take** to hand over the ticket where the vehicle requires a separate action. Controllers differ in the delay, ticket availability and cancel behavior.
 4. If change is due, the coin selector appears. Use comma or period and press Enter per coin, or click the arrows and the return amount. The desk uses integer currency units. The coin list follows the file's order, which need not be increasing.
-5. **End** invokes assisted completion for a pending transaction. **T** restores automatic sales. If the script has a different machine or no compatible printer, close the console and use the direct [fare controls](ticketing.md).
+5. **End** invokes assisted completion for a pending transaction. Easy returns change automatically. AUTO handles the full purchase. If the script has a different machine or no compatible printer, close the console and use the direct [fare controls](ticketing.md).
 
 The left and right displays are separate. A box labelled **Connected** indicates the presence of a supported script interface. A device may still be unpowered, busy or waiting for a driver login. Some configurations provide only ticket actions. Others combine ticketing and route entry, so changing one mode can affect the other. The terminal never rewrites vehicle or HOF files.
 

@@ -12,7 +12,7 @@ Start in the project directory after building. Use a terminal for the first run 
 ./omsi-linux --menu
 ```
 
-Running `./omsi-linux` without arguments also opens this start screen. Select a map, then choose the last state, a saved situation or **Choose bus and service**. The latter opens the Linux service chooser. Start a drive there with **Start service**. The host needs a drivable bus even for a fresh map. Use `./omsi-linux --menu-page service` to go directly to the chooser. Use `./omsi-linux --camera cab` to drive the default service immediately. The default view leaves the windscreen clear. Press **F8** to show the driving aids mentioned below.
+Running `./omsi-linux` without arguments also opens this start screen. Resume is enabled only for a matching `laststn.osn` with a usable player bus. Saved situations appear only on maps that have them. Scroll over a long startup error to read the remaining lines. Dates use day, abbreviated month and year. Select a map, then choose the last state, a saved situation or **Choose bus and service**. The latter opens the Linux service chooser. Start a drive there with **Start service**. The host needs a drivable bus even for a fresh map. Use `./omsi-linux --menu-page service` to go directly to the chooser. Use `./omsi-linux --camera cab` to drive the default service immediately. The default view leaves the windscreen clear. Press **F8** to show the driving aids mentioned below.
 
 The default vehicle is the MAN SD202 D92 with fleet number 3899. It starts with the engine running, neutral selected and the parking brake applied. The starting time is noon on 1 June 1992. The initial service is line 76 toward Krankenhaus.
 
@@ -216,7 +216,7 @@ The desktop uses SDL physical scancodes. On a non-US keyboard, punctuation and l
 | J / U / V | Driver light, interior lights, next wiper state |
 | Page Up / Page Down | Previous or next stop. Manual changes can skip unserved stops. |
 | 7 / 8 / 9 | Driver greeting, thanks or request to repeat where a local voice is available. 4 / 5 / 6 are aliases on automatics |
-| T or Insert | Switch between automatic and manual sales. Use Insert while flying the free camera. |
+| T or Insert | Open the ticket terminal. Use Insert while flying the free camera. |
 | Comma / period | Select the previous or next fare or coin during a sale |
 | Enter or number pad Enter | Print the selected fare or return the selected coin |
 | End | Assist with the current sale, including remaining change |
@@ -343,7 +343,9 @@ The HUD displays the current speed limit and the next matched signal with its di
 
 The boarding count advances once the platform, orientation, speed and door conditions are satisfied. Wait for both counters to reach zero before leaving. A stop request can operate the automatic rear doors on vehicles whose scripts support it. Use **B** to try that behaviour manually. The displayed passenger count and visible movement inside the cabin have different timing. Riders still have to walk the cabin paths after admission. The automatic driver holds the door open until accepted boarders have crossed the sill and alighting riders finish exiting.
 
-Ticket sales default to automatic. Try `./omsi-linux --manual-sales --autodrive --camera cab` to drive to a buyer and pause the exchange until you operate the desk. A sale displays the requested ticket, price, amount received and remaining change. Use the arrows beside the action or comma and period to select the fare. Click **Print** or press **Enter**. Allow the printer to finish. Select each denomination and press **Enter** to return a coin. An overpayment attempt can be rejected. **End** completes the outstanding work for that buyer. **T** switches future sales to automatic. Pass holders and stampers may produce no sale panel. Check [ticketing](ticketing.md) for the cash arithmetic and printer rules.
+The read-only ticket display shows the request, price, payment and change due. In **General > Ticket selling**, Off skips purchases. Easy requires issuing the ticket and returns change automatically. Advanced also requires returning exact change. AUTO completes both steps. See [ticket controls](ticketing.md).
+
+Hold the left mouse button on a draggable cab control and move the pointer along its authored axis. For example, slide the driver window horizontally. Release to end the gesture. Disable mouse steering first.
 
 ## Weather, traffic and performance
 

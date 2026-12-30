@@ -32,6 +32,8 @@ Preserve tile-local coordinates, path indices and seeded traffic. Test seams and
 
 ## Work Guidance
 
+- Anticipate civilian turn indicators on the planned lane sequence without consuming additional routing randomness.
+
 ## Verification
 
 - `ctest --preset desktop -R "world|traffic|chrono"`

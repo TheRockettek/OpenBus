@@ -58,7 +58,7 @@ A headless restore with no extra ticks checks the recorded journey and reports t
 
 Journeys using **Adaptive (IDM)** without seamless spawning write version 12, which records both the traffic model and the player script rate. Versions 1–11 restore Vanilla car following even if Adaptive is selected for new journeys. Vanilla saves without seamless spawning retain their previous formats, using version 9 for 50 Hz scripts, 10 for 25 Hz and 11 for 60 Hz. Older builds without the Adaptive model cannot replay version 12. Seamless spawning uses version 13, which adds its Boolean after the Adaptive flag. Earlier versions disable seamless spawning.
 
-Journeys with any of the four driving assists enabled write version 14, retaining their initial settings for deterministic replay. Older journals restore the assists disabled.
+Automatic headlights select version 15. The other four driving assists use version 14 when headlights are manual. Earlier versions restore absent assists disabled. Drag events record the control and relative motion. Applied METAR weather replays offline.
 
 | Item | Location or rule |
 |---|---|

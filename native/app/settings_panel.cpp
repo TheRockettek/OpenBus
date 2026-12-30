@@ -51,6 +51,7 @@ SettingsTab tab_for(const Preference &field) {
   if (field.name == "collisions" || field.name == "ticket-mode" ||
       field.name == "wear" || field.name == "auto-start-bus" ||
       field.name == "auto-indicators" || field.name == "auto-heating" ||
+      field.name == "auto-metar" || field.name == "auto-lights" ||
       field.name == "auto-interior-lights" || field.name == "auto-doors")
     return SettingsTab::General;
   return SettingsTab::Traffic;

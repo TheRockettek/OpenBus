@@ -222,6 +222,7 @@ void DriverPanel::choose(const MenuContext &s) {
     next.reset();
     s.message("Driver    •    " + s.report.display_name);
   }
+  remember_driver(s.content, choice);
   close();
 }
 
@@ -248,7 +249,9 @@ void DriverPanel::action(const MenuContext &s, Key key) {
   }
   if (edit) {
     if (key == Key::Up || key == Key::Down || key == Key::Tab) {
-      field = (field + (key == Key::Up ? 3 : 1)) % 4;
+      do {
+        field = (field + (key == Key::Up ? 3 : 1)) % 4;
+      } while (field == 1 && !draft.revision);
       replace = true;
     } else if ((key == Key::Left || key == Key::Right) && field == 2)
       adjust_marker(key == Key::Right);
@@ -399,8 +402,10 @@ void DriverPanel::point(const MenuContext &s, float px, float py, int w,
     return;
   }
   if (edit) {
-    if (x >= 394 && x < 934 && y >= 169 && y < 409) {
-      const auto n = static_cast<std::size_t>((y - 169) / 60);
+    if (x >= 394 && x < 934 && y >= 169 && y < (draft.revision ? 409 : 349)) {
+      auto n = static_cast<std::size_t>((y - 169) / 60);
+      if (n && !draft.revision)
+        ++n;
       field = n;
       replace = true;
       if (n == 2)
@@ -492,7 +497,11 @@ void DriverPanel::draw(render::Frame &frame, const MenuContext &s) const {
     const std::array values{draft.name, draft.birthday, draft.marker,
                             std::string{}};
     for (std::size_t i = 0; i < 4; ++i) {
-      const auto row = y + 169 + 60 * static_cast<float>(i);
+      if (i == 1 && !draft.revision)
+        continue;
+      const auto row =
+          y + 169 +
+          60 * static_cast<float>(i - (!draft.revision && i > 1 ? 1u : 0u));
       c.box(x + 395, row, 542, 51,
             field == i ? theme::control : theme::surface);
       c.text(x + 409, row + 14, 15, labels[i],
@@ -507,7 +516,7 @@ void DriverPanel::draw(render::Frame &frame, const MenuContext &s) const {
           value += replace ? "    •" : "_";
         c.text(x + 556, row + 13, 17, value, theme::text, 360);
       } else {
-        portrait(draft, 556, 353, 42);
+        portrait(draft, 556, draft.revision ? 353 : 293, 42);
         c.text(x + 610, row + 15, 14, "Drop an image here", theme::muted, 183);
         if (draft.portrait)
           c.text(x + 836, row + 15, 14, "Remove", theme::warning, 89);
@@ -536,7 +545,8 @@ void DriverPanel::draw(render::Frame &frame, const MenuContext &s) const {
       const auto &row =
           book.entries[book.entries.size() - 1 - page * per_page - i];
       const float at = y + 179 + 39 * static_cast<float>(i);
-      c.text(x + 402, at, 14, row.date, theme::muted, 102);
+      c.text(x + 402, at, 14, display_date(parse_date(row.date)), theme::muted,
+             102);
       c.text(x + 512, at, 14, row.line.empty() ? "—" : row.line, theme::text,
              52);
       c.text(x + 568, at, 14,
@@ -560,15 +570,17 @@ void DriverPanel::draw(render::Frame &frame, const MenuContext &s) const {
     portrait(current, 404, 139, 116);
     c.text(x + 540, y + 144, 22, current.name, theme::text, 386);
     c.text(x + 541, y + 187, 15,
-           "Birthday     " +
-               (current.birthday.empty() ? "—" : current.birthday),
+           "Birthday     " + (current.birthday.empty()
+                                  ? "—"
+                                  : display_date(parse_date(current.birthday))),
            theme::muted, 236);
     c.text(x + 780, y + 187, 15,
            "Marker    " + (current.marker.empty() ? "—" : current.marker),
            theme::muted, 147);
     c.text(x + 541, y + 220, 15,
-           current.hired.empty() ? "Session only"
-                                 : "Hired     " + current.hired,
+           current.hired.empty()
+               ? "Session only"
+               : "Hired     " + display_date(parse_date(current.hired)),
            theme::muted, 290);
     c.box(x + 403, y + 275, 524, 1, theme::control);
     auto item = [&](float left, float at, const char *label,

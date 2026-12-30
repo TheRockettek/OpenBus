@@ -813,6 +813,8 @@ void Presentation::agents(render::Frame &f, float dt, float fraction,
   // Cars and pedestrian fallbacks have distinct channel sets. Overwrite
   // every value between samples without allocating a map per vehicle.
   RoadVariables car_variables;
+  auto &left_lamp = car_variables.values["lights_blinker_l"];
+  auto &right_lamp = car_variables.values["lights_blinker_r"];
   auto &left = car_variables.values["ai_blinker_l"];
   auto &right = car_variables.values["ai_blinker_r"];
   std::optional<RoadVariables> pedestrian_variables;
@@ -850,8 +852,8 @@ void Presentation::agents(render::Frame &f, float dt, float fraction,
     channels.sample(a, metres, f.environment.sun.y < .1f);
     const auto &vars = channels.values;
     if (a.kind == 0) {
-      left = a.blinker == 1 && blink ? 1.f : 0.f;
-      right = a.blinker == 2 && blink ? 1.f : 0.f;
+      left_lamp = left = a.blinker == 1 && blink ? 1.f : 0.f;
+      right_lamp = right = a.blinker == 2 && blink ? 1.f : 0.f;
       if (reuse) {
         auto &visual = road_visuals[a.id];
         emit_lights(

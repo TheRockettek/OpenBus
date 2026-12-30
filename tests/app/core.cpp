@@ -1,6 +1,8 @@
 #include "../platform_fixture.hpp"
 #include "platform/platform.hpp"
 #include "app/camera.hpp"
+#include "app/metar.hpp"
+#include "platform/metar.hpp"
 #include "input/mouse.hpp"
 #include "app/displays.hpp"
 #include "app/interface.hpp"
@@ -328,6 +330,17 @@ void startup_menu() {
     Content content(w.root);
     Options options;
     options.menu=options.start_screen=true;
+    std::ofstream(w.root/"maps/Grundorf/laststn.osn")<<"[map]\nmaps\\Grundorf\\global.cfg\n[time]\n1990\n1\n0\n0\n0\n[myvehicle]\n-1\n";
+    const std::vector<std::string> start_maps{"Grundorf"};
+    StartScreen errors(content,start_maps,0,options);
+    const std::string error="First\nSecond\nThird\nFourth\nFifth\nScroll target";
+    errors.hover(120,600,1000,768);
+    errors.scroll(12,error);
+    render::Frame scrolled;
+    scrolled.width=1000;scrolled.height=768;
+    errors.draw(scrolled,options,error);
+    check(std::ranges::any_of(scrolled.ui.items,[](const auto &i){return i.text=="Scroll target";}),
+          "startup scroll measures error text");
     Setup chooser(content,options,false);
     render::Frame frame;
     frame.width=1000;frame.height=768;
@@ -350,6 +363,9 @@ void startup_menu() {
         const auto [mx,my]=locate(f,"Grundorf");
         check(!chooser.click(mx,my,width,height) && chooser.leave_page(),"map dropdown at drawn position");
         locate(f,"Choose service");
+        locate(f,"Resume last journey on this map");
+        check(std::ranges::none_of(f.ui.items,[](const auto &item){return item.text=="Load a saved situation";}),
+              "hide unavailable situations");
         locate(f,"Check map assets");
         locate(f,"Map preview unavailable");
     }
@@ -475,6 +491,8 @@ void startup_menu() {
         check(settings.take_controls_request() && settings.open(), "keyboard opens controls editor");
         click("General");
         locate(f,"Start new buses");
+        locate(f,"Automatic headlights");
+        locate(f,"Use nearest METAR");
         // Count editable rows separately from the footer. The footer
         // repeats the selected label alongside current and default values.
         std::vector<std::string> labels;
@@ -576,14 +594,29 @@ void setting_profiles() {
           configured.minimap_buildings && configured.baked_minimap && configured.batch_opaque_scenery &&
           configured.adaptive_traffic && configured.mirror_range==350 && configured.static_occlusion,
           "driving aid, scenery, mirror and traffic preferences round trip");
+    using namespace std::chrono;
+    const auto date=year{2026}/January/31;
+    check(display_date(date)=="31 Jan 2026" && date_string(date)=="2026-01-31","presentation date");
+    const auto now=sys_days(date)+hours(12);
+    const std::string sample="2026/01/31 11:50\nEGLL 311150Z 27010KT 3000 -SN BKN020 M02/M03 Q1017";
+    const auto metar=decode_metar("EGLL",sample,now);
+    check(metar.temperature==-2 && metar.air.dewpoint==-3 && metar.air.visibility==3000 &&
+          metar.air.pressure==1017 && metar.snow() && metar.rain>0 && metar.cloud>.7f &&
+          std::abs(metar.speed()-5.14444f)<.001f,"METAR fields");
+    const auto us=decode_metar("KJFK","2026/01/31 11:50\nKJFK 311150Z 17012G22KT 1 1/2SM +RA OVC005 10/08 A2992 RMK 1234",now);
+    check(std::abs(us.air.visibility-2414.f)<1 && std::abs(us.air.pressure-1013.f)<1 &&
+          us.rain>.8f && us.temperature==10,"METAR fractional miles and altimeter");
+    fails([&]{decode_metar("KJFK",sample,now);},"station mismatch");
+    fails([&]{decode_metar("EGLL",sample,now+days(31));},"old METAR");
+    check(std::string_view(stations()[nearest_station(51.477,-.461)].code)=="EGLL","nearest station");
     const auto assists=Options::parse(std::to_array<std::string_view>({
-        "--auto-indicators","--auto-heating","--auto-interior-lights","--auto-doors"}));
+        "--auto-metar","--auto-lights","--auto-indicators","--auto-heating","--auto-interior-lights","--auto-doors"}));
     Preferences::current(assists).save(content,saved);
     const auto enabled_assists=Preferences::read(saved);
     auto disabled_assists=Options::parse(std::to_array<std::string_view>({
-        "--no-auto-indicators","--no-auto-heating","--no-auto-interior-lights","--no-auto-doors"}));
+        "--no-auto-metar","--no-auto-lights","--no-auto-indicators","--no-auto-heating","--no-auto-interior-lights","--no-auto-doors"}));
     enabled_assists.apply(disabled_assists);
-    for(auto field:{&Options::auto_indicators,&Options::auto_heating,&Options::auto_interior_lights,&Options::auto_doors})
+    for(auto field:{&Options::auto_metar,&Options::auto_lights,&Options::auto_indicators,&Options::auto_heating,&Options::auto_interior_lights,&Options::auto_doors})
         check(!(Options{}.*field) && enabled_assists.values.*field && !(disabled_assists.*field),
               "independent default-off assists and CLI precedence");
     auto imperial=Options::parse(std::to_array<std::string_view>({"--speed-units","mph"}));
@@ -1543,6 +1576,9 @@ void automatic_contacts() {
         fs::copy_file(vehicle_fixture/name,vehicles/name);
     std::ofstream(vehicles/"test.osc",std::ios::app)
         <<"\n{trigger:blinker_left_set} 1 (S.L.lights_sw_blinker) {end}\n"
+          "{trigger:cp_fahrerfenster_opn_drag} (L.S.mouse_x) -500 / (S.L.window) {end}\n"
+          "{trigger:kw_scheinwerfer_toggle} (L.L.lights_abbl) ! (S.L.lights_abbl) {end}\n"
+          "{trigger:kw_fernlicht_toggle} (L.L.lights_sw_fern) ! (S.L.lights_sw_fern) {end}\n"
           "{trigger:blinker_right_set} 2 (S.L.lights_sw_blinker) {end}\n"
           "{trigger:blinker_off} 0 (S.L.lights_sw_blinker) {end}\n"
           "{trigger:blinker_warn_toggle} (L.L.lights_sw_warnblinker) ! (S.L.lights_sw_warnblinker) {end}\n"
@@ -1707,14 +1743,52 @@ void automatic_contacts() {
         for(int i=0;i<51;++i) driver.step();
         check(locals.at("cp_klappfenster_ur1")==0,"windows close after cooling");
         Workspace saved;
+        check(driver.drag("cp_fahrerfenster_opn",-250,10) && locals.at("window")==.5f,"window drag trigger");
+        check(!driver.drag("missing",1,1),"unsupported drag");
+        vehicle::State beam;
+        check(Session::in_beam(beam,{0,0,100}) && !Session::in_beam(beam,{0,0,-10}) &&
+              !Session::in_beam(beam,{35,0,100}) && !Session::in_beam(beam,{0,0,250}),"beam cone");
+        WeatherPanel panel;
+        panel.show(driver);
+        panel.action(driver,WeatherPanel::Key::Previous);
+        for (char letter:std::string("EGLL")) check(panel.search(letter),"station search");
+        render::Frame preview;
+        preview.width=1280; preview.height=720;
+        panel.draw(preview,driver);
+        check(std::ranges::any_of(preview.ui.items,[](const auto &i){return i.text.starts_with("EGLL");}),"METAR dropdown");
         assisted.auto_doors=true;
+        assisted.auto_lights=true;
+        {
+            Session test(assisted);
+            test.time(0);
+            test.bus->machine().locals["lights_sw_fern"]=0;
+            for(int i=0;i<15;++i) test.step({.steer=-.65f},true);
+            check(test.state().headlights && test.bus->machine().locals.at("lights_sw_fern")==1,"full beams clear night");
+            check(test.bus->indicator_direction()==-1,"AUTO signals left");
+            auto &parked=test.landscape.loaded.begin()->second.parked_bodies;
+            parked.push_back({123,test.state().transform(),{2,2,5},{0,0,20}});
+            for(int i=0;i<6;++i) test.step({},true);
+            check(test.state().headlights && test.bus->machine().locals.at("lights_sw_fern")==0,"vehicle ahead dips beams");
+            parked.pop_back();
+            for(int i=0;i<6;++i) test.step({},true);
+            check(test.bus->machine().locals.at("lights_sw_fern")==1,"full beams resume");
+
+            test.time(43200);
+            for(int i=0;i<50;++i) test.step({},true);
+            check(!test.state().headlights && test.bus->machine().locals.at("lights_sw_fern")==0 &&
+                  test.bus->indicator_direction()==0,"daylight and straight road");
+            test.options.logbook=saved.root/"empty.logbook";
+            test.report.commit(test);
+            check(!fs::exists(test.options.logbook),"skip empty duty");
+        }
         assisted.save=saved.root/"assisted.omsi";
         Journey recorded(assisted);
+        recorded.sim.drag("cp_fahrerfenster_opn",-125,0);
         recorded.sim.action(vehicle::Action::IndicatorRight);
         for(int i=0;i<60;++i) recorded.step(false,{.steer=.7f});
         for(int i=0;i<60;++i) recorded.step(false);
         recorded.save(assisted.save);
-        check(preview_journey(assisted.save).version==14,"assist save version");
+        check(preview_journey(assisted.save).version==15,"assist save version");
         Options restored;
         restored.root=w.root;
         restored.resume=assisted.save;
@@ -1722,7 +1796,7 @@ void automatic_contacts() {
         prepare_resume(restored);
         Journey replay(restored);
         check(replay.sim.frame==recorded.sim.frame && replay.sim.options.auto_indicators &&
-              replay.sim.options.auto_heating && replay.sim.options.auto_interior_lights && replay.sim.options.auto_doors &&
+              replay.sim.bus->machine().locals.at("window")==.25f && replay.sim.options.auto_lights && replay.sim.options.auto_heating && replay.sim.options.auto_interior_lights && replay.sim.options.auto_doors &&
               replay.sim.bus->indicator_direction()==0 && recorded.sim.bus->indicator_direction()==0,
               "assist options and indicator cancellation replay deterministically");
     }
@@ -2404,6 +2478,11 @@ void kowloon_signs(const fs::path& root) {
 }
 
 int main(int argc, char** argv) try {
+    if(argc==3 && std::string_view(argv[1])=="--metar") {
+        const auto report=platform::metar_report(argv[2]);
+        std::cout<<decode_metar(argv[2],report,std::chrono::system_clock::now()).encode()<<'\n';
+        return 0;
+    }
     if(argc==3 && std::string_view(argv[1])=="--kowloon-signs") {kowloon_signs(platform::path(argv[2]));return 0;}
     if (argc == 2 && std::string_view(argv[1]) == "--launcher-menu") {
         launcher_menu();

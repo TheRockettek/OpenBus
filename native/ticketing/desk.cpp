@@ -63,7 +63,7 @@ struct Desk::Impl {
   std::optional<Sale> current;
   Mode mode = Mode::Easy;
   bool validator = true, sales_point = true;
-  bool automatic = true, wrong_change = false;
+  bool automatic = false, wrong_change = false;
 
   Impl(const Content &game, const std::filesystem::path &money,
        const std::filesystem::path &tickets, unsigned seed_value)
@@ -331,7 +331,7 @@ struct Desk::Impl {
   }
 
   bool complete(Bus &bus) {
-    if (!current || mode != Mode::Easy)
+    if (!current || (mode != Mode::Easy && !automatic))
       return false;
     if (!current->issued && !printing(bus))
       issue(bus, current->ticket, true);
@@ -369,7 +369,7 @@ void Desk::stations(bool validator, bool sale) {
 }
 bool Desk::automatic() const { return impl_->automatic; }
 void Desk::automatic(bool enabled) {
-  impl_->automatic = enabled && impl_->mode == Mode::Easy;
+  impl_->automatic = enabled && impl_->mode != Mode::None;
 }
 
 std::string Desk::format(std::int64_t amount) const {
@@ -411,6 +411,8 @@ void Desk::update(float dt, Bus &bus) {
   d.collect(bus);
   if (d.automatic && d.current)
     d.complete(bus);
+  else if (d.current && d.current->issued && d.mode == Mode::Easy)
+    d.change(bus);
 }
 
 void Desk::event(std::string_view kind, std::string_view name) {
