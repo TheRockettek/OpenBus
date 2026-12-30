@@ -74,7 +74,7 @@ constexpr Item items[]{
     {3, A::Map, "Overhead map", "{map}",
      "Look down on the route, vehicles and surroundings."},
     {3, A::Free, "Free camera", "{free-camera}",
-     "Move independently of the bus. Look around with the right mouse button."},
+     "Fly even when paused. Drag to look around. Select again to return."},
     {3, A::PrevView, "Previous viewpoint", "{camera-previous}",
      "Step back one camera position."},
     {3, A::NextView, "Next viewpoint", "{camera-next}",

@@ -61,12 +61,22 @@ struct Cameras {
                InteriorCameraTransition::Clock::time_point now=InteriorCameraTransition::Clock::now());
     void rotate(float dx,float dy);
     void zoom(float steps);
-    void fly(Point3 movement);
+    void toggle_free(const Session&);
+    void fly(Point3 input,float seconds,int speed,bool boost);
     void prepare_exterior(const Session& s,float aspect);
     render::Camera camera(const Session& s,float aspect,float fraction=1,
                           InteriorCameraTransition::Clock::time_point now=InteriorCameraTransition::Clock::now()) const;
     bool inside() const {return view==View::Cab || view==View::Passenger;}
 private:
+    struct ReturnView {
+        View view;
+        float yaw,pitch,fov_offset,distance;
+        Point3 map_offset;
+        std::optional<std::uint32_t> observed;
+        std::optional<unsigned> framed_reset;
+        bool manual_orbit;
+    };
+    std::optional<ReturnView> return_view;
     std::optional<InteriorCameraTransition> interior_transition;
     vehicle::Camera interior_pose(const Session&, InteriorCameraTransition::Clock::time_point) const;
     std::optional<ReferenceView> reference;

@@ -1530,11 +1530,6 @@ void Presentation::player(render::Frame &f, float dt, float fraction,
         motion.counter = actor_local(rider.transform(),
                                      target ? target->position
                                             : layout.ticket_sale->position);
-        const auto &spec = sim.bus->spec();
-        if (!rider.section && spec.default_camera < spec.driver_cameras.size())
-          motion.gaze =
-              actor_local(rider.transform(),
-                          spec.driver_cameras[spec.default_camera].position);
       }
       if (rider.link < layout.links.size())
         motion.room = layout.links[rider.link].room_height;

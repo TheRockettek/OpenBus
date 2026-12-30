@@ -277,6 +277,12 @@ void Cameras::select(View value, const Session &s,
     next = InteriorCameraTransition{
         interior_pose(s, now), now,
         std::chrono::milliseconds(s.options.camera_transition_ms)};
+  if (value == View::Free && view != View::Free)
+    return_view =
+        ReturnView{view,       yaw,      pitch,        fov_offset,  distance,
+                   map_offset, observed, framed_reset, manual_orbit};
+  else if (value != View::Free)
+    return_view.reset();
   view = value;
   interior_transition = next;
   reference.reset();
@@ -397,12 +403,36 @@ Cameras::interior_pose(const Session &s,
              ? interior_transition->sample(target, now)
              : target;
 }
-void Cameras::fly(Point3 motion) {
-  if (view != View::Free)
+void Cameras::toggle_free(const Session &s) {
+  if (view != View::Free) {
+    select(View::Free, s);
     return;
-  free_position +=
-      aim(yaw, pitch) * motion.z +
-      Point3{std::cos(yaw) * motion.x, motion.y, -std::sin(yaw) * motion.x};
+  }
+  const auto previous = return_view;
+  select(previous ? previous->view : View::Exterior, s);
+  if (previous) {
+    yaw = previous->yaw;
+    pitch = previous->pitch;
+    fov_offset = previous->fov_offset;
+    distance = previous->distance;
+    map_offset = previous->map_offset;
+    observed = previous->observed;
+    framed_reset = previous->framed_reset;
+    manual_orbit = previous->manual_orbit;
+  }
+}
+
+void Cameras::fly(Point3 input, float seconds, int speed, bool boost) {
+  if (view != View::Free || reference || seconds <= 0)
+    return;
+  // Normalize in world space because pitched forward and vertical can overlap.
+  const auto motion =
+      aim(yaw, pitch) * input.z +
+      Point3{std::cos(yaw) * input.x, input.y, -std::sin(yaw) * input.x};
+  const float magnitude = length(motion);
+  if (magnitude > .0001f)
+    free_position += motion * (seconds * static_cast<float>(speed) *
+                               (boost ? 40.f / 9.f : 1.f) / magnitude);
 }
 
 render::Camera

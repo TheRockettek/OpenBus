@@ -1601,6 +1601,24 @@ void addressing(Device& device) {
     device.render(frame);
     image=device.capture();
     check(pixel(image,240,150,1)>215 && pixel(image,240,150,0)<20,"ground-map alignment and no duplicate lamp");
+    {
+        auto marked=frame;
+        auto asphalt=horizontal(3,0);
+        asphalt->materials.front().diffuse={.1f,.1f,.1f,1};
+        marked.draws.front().mesh=asphalt;
+        device.render(marked);
+        const auto road=device.capture();
+        auto paint=ground;
+        paint.mesh=horizontal(.35f,.01f);
+        paint.source={Layer::Scenery,22};
+        marked.draws.push_back(paint);
+        device.render(marked);
+        const auto arrows=device.capture();
+        check(pixel(arrows,240,150,1)>pixel(road,240,150,1)+80 &&
+              pixel(arrows,240,150,0)<20 &&
+              pixel(arrows,300,150,1)==pixel(road,300,150,1),
+              "scenery paint stays brighter than asphalt under the same baked lamp");
+    }
     frame.lights.push_back({{0,2,4},{0,0,1},12,false});
     device.render(frame);
     check(pixel(device.capture(),240,150,2)>170,"vehicle light still affects baked ground");

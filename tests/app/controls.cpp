@@ -22,6 +22,19 @@ struct Tester:Rig {
         check(!ui.frozen(),"close help");
         key(SDL_SCANCODE_P);advance(10);
         check(sim.frame==0 && ui.paused,"pause should stop simulation");
+        const auto previous_view=scene.cameras.view;
+        key(SDL_SCANCODE_F6);
+        const auto position=draw().camera.position;
+        scene.cameras.fly({0,1,0},.5f,10,false);
+        advance(10);
+        const auto flying=draw(800,480);
+        check(ui.paused && sim.frame==0 && scene.cameras.view==View::Free &&
+              std::abs(flying.camera.position.y-position.y-5)<.001f &&
+              std::ranges::any_of(flying.ui.items,[](const auto& item) {
+                  return item.text.contains("Return") && item.y>400;
+              }),"paused free camera moves without ticking and keeps the centre clear");
+        key(SDL_SCANCODE_F6);
+        check(ui.paused && scene.cameras.view==previous_view,"toggle returns without unpausing");
         key(SDL_SCANCODE_P);
         key(SDL_SCANCODE_F2);
         auto view=draw();
@@ -1450,7 +1463,7 @@ int main(int argc,char** argv) try {
         auto remap=o;
         remap.controls=fs::path(argv[2]).concat(".controls");
         std::ofstream(remap.controls)<<"OMSI_NATIVE_CONTROLS 1\nkey K auto-drive 2\n"
-            "key U parking 0\nkey F1 cab 0\nkey \"Left Shift\" engine 1\nkey S none 0\n";
+            "key U parking 0\nkey F1 cab 0\nkey \"Left Shift\" engine 1\nkey S view 0\nkey F11 free-camera 0\n";
         Tester mapped(remap,window.get());
         check(mapped.ui.hints.format("{drive} {parking} {engine} {brake} {help} {cab}")==
                 "Ctrl+K U Left Shift Down Unbound F1","automatic aliases, chords, fallback and self modifiers");
@@ -1459,6 +1472,17 @@ int main(int argc,char** argv) try {
             return item.text.contains("Ctrl+K   Drive") && item.text.contains("U   Release brake") &&
                    item.text.contains("Ctrl+F1   Devices") && !item.text.contains("Space");
         }),"departure prompt resolves the driving profile");
+        mapped.key(SDL_SCANCODE_F11);
+        mapped.key(SDL_SCANCODE_F11,false);
+        mapped.key(SDL_SCANCODE_S);
+        mapped.key(SDL_SCANCODE_S,false);
+        check(mapped.scene.cameras.view==View::Free,"flight captures mapped view shortcut");
+        mapped.ui.paused=true;
+        mapped.key(SDL_SCANCODE_F11);
+        mapped.key(SDL_SCANCODE_F11,false);
+        check(mapped.ui.paused && mapped.scene.cameras.view!=View::Free,
+              "mapped free camera returns while paused");
+        mapped.ui.paused=false;
         mapped.ui.help=true;
         const auto help=mapped.draw();
         check(std::ranges::any_of(help.ui.items,[](const auto& i){return i.text=="Ctrl+K / 2 / 3";}),

@@ -8,6 +8,8 @@ Owns native/app/ and its unlisted descendants.
 
 ## Local Contracts
 
+- After static tile assembly, give flat scenery paint close to the road or terrain the ground lighting path without shadow casting. Preserve scenery identity, complexity, `[nomaplighting]` and the physical surface index.
+
 Keep simulation ticks independent of render time. Document option defaults in help and preserve old journey readers.
 
 - Generate text textures at authored dimensions up to 16,384 pixels per axis and 16 Mi pixels total. Retain the authored material for invalid specifications, with one warning per model and text slot. Record journey preparation exceptions in the diagnostic log as well as the menu feedback.
@@ -97,6 +99,8 @@ Keep simulation ticks independent of render time. Document option defaults in he
 - Terrain cache stores only compiled ground vertices under the user state folder in terrain-v1. Match exact grid and width bytes, verify the payload, replace atomically and rebuild on a miss. Keep live layer bindings and bypass the disk cache for editor projects. Change the cache version for vertex layout or algorithm changes.
 
 ## Work Guidance
+
+- Toggle free flight with the active `free-camera` shortcut or camera menu. Restore the previous view and lens on return. Use presentation time for normalized movement while running or paused, with Interface speed and Shift boost. Reserve WASD and T/Y during flight ahead of bus bindings, preserve pause and camera toggles, and keep idle paused views event-driven.
 
 - Resolve driving shortcuts from the active keyboard profile after loading and applying bindings. Use available native fallbacks, account for exact modifiers and suppressed defaults, and keep SDL out of portable UI code.
 - Enable the driving overlay by default. Keep independent elements, nine anchors, pixel offsets, 32 px default edge padding, optional mirror avoidance and configurable templates in Settings > Interface. Persist layout changes in the native preferences draft. Keep simulation values read-only and derive editor and runtime positions from the same bounds.

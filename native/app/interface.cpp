@@ -1069,7 +1069,14 @@ void Interface::draw(render::Frame &f, const Session &s,
     c.box(c.w / 2 - 165, c.h - 108, 330, 35, theme::hud);
     c.text(c.w / 2 - 149, c.h - 100, 14, hover, theme::accent, 296);
   }
-  if (paused && !menu && !help) {
+  if (paused && !menu && !help && scene.cameras.view == View::Free) {
+    if (s.options.ui) {
+      const auto label =
+          hints.format("Paused    {free-camera} Return    {pause} Resume");
+      c.box(16, c.h - 48, 332, 32, theme::hud);
+      c.text(26, c.h - 41, 14, label, theme::text, 312);
+    }
+  } else if (paused && !menu && !help) {
     c.box(c.w / 2 - 119, c.h / 2 - 33, 238, 66, theme::hud);
     c.text(c.w / 2 - 92, c.h / 2 - 14, 20,
            hints.format("Paused    {pause} to drive"), theme::text, 186);

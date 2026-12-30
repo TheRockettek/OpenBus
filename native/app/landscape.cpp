@@ -39,6 +39,35 @@ std::vector<assets::Instance> default_sample(const assets::Model &model) {
   static const Numbers summer{{"sommerhalbjahr", 1}};
   return model.info().summer_only ? model.instances(summer) : model.instances();
 }
+// Some maps place paint as a separate flat scenery mesh. Test the placed
+// centre against the completed deck so bridges and tilted roads work too.
+bool ground_decal(const render::Draw &draw, const Region &region,
+                  const TerrainMap &map) {
+  if (draw.source.layer != render::Layer::Scenery || !draw.receives_map_light ||
+      !draw.mesh || draw.mesh->vertices.empty() ||
+      draw.world.vector({0, 1, 0}).y < .9f)
+    return false;
+  auto lo = draw.mesh->vertices.front().position;
+  auto hi = lo;
+  for (const auto &vertex : draw.mesh->vertices) {
+    const auto p = vertex.position;
+    if (std::abs(p.y - lo.y) > .01f)
+      return false;
+    lo.x = std::min(lo.x, p.x);
+    lo.z = std::min(lo.z, p.z);
+    hi.x = std::max(hi.x, p.x);
+    hi.z = std::max(hi.z, p.z);
+  }
+  const auto p = draw.world.point((lo + hi) * .5f) - region.origin;
+  // Allow the small offset authors use to avoid depth fighting.
+  constexpr float clearance = .15f;
+  if (const auto road = region.tile.surfaces.sample(p.x, p.z, p.y))
+    return std::abs(p.y - road->elevation) <= clearance;
+  return p.x >= 0 && p.z >= 0 && p.x <= region.width && p.z <= region.width &&
+         std::abs(p.y - map.sample(region.tile.index, p.x, p.z).elevation) <=
+             clearance;
+}
+
 void static_mesh(Region &region, Mesh &mesh, bool ground) {
   if (mesh.parts.empty() || mesh.indices.empty())
     return;
@@ -240,8 +269,13 @@ struct Landscape::Assembly {
     if (options.scene) {
       static_mesh(region, region.tile.roads, true);
       static_mesh(region, region.tile.water_mesh, false);
-      for (auto &draw : region.geometry)
+      for (auto &draw : region.geometry) {
+        if (ground_decal(draw, region, map)) {
+          draw.ground = true;
+          draw.casts_shadow = false;
+        }
         draw.freeze_materials();
+      }
       // Animated placements are absent from the static mesh scan. Keep
       // distinct files from the default sample without predicting a phase.
       std::set<const assets::Model *> visited;

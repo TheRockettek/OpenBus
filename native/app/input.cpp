@@ -10,6 +10,9 @@ namespace openbus::app {
 namespace {
 using Action = vehicle::Action;
 using Gear = vehicle::Gear;
+constexpr std::array flight_keys{SDL_SCANCODE_W, SDL_SCANCODE_A,
+                                 SDL_SCANCODE_S, SDL_SCANCODE_D,
+                                 SDL_SCANCODE_T, SDL_SCANCODE_Y};
 float deadzone(float raw) {
   const auto value = std::clamp((std::abs(raw) - .1f) / .9f, 0.f, 1.f);
   return std::copysign(value, raw);
@@ -890,7 +893,7 @@ void Input::key(SDL_Scancode code, bool down) {
     return;
   case SDL_SCANCODE_F6:
     ui.mouse.enable(false);
-    cams.select(View::Free, sim);
+    cams.toggle_free(sim);
     return;
   case SDL_SCANCODE_O:
     if (!sim.scripted_drive()) {
@@ -1411,6 +1414,16 @@ void Input::event(const SDL_Event &e) {
     lesson();
     return;
   }
+  // Imported profiles can bind S to a view switch and W to wipers. Capture
+  // only flight presses. Releases must still reach earlier bus actions.
+  if (type == SDL_EVENT_KEY_DOWN && scene.cameras.view == View::Free &&
+      !ui.modal() && !ui.live_panel() &&
+      !(e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
+      std::ranges::find(flight_keys, e.key.scancode) != flight_keys.end()) {
+    const auto action = devices.keyboard_action(e.key.scancode, e.key.mod);
+    if (action != "free-camera" && action != "pause")
+      return;
+  }
   if (ui.lesson.open()) {
     bool handled = false;
     devices.handle(e, [&](auto action, bool down) {
@@ -1425,7 +1438,9 @@ void Input::event(const SDL_Event &e) {
   } else if ((!ui.frozen() && !ui.live_panel()) ||
              (type == SDL_EVENT_KEY_DOWN && ui.paused && !ui.live_panel() &&
               !ui.modal() &&
-              devices.keyboard_action(e.key.scancode, e.key.mod) == "pause") ||
+              (devices.keyboard_action(e.key.scancode, e.key.mod) == "pause" ||
+               devices.keyboard_action(e.key.scancode, e.key.mod) ==
+                   "free-camera")) ||
              type == SDL_EVENT_KEY_UP || type == SDL_EVENT_JOYSTICK_BUTTON_UP) {
     if (devices.handle(e,
                        [&](auto action, bool down) { mapped(action, down); }))
@@ -1626,12 +1641,40 @@ void Input::event(const SDL_Event &e) {
   }
 }
 
+Point3 Input::flight_direction() const {
+  if (scene.cameras.view != View::Free || ui.modal() || ui.live_panel() ||
+      SDL_GetKeyboardFocus() != window)
+    return {};
+  const auto mods = SDL_GetModState();
+  if (mods & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))
+    return {};
+  const auto *keyboard = SDL_GetKeyboardState(nullptr);
+  const auto held_key = [&](SDL_Scancode code) {
+    const auto action = devices.keyboard_action(code, mods);
+    return keyboard[code] && action != "free-camera" && action != "pause";
+  };
+  return {float(held_key(SDL_SCANCODE_D)) - float(held_key(SDL_SCANCODE_A)),
+          float(held_key(SDL_SCANCODE_T)) - float(held_key(SDL_SCANCODE_Y)),
+          float(held_key(SDL_SCANCODE_W)) - float(held_key(SDL_SCANCODE_S))};
+}
+
+// Camera translation uses presentation time, including while the bus is paused.
+void Input::flight(float seconds) {
+  if (scene.cameras.view == View::Free)
+    scene.cameras.fly(flight_direction(), seconds,
+                      sim.options.free_camera_speed,
+                      (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+}
+
 vehicle::Controls Input::controls(float dt) {
   const auto *keyboard = SDL_GetKeyboardState(nullptr);
   auto keys = [&](SDL_Scancode k) {
     return keyboard[k] && !devices.assigned(k);
   };
-  const auto physical = devices.values(!ui.live_panel());
+  const auto physical = devices.values(
+      !ui.live_panel(), scene.cameras.view == View::Free
+                            ? std::span<const SDL_Scancode>(flight_keys)
+                            : std::span<const SDL_Scancode>{});
   if (lever && sim.state().clutch > .8f) {
     shift(*lever);
     lever.reset();
@@ -1644,12 +1687,6 @@ vehicle::Controls Input::controls(float dt) {
   };
   auto &cams = scene.cameras;
   const bool free = cams.view == View::Free;
-  if (free && !ui.live_panel()) {
-    auto v = Point3{float(keys(SDL_SCANCODE_D)) - float(keys(SDL_SCANCODE_A)),
-                    float(keys(SDL_SCANCODE_T)) - float(keys(SDL_SCANCODE_Y)),
-                    float(keys(SDL_SCANCODE_W)) - float(keys(SDL_SCANCODE_S))};
-    cams.fly(v * (dt * (keys(SDL_SCANCODE_LSHIFT) ? 40 : 9)));
-  }
   if (gamepad && !ui.live_panel())
     cams.rotate(axis(SDL_GAMEPAD_AXIS_RIGHTX) * dt * 2,
                 axis(SDL_GAMEPAD_AXIS_RIGHTY) * dt * 2);

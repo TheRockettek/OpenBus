@@ -685,8 +685,10 @@ void setting_profiles() {
     speed_profile.apply(metric);
     check(Options{}.speed_units==0 && speed_profile.values.speed_units==1 && metric.speed_units==2,
           "speed unit preference round trip and explicit override");
-    auto smooth=Options::parse(std::to_array<std::string_view>({"--camera-transition","400"}));
+    auto smooth=Options::parse(std::to_array<std::string_view>({"--camera-transition","400","--free-camera-speed","16"}));
     Preferences::current(smooth).save(content,saved);
+    check(Options{}.free_camera_speed==9 && Preferences::read(saved).values.free_camera_speed==16,
+          "free camera speed defaults and persistence");
     check(Options{}.camera_transition_ms==0 && Preferences::read(saved).values.camera_transition_ms==400,
           "interior camera transition is optional and persists");
     const auto map_options=Options::parse(std::to_array<std::string_view>({
@@ -1781,6 +1783,21 @@ void automatic_contacts() {
         cameras.select(View::Exterior,sim);
         cameras.select(View::Cab,sim);
         sim.options.camera_transition_ms=0;
+        cameras.rotate(.3f,.1f);
+        cameras.zoom(2);
+        const auto cab=cameras.camera(sim,1);
+        cameras.toggle_free(sim);
+        const auto origin=cameras.free_position;
+        cameras.fly({1,1,1},.5f,16,false);
+        check(close(length(cameras.free_position-origin),8.f),"diagonal flight respects speed");
+        const auto moved=cameras.free_position;
+        cameras.fly({0,1,0},.25f,9,true);
+        check(close(cameras.free_position-moved,{0,10,0}),"boosted vertical flight");
+        cameras.toggle_free(sim);
+        const auto back=cameras.camera(sim,1);
+        check(cameras.view==View::Cab && close(cab.position,back.position) &&
+              close(cab.forward,back.forward) && close(cab.vertical_fov,back.vertical_fov),
+              "free flight restores the selected cab orientation and zoom");
     }
     check(previous_progress>.9f &&
           std::ranges::any_of(phases,[](const auto& phase){return phase.starts_with("Loading tile 1 of ");}) &&
@@ -2118,11 +2135,19 @@ void streamed_regions() {
             }
         }
     )";
+    std::ofstream(scenery/"paint.sco")<<"[mesh]\npaint.x\n";
+    std::ofstream(scenery/"unlit.sco")<<"[nomaplighting]\n[mesh]\npaint.x\n";
+    std::ofstream(scenery/"model/paint.x")<<R"(xof 0302txt 0032
+        Mesh paint {3; 0;0;0;, 1;0;0;, 0;0;1;; 1;3;0,2,1;;}
+    )";
     std::ofstream(scenery/"building.sco") << "[groups]\n1\nBuildings\n[mesh]\nmarker.x\n";
     std::ofstream(scenery/"lamp.sco")
         <<"[mesh]\nmarker.x\n[interiorlight]\nrw_flash\n2\n255\n230\n200\n1\n0\n2\n";
     {
         std::ofstream objects(folder/"tile_0.map",std::ios::app);
+        objects<<"[object]\n0\nScenery/Marker/paint.sco\n22\n10\n10\n0.1\n0\n0\n0\n0\n"
+               <<"[object]\n0\nScenery/Marker/paint.sco\n23\n10\n10\n4\n0\n0\n0\n0\n"
+               <<"[object]\n0\nScenery/Marker/unlit.sco\n24\n10\n10\n0.1\n0\n0\n0\n0\n";
         objects<<"[object]\n0\nScenery/Marker/building.sco\n20\n10\n10\n10\n0\n0\n0\n0\n";
         objects<<"[object]\n0\nScenery/Marker/marker.sco\n21\n10\n12\n10\n0\n0\n0\n0\n";
     }
@@ -2148,6 +2173,14 @@ void streamed_regions() {
     scene.stream({10,10,10});
     check(scene.loaded.size()==1 && scene.loaded.contains(0),
           "initial demand loads only the nearby region");
+    const auto& initial=scene.loaded.at(0);
+    for(unsigned id : {21u,22u,23u,24u}) {
+        const auto draw=std::ranges::find(initial.geometry,id,&render::Draw::placement);
+        check(draw!=initial.geometry.end() && draw->source.layer==render::Layer::Scenery &&
+              draw->ground==(id==22) && (id!=22 || !draw->casts_shadow),
+              "only flush, flat scenery receiving map light uses ground shading");
+    }
+    check(initial.tile.surfaces.size()==0,"paint never adds a physical road surface");
     check(scene.loaded.at(0).buildings.size()==1 &&
           close(scene.loaded.at(0).buildings.front().maximum-scene.loaded.at(0).buildings.front().minimum,{1,1,1}),
           "minimap bounds include building classification and exclude generic scenery");

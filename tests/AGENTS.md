@@ -18,7 +18,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Verify generated LOD reduction, preserved material sections and valid compact indices, shared variant ownership, authored and transparent exclusion, independent mirror selection, hysteresis, preference round trips and exact restoration to Vanilla. Exercise selected geometry on both Vulkan submission paths, including frozen setting changes and retained original-section, resident and compute commands.
 - Verify interior camera transition preference persistence, Vanilla snap, smooth midpoint, shortest angular interpolation, exact endpoints, interruption from the current pose and cab-to-passenger transitions using explicit monotonic sample times.
 - Host contact regression exercises manual impact, AUTO passage through the same wall, and manual takeover with a second impact. Check surface sampling, contact counters, script triggers and retained collision preference.
-- Verify rotary headlight toggling across both authored detents, buyer gaze cache identity and bounded pitch, and road vehicle gloss against the same scenery material in both Vulkan paths.
+- Verify rotary headlight toggling across both authored detents, buyer head and hand alignment with payment and change positions, and road vehicle gloss against the same scenery material in both Vulkan paths.
 - Host checks cover speed unit preferences, explicit CLI overrides, authored metric and imperial limits, nearest-five speed-limit labels, and independent free backlight texture replacement.
 - Host driving-assist coverage verifies default-off preferences and CLI overrides, steering cancellation and hazards, heating and window hysteresis, passenger lighting across day and night, scheduled passenger door opening and completed exchange closure, and version 14 journal replay.
 - Check authored help-arrow visibility independently of F8 and overlay visibility, quick Aids action toggling, editor-helper exclusion, placement transforms, shadow exclusion and toggling on a reused frame without streaming again.
@@ -110,6 +110,10 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Run native Linux and Windows presets. Include the Linux headless sanitizer preset in CI, with sanitizer errors treated as test failures. Skip only unavailable platform-specific fixtures and record the missing capability.
 
 ## Verification
+
+- Test free camera speed persistence, normalized travel, boost and view restoration. Installed controls cover remapped toggles, conflicting shortcuts and the paused overlay. Check that excluded keyboard controls leave physical pedals available.
+
+- Keep the host placement check for ground paint, elevated copies, non-flat props and lighting opt-outs. Both display paths compare white scenery paint against asphalt under a baked lamp.
 
 - `ctest --preset desktop --output-on-failure`
 - `ctest --preset windows-clang-desktop --output-on-failure` and `ctest --preset windows-clang-headless --output-on-failure`

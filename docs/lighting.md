@@ -82,6 +82,17 @@ The host caches the selected scattered cloud sheet and samples it under the sun 
 
 The [world shader](../native/render/diligent/shaders/surface.frag) multiplies overhead by the positive vertical normal component and directional light by the positive solar incidence and shadow visibility. It adds the applicable local lamps and baked ground lighting before applying the colour transfer. For sampled weather, clamp this sum into [0, 1], then raise it to 2.2 before multiplying by linear albedo. A switched material light map operates on the display-space sum before this conversion. Synthetic frames without light curves already supply linear coefficients. The sky uses a separate sRGB output transfer and keeps the night panorama down to the horizon.
 
+## Road markings at night
+
+Some maps place arrows as separate scenery objects. When these miss the baked street lighting, they can appear darker than the asphalt outside the headlight beam. OpenBus now applies the same ground lighting as the road and suppresses shadows cast by the paint. Headlights still add light locally. This happens automatically and leaves collision geometry and scenery visibility settings unchanged.
+
+The check covers static scenery meshes whose vertices lie within 1 cm of the first vertex's local height and whose local up axis remains near vertical. The mesh bounds centre must be within 15 cm of a road surface on its tile, or terrain where no road is found. Raised, animated or irregular markings may still use ordinary scenery lighting. `[nomaplighting]` remains authoritative.
+
+For a night comparison, use `--time 23:00 --no-ui --no-traffic --size 960x600` with either view below. Compare the arrows with the adjoining lane stripes, then repeat with `--place -11 25 139 194 156 --auto-lights --frames 12` replacing the Grande Porto placement.
+
+- `--map "Grande Porto 2022" --place -11 25 140 193 156 --look-at tile -11 25 140 88 190 145 78 179 45`
+- `--map Lipawa --place 0 1 150 150 0 --look-at tile 0 1 181 84 -34 196 70 -34 52`
+
 ## Tests and remaining differences
 
 ```sh

@@ -102,6 +102,7 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--vsync`, `--no-vsync` | Enabled by default | **Graphics → VSync** synchronizes presentation with the display refresh. Changes apply when accepted and are saved with the graphics preferences. Bounded runs and benchmarks remain uncapped |
 | `--mirrors`, `--no-mirrors` | Enabled by default | Live, non-recursive cab cameras where supported. Disabling removes their scheduled secondary views |
 | `--speed-units auto\|mph\|km/h` | Auto by default | **Interface → Speed units** selects the units used by native speed displays and speed-limit indicators. Auto counts authored spline and junction speed limits across the map. Values such as 32 and 48 km/h favour mph when they predominate. Speed-limit signs round to the nearest five in either unit. |
+| `--free-camera-speed N` | 1 to 50 m/s, default 9 | **Interface / Free camera speed** sets normal travel speed. Shift boosts the default to 40 m/s. The speed applies while paused too. |
 | `--camera-transition MS` | 0–1000 ms, default 0 | **Interface → Interior camera transition** eases between cab and passenger viewpoints in vehicle-local coordinates. Zero retains instant switching |
 | `--min-object-size R` | 0–0.2, default 0 | Main view minimum bound diameter-to-distance ratio, with a gradual fade down to the cutoff |
 | `--min-mirror-object-size R` | 0–0.2, default 0 | Independent reflected object ratio and fade |

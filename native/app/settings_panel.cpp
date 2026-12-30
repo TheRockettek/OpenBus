@@ -37,11 +37,11 @@ SettingsTab tab_for(const Preference &field) {
   if (std::ranges::find(effects, field.name) != effects.end())
     return SettingsTab::Effects;
   constexpr std::array interface_fields{
-      "driving-aids",      "hud-padding-x", "hud-padding-y",
-      "hud-avoid-mirrors", "ui-scale",      "minimap-3d",
-      "minimap-buildings", "baked-minimap", "panini",
-      "panini-squeeze",    "route-markers", "speed-units",
-      "camera-transition"};
+      "driving-aids",      "hud-padding-x",    "hud-padding-y",
+      "hud-avoid-mirrors", "ui-scale",         "minimap-3d",
+      "minimap-buildings", "baked-minimap",    "panini",
+      "panini-squeeze",    "route-markers",    "speed-units",
+      "camera-transition", "free-camera-speed"};
   if (std::ranges::find(interface_fields, field.name) != interface_fields.end())
     return SettingsTab::Interface;
   if (field.name.contains("mirror"))

@@ -83,6 +83,9 @@ key "Left Shift" auto-drive 1
     key.key.scancode=SDL_SCANCODE_KP_8;
     check(devices.handle(key,signal) && devices.values().throttle==1.f,
           "imported continuous key overrides the analog pedal");
+    constexpr std::array captured{SDL_SCANCODE_KP_8};
+    check(std::abs(devices.values(true,captured).throttle-.5f)<.001f,
+          "camera capture excludes held keyboard input but keeps pedals");
     key.type=SDL_EVENT_KEY_UP; key.key.down=false; key.key.mod=SDL_KMOD_CTRL;
     check(devices.handle(key,signal) && has("throttle-"),
           "release retains the originally pressed action despite modifier change");

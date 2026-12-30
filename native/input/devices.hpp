@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 #include <functional>
 #include <memory>
+#include <span>
 
 namespace openbus::input {
 
@@ -43,7 +44,7 @@ public:
     const std::vector<std::string>& warnings() const {return issues;}
     const Device* mapping(std::size_t port) const;
     std::size_t edit_device(std::size_t port,Profile& draft) const;
-    Values values(bool with_keys=true) const;
+    Values values(bool with_keys=true, std::span<const SDL_Scancode> excluded={}) const;
     bool assigned(SDL_Scancode code) const;
     std::string_view keyboard_action(SDL_Scancode,SDL_Keymod) const;
     bool handle(const SDL_Event& e,const Signal&);

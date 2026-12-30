@@ -245,7 +245,7 @@ The desktop uses SDL physical scancodes. On a non-US keyboard, punctuation and l
 | F2 / F3 / F4 | Driver, exterior, passenger |
 | F5 or M | Toggle overhead and exterior |
 | Shift + F5 | Find, follow or take over a scheduled bus |
-| F6 | Free camera, initially behind the vehicle |
+| F6 | Toggle free flight behind the vehicle and return to the previous view. Imported profiles may use F11. See **Camera → Free camera** for the active shortcut. |
 | Left / right bracket | Cycle cab or passenger viewpoints, or rotate an exterior camera |
 | C | Recentre the current camera |
 | F7 | Save a native journey |
@@ -263,7 +263,7 @@ The desktop uses SDL physical scancodes. On a non-US keyboard, punctuation and l
 | Left drag outside the cab | Rotate an exterior or free camera. In the map view, drag to pan the ground. C centres the map on the bus |
 | Mouse wheel | Change orbit distance or field of view |
 | Left click inside | Operate the closest interactive mesh under the pointer |
-| Free camera WASD, T / Y, Left Shift | Move horizontally and forward, rise / descend, increase travel speed. Arrow keys still control the vehicle. |
+| Free camera WASD, T / Y, Shift | Fly along the sight line, strafe, rise / descend and boost. Drag to look and use the wheel to zoom. Flight works while paused. Arrow keys still control the bus when running. |
 
 In the cab the pointer uses the rendered camera's ray and animated control meshes. Hover labels reflect authored event names. A press invokes the control event. Release requests its `_off` companion. An authored clickable surface needs a trigger and a readable mesh. The substitute cab supplies its own limited set of native controls. The ray tests nearby interactive triangles only, so a decorative panel can hide a valid target. Reposition the camera if an expected switch is hard to reach.
 

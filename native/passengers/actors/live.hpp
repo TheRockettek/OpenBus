@@ -24,7 +24,6 @@ struct Movement {
     float phase=0, room=2.5f, seat=.46f, steer=0;
     Wheel wheel{};
     Point3 counter{}; // buyer-local point measured from the floor
-    Point3 gaze{}; // driver eye position in the same coordinates
 };
 
 // CPU geometry is immutable and shared. To reconstruct this frame on a

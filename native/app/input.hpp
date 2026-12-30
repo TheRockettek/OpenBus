@@ -56,6 +56,8 @@ public:
     void update_cursor();
     void draw_setup(render::Frame&);
     void settings_controls();
+    Point3 flight_direction() const;
+    void flight(float seconds);
     vehicle::Controls controls(float dt);
     const input::Devices& controllers() const {return devices;}
 };

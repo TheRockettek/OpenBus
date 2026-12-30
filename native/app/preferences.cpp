@@ -316,6 +316,9 @@ constexpr Preference fields[] = {
      &O::route_markers, 0, 1, 1},
     {"speed-units", "Speed units", "Auto uses authored spline speed limits.",
      display, &O::speed_units, 0, 2, 1},
+    {"free-camera-speed", "Free camera speed",
+     "Travel speed in metres per second. Hold Shift to fly faster.", display,
+     &O::free_camera_speed, 1, 50, 1},
     {"camera-transition", "Interior camera transition",
      "Smoothly move between cab and passenger viewpoints. Vanilla snaps "
      "instantly.",
@@ -434,6 +437,8 @@ void Preference::change(Options &o, int direction) const {
 std::string Preference::display(const Options &o) const {
   if (name == "speed-units")
     return o.speed_units == 1 ? "mph" : o.speed_units == 2 ? "km/h" : "Auto";
+  if (name == "free-camera-speed")
+    return std::to_string(o.free_camera_speed) + " m/s";
   if (name == "camera-transition")
     return o.camera_transition_ms
                ? std::to_string(o.camera_transition_ms) + " ms"

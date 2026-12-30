@@ -410,6 +410,8 @@ struct Ride {
   std::string sweep_phase, sweep_metrics_text;
 
   bool static_menu() const {
+    if (ui.paused && !chooser && length(input.flight_direction()) > 0)
+      return false;
     return ui.frozen() && !ui.configuring && !ui.inspector.open() &&
            (!ui.timings.visible || chooser || ui.menu);
   }
@@ -1470,6 +1472,8 @@ int desktop(Options options) {
         auto &fps = ride->ui.fps;
         fps = fps > 0 ? .92f * fps + .08f * instant : instant;
       }
+      if (!ride->chooser)
+        ride->input.flight(static_cast<float>(seconds));
       if (!ride->ui.frozen()) {
         accumulator += seconds;
         while (accumulator >= .02) {

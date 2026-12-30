@@ -51,7 +51,7 @@ A mint row is ready to use. An amber row has a warning or needs confirmation. Wh
 | Service | Automatic ticket sales, Driving report, Automatic driver, Return to lesson | Toggle [ticket operation](ticketing.md), inspect the [report](drivers.md), switch the route driver or resume [practice](tutorials.md). |
 | Vehicle | Doors and body, Heating and wipers, Maintenance | Use the live [cab controls](cab.md) or the paused [workshop](workshop.md). The two live panels support vehicle-specific equipment. |
 | Vehicle | Equipment guide, Articulated joints, Mouse driving | Check hardware support, cycle [joint instruments](articulation.md) or switch the pointing device to driving controls. |
-| Camera | Driver seat, Passenger seat, Outside view, Overhead map, Free camera | Select a view. Selecting Outside view also releases the camera from a followed bus. Selecting the map again recenters it. |
+| Camera | Driver seat, Passenger seat, Outside view, Overhead map, Free camera | Select a view. Selecting Outside view also releases the camera from a followed bus. Selecting the map again recenters it. Free camera toggles between independent flight and the previous view, preserving its angle and zoom. |
 | Camera | Previous viewpoint, Next viewpoint, Reset direction | Cycle viewpoints in a camera mode or reset its direction. |
 | World | Date and weather, Map text list, Entry points | Edit [conditions](conditions.md), examine labeled placements or reset to a map start. |
 | World | Shadows, Live mirrors, Driving information | Change the current rendering options. A separate [layer mask](inspector.md) may still suppress a feature. |
@@ -79,7 +79,7 @@ The list comes from the object instances on loaded map tiles, including active c
 
 Each distinct nonempty value takes one row. Matching is exact when building the index. Two strings that differ in case or spaces occupy distinct rows. The search box uses the looser case rules described above. The loader visits tile indices in ascending order, then object order, then slot order. If both sides of one physical sign have the same value they contribute one location. The same value on other placements adds more locations, retaining visit order.
 
-The row gives the tile coordinates and the number of matching placements. Use **Left / Right** or the two arrows above the list to change the occurrence. The footer gives the definition filename and object ID. Enter puts the free camera near the selected placement and pauses the drive. This changes the viewpoint without teleporting the vehicle. It uses the placement origin, so the visible face may be above, beside or behind the initial sight line. Turn with a right drag. Use **P** to allow free movement and to resume simulation time. Use **F3** to return to the bus. If securing the bus matters, apply the parking brake before leaving the cab.
+The row gives the tile coordinates and the number of matching placements. Use **Left / Right** or the two arrows above the list to change the occurrence. The footer gives the definition filename and object ID. Enter puts the free camera near the selected placement and pauses the drive. This changes the viewpoint without teleporting the vehicle. It uses the placement origin, so the visible face may be above, beside or behind the initial sight line. Turn with a right drag. Fly while paused or use **P** to resume simulation time. Select **Free camera** again to return to your previous view. If securing the bus matters, apply the parking brake before leaving the cab.
 
 ### Export and trace an occurrence
 

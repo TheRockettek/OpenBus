@@ -5,7 +5,6 @@
 #include <limits>
 #include <list>
 #include <map>
-#include <numbers>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -57,10 +56,8 @@ struct Key {
       const auto hands = m.wheel.grips(static_cast<float>(steering) / 32);
       left = Target(hands[0]);
       right = Target(hands[1]);
-    } else if (role == Role::Buyer) {
+    } else if (role == Role::Buyer)
       right = Target(m.counter);
-      left = Target(m.gaze);
-    }
   }
 
   Pose evaluate(const Rig &rig) const {
@@ -75,23 +72,11 @@ struct Key {
     if (role == Role::Buyer) {
       a.target = right.point();
       if (a.target.z > 0 && a.target.y > .2f) {
-        a.reach = true;
+        a.look = a.reach = true;
         a.right_handed = a.target.x >= -.08f;
       }
     }
     auto pose = rig.activity(a);
-    if (role == Role::Buyer && left.y > 0) {
-      constexpr float degrees = 180 / std::numbers::pi_v<float>;
-      const auto eyes =
-          rig.palette(pose)[9].point(rig.joints().neck + Point3{0, .13f, 0});
-      const auto direction = left.point() - eyes;
-      pose.degrees[6] = std::clamp(
-          degrees * std::atan2(direction.x, direction.z), -55.f, 55.f);
-      pose.degrees[7] = std::clamp(
-          -degrees *
-              std::atan2(direction.y, std::hypot(direction.x, direction.z)),
-          -25.f, 25.f);
-    }
     if (role == Role::Driver) {
       pose.degrees[slot(19)] = static_cast<float>(steering) * .5f;
       // Local steering targets are relative to the seat. The solver

@@ -218,7 +218,8 @@ std::string_view Devices::keyboard_action(SDL_Scancode code,
   return slot < 0 ? std::string_view{}
                   : keys[code][static_cast<std::size_t>(slot)];
 }
-Values Devices::values(bool with_keys) const {
+Values Devices::values(bool with_keys,
+                       std::span<const SDL_Scancode> excluded) const {
   Values v;
   for (const auto &slot : slots) {
     const auto &p = connected[slot.port];
@@ -235,6 +236,12 @@ Values Devices::values(bool with_keys) const {
   if (with_keys) {
     const auto *state = SDL_GetKeyboardState(nullptr);
     for (std::size_t i = 1; i < keys.size(); ++i) {
+      if (active_keys[i] < 0 && !state[i])
+        continue;
+      if (!excluded.empty() &&
+          std::ranges::find(excluded, static_cast<SDL_Scancode>(i)) !=
+              excluded.end())
+        continue;
       const auto slot = active_keys[i];
       if (slot >= 0)
         v.hold(keys[i][static_cast<std::size_t>(slot)]);
