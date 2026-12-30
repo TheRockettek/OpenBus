@@ -613,6 +613,13 @@ def test(game, build, out, desktop, berlin):
     forms = [capture(sheet, "--sheet", sheet, "--no-audio", ticks=0)[0]
              for sheet in ("new-driver", "metar", "settings-general")]
     require(len(set(forms)) == len(forms), "driver, station and assistance panels must differ")
+    editor, _ = capture("overlay-editor", "--hud-editor", "--no-audio", ticks=0)
+    require(editor not in forms, "overlay editor is distinct from the settings tabs")
+    remap = out / "hud.controls"
+    remap.write_text('OMSI_NATIVE_CONTROLS 1\nkey "K" auto-drive 2\nkey "U" parking 0\nkey "F1" cab 0\n')
+    original, _ = capture("hud-native", "--controls", "none", "--no-audio")
+    rebound, _ = capture("hud-remap", "--controls", remap, "--no-audio")
+    require(original != rebound, "remapping changes visible departure keys")
     setup, _ = capture("setup", "--menu", "--no-audio", ticks=0)
     settings, _ = capture("conditions", "--menu-page", "conditions", "--no-audio", ticks=0)
     saved, _ = capture("situations", "--menu-page", "situations", "--no-audio", ticks=0)

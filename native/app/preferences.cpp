@@ -320,6 +320,17 @@ constexpr Preference fields[] = {
      "Smoothly move between cab and passenger viewpoints. Vanilla snaps "
      "instantly.",
      display, &O::camera_transition_ms, 0, 1000, 100},
+    {"driving-aids", "Driving overlay", "Show the driving overlay on startup.",
+     display, &O::driving_aids, 0, 1, 1},
+    {"hud-avoid-mirrors", "Avoid mirrors",
+     "Move overlay elements away from visible cab mirrors.", display,
+     &O::hud_avoid_mirrors, 0, 1, 1},
+    {"hud-padding-x", "Horizontal padding",
+     "Inset left and right anchors in screen pixels.", display,
+     &O::hud_padding_x, 0, 4096, 16},
+    {"hud-padding-y", "Vertical padding",
+     "Inset top and bottom anchors in screen pixels.", display,
+     &O::hud_padding_y, 0, 2160, 8},
     {"ui-scale", "Interface scale",
      "Adjust menu and HUD size within the available screen area.", display,
      &O::ui_scale, 75, 150, 5},
@@ -561,6 +572,7 @@ std::vector<fs::path> installed_presets(const Content &content) {
 
 Preferences Preferences::current(const Options &o) {
   Preferences result;
+  result.values.hud = o.hud;
   for (const auto &f : fields)
     f.set(result.values, f.get(o));
   return result;
@@ -570,6 +582,12 @@ std::string Preferences::encode() const {
   out << signature << '\n' << std::setprecision(9);
   for (const auto &f : fields)
     out << f.name << ' ' << f.get(values) << '\n';
+  out << "hud-layout " << values.hud.size() << '\n';
+  for (const auto &item : values.hud)
+    out << "hud-item " << item.kind << ' ' << item.anchor << ' ' << item.x
+        << ' ' << item.y << ' ' << item.scale << ' ' << item.width << ' '
+        << item.color << ' ' << item.background << ' ' << item.visible << ' '
+        << item.free << ' ' << std::quoted(item.pattern) << '\n';
   return out.str();
 }
 void Preferences::save(const Content &content, const fs::path &path) const {
@@ -586,27 +604,63 @@ Preferences Preferences::read(const fs::path &path) {
     throw std::invalid_argument("unrecognized native settings file");
   Preferences result;
   std::set<std::string> seen;
+  int expected = -1;
   while (std::getline(file, line)) {
     std::istringstream in(line);
     std::string name, value, extra;
     if (!(in >> name) || name.starts_with('#'))
       continue;
+    if (name == "hud-layout") {
+      if (expected >= 0 || !(in >> expected) || expected < 0 ||
+          expected > hud_limit || in >> extra)
+        throw std::invalid_argument("Invalid overlay size");
+      result.values.hud.clear();
+      continue;
+    }
+    if (name == "hud-item") {
+      HudItem item;
+      static constexpr std::array kinds{
+          "route", "status",   "gauges", "minimap", "hints", "label",
+          "brake", "throttle", "clutch", "rpm",     "fuel"};
+      if (expected < 0 ||
+          result.values.hud.size() >= static_cast<unsigned>(expected) ||
+          !(in >> item.kind >> item.anchor >> item.x >> item.y >> item.scale >>
+            item.width >> item.color >> item.background >> item.visible >>
+            item.free >> std::quoted(item.pattern)) ||
+          in >> extra || std::ranges::find(kinds, item.kind) == kinds.end() ||
+          item.anchor < 0 || item.anchor > 8 || item.scale < 40 ||
+          item.scale > 250 || item.x < -32768 || item.x > 32768 ||
+          item.y < -32768 || item.y > 32768 || item.width < 60 ||
+          item.width > 720 || item.color < 0 || item.color > 5 ||
+          item.background < 0 || item.background > 100 ||
+          item.pattern.size() > 256 ||
+          item.pattern.find_first_of("\r\n") != std::string::npos)
+        throw std::invalid_argument("Invalid overlay element");
+      result.values.hud.push_back(std::move(item));
+      continue;
+    }
     if (!(in >> value) || in >> extra || !seen.insert(name).second)
       throw std::invalid_argument(
           "settings require one unique name and value per line");
     field(name).set(result.values, number(value));
   }
+  if (expected >= 0 &&
+      result.values.hud.size() != static_cast<unsigned>(expected))
+    throw std::invalid_argument("Incomplete overlay layout");
   if (!file.eof() || seen.empty())
     throw std::invalid_argument("incomplete settings file");
   result.imported = seen.size();
   return result;
 }
 void Preferences::copy_page(Options &o, Page page) const {
+  if (page == Page::Display)
+    o.hud = values.hud;
   for (const auto &f : fields)
     if (f.page == page)
       f.set(o, f.get(values));
 }
 void Preferences::apply(Options &o, bool respect_cli) const {
+  o.hud = values.hud;
   for (const auto &f : fields)
     if (!respect_cli || !f.explicit_value(o))
       f.set(o, f.get(values));

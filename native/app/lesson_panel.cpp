@@ -24,66 +24,67 @@ Prompt prompt(unsigned course, unsigned id) {
   // command names in TTutorialMan are translated to host controls here.
   if (course == 1) {
     if (id == 1700)
-      return {Pause, "P   Pause or resume"};
+      return {Pause, "{pause}   Pause or resume"};
     if (id >= 1800 && id <= 2100)
-      return {HUD, "F8   Toggle driving information"};
+      return {HUD, "{aids}   Toggle driving information"};
     if (id == 2300)
-      return {Map, "F5   Open the overhead map"};
+      return {Map, "{map}   Open the overhead map"};
     if (id == 2400 || id == 3000 || id == 3300)
       return {Pan, "Right drag   Move the view"};
     if (id == 2500 || id == 3150 || id == 3900)
-      return {Centre, "C   Reset the current view"};
+      return {Centre, "{look-center}   Reset the current view"};
     if (id == 2600 || id == 3100)
       return {Zoom, "Wheel   Zoom in or out"};
     if (id == 2700 || id == 2750)
-      return {None, "Home   Return to the map entry"};
+      return {None, "{reset}   Return to the map entry"};
     if (id == 2800 || id == 2900)
-      return {Exterior, "F3   Outside your selected bus"};
+      return {Exterior, "{exterior}   Outside your selected bus"};
     if (id == 3200)
-      return {Passenger, "F4   Passenger view"};
+      return {Passenger, "{passenger}   Passenger view"};
     if (id == 3800)
-      return {Cab, "F2   Driver's seat"};
+      return {Cab, "{cab}   Driver's seat"};
     if ((id >= 3400 && id <= 3700) || (id >= 4000 && id <= 4900))
-      return {Next, "]   Next interior camera"};
+      return {Next, "{camera-next}   Next interior camera"};
     if (id == 5000)
-      return {Previous, "[   Previous interior camera"};
-    return {None, "F1   Controls      F10   Setup"};
+      return {Previous, "{camera-previous}   Previous interior camera"};
+    return {None, "{help}   Controls      F10   Setup"};
   }
   if (course == 2) {
     if (id == 2200)
-      return {Centre, "C   Reset the current view"};
+      return {Centre, "{look-center}   Reset the current view"};
     if (id == 2300)
-      return {Previous, "[   Previous interior camera"};
+      return {Previous, "{camera-previous}   Previous interior camera"};
     if (id == 2400)
-      return {Next, "]   Next interior camera"};
+      return {Next, "{camera-next}   Next interior camera"};
     if (id == 3500)
-      return {Schedule, "Backspace   View timetable"};
+      return {Schedule, "{timetable}   View timetable"};
     if (id == 3600)
-      return {Ticket, "Grave key   Ticket terminal"};
+      return {Ticket, "{terminal}   Ticket terminal"};
     if (id == 3900)
-      return {Lights, "L   Headlights"};
+      return {Lights, "{headlights}   Headlights"};
     if (id == 4000)
-      return {Front, "F   Operate front doors"};
+      return {Front, "{front}   Operate front doors"};
     if (id >= 10300 && id <= 10700)
-      return {None, "Shift + I   Vehicle maintenance"};
+      return {None, "{workshop}   Vehicle maintenance"};
     if (id >= 6700 && id <= 9700)
-      return {None, "W / S   Pedals      A / D   Steer"};
-    return {None, "I   Engine    1   Drive    Space   Brake"};
+      return {None, "{throttle} / {brake}   Pedals      {steer-left} / "
+                    "{steer-right}   Steer"};
+    return {None, "{engine}   Engine    {drive}   Drive    {parking}   Brake"};
   }
   if (course == 3) {
     if (id >= 1000 && id <= 3100)
-      return {Destination, "Delete   Set line and destination"};
+      return {Destination, "{destination}   Set line and destination"};
     if (id >= 3300 && id <= 5000)
-      return {Ticket, "Grave key   Tickets and change"};
+      return {Ticket, "{terminal}   Tickets and change"};
     if (id == 6900)
-      return {Schedule, "Backspace   View timetable"};
-    return {None, "F / G   Doors      B   Stop request"};
+      return {Schedule, "{timetable}   View timetable"};
+    return {None, "{front} / {rear}   Doors      {request}   Stop request"};
   }
   if (id == 900 || id == 2600)
-    return {Wiper, "V   Wipers     Y   Climate controls"};
+    return {Wiper, "{wiper}   Wipers     {climate}   Climate controls"};
   if (id == 3500)
-    return {Destination, "Delete   Set line and destination"};
-  return {None, "F1 then Tab   Vehicle equipment"};
+    return {Destination, "{destination}   Set line and destination"};
+  return {None, "{help} then Tab   Vehicle equipment"};
 }
 
 // Approximate the installed sans font without asking the graphics backend
@@ -230,7 +231,8 @@ bool LessonPanel::pointer(Session &s, float x, float y, float h, bool down) {
   return true;
 }
 
-void LessonPanel::draw(render::Frame &f, const Session &s) const {
+void LessonPanel::draw(render::Frame &f, const Session &s,
+                       const ControlHints &keys) const {
   if (!enabled)
     return;
   Canvas c(f);
@@ -244,7 +246,7 @@ void LessonPanel::draw(render::Frame &f, const Session &s) const {
            observed ? "CONTROL USED     •     Shift + F1"
                     : "LESSON   " + progress + "     •     Shift + F1",
            theme::accent, 300);
-    c.text(x + 15, 47, 16, help, paper, 300);
+    c.text(x + 15, 47, 16, keys.format(help), paper, 300);
     return;
   }
   const float x = (c.w - width) / 2, y = (c.h - height) / 2;
@@ -297,7 +299,7 @@ void LessonPanel::draw(render::Frame &f, const Session &s) const {
   c.box(x + 626, y + 397, 340, 109, theme::row);
   c.text(x + 644, y + 411, 13, observed ? "CONTROL USED" : "CONTROLS",
          observed ? theme::accent : theme::warning);
-  c.text(x + 644, y + 438, 18, help, paper, 302);
+  c.text(x + 644, y + 438, 18, keys.format(help), paper, 302);
   c.text(x + 644, y + 473, 14, "Shift + F1   Return after practice",
          theme::muted, 300);
   auto button = [&](float left, float w, const std::string &text,

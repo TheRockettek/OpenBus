@@ -99,6 +99,7 @@ void verify_hardware(Options options,SDL_Window* window,const fs::path& path) {
         for(const auto& i:frame.ui.items) if(!i.text.empty()) std::cerr<<"setup: "<<i.text<<'\n';
     }
     check(!rig.ui.configuring && !rig.ui.frozen() && rig.sim.frame==0,"save device settings while paused");
+    check(rig.ui.hints.format("{parking} {lights}")=="U Unbound","applied profile updates hints and removes shadowed defaults");
     const auto saved=input::Profile::load(profile);
     check(saved.devices.size()==1 && saved.devices.front().axes.size()==4 &&
           saved.devices.front().buttons.size()==2 && saved.keys.size()==1 && saved.keys.front().scancode=="U",

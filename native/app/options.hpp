@@ -1,6 +1,7 @@
 #pragma once
 
 #include "content.hpp"
+#include "hud_layout.hpp"
 #include "duty.hpp"
 #include "passengers/demand.hpp"
 #include "render/layers.hpp"
@@ -62,6 +63,9 @@ struct Options {
     int max_complexity=5, mirror_min_pixels=2;
     int mirror_range=0;
     bool dynamic_mirrors=true,stagger_mirrors=true,mipmaps=true;
+    HudLayout hud = standard_hud();
+    int hud_padding_x=32, hud_padding_y=32;
+    bool hud_avoid_mirrors=true, hud_editor=false;
     int anisotropy=8, render_scale=100, ui_scale=100;
     int camera_transition_ms=0;
     bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false;
@@ -167,7 +171,7 @@ struct Options {
     std::size_t coupling=0;
     BenchmarkOptions benchmark;
     bool headless=false,hidden=false,vsync=true,audio=true,shadows=true,mirrors=true,ui=true,fullscreen=false;
-    bool mouse_drive=false,start_screen=false,driving_aids=false,route_markers=false;
+    bool mouse_drive=false,start_screen=false,driving_aids=true,route_markers=false;
     bool demo=false,autodrive=false,list=false,list_liveries=false,help=false,cold=false,menu=false,diagnostics=false,frame_chart=false,verbose=false,standins=true;
     bool list_maps=false,list_buses=false,list_lines=false,match_trip=false;
     bool explicit_time=false,explicit_trip=false,explicit_frames=false,verify_trip=false;

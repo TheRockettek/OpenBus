@@ -48,18 +48,80 @@ input::Profile load_profile(const Content &content, const Options &options) {
 Input::Input(Session &s, Presentation &p, Interface &h, SDL_Window *w)
     : sim(s), scene(p), ui(h), window(w),
       devices(load_profile(s.content, s.options)) {
+  refresh_hints();
+  if (ui.commands.open())
+    ui.commands.show(s, ui, s.options.sheet == Sheet::Labels);
   match_gamepad();
   if (ui.commands.open())
     SDL_StartTextInput(window);
   if (ui.configuring)
     configure();
 }
+void Input::refresh_hints() {
+  // Resolve exact chords before legacy any-modifier keys, just like dispatch.
+  for (const auto &shortcut : ControlHints::defaults()) {
+    const auto action = shortcut.action;
+    auto &label = ui.hints.labels.at(action);
+    label.clear();
+    for (const auto &key : devices.profile().keys) {
+      const std::string_view a = key.action;
+      if (a != action && !(a.starts_with("auto-") && a.substr(5) == action) &&
+          !(action.starts_with("select-") && action.substr(7) == a) &&
+          !(action == "select-gear0" && a == "neutral") &&
+          !(action == "select-gearR" && a == "reverse") &&
+          !(action == "select-gear1" && a == "drive"))
+        continue;
+      const auto code = SDL_GetScancodeFromName(key.scancode.c_str());
+      const int own =
+          code == SDL_SCANCODE_LSHIFT || code == SDL_SCANCODE_RSHIFT ? 1
+          : code == SDL_SCANCODE_LCTRL || code == SDL_SCANCODE_RCTRL ? 2
+          : code == SDL_SCANCODE_LALT || code == SDL_SCANCODE_RALT   ? 4
+                                                                     : 0;
+      const int bits = std::max(0, key.modifiers) & ~own;
+      const auto mods =
+          static_cast<SDL_Keymod>(((bits | own) & 1 ? SDL_KMOD_SHIFT : 0) |
+                                  ((bits | own) & 2 ? SDL_KMOD_CTRL : 0) |
+                                  ((bits | own) & 4 ? SDL_KMOD_ALT : 0));
+      if (devices.keyboard_action(code, mods) != a)
+        continue;
+      label = bits & 1 ? "Shift+" : "";
+      if (bits & 2)
+        label += "Ctrl+";
+      if (bits & 4)
+        label += "Alt+";
+      label += code == SDL_SCANCODE_PERIOD  ? "Period"
+               : code == SDL_SCANCODE_COMMA ? "Comma"
+                                            : SDL_GetScancodeName(code);
+      break;
+    }
+    if (!label.empty())
+      continue;
+    const SDL_Keymod mod = shortcut.shift ? SDL_KMOD_SHIFT : SDL_KMOD_NONE;
+    for (const auto key :
+         {shortcut.primary, shortcut.alternate, shortcut.third}) {
+      if (key.empty())
+        continue;
+      const auto code = SDL_GetScancodeFromName(key.data());
+      // Continuous controls poll only unassigned physical keys.
+      if (input::continuous(action)
+              ? devices.assigned(code)
+              : !devices.keyboard_action(code, mod).empty())
+        continue;
+      label = shortcut.shift ? "Shift+" : "";
+      label += key;
+      break;
+    }
+    if (label.empty())
+      label = "Unbound";
+  }
+}
+
 Input::~Input() {
   if (driving_cursor) {
     SDL_SetCursor(SDL_GetDefaultCursor());
     SDL_DestroyCursor(driving_cursor);
   }
-  if (ui.commands.open())
+  if (ui.commands.open() || ui.settings.entering_text())
     SDL_StopTextInput(window);
   if (gamepad)
     SDL_CloseGamepad(gamepad);
@@ -104,6 +166,7 @@ void Input::configure(bool keyboard) {
   setup = std::make_unique<DeviceSetup>(sim, devices, keyboard);
 }
 void Input::settings_controls() {
+  ui.aids = sim.options.driving_aids;
   if (ui.settings.take_controls_request())
     configure(true);
 }
@@ -280,7 +343,7 @@ void Input::gear(vehicle::Gear g) {
 void Input::shift(int target) {
   if (!sim.shift(target))
     sim.message(sim.state().clutch <= .8f
-                    ? "Hold left Ctrl to depress the clutch"
+                    ? ui.hints.format("Hold {clutch} to depress the clutch")
                     : "Gear unavailable   •   Check speed and engine");
 }
 void Input::equipment(std::string_view control) {
@@ -839,6 +902,7 @@ void Input::key(SDL_Scancode code, bool down) {
     return;
   case SDL_SCANCODE_F8:
     ui.aids = !ui.aids;
+    sim.options.driving_aids = ui.aids;
     if (ui.aids)
       sim.options.ui = true;
     return;
@@ -1199,7 +1263,74 @@ bool Input::mouse_event(const SDL_Event &e) {
   return true;
 }
 
+bool hud_editor_event(SettingsPanel &panel, const MenuContext &context,
+                      SDL_Window *window, const SDL_Event &e) {
+  using Key = SettingsPanel::Key;
+  if (!panel.editor()) {
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_E &&
+        !e.key.repeat)
+      panel.action(context, Key::EditOverlay);
+    return panel.editor();
+  }
+  const bool text = panel.entering_text();
+  if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+      e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_MOTION) {
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(window, &w, &h);
+    const float scale = SDL_GetWindowPixelDensity(window);
+    if (w <= 0 || h <= 0)
+      return true;
+    if (e.type == SDL_EVENT_MOUSE_MOTION) {
+      if (e.motion.state & SDL_BUTTON_LMASK)
+        panel.editor_motion(e.motion.x * scale, e.motion.y * scale, w, h);
+    } else if (e.button.button == SDL_BUTTON_LEFT)
+      panel.pointer(context, e.button.x * scale, e.button.y * scale, w, h,
+                    e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+  } else if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text)
+    panel.editor_text(e.text.text);
+  else if (e.type == SDL_EVENT_MOUSE_WHEEL)
+    panel.action(context, e.wheel.y > 0 ? Key::Up : Key::Down);
+  else if (e.type == SDL_EVENT_KEY_DOWN) {
+    const auto code = e.key.scancode;
+    const int step = (e.key.mod & SDL_KMOD_SHIFT) ? 10 : 1;
+    if (code == SDL_SCANCODE_ESCAPE)
+      panel.action(context, Key::Cancel);
+    else if (code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_KP_ENTER)
+      panel.action(context, Key::Confirm);
+    else if (text) {
+      if (code == SDL_SCANCODE_BACKSPACE)
+        panel.editor_text("\b");
+      if (code == SDL_SCANCODE_V && (e.key.mod & SDL_KMOD_CTRL)) {
+        if (auto *clipboard = SDL_GetClipboardText()) {
+          panel.editor_text(clipboard);
+          SDL_free(clipboard);
+        }
+      }
+    } else if (code == SDL_SCANCODE_UP)
+      panel.editor_move(0, -step);
+    else if (code == SDL_SCANCODE_DOWN)
+      panel.editor_move(0, step);
+    else if (code == SDL_SCANCODE_LEFT)
+      panel.editor_move(-step, 0);
+    else if (code == SDL_SCANCODE_RIGHT)
+      panel.editor_move(step, 0);
+  } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+    panel.action(context, Key::Cancel);
+  else
+    return false;
+  if (text != panel.entering_text()) {
+    if (text)
+      SDL_StopTextInput(window);
+    else
+      SDL_StartTextInput(window);
+  }
+  return true;
+}
+
 void Input::event(const SDL_Event &e) {
+  if (ui.settings.open() && !ui.configuring &&
+      hud_editor_event(ui.settings, sim, window, e))
+    return;
   const auto type = e.type;
   if (type == SDL_EVENT_JOYSTICK_ADDED || type == SDL_EVENT_JOYSTICK_REMOVED) {
     const bool lost =
@@ -1225,6 +1356,7 @@ void Input::event(const SDL_Event &e) {
     if (!setup)
       configure();
     if (setup->event(e, window)) {
+      refresh_hints();
       setup.reset();
       ui.configuring = false;
       match_gamepad();

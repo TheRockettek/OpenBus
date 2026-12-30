@@ -2,6 +2,7 @@
 #include "platform/platform.hpp"
 #include "app/camera.hpp"
 #include "app/metar.hpp"
+#include "app/hud.hpp"
 #include "platform/metar.hpp"
 #include "input/mouse.hpp"
 #include "app/displays.hpp"
@@ -439,6 +440,42 @@ void startup_menu() {
     Options restarted;
     check(!resolve_preferences(content,restarted) && restarted.max_fps==options.max_fps &&
           restarted.range==options.range && !restarted.vsync,"accepted settings restore on subsequent interactive launch");
+    settings.show(context,SettingsTab::Interface);
+    settings.action(context,SettingsPanel::Key::EditOverlay);
+    const dialog::Layout editor(1280,720,1140,624);
+    const auto click_editor=[&](float x,float y,bool down=true) {
+        settings.pointer(context,editor.left(x),editor.top(y),1280,720,down);
+    };
+    click_editor(604,28); // Empty
+    click_editor(65,79); // Catalogue
+    render::Frame catalogue;
+    catalogue.width=1280; catalogue.height=720;
+    settings.draw(catalogue,context);
+    for(const auto& entry:hud_templates())
+        check(std::ranges::any_of(catalogue.ui.items,[&](const auto& i){return i.text==entry.name;}),
+              "all HUD instruments available in the editor");
+    click_editor(63,100); // Next stop
+    click_editor(764,425); // Clear
+    settings.editor_text("Route ");
+    click_editor(275,565); // line
+    click_editor(895,145); // Top left
+    click_editor(273,91);
+    settings.editor_motion(editor.left(340),editor.top(160),1280,720);
+    click_editor(340,160,false);
+    click_editor(1050,595); // Done
+    check(!settings.editor() && settings.open(),"return to settings draft");
+    settings.action(context,SettingsPanel::Key::Accept);
+    Options restored_hud;
+    check(!resolve_preferences(content,restored_hud) && restored_hud.hud.size()==1 &&
+          restored_hud.hud[0].pattern=="Route {line}" && restored_hud.hud[0].free &&
+          restored_hud.hud[0].x>150 && restored_hud.hud[0].y>150,
+          "custom template, token picker and drag survive a settings restart");
+    settings.show(context,SettingsTab::Interface);
+    settings.action(context,SettingsPanel::Key::EditOverlay);
+    click_editor(385,28);
+    click_editor(1050,595);
+    settings.action(context,SettingsPanel::Key::Cancel);
+    check(options.hud==restored_hud.hud,"cancel discards layout draft");
     auto overridden=Options::parse(std::array<std::string_view,3>{"--max-fps","120","--vsync"});
     check(!resolve_preferences(content,overridden) && overridden.max_fps==120 &&
           overridden.range==options.range && overridden.vsync,"explicit CLI wins over saved profile");
@@ -588,8 +625,30 @@ void setting_profiles() {
     auto aids = Options::parse(std::array<std::string_view,10>{
         "--auto-start-bus","--minimap-3d","--minimap-buildings","--baked-minimap","--batch-opaque-scenery",
         "--traffic-model","adaptive","--mirror-range","350","--static-occlusion"});
+    HudItem custom{"label",8};
+    custom.pattern="Next \"{stop}\"   {time} {delay}";
+    const std::array<MirrorPanel,1> mirror{{{.8f,.7f,1,1}}};
+    const auto normal=hud_bounds(aids,custom,3840,1080);
+    check(close(normal.x+normal.w,3808) && close(normal.y+normal.h,1048),"HUD physical padding at 32:9");
+    const auto moved=hud_bounds(aids,custom,3840,1080,mirror);
+    check(moved.x+ moved.w<=3072 || moved.y+moved.h<=756,"overlay avoids mirror");
+    aids.hud_avoid_mirrors=false;
+    check(close(hud_bounds(aids,custom,3840,1080,mirror).x,normal.x),"fixed layout ignores mirrors");
+    aids.hud_padding_x=300;
+    for (int anchor=0;anchor<9;++anchor) {
+        custom.anchor=anchor;
+        const auto b=hud_bounds(aids,custom,3840,1080);
+        check(close(b.x,anchor%3==0?300.f:anchor%3==1?(3840-b.w)/2:3540-b.w) &&
+              close(b.y,anchor/3==0?32.f:anchor/3==1?(1080-b.h)/2:1048-b.h),"nine HUD anchors");
+    }
+    custom.free=true; custom.x=45; custom.y=77;
+    const auto pos=hud_bounds(aids,custom,3840,1080);
+    check(close(pos.x,45) && close(pos.y,77),"free placement ignores padding");
+    check(hud_delay(90)=="+1:30" && hud_delay(-61)=="-1:01" && hud_delay(0)=="+0:00","signed delay");
+    aids.hud.push_back(custom);
     Preferences::current(aids).save(content,saved);
     const auto configured=Preferences::read(saved).values;
+    check(configured.hud==aids.hud && configured.hud_padding_x==300 && !configured.hud_avoid_mirrors,"overlay preference roundtrip");
     check(configured.auto_start_bus && configured.minimap_3d &&
           configured.minimap_buildings && configured.baked_minimap && configured.batch_opaque_scenery &&
           configured.adaptive_traffic && configured.mirror_range==350 && configured.static_occlusion,
@@ -1054,7 +1113,8 @@ void parsing() {
           unicode_capture.scene_report==fs::path(u8"Äpfel.json"),"UTF-8 capture paths");
     check(parse({"--situation","Äpfel.osn"}).situation==fs::path(u8"Äpfel.osn"),
           "UTF-8 saved situation path");
-    check(!parse({"--benchmark","1"}).driving_aids &&
+    check(parse({"--benchmark","1"}).driving_aids &&
+          !parse({"--no-driving-aids"}).driving_aids && parse({"--hud-editor"}).hud_editor &&
           parse({"--benchmark","1","--driving-aids"}).driving_aids,
           "explicit navigation workload for fixed samples");
     const auto kowloon=parse({"--benchmark-kowloon"});
@@ -1637,6 +1697,19 @@ void automatic_contacts() {
         visual.inspect_frame=true;
         Session guidance(visual);
         Presentation presentation(guidance);
+        for(const auto& widget:hud_templates()) {
+            const auto text=hud_text(widget.pattern,&guidance);
+            check(!text.contains('{'),"all overlay templates resolve");
+        }
+        const auto saved_layout=guidance.options.hud;
+        guidance.options.hud={{"brake",0},{"throttle",1},{"clutch",2},{"rpm",3}};
+        render::Frame bars;
+        bars.width=1920; bars.height=1080;
+        draw_labels(bars,guidance,{});
+        check(std::ranges::count_if(bars.ui.items,[](const auto& i){
+            return i.kind==render::Overlay::Kind::Box && close(i.h,9.6f);
+        })>=4,"pedal and RPM tracks");
+        guidance.options.hud=saved_layout;
         const auto marker=[](const render::Frame& frame) {
             return std::ranges::find_if(frame.draws,[](const auto& draw) {
                 return draw.source.layer==render::Layer::Scenery && draw.source.id==501;

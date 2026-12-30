@@ -1,6 +1,7 @@
 #pragma once
 
 #include "presentation.hpp"
+#include "control_hints.hpp"
 #include "minimap.hpp"
 #include "command_menu.hpp"
 #include "input/mouse.hpp"
@@ -26,7 +27,8 @@ struct DrivingHeader {
     static constexpr float top=18, route_width=382, status_width=240;
     float route_x{},status_x{},scale=1,y=top;
     static DrivingHeader fit(float width,float height,float route_height,float status_height,
-                             std::span<const MirrorPanel> glass,bool center_badge=false);
+                             std::span<const MirrorPanel> glass,bool center_badge=false,
+                             float margin=22,float inset=top);
 };
 
 struct EngineReadings {
@@ -47,6 +49,7 @@ struct FrameHistory {
 };
 
 struct Interface {
+    ControlHints hints;
     FrameHistory timings;
     mutable Minimap minimap;
     input::MouseDrive mouse;

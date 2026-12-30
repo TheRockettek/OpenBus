@@ -363,6 +363,10 @@ Direct, overhead and ambient light, specular highlights, vehicle headlights and 
 
 `Frame::contacts` contains up to 32 oriented contact shadows. Only `Draw::ground` receivers use these, before fog and gamma. This ambient term remains useful on a cloudy day and at night, when `Environment::shadows` suppresses the sun depth pass. The host's shadow switch and map camera disable both. The Diligent backend uploads each term as three float4 constants, using centre XYZ and half length, unit forward XYZ and half width, strength and the squared culling radius with two padding floats. The rounded rectangle and slope rejection are in `contactTransmission` in [the shader source](../native/render/diligent/shaders/surface.frag).
 
+### Display lighting
+
+Generated text textures limit diffuse illumination to their source colour when local lamps overlap. The existing backlight keeps text visible in darkness. Material emission and night maps remain independent. See [FareGo screen materials](assets.md#images-and-display-fonts) for terminals with pre-rendered pages.
+
 ### Building occupancy and night maps
 
 The calendar is loaded from the map's `Holidays.txt` even when all scheduled buses are disabled. Workdays exclude Saturdays, Sundays and public holidays. School days additionally exclude recorded vacations. Instance IDs supply deterministic variation. Evaluating another camera leaves the vehicle's and traffic's random sequences unchanged.

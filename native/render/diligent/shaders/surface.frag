@@ -172,6 +172,9 @@ void main() {
         if((params.layers & 16384)!=0) lit+=materialSample(lightMap3,t).rgb*(1.-lit);
         irradiance=pow(lit,vec3(2.2));
     } else if(displayLighting) irradiance=pow(clamp(irradiance,0.,1.),vec3(2.2));
+    // Overlapping lamps must not amplify filtered display ink beyond its
+    // source colour. Preserve separately authored emission and night maps.
+    if((params.layers & 512)!=0) irradiance=min(irradiance,vec3(1.));
     vec3 rgb=base*irradiance+texel.rgb*params.emissive;
     if(params.power>.1) rgb+=min(params.specular,vec3(.7))*shine*direct;
     if((params.layers & 512)!=0) rgb=max(rgb,texel.rgb*.59);

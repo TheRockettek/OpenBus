@@ -47,7 +47,7 @@ struct Tester:Rig {
         check(length(old-scene.cameras.camera(sim,1).position)<.0001f,"map centre");
         key(SDL_SCANCODE_F6);
         check(scene.cameras.view==View::Free,"free");
-        check(!ui.aids && draw().ui.items.empty(),"unobstructed driving view");
+        check(ui.aids && !draw().ui.items.empty(),"driving overlay enabled by default");
         sim.options.benchmark.sweep_seconds=600;
         Interface sweep(sim);
         check(sweep.aids,"benchmark starts with driving aids");
@@ -63,7 +63,8 @@ struct Tester:Rig {
         sim.options.driving_aids=true;
         Interface fixed(sim);
         check(fixed.aids,"explicit driving aids outside a sweep");
-        sim.options.driving_aids=false;
+        key(SDL_SCANCODE_F8);
+        check(!ui.aids,"hide default overlay");
         key(SDL_SCANCODE_F8);
         const auto aids=draw();
         check(ui.aids && sim.options.ui && !aids.ui.items.empty(),"optional driving aids");
@@ -1023,10 +1024,10 @@ void verify_commands(Options o,SDL_Window* window) {
     test.key(SDL_SCANCODE_DOWN);
     check(menu.selected()==A::RouteMarkers,"quick Aids button selects route markers");
     test.key(SDL_SCANCODE_RETURN);
-    check(!menu.open() && test.sim.options.route_markers && !test.ui.aids,"route markers enable independently of F8");
+    check(!menu.open() && test.sim.options.route_markers && test.ui.aids,"route markers enable independently of F8");
     test.key(SDL_SCANCODE_F8);
     test.key(SDL_SCANCODE_F8);
-    check(test.sim.options.route_markers && !test.ui.aids,"F8 leaves route markers enabled");
+    check(test.sim.options.route_markers && test.ui.aids,"F8 leaves route markers enabled");
     tap();
     test.key(SDL_SCANCODE_HOME);
     test.key(SDL_SCANCODE_DOWN);
@@ -1445,6 +1446,24 @@ int main(int argc,char** argv) try {
         SDL_CreateWindow("Native input test",1152,675,SDL_WINDOW_HIDDEN),SDL_DestroyWindow);
     if(!window) throw std::runtime_error(SDL_GetError());
     o.controls="none";
+    {
+        auto remap=o;
+        remap.controls=fs::path(argv[2]).concat(".controls");
+        std::ofstream(remap.controls)<<"OMSI_NATIVE_CONTROLS 1\nkey K auto-drive 2\n"
+            "key U parking 0\nkey F1 cab 0\nkey \"Left Shift\" engine 1\nkey S none 0\n";
+        Tester mapped(remap,window.get());
+        check(mapped.ui.hints.format("{drive} {parking} {engine} {brake} {help} {cab}")==
+                "Ctrl+K U Left Shift Down Unbound F1","automatic aliases, chords, fallback and self modifiers");
+        const auto hud=mapped.draw();
+        check(std::ranges::any_of(hud.ui.items,[](const auto& item){
+            return item.text.contains("Ctrl+K   Drive") && item.text.contains("U   Release brake") &&
+                   item.text.contains("Ctrl+F1   Devices") && !item.text.contains("Space");
+        }),"departure prompt resolves the driving profile");
+        mapped.ui.help=true;
+        const auto help=mapped.draw();
+        check(std::ranges::any_of(help.ui.items,[](const auto& i){return i.text=="Ctrl+K / 2 / 3";}),
+              "controls sheet uses mapped selector");
+    }
     verify_commands(o,window.get());
     {
         Tester counter(o,window.get());

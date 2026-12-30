@@ -920,6 +920,16 @@ void material_lamps(Device& device) {
     sample(64,255,64,"second map active with first off");
     f.images["dial"]=solid(0,0,0);
     sample(0,0,0,"lamp tint respects unlit ink");
+    b={};
+    f.environment.light_curves.reset();
+    f.environment.ambient={};
+    f.images["dial"]=solid(160,160,160);
+    f.lights.push_back({{0,0,3},{4,4,4},10,false,{}});
+    sample(255,255,255,"bright cab lamp illuminates ordinary trim");
+    b.text_index=0;
+    sample(160,160,160,"cab lamp cannot clip generated display ink");
+    f.lights.clear();
+    sample(126,126,126,"unlit display retains its backlight");
 }
 
 void precipitation_sprite(Device& device) {

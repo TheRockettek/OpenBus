@@ -540,6 +540,13 @@ void mesh_optimization(const Fixture& f) {
 
 void meshes(const Fixture& f) {
     f.put("Art/Model/one.o3d", o3d(1));
+    const auto panel = o3d(3, false, false, -1, {"IBISTicket.JPG", .75f}, {"Ticket.jpg"});
+    f.put("Art/Model/FareGo/screen.o3d", panel);
+    f.put("Art/Model/other.o3d", panel);
+    f.put("Art/Texture/IBISTicket.JPG", bmp());
+    f.put("Art/Texture/Ticket.jpg", bmp());
+    f.put("Art/Texture/rgb.jpg", bmp());
+    f.put("Art/Model/FareGo/status.o3d", o3d(3, false, false, -1, {"rgb.jpg"}));
     f.put("Art/Model/three.o3d", o3d(3, true));
     f.put("Art/Model/seven.o3d", o3d(7));
     f.put("Art/Model/partly-usable.o3d", o3d(1, false, false, 0));
@@ -581,6 +588,16 @@ void meshes(const Fixture& f) {
     f.put("Art/Model/compressed.x", "xof 0303bzip0032");
     const Content c(f.root);
     Library library(c);
+    const auto pages = library.mesh("Art/Model/FareGo/screen.o3d");
+    const auto status = library.mesh("Art/Model/FareGo/status.o3d");
+    check(near(status->materials[0].emissive.x,.59f), "FareGo status matches the page");
+    const auto& lcd = pages->materials[0];
+    check(near(lcd.emissive.x,.59f) && near(lcd.emissive.y,.59f) && near(lcd.emissive.z,.59f) &&
+          lcd.diffuse == std::array<float,4>{0,0,0,.75f} && lcd.blend && lcd.specular == Point3{},
+          "FareGo LCD has steady backlight and keeps authored opacity");
+    check(near(pages->materials[1].diffuse[0],1) &&
+          near(library.mesh("Art/Model/other.o3d")->materials[0].diffuse[0],1),
+          "paper tickets and unrelated models retain ordinary lighting");
     for (auto name : {"one.o3d", "three.o3d", "seven.o3d"}) {
         const auto m = library.mesh(fs::path("Art/Model") / name);
         check(m->vertices.size() == 4 && m->indices == std::vector<unsigned>{1, 2, 3, 0, 2, 1}, "O3D material batching");

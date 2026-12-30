@@ -28,6 +28,8 @@ Owns GLSL vertex, fragment and compute stages and their shared definitions.
 
 ## Work Guidance
 
+- Cap diffuse irradiance on generated text at unity before combining the existing backlight, material emission and night layers.
+
 - Preserve the reference lighting, atmosphere and overlay equations when changing resource layouts.
 
 ## Verification

@@ -197,6 +197,8 @@ bool setup_event(Setup &chooser, const SDL_Event &e, SDL_Window *window,
 
 void settings_event(SettingsPanel &panel, const MenuContext &context,
                     SDL_Window *window, const SDL_Event &e) {
+  if (hud_editor_event(panel, context, window, e))
+    return;
   using K = SettingsPanel::Key;
   auto press = [&](K key) { panel.action(context, key); };
   if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
@@ -515,8 +517,9 @@ struct Ride {
   void event(const SDL_Event &e) {
     set_interface_scale(sim.options.ui_scale);
     if (!chooser && !ui.configuring && !ui.commands.open() &&
-        !ui.saves.open() && !ui.drivers.open() && !ui.duties.open() &&
-        !ui.inspector.open() && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
+        !ui.settings.open() && !ui.saves.open() && !ui.drivers.open() &&
+        !ui.duties.open() && !ui.inspector.open() &&
+        e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
         !(e.key.mod & SDL_KMOD_SHIFT) &&
         (e.key.scancode == SDL_SCANCODE_F7 ||
          e.key.scancode == SDL_SCANCODE_F12)) {

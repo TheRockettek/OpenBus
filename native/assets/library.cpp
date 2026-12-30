@@ -210,12 +210,26 @@ Geometry Cache::mesh(const fs::path &path) {
            std::to_string(imported.removed_vertices) +
            " out-of-range O3D vertices and " +
            std::to_string(imported.removed_faces) + " faces");
+    const bool farego =
+        ext == ".o3d" &&
+        key(platform::utf8(path.parent_path().filename())) == "farego";
     for (std::size_t i = 0; i < imported.mesh->materials.size(); ++i) {
       auto &material = imported.mesh->materials[i];
       if (material.texture.empty())
         continue;
       const auto authored = material.texture;
       material.texture = texture(path, authored);
+      if (farego && !material.texture.empty()) {
+        // These JPEGs contain the entire LCD page, including the button ink.
+        // Match the text backlight without lighting the page a second time.
+        const auto page = key(material.name);
+        if (page == "rgb.jpg" ||
+            (page.starts_with("ibis") && page.ends_with(".jpg"))) {
+          material.diffuse = {0, 0, 0, material.diffuse[3]};
+          material.specular = {};
+          material.emissive = {.59f, .59f, .59f};
+        }
+      }
       if (!material.texture.empty() && material.diffuse[3] != 0)
         continue;
       const auto name = platform::utf8(authored);

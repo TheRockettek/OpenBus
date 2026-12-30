@@ -12,6 +12,7 @@ constexpr int width = 960, height = 582;
 constexpr std::array names{"General",  "Controls", "Interface",
                            "Graphics", "Mirrors",  "Sound",
                            "Traffic",  "Effects",  "Post FX"};
+constexpr Rect edit_overlay{492, 385, 448, 42};
 constexpr Rect edit_controls{20, 60, 448, 42};
 constexpr auto tab_count = static_cast<int>(names.size());
 constexpr Rect ok{772, 528, 168, 38}, cancel{644, 528, 118, 38},
@@ -36,9 +37,11 @@ SettingsTab tab_for(const Preference &field) {
   if (std::ranges::find(effects, field.name) != effects.end())
     return SettingsTab::Effects;
   constexpr std::array interface_fields{
-      "ui-scale",      "minimap-3d",  "minimap-buildings",
-      "baked-minimap", "panini",      "panini-squeeze",
-      "route-markers", "speed-units", "camera-transition"};
+      "driving-aids",      "hud-padding-x", "hud-padding-y",
+      "hud-avoid-mirrors", "ui-scale",      "minimap-3d",
+      "minimap-buildings", "baked-minimap", "panini",
+      "panini-squeeze",    "route-markers", "speed-units",
+      "camera-transition"};
   if (std::ranges::find(interface_fields, field.name) != interface_fields.end())
     return SettingsTab::Interface;
   if (field.name.contains("mirror"))
@@ -111,12 +114,14 @@ void SettingsPanel::apply_next(Options &o) const {
 void SettingsPanel::show(const MenuContext &s, SettingsTab initial) {
   status.clear();
   visible = true;
-  controls_requested = false;
+  controls_requested = editing = typing = dragging = false;
   files.clear();
   profile = 0;
   select(initial);
   draft = Preferences::current(s.options);
   apply_next(draft.values);
+  if (s.options.hud_editor)
+    open_editor();
   try {
     files = installed_presets(s.content);
   } catch (const std::exception &ex) {
@@ -143,6 +148,21 @@ void SettingsPanel::load(const MenuContext &s, int index) {
 void SettingsPanel::action(const MenuContext &s, Key k) {
   if (!visible)
     return;
+  if (editing) {
+    if (k == Key::Cancel || k == Key::Confirm || k == Key::Accept) {
+      if (catalogue)
+        catalogue = false;
+      else if (typing)
+        typing = false;
+      else
+        editing = dragging = false;
+    } else if (k == Key::Up || k == Key::Down) {
+      if (!draft.values.hud.empty())
+        select_item(k == Key::Up ? (current ? current - 1 : 0) : current + 1);
+    } else if (k == Key::Left || k == Key::Right)
+      editor_move(k == Key::Left ? -1 : 1, 0);
+    return;
+  }
   const int count = static_cast<int>(rows.size());
   if (k == Key::Confirm) {
     if (page == SettingsTab::Controls) {
@@ -157,6 +177,10 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
   status.clear();
   try {
     switch (k) {
+    case Key::EditOverlay:
+      if (page == SettingsTab::Interface)
+        open_editor();
+      break;
     case Key::Up:
       selected = (selected + count - 1) % count;
       break;
@@ -232,7 +256,13 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
 
 void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
                             int h, bool down) {
-  if (!visible || !down)
+  if (!visible)
+    return;
+  if (editing) {
+    editor_pointer(x, y, w, h, down);
+    return;
+  }
+  if (!down)
     return;
   const dialog::Layout form(w, h, width, height);
   auto hit = [&](Rect r) { return form.inside(r, x, y); };
@@ -254,6 +284,10 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
       status.clear();
       return;
     }
+  if (page == SettingsTab::Interface && hit(edit_overlay)) {
+    open_editor();
+    return;
+  }
   if (page == SettingsTab::Controls && hit(edit_controls)) {
     controls_requested = true;
     return;
@@ -309,6 +343,10 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
 void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   if (!visible)
     return;
+  if (editing) {
+    draw_editor(f, s);
+    return;
+  }
   dialog::Form form(f, width, height);
   form.window("Settings");
   form.fill({20, 43, 920, 1}, theme::line);
@@ -364,6 +402,8 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
                  13);
   }
 
+  if (page == SettingsTab::Interface)
+    form.button(edit_overlay, "E    Edit driving overlay", true);
   if (page == SettingsTab::General) {
     form.label(20, 279, "Preferences", 250, theme::text, 19);
     form.fill({20, 315, 920, 1}, theme::line);

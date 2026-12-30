@@ -71,7 +71,7 @@ private:
     std::size_t group=0,cursor=0,match=0,scroll=0;
     std::array<std::size_t,6> remembered{};
     std::string search;
-    std::vector<std::string> keys;
+    std::vector<std::string> keys, shortcut_labels;
     std::vector<std::size_t> rows;
     std::vector<MapText> texts;
     void rebuild(const Session&,Page);

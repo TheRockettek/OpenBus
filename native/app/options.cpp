@@ -297,6 +297,7 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--no-audio",
         "--no-ui",
         "--driving-aids",
+        "--no-driving-aids",
         "--route-markers",
         "--baked-minimap",
         "--no-baked-minimap",
@@ -954,9 +955,13 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.mirrors = false;
     else if (k == "--no-ui")
       o.ui = false;
-    else if (k == "--driving-aids")
-      o.driving_aids = true;
-    else if (k == "--route-markers")
+    else if (k == "--driving-aids" || k == "--no-driving-aids")
+      o.driving_aids = k == "--driving-aids";
+    else if (k == "--hud-editor") {
+      o.sheet = Sheet::Settings;
+      o.settings_tab = SettingsTab::Interface;
+      o.hud_editor = true;
+    } else if (k == "--route-markers")
       o.route_markers = true;
     else if (k == "--no-standins")
       o.standins = false;
@@ -1672,7 +1677,8 @@ Presentation
   --auto-interior-lights      Switch passenger lighting at dusk and dawn
   --speed-units auto|mph|km/h  Speed display units (default auto)
   --auto-doors                Serve scheduled stops with automatic doors
-  --driving-aids             Show speed and navigation at startup (F8, off except sweeps)
+  --no-driving-aids          Hide the default driving overlay (toggle with F8)
+  --hud-editor               Open the driving overlay editor
   --route-markers            Show authored directional arrows in the world
   --minimap-3d --minimap-buildings  Perspective driving map and building blocks
   --baked-minimap            Sample cached top-down road tiles (default Vanilla)

@@ -37,6 +37,8 @@ Bound input sizes. Report missing and substituted resources separately. Keep ima
 
 ## Work Guidance
 
+- Treat FareGo O3D `IBIS*.jpg` pages and `rgb.jpg` status artwork as backlit. Preserve opacity, the housing and paper ticket lighting.
+
 - Skip an empty animation variable without consuming the next origin command. Retain strict diagnostics for malformed numeric factors.
 
 - Track roadwork flashes through visibility, animation, material and lamp inputs. Keep cached vehicle lights local to each caller and resample on model, view, LOD, lamp variable or attachment-chain animation changes.

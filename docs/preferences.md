@@ -6,6 +6,27 @@
 
 There are three independent settings sources. A normal launch uses the native defaults. With `--preset` the host imports selected controls from an installed configuration. With `--settings` it reads a native profile you chose. Specify only one input source. Individual command-line switches override that source in either argument order.
 
+## Driving overlay
+
+Open **Settings > Interface > Edit driving overlay** from the start menu or a paused drive. Press **E** on the Interface tab to open it directly. From the command line, `--hud-editor` opens the editor. The overlay starts enabled. Use **Driving overlay** to set the startup preference or toggle it while driving with **F8** on the native keyboard. `--driving-aids` and `--no-driving-aids` override that preference. `--no-ui` still hides the entire driving interface.
+
+1. Choose **Standard**, **Ultrawide**, **Compact** or **Empty** to replace the draft layout. Ultrawide calculates horizontal padding for a central 16:9 area at the current resolution. Adjust **Padding X** and **Padding Y** to suit your seat. Standard uses 32 physical pixels on each edge.
+2. Use **Add element** to choose an instrument, bar or label. The list holds up to 48 elements. Scroll to select. Hide an element to retain its configuration, or remove it. Labels and bars can be duplicated. Adding an existing standard panel selects and shows it.
+3. Pick one of nine anchors, then adjust X and Y. Positive values move right and down. Dragging in the preview switches to free positioning in pixels from the top left. Use arrow keys for one pixel or Shift and arrows for ten. The preview shows saved positions. **Avoid mirrors** moves elements at drive time when visible mirror glass obstructs them and a clear position is available. It leaves saved coordinates intact.
+4. Click the template field to append text, paste a single line with Ctrl+V, or use the field buttons. Backspace deletes one character. **Clear** starts a fresh template. Enter finishes typing. For example, `{line}   {stop}   {delay}` combines three live values. Set width, scale, colour and background opacity independently. Bars can include labels and values too.
+5. Choose **Done**, then **Apply** in Settings to save the layout with your preferences. **Cancel** in Settings discards the draft. A saved layout stores physical offsets. Reapply Ultrawide if you change resolution and want a new central inset.
+
+| Fields | Values |
+| --- | --- |
+| `{request}`, `{stop}`, `{passengers}` | Stop request state, next stop and number on board |
+| `{line}`, `{route}`, `{delay}` | Scheduled line, route target and signed timetable delay in minutes and seconds. `+1:30` is 90 seconds late. Missing timetable values show `--` or the bus sign |
+| `{destination}`, `{vehicle}`, `{map}` | Current destination sign, bus model and map name |
+| `{time}`, `{outside}`, `{inside}` | Simulation clock and outside and cabin temperatures in Celsius |
+| `{mph}`, `{kmh}`, `{rpm}`, `{fuel}` | Absolute speed in each unit, engine speed and remaining litres where available |
+| `{throttle}`, `{brake}`, `{clutch}` | Pedal percentages |
+
+Brake, accelerator, clutch, RPM and fuel bars use live simulation values. The RPM bar reaches its maximum at 2,400 rpm. The minimap uses the Interface tab's projection and building options. The editor also offers the original instruments, journey, clock and driver prompt panels. The preview uses representative panel sizes. Actual panel heights depend on the current journey.
+
 ## Make a portable profile
 
 ```sh
@@ -208,7 +229,7 @@ Only the mapped controls are copied. Original personal records, prior map paths,
 
 ## Native file contract
 
-A native profile is a small text file with a fixed first line. The extension for output is `.omsp`. Each subsequent setting uses the exact lowercase switch name without the two leading hyphens. Values are finite numbers. Booleans are 0 or 1. The reader accepts blank lines and whole comment lines beginning with `#` after the signature. Native values must be in range. Duplicate names, unknown names, trailing fields, invalid powers of two and non-finite values fail. Missing fields take native defaults. The writer emits all fields in registry order.
+A native profile is a small text file with a fixed first line. The extension for output is `.omsp`. Scalar settings use lowercase preference names. Values are finite numbers. Booleans are 0 or 1. The reader accepts blank lines and whole comment lines beginning with `#` after the signature. Native values must be in range. Duplicate names, unknown names, trailing fields, invalid powers of two and non-finite values fail. Missing fields take native defaults. The writer emits scalar fields in registry order, then `hud-layout N` and exactly N `hud-item` records. Each record stores the element kind, anchor (0 to 8), X and Y offsets, scale percentage, width, colour index, background percentage, visibility, free positioning and a quoted template. Templates accept up to 256 UTF-8 bytes on one line. A layout count of zero is an intentionally empty overlay. Older profiles without an overlay section load the standard layout. Older builds reject the new fields, so keep a copy of a profile you need to use with an older executable.
 
 ```text
 OMSI_NATIVE_SETTINGS 1

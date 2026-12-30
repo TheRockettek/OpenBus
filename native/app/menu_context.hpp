@@ -9,6 +9,7 @@ struct MenuContext {
   const Options &options;
   const DrivingReport &report;
   std::chrono::year_month_day date;
+  const Session *preview = nullptr;
   Session *session = nullptr;
   Options *editable = nullptr;
   DrivingReport *editable_report = nullptr;

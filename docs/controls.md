@@ -43,6 +43,8 @@ Left steering receives a negative sign. Right steering is positive. A pedal on t
 
 ### Buttons and keyboard
 
+The departure prompt, driving controls, equipment guide, lesson hints and searchable command shortcuts use the active keyboard profile. A mapped key takes priority over a built-in shortcut. A displaced key falls back to an available alternative or shows **Unbound**. Applying or saving a remap refreshes the hints. For example, if F1 selects the cab, the departure prompt points to **Ctrl+F1** for devices. Use the command menu for Driving controls. Keyboard examples in this manual assume native defaults.
+
 Press **Tab** for **Buttons and keyboard**. Select the action on the left. **Enter** waits for a press on the selected controller. A four-direction hat can be assigned one direction at a time. Press a cardinal direction during assignment. A diagonal during driving can activate two directions simultaneously. An active switch appears in the live device pane.
 
 Press **K** on an action instead to wait for a keyboard key. Physical positions are resolved by SDL scancode name. Escape cancels capture. Escape, F1, F7, F10, F12, Pause and keypad multiply are normally reserved for access to the host and device settings. Assigning an existing key changes its driving action. The keyboard defaults remain active at other positions until explicitly overridden. Assign the action `none` to suppress a default driving key.

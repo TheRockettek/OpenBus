@@ -96,7 +96,7 @@ Start a reference vehicle in Grundorf:
 | F / G | Operate doors |
 | Tab | Switch camera |
 | F1 | Show controls |
-| F8 | Show driving information and the minimap |
+| F8 | Toggle the default [driving overlay](docs/preferences.md#driving-overlay) and minimap |
 | F9 | Show performance counters and live mirror previews |
 | Shift + F9 | Show frame timing and vehicle diagnostics |
 | Ctrl + F9 | Pause and inspect the scene |

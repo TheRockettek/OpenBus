@@ -432,6 +432,8 @@ On the supplied Grundorf map the midday check produced 210 frame particles at Ei
 
 ## Images and display fonts
 
+The Caetano FareGo terminal uses JPEGs for complete screen pages. OpenBus gives `IBIS*.jpg` and `rgb.jpg` in FareGo O3D meshes a steady backlight at 0.59 linear intensity. Cab lights still illuminate the casing and printed ticket. The importer retains opacity and applies later model overrides as usual.
+
 [image.cpp](../native/assets/image.cpp) and [dds.cpp](../native/assets/dds.cpp) produce tightly packed, straight-alpha RGBA8. The decoded memory required is exactly `4 * width * height` bytes. The maximum width or height is 16,384 pixels. The maximum area is 64 million binary pixels (67,108,864). The reader rejects invalid dimensions, out-of-range palette lookups, packet overruns, impossible pitches and truncated input.
 
 | Family | Coverage and conventions |

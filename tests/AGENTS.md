@@ -96,6 +96,11 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 ## Work Guidance
 
+- Verify driving prompts with remapped, suppressed and modifier keys. Check the default overlay, all nine anchors, free dragging, ultrawide padding, mirror avoidance, templates, bars, draft cancellation and saved layout restoration. Compare installed native and remapped departure captures.
+
+
+- Check FareGo page and status backlighting, paper and non-FareGo materials, and generated text under bright local lamps on both Vulkan paths.
+
 - Keep METAR decoding, station choice, settings layout, cab motion, light and signal checks offline. Use `host-test --metar CODE` only for explicit live checks. Exercise the new-driver, METAR and General sheets in installed captures.
 
 - Compare cached scripts, light layouts and published civilian clearance with independent evaluations. Exercise colliding variable names, callback erasure, changing lamp attachments, signal phases and population replacement.

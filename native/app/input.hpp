@@ -8,6 +8,7 @@
 
 namespace openbus::app {
 
+bool hud_editor_event(SettingsPanel&,const MenuContext&,SDL_Window*,const SDL_Event&);
 input::Profile load_profile(const Content&, const Options&);
 
 bool driver_panel_event(DriverPanel&, const MenuContext&, SDL_Window*, const SDL_Event&);
@@ -36,6 +37,7 @@ class Input {
     void equipment(std::string_view control);
     void open_pad(SDL_JoystickID id);
     void match_gamepad();
+    void refresh_hints();
     void configure(bool keyboard=false);
     bool save_event(const SDL_Event&);
     bool driver_event(const SDL_Event&);

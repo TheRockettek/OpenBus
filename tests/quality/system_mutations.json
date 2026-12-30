@@ -42,8 +42,8 @@
       [
         "hud-cover-lesson-badge",
         "native/app/interface.cpp",
-        "if (center_badge && y == top &&",
-        "if (false && y == top &&"
+        "if (center_badge && y < 100 &&",
+        "if (false && y < 100 &&"
       ]
     ]
   },

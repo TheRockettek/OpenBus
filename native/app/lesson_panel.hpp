@@ -1,6 +1,7 @@
 #pragma once
 
 #include "session.hpp"
+#include "control_hints.hpp"
 #include "render/frame.hpp"
 
 namespace openbus::app {
@@ -20,7 +21,7 @@ public:
     void action(Session&,Key);
     void record(Exercise);
     bool pointer(Session&,float x,float y,float h,bool down);
-    void draw(render::Frame&,const Session&) const;
+    void draw(render::Frame&,const Session&,const ControlHints&) const;
 private:
     bool enabled=false,visible=false,enlarge=false,observed=false;
     std::size_t index=0;

@@ -29,7 +29,7 @@ Keep simulation ticks independent of render time. Document option defaults in he
 
 - Mirror settings expose maximum resolution, projected-size adaptation, frame interval, absolute FPS cap, optional staggering and live mirror distance (0 follows the main camera, 50–1500 m can only shorten it). Ignore vehicle mirror visibility radii. Discover visible mirror glass before assembling scenery and traffic; include only its secondary frusta. Expose separate main/reflection minimum object ratios, mirror pixel culling and authored scenery complexity in live preferences. Stabilize smaller resolution requests before reallocating. Persist live display and mipmap settings in preferences.
 - Default new journeys to a 1,000 m scenery range, 50 Hz civilian traffic, and alternating two-frame mirror updates capped at 60 Hz per mirror. Preserve explicitly selected settings and saved journey ranges.
-- Use the current clipped mirror glass for F8 route and clock placement, independently of reflection update cadence. Fit the panels together, leave lesson and follow badges clear and keep the automatic driver state under the clock. If glass fills the display, keep separate readable panels at the edges.
+- When avoidance is enabled, use the current clipped mirror glass for standard F8 route and clock placement, independently of reflection update cadence. Fit the panels together, leave lesson and follow badges clear and keep the automatic driver state under the clock. If glass fills the display, keep separate readable panels at the edges.
 - The quick Aids button, World route markers command and `--route-markers` enable authored `[helparrow]` markers independently of F8 and screen overlays. Retain original poses, materials and placement text separately from normal scenery, without collision or shadow casting. Remove markers from reused frames when disabled. Other editor-only helpers remain excluded.
 - Choose Vanilla or Adaptive civilian driving for the next journey before spawning traffic. Adaptive alone writes version 12 journals, storing the player script rate followed by the model flag. Seamless car spawning is an independent opt-in traffic preference for the next journey and writes version 13 with the additional Boolean. Older versions disable seamless spawning; versions before 12 restore Vanilla.
 
@@ -97,6 +97,10 @@ Keep simulation ticks independent of render time. Document option defaults in he
 - Terrain cache stores only compiled ground vertices under the user state folder in terrain-v1. Match exact grid and width bytes, verify the payload, replace atomically and rebuild on a miss. Keep live layer bindings and bypass the disk cache for editor projects. Change the cache version for vertex layout or algorithm changes.
 
 ## Work Guidance
+
+- Resolve driving shortcuts from the active keyboard profile after loading and applying bindings. Use available native fallbacks, account for exact modifiers and suppressed defaults, and keep SDL out of portable UI code.
+- Enable the driving overlay by default. Keep independent elements, nine anchors, pixel offsets, 32 px default edge padding, optional mirror avoidance and configurable templates in Settings > Interface. Persist layout changes in the native preferences draft. Keep simulation values read-only and derive editor and runtime positions from the same bounds.
+
 
 - Interface exposes `Interior camera transition` (`--camera-transition 0..1000` milliseconds). Zero preserves instant Vanilla switching. Interpolate cab/passenger position, shortest yaw, pitch, near offset and FOV in vehicle-local space using monotonic presentation time and smoothstep. Start interrupted interior transitions from their currently sampled pose; reset on exterior, map or free selection. Keep simulation ticks and saved viewpoint indices independent of the transition.
 

@@ -12,7 +12,7 @@
 namespace openbus::app {
 MenuContext::MenuContext(const Session &s)
     : content(s.content), options(s.options), report(s.report),
-      date(s.state().date) {}
+      date(s.state().date), preview(&s) {}
 MenuContext::MenuContext(Session &s)
     : MenuContext(static_cast<const Session &>(s)) {
   session = &s;

@@ -1,11 +1,105 @@
 #include "interface.hpp"
 #include "canvas.hpp"
+#include "hud.hpp"
 #include "pause.hpp"
 
 #include <iomanip>
 #include <sstream>
 
 namespace openbus::app {
+std::span<const ControlHints::Shortcut> ControlHints::defaults() {
+  static constexpr Shortcut shortcuts[]{{"drive", "1", "Keypad 1"},
+                                        {"neutral", "2", "N", "Keypad 2"},
+                                        {"reverse", "3", "R", "Keypad 3"},
+                                        {"parking", "Space"},
+                                        {"engine", "I"},
+                                        {"clutch", "Left Ctrl"},
+                                        {"select-gear0", "N", "0", "Keypad 0"},
+                                        {"select-gear1", "1", "Keypad 1"},
+                                        {"select-gear2", "2", "Keypad 2"},
+                                        {"select-gear3", "3", "Keypad 3"},
+                                        {"select-gear4", "4", "Keypad 4"},
+                                        {"select-gear5", "5", "Keypad 5"},
+                                        {"select-gear6", "6", "Keypad 6"},
+                                        {"select-gearR", "R"},
+                                        {"throttle", "W", "Up"},
+                                        {"brake", "S", "Down"},
+                                        {"steer-left", "A", "Left"},
+                                        {"steer-right", "D", "Right"},
+                                        {"front", "F"},
+                                        {"rear", "G"},
+                                        {"request", "B"},
+                                        {"left", "Q"},
+                                        {"right", "E"},
+                                        {"off", "X"},
+                                        {"hazards", "Z"},
+                                        {"horn", "H"},
+                                        {"headlights", "L"},
+                                        {"high", "K"},
+                                        {"cab-light", "J"},
+                                        {"lights", "U"},
+                                        {"wiper", "V"},
+                                        {"previous", "PageUp"},
+                                        {"next", "PageDown"},
+                                        {"view", "Tab"},
+                                        {"cab", "F2"},
+                                        {"exterior", "F3"},
+                                        {"passenger", "F4"},
+                                        {"map", "F5", "M"},
+                                        {"free-camera", "F6"},
+                                        {"camera-previous", "["},
+                                        {"camera-next", "]"},
+                                        {"look-center", "C"},
+                                        {"aids", "F8"},
+                                        {"pause", "P", "Pause"},
+                                        {"help", "F1"},
+                                        {"stats", "F9"},
+                                        {"fullscreen", "F11"},
+                                        {"reset", "Home"},
+                                        {"automatic", "O"},
+                                        {"tickets", "T", "Insert"},
+                                        {"terminal", "`", "Keypad /"},
+                                        {"destination", "Delete"},
+                                        {"timetable", "Backspace"},
+                                        {"climate", "Y", "Keypad ."},
+                                        {"report", "/"},
+                                        {"kneel-down", ";"},
+                                        {"kneel-up", "'"},
+                                        {"range-next", "0", "Keypad 0"},
+                                        {"retarder-less", "-", "Keypad -"},
+                                        {"retarder-more", "=", "Keypad +"},
+                                        {"retarder", "\\"},
+                                        {"doors", "G", {}, {}, 1},
+                                        {"workshop", "I", {}, {}, 1},
+                                        {"mouse-drive", "O", {}, {}, 1},
+                                        {"settings", "F2", {}, {}, 1},
+                                        {"coupling", "F3", {}, {}, 1},
+                                        {"weather", "F6", {}, {}, 1},
+                                        {"chart", "F9", {}, {}, 1}};
+  return shortcuts;
+}
+
+ControlHints::ControlHints() {
+  for (const auto &key : defaults())
+    labels.emplace(key.action,
+                   (key.shift ? "Shift+" : "") + std::string(key.primary));
+}
+
+std::string ControlHints::format(std::string_view pattern) const {
+  std::string result;
+  while (!pattern.empty()) {
+    const auto start = pattern.find('{');
+    result += pattern.substr(0, start);
+    if (start == pattern.npos)
+      break;
+    pattern.remove_prefix(start + 1);
+    const auto end = pattern.find('}');
+    result += labels.at(pattern.substr(0, end));
+    pattern.remove_prefix(end + 1);
+  }
+  return result;
+}
+
 long speed_limit_label(float display_speed) {
   return 5 * std::lround(display_speed / 5.f);
 }
@@ -13,14 +107,19 @@ long speed_limit_label(float display_speed) {
 DrivingHeader DrivingHeader::fit(float width, float height, float route_height,
                                  float status_height,
                                  std::span<const MirrorPanel> glass,
-                                 bool center_badge) {
-  constexpr float gap = 12, margin = 22;
+                                 bool center_badge, float margin, float inset) {
+  constexpr float gap = 12;
+  margin = std::min(
+      margin, std::max(0.f, (width - route_width - status_width - gap) / 2));
+  inset = std::min(
+      inset,
+      std::max(0.f, (height - std::max(route_height, status_height)) / 2));
   // Search inward from each corner. Rounding outwards prevents small cab
   // movements from shifting text by a fraction of a pixel every frame.
   // The lesson badge is also a pointer target. Preserve its position and
   // move the driving aids below it if there is no space on either side.
-  for (const float y : {top, 100.f}) {
-    if (y != top && !center_badge)
+  for (const float y : {inset, std::max(100.f, inset)}) {
+    if (y != inset && !center_badge)
       break;
     for (const float scale : {1.f, .92f, .84f, .76f, .68f}) {
       float left = margin, right = width - margin;
@@ -47,7 +146,7 @@ DrivingHeader DrivingHeader::fit(float width, float height, float route_height,
                left + (route_width + status_width) * scale + gap <= right);
       const float route_end = left + route_width * scale;
       const float clock_start = right - status_width * scale;
-      if (center_badge && y == top &&
+      if (center_badge && y < 100 &&
           (route_end > width / 2 - 172 || clock_start < width / 2 + 172))
         continue;
       if (route_end + gap <= clock_start)
@@ -56,7 +155,7 @@ DrivingHeader DrivingHeader::fit(float width, float height, float route_height,
   }
   // An extreme zoom can fill the entire viewport with one mirror. Keep both
   // instruments legible and separate at the edges until the view clears.
-  return {margin, width - margin - status_width * .76f, .76f};
+  return {margin, width - margin - status_width * .76f, .76f, inset};
 }
 
 namespace {
@@ -97,12 +196,29 @@ void journey_header(render::Frame &frame, const Session &sim,
                               (scene.substitute() ? row : 0) +
                               (extra ? row : 0);
   Canvas c(frame, true);
-  const auto layout = DrivingHeader::fit(c.w, c.h, route_height, status_height,
-                                         scene.visible_glass(), center_badge);
-  c.scale *= layout.scale;
-  const float x = layout.route_x / layout.scale;
-  const float y = layout.y / layout.scale;
-  const float right = layout.status_x / layout.scale;
+  const auto first = frame.ui.items.size();
+  const auto glass = scene.visible_glass();
+  // Keep the standard pair together when the cab glass leaves a narrow gap.
+  // Independently positioned panels use the same placement as custom labels.
+  const auto unchanged = [&](std::string_view kind, int anchor) {
+    const auto &items = sim.options.hud;
+    const auto it = std::ranges::find(items, kind, &HudItem::kind);
+    return it != items.end() && it->visible && !it->free &&
+           it->anchor == anchor && it->x == 0 && it->y == 0 && it->scale == 100;
+  };
+  const bool paired = sim.options.hud_avoid_mirrors && unchanged("route", 0) &&
+                      unchanged("status", 2);
+  float x = 0, y = 0, right = 0;
+  if (paired) {
+    const auto layout = DrivingHeader::fit(
+        c.w, c.h, route_height, status_height, glass, center_badge,
+        float(sim.options.hud_padding_x) / c.scale,
+        float(sim.options.hud_padding_y) / c.scale);
+    c.scale *= layout.scale;
+    x = layout.route_x / layout.scale;
+    y = layout.y / layout.scale;
+    right = layout.status_x / layout.scale;
+  }
   constexpr float route_width = DrivingHeader::route_width;
   constexpr float status_width = DrivingHeader::status_width;
   const auto divider = [&](float left, float top, float width) {
@@ -166,6 +282,10 @@ void journey_header(render::Frame &frame, const Session &sim,
            rt.layover > 0 ? theme::warning : theme::accent, 178, Align::Right);
   }
 
+  if (!paired)
+    place_hud(frame, sim.options, glass, "route", first,
+              {x, y, route_width, route_height});
+  const auto clock_start = frame.ui.items.size();
   c.box(right, y, status_width, status_height, theme::hud);
   c.text(right + 14, y + 10, 21, clock_string(s.time), theme::text, 130);
   c.text(right + 151, y + 15, 15,
@@ -194,14 +314,19 @@ void journey_header(render::Frame &frame, const Session &sim,
                   (equipment.retarder_active ? "    Braking" : "    Set");
     status(label, equipment.retarder_active ? theme::accent : theme::warning);
   }
+  if (!paired)
+    place_hud(frame, sim.options, glass, "status", clock_start,
+              {right, y, status_width, status_height});
 }
 
-void gauges(render::Frame &frame, Minimap &map, const Session &sim,
-            const Presentation &scene, std::string_view automatic,
-            bool center_badge) {
+void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
+            const Session &sim, const Presentation &scene,
+            std::string_view automatic, bool center_badge) {
   Canvas c(frame, true);
   auto &s = sim.state();
   const auto &rt = sim.route;
+  const auto first = frame.ui.items.size();
+  const auto glass = scene.visible_glass();
   const float x = 22, y = c.h - 120;
   c.box(x, y, 322, 98, theme::hud);
   const auto v =
@@ -283,23 +408,34 @@ void gauges(render::Frame &frame, Minimap &map, const Session &sim,
     c.text(x + 258, y + 9, 25, "←", theme::accent);
   if (s.indicator_right)
     c.text(x + 284, y + 9, 25, "→", theme::accent);
+  const float extra = limit || gate ? 53.f : 0.f;
+  place_hud(frame, sim.options, glass, "gauges", first,
+            {x, y - extra, 322, 98 + extra});
   journey_header(frame, sim, scene, equipment, automatic, center_badge);
-  map.draw(frame, sim, scene);
+  if (std::ranges::any_of(sim.options.hud, [](const auto &item) {
+        return item.kind == "minimap" && item.visible;
+      })) {
+    const auto start = frame.ui.items.size();
+    map.draw(frame, sim, scene);
+    place_hud(frame, sim.options, glass, "minimap", start,
+              {c.w - 199, c.h - 199, 176, 176});
+  }
+  draw_labels(frame, sim, glass);
   std::string hint;
   const auto work = sim.bus->maintenance();
   const auto ignition = sim.bus->ignition();
   if (work.refuelling)
     hint = "Refuelling    " + std::to_string(std::lround(100 * work.fraction)) +
-           " %    •    Shift + I to stop";
+           k.format(" %    •    {workshop} to stop");
   else if (s.surface_missing)
-    hint = "Map edge   •   Home to return to entry point";
+    hint = k.format("Map edge   •   {reset} to return to entry point");
   else if (sim.status_seconds > 0)
     hint = sim.status;
   else if (work.engine_fault || work.electrical_fault ||
            work.transmission_fault || work.flat_battery)
-    hint = "Vehicle fault    •    Shift + I for maintenance";
+    hint = k.format("Vehicle fault    •    {workshop} for maintenance");
   else if (work.fuel && work.fraction < .05f)
-    hint = "Low fuel    •    Shift + I for tank level";
+    hint = k.format("Low fuel    •    {workshop} for tank level");
   else if (ignition.stopping)
     hint = "Shutting down    •    " + tenths(ignition.elapsed) + " s";
   else if (ignition.starting && !s.traction_ready)
@@ -307,7 +443,7 @@ void gauges(render::Frame &frame, Minimap &map, const Session &sim,
                                         : "Starting sequence") +
            "    •    " + tenths(ignition.elapsed) + " s";
   else if (!s.traction_ready)
-    hint = "I   Start engine";
+    hint = k.format("{engine}   Start engine");
   else if (rt.complete)
     hint = "Service complete";
   else if (rt.at_stop && (rt.leaving || rt.boarding))
@@ -323,19 +459,31 @@ void gauges(render::Frame &frame, Minimap &map, const Session &sim,
   else if (s.stop_requested)
     hint = "Stop requested";
   else if (s.manual && s.parking_brake && s.elapsed < 20)
-    hint = "Hold left Ctrl   •   1–6 gears     N neutral     R reverse";
-  else if (s.parking_brake && s.elapsed < 20)
-    hint = "1   Drive      Space   Release brake      F1   Controls";
+    hint = k.format("Hold {clutch}   {select-gear1} First gear   "
+                    "{select-gear0} Neutral   {select-gearR} Reverse");
+  else if (s.parking_brake && s.elapsed < 20) {
+    hint = k.format("{drive}   Drive      {parking}   Release brake");
+    hint += k.labels.at("help") == "Unbound"
+                ? "      Ctrl+F1   Devices"
+                : k.format("      {help}   Controls");
+  }
   if (!hint.empty()) {
-    c.box(c.w / 2 - 211, c.h - 64, 422, 42, theme::hud);
-    c.text(c.w / 2 - 193, c.h - 54, 15, hint, theme::text, 385);
+    const float width = std::min(
+        c.w - 44, std::clamp(float(hint.size()) * 6.5f + 36, 422.f, 480.f));
+    const auto start = frame.ui.items.size();
+    c.box((c.w - width) / 2, c.h - 64, width, 42, theme::hud);
+    c.text((c.w - width) / 2 + 18, c.h - 54, 15, hint, theme::text, width - 36,
+           render::Overlay::Align::Center);
+    place_hud(frame, sim.options, glass, "hints", start,
+              {(c.w - width) / 2, c.h - 64, width, 42});
   }
 }
 
 std::string suspension(float value) {
   return std::to_string(std::lround(value * 1000)) + " mm";
 }
-void equipment_page(Canvas c, const Session &s, float x, float y) {
+void equipment_page(Canvas c, const ControlHints &k, const Session &s, float x,
+                    float y) {
   const auto e = s.bus->equipment();
   const auto &t = s.bus->terminal();
   auto section = [&](float top, std::string name, std::string value,
@@ -351,21 +499,24 @@ void equipment_page(Canvas c, const Session &s, float x, float y) {
   section(82, "Body height",
           e.kneeling_requested ? "Kneeling requested"
                                : "Standard height requested",
-          e.kneeling, ";   Lower      '   Raise",
+          e.kneeling, k.format("{kneel-down} Lower   {kneel-up} Raise"),
           "Front suspension     L   " + suspension(e.suspension_left) +
               "     R   " + suspension(e.suspension_right));
-  section(183, "Retarder",
-          "Level " + std::to_string(e.retarder_level) + " of " +
-              std::to_string(e.retarder_levels) +
-              (e.retarder_active ? "     •     Braking" : "     •     Idle"),
-          e.retarder, "−  Less    =  More    \\   Toggle",
-          "Use the pedal brake to stop. Engagement depends on the bus.");
+  section(
+      183, "Retarder",
+      "Level " + std::to_string(e.retarder_level) + " of " +
+          std::to_string(e.retarder_levels) +
+          (e.retarder_active ? "     •     Braking" : "     •     Idle"),
+      e.retarder,
+      k.format(
+          "{retarder-less} Less   {retarder-more} More   {retarder} Toggle"),
+      "Use the pedal brake to stop. Engagement depends on the bus.");
   section(284, "Automatic range",
           e.range ? "Limited to D" + std::to_string(e.range)
                   : "Full drive range",
-          e.ranges > 0, "0   Cycle      1   Full drive",
+          e.ranges > 0, k.format("{range-next} Cycle   {drive} Full drive"),
           s.state().manual
-              ? "Manual transmission. Hold left Ctrl while selecting a gear."
+              ? k.format("Hold {clutch} while selecting a gear.")
               : "The selector limits the highest gear. Drive restores normal "
                 "shifting.");
   const std::string display = t.atron      ? "ATRON"
@@ -379,15 +530,16 @@ void equipment_page(Canvas c, const Session &s, float x, float y) {
                      : t.printer ? "     •     Ticket printer"
                                  : ""),
           t.atron || t.efad || t.afr4 || t.ibis || t.ticketer || t.printer,
-          "Keypad divide   Console",
+          k.format("{terminal}   Console"),
           "Open the live panel to enter a route or issue a ticket.");
   c.text(x + 30, y + 505, 15,
-         "Close with F1.     Y    Cab and climate      /    Driver report      "
-         "Backspace    Timetable",
+         k.format("Esc Close     {climate} Cab and climate     {report} Driver "
+                  "report     {timetable} Timetable"),
          theme::muted, 777);
 }
 
-void controls(Canvas c, const Session &s, bool equipment) {
+void controls(Canvas c, const ControlHints &k, const Session &s,
+              bool equipment) {
   const bool manual = s.state().manual;
   const float x = c.w / 2 - 422, y = c.h / 2 - 275;
   c.box(x, y, 844, 550, theme::surface);
@@ -396,52 +548,56 @@ void controls(Canvas c, const Session &s, bool equipment) {
   c.text(x + 450, y + 26, 15,
          equipment ? "Tab    Driving controls" : "Tab    Cab equipment",
          theme::accent, 196);
-  c.text(x + 704, y + 26, 15, "F1   Close", theme::accent);
+  c.text(x + 704, y + 26, 15, "Esc   Close", theme::accent);
   if (equipment) {
-    equipment_page(c, s, x, y);
+    equipment_page(c, k, s, x, y);
     return;
   }
   constexpr std::array<std::pair<const char *, const char *>, 24> keys{
-      {{"W / S", "Accelerate / brake"},
-       {"A / D", "Steer left / right"},
-       {"1 / 2 / 3", "Drive / neutral / reverse"},
-       {"Space", "Parking brake"},
-       {"I", "Start or stop engine"},
-       {"F / G", "Front / rear doors"},
-       {"B", "Request a stop"},
-       {"Q / E / X", "Indicate left / right / cancel"},
-       {"Z / H", "Hazards / hold horn"},
-       {"L / K", "Headlights / high beam"},
-       {"J / U / V", "Cab / interior lights / wipers"},
-       {"Pg Up / Down", "Previous / next stop"},
-       {"Tab", "Switch cab and exterior"},
-       {"F2 / F3 / F4", "Cab / exterior / passenger"},
-       {"F5 / F6", "Map / free camera"},
-       {"[   ]", "Cycle viewpoints"},
+      {{"{throttle} / {brake}", "Accelerate / brake"},
+       {"{steer-left} / {steer-right}", "Steer left / right"},
+       {"{drive} / {neutral} / {reverse}", "Drive / neutral / reverse"},
+       {"{parking}", "Parking brake"},
+       {"{engine}", "Start or stop engine"},
+       {"{front} / {rear}", "Front / rear doors"},
+       {"{request}", "Request a stop"},
+       {"{left} / {right} / {off}", "Indicate left / right / cancel"},
+       {"{hazards} / {horn}", "Hazards / hold horn"},
+       {"{headlights} / {high}", "Headlights / high beam"},
+       {"{cab-light} / {lights} / {wiper}", "Cab / interior lights / wipers"},
+       {"{previous} / {next}", "Previous / next stop"},
+       {"{view}", "Switch cab and exterior"},
+       {"{cab} / {exterior} / {passenger}", "Cab / exterior / passenger"},
+       {"{map} / {free-camera}", "Map / free camera"},
+       {"{camera-previous} / {camera-next}", "Cycle viewpoints"},
        {"Mouse wheel", "Zoom"},
        {"Right drag", "Look around"},
        {"Left click", "Operate dashboard"},
-       {"F8 / F9", "HUD / diagnostics"},
-       {"Home", "Reset at entry point"},
-       {"P / Esc", "Pause / options"},
-       {"F11", "Toggle fullscreen"},
+       {"{aids} / {stats}", "HUD / diagnostics"},
+       {"{reset}", "Reset at entry point"},
+       {"{pause} / Esc", "Pause / options"},
+       {"{fullscreen}", "Toggle fullscreen"},
        {"Free camera", "WASD move, T / Y rise / fall"}}};
   for (std::size_t i = 0; i < keys.size(); ++i) {
     const float col = x + 30 + static_cast<float>(i / 12) * 394,
                 row = y + 79 + static_cast<float>(i % 12) * 37;
     if (i == 2 && manual) {
-      c.text(col, row, 15, "Ctrl + 1–6", theme::accent, 118);
-      c.text(col + 129, row, 15, "Clutch + gear, N neutral, R back",
+      c.text(col, row, 14, k.format("{clutch} + gear"), theme::accent, 118);
+      c.text(col + 129, row, 14,
+             k.format("{select-gear1}/{select-gear2}/{select-gear3}/"
+                      "{select-gear4}/{select-gear5}/{select-gear6}   "
+                      "{select-gear0} Neutral   {select-gearR} Rev"),
              theme::text, 241);
       continue;
     }
-    c.text(col, row, 15, keys[i].first, theme::accent, 118);
+    c.text(col, row, 15, k.format(keys[i].first), theme::accent, 118);
     c.text(col + 129, row, 15, keys[i].second, theme::text, 241);
   }
   c.line(x + 29, y + 67, x + 815, y + 67, theme::control);
   c.text(x + 30, y + 518, 14,
-         "Ctrl + F1  Devices     O  Driver     T  Tickets     `  Console     "
-         "Del  Sign     F7  Save     F10  Service     F12  Load",
+         k.format("Ctrl+F1 Devices   {automatic} Driver   {tickets} Tickets   "
+                  "{terminal} Console   {destination} Sign   F7 Save   F10 "
+                  "Service   F12 Load"),
          theme::muted, 769);
 }
 } // namespace
@@ -546,8 +702,7 @@ void FrameHistory::draw(render::Frame &frame, const Session &sim) const {
 
 Interface::Interface(const Session &s)
     : setup(s.options.menu), new_game(s.options.start_screen),
-      aids(s.options.driving_aids || s.options.benchmark.sweep_seconds != 0),
-      lesson(s) {
+      aids(s.options.driving_aids), lesson(s) {
   if (s.options.sheet == Sheet::Actions || s.options.sheet == Sheet::Labels)
     commands.show(s, *this, s.options.sheet == Sheet::Labels);
   else if (s.options.sheet == Sheet::Pause)
@@ -833,7 +988,7 @@ void Interface::draw(render::Frame &f, const Session &s,
     return;
   }
   if (lesson.open()) {
-    lesson.draw(f, s);
+    lesson.draw(f, s, hints);
     return;
   }
   if (climate.open()) {
@@ -864,7 +1019,7 @@ void Interface::draw(render::Frame &f, const Session &s,
   }
   if (s.options.ui && !help) {
     if (aids)
-      gauges(f, minimap, s, scene, automatic, center_badge);
+      gauges(f, minimap, hints, s, scene, automatic, center_badge);
     else if (s.status_seconds > 0 && !s.status.empty())
       c.text(4, 4, 15, s.status, theme::alert, c.w - 8);
   }
@@ -875,10 +1030,11 @@ void Interface::draw(render::Frame &f, const Session &s,
            theme::accent, 301);
     c.text(c.w / 2 - 151, 59, 13,
            std::to_string(std::lround(s.display_speed(actor->speed))) + " " +
-               s.speed_unit() + "    •    F3 returns to your bus",
+               s.speed_unit() + "    •    " +
+               hints.format("{exterior} returns to your bus"),
            theme::muted, 302);
   } else if (lesson.available() && s.options.ui && !menu && !help)
-    lesson.draw(f, s);
+    lesson.draw(f, s, hints);
   else if (!aids && !automatic.empty()) {
     c.box(c.w / 2 - 137, 22, 274, 42, theme::hud);
     c.text(c.w / 2 - 122, 32, 15, "Auto    " + std::string(automatic),
@@ -915,11 +1071,11 @@ void Interface::draw(render::Frame &f, const Session &s,
   }
   if (paused && !menu && !help) {
     c.box(c.w / 2 - 119, c.h / 2 - 33, 238, 66, theme::hud);
-    c.text(c.w / 2 - 92, c.h / 2 - 14, 20, "Paused    •    P to drive",
-           theme::text, 186);
+    c.text(c.w / 2 - 92, c.h / 2 - 14, 20,
+           hints.format("Paused    {pause} to drive"), theme::text, 186);
   }
   if (help)
-    controls(c, s, equipment_help);
+    controls(c, hints, s, equipment_help);
   else if (s.options.ui && !paused && !mouse.enabled() && !manual_sale(s))
     commands.draw_arrow(f);
 }

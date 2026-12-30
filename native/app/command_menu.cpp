@@ -33,55 +33,55 @@ constexpr Item items[]{
      "Name a save or choose a slot to update."},
     {0, A::Load, "Load journey", "Shift + F12",
      "Check a saved journey and restore its recorded inputs."},
-    {0, A::Pause, "Pause driving", "P",
+    {0, A::Pause, "Pause driving", "{pause}",
      "Toggle the simulation clock. You can still change the view while "
      "paused."},
     {0, A::PauseMenu, "Main menu", "Esc",
      "Continue, start a new journey, save, open options or quit."},
-    {1, A::Timetable, "Timetable", "Backspace",
+    {1, A::Timetable, "Timetable", "{timetable}",
      "Review the stop sequence and planned times."},
-    {1, A::Destination, "Destination sign", "Delete",
+    {1, A::Destination, "Destination sign", "{destination}",
      "Enter a line and destination or choose one from the depot."},
-    {1, A::Terminal, "Onboard terminal", "Grave",
+    {1, A::Terminal, "Onboard terminal", "{terminal}",
      "Use the IBIS keypad, printer and change dispenser in real time."},
-    {1, A::Sales, "Ticket machine", "Insert",
+    {1, A::Sales, "Ticket machine", "{tickets}",
      "Open the onboard terminal for ticket sales."},
-    {1, A::Report, "Driving report", "/",
+    {1, A::Report, "Driving report", "{report}",
      "View progress, passenger activity, fares and driving assessment."},
-    {1, A::Autodrive, "Automatic driver", "O",
+    {1, A::Autodrive, "Automatic driver", "{automatic}",
      "Let the route driver operate the bus or return to manual driving."},
     {1, A::Lesson, "Return to lesson", "Shift + F1",
      "Read a tutorial page and switch back to practice."},
-    {2, A::Doors, "Doors and body", "Shift + G",
+    {2, A::Doors, "Doors and body", "{doors}",
      "Operate individual doors and supported body controls in real time."},
-    {2, A::Climate, "Heating and wipers", "Y",
+    {2, A::Climate, "Heating and wipers", "{climate}",
      "Operate climate and visibility controls in real time."},
-    {2, A::Workshop, "Maintenance", "Shift + I",
+    {2, A::Workshop, "Maintenance", "{workshop}",
      "Check fuel, wear and faults. Some actions require a workshop."},
-    {2, A::Equipment, "Equipment guide", "F1 then Tab",
+    {2, A::Equipment, "Equipment guide", "{help} then Tab",
      "Check the fitted gear selector, retarder and kneeling system."},
-    {2, A::Coupling, "Articulated joints", "Shift + F3",
+    {2, A::Coupling, "Articulated joints", "{coupling}",
      "Cycle through the forces and angles at each linked unit."},
-    {2, A::Mouse, "Mouse driving", "Shift + O",
+    {2, A::Mouse, "Mouse driving", "{mouse-drive}",
      "Steer horizontally. Move up for power and down to brake. Right click to "
      "stop."},
-    {3, A::Cab, "Driver seat", "F2",
+    {3, A::Cab, "Driver seat", "{cab}",
      "Use the cab camera and interactive controls."},
-    {3, A::Passenger, "Passenger seat", "F4",
+    {3, A::Passenger, "Passenger seat", "{passenger}",
      "Move to a passenger camera inside the bus."},
-    {3, A::Exterior, "Outside view", "F3",
+    {3, A::Exterior, "Outside view", "{exterior}",
      "Return to the player bus and reset the orbit."},
-    {3, A::Map, "Overhead map", "F5",
+    {3, A::Map, "Overhead map", "{map}",
      "Look down on the route, vehicles and surroundings."},
-    {3, A::Free, "Free camera", "F6",
+    {3, A::Free, "Free camera", "{free-camera}",
      "Move independently of the bus. Look around with the right mouse button."},
-    {3, A::PrevView, "Previous viewpoint", "[",
+    {3, A::PrevView, "Previous viewpoint", "{camera-previous}",
      "Step back one camera position."},
-    {3, A::NextView, "Next viewpoint", "]",
+    {3, A::NextView, "Next viewpoint", "{camera-next}",
      "Step forward one camera position."},
-    {3, A::Recenter, "Reset direction", "C",
+    {3, A::Recenter, "Reset direction", "{look-center}",
      "Restore the current camera's default angle and zoom."},
-    {4, A::Weather, "Date and weather", "Shift + F6",
+    {4, A::Weather, "Date and weather", "{weather}",
      "Set the time, season, visibility, temperature and precipitation."},
     {4, A::Labels, "Map text list", "",
      "Find a label on a loaded tile and visit the object with the free "
@@ -94,19 +94,19 @@ constexpr Item items[]{
      "Enable or disable the cab reflection cameras."},
     {4, A::RouteMarkers, "Route markers", "",
      "Show or hide the map's directional arrows and labels."},
-    {4, A::Hud, "Driving information", "F8",
+    {4, A::Hud, "Driving information", "{aids}",
      "Show or hide the driving gauges and mini map."},
-    {5, A::Settings, "Preferences", "Shift + F2",
+    {5, A::Settings, "Preferences", "{settings}",
      "Adjust graphics, traffic, weather, sound and passenger settings."},
     {5, A::Inputs, "Input devices", "Ctrl + F1",
      "Calibrate a controller and remap keys, pedals, buttons or axes."},
-    {5, A::Help, "Driving controls", "F1",
+    {5, A::Help, "Driving controls", "{help}",
      "Look up the keyboard and gamepad controls."},
-    {5, A::Fullscreen, "Full screen", "F11",
+    {5, A::Fullscreen, "Full screen", "{fullscreen}",
      "Switch between a window and the full display."},
-    {5, A::Performance, "Frame statistics", "F9",
+    {5, A::Performance, "Frame statistics", "{stats}",
      "Toggle the draw counts and simulation statistics."},
-    {5, A::Chart, "Frame chart", "Shift + F9",
+    {5, A::Chart, "Frame chart", "{chart}",
      "View recent frame intervals and vehicle instruments."},
     {5, A::Inspector, "Scene inspector", "Ctrl + F9",
      "Review live actors, sound, materials and render layers."}};
@@ -214,6 +214,9 @@ bool CommandMenu::enabled(Action a, const Session &s,
 void CommandMenu::show(const Session &s, const Interface &ui, bool label_page) {
   active = true;
   original_menu = ui.menu;
+  shortcut_labels.clear();
+  for (const auto &entry : items)
+    shortcut_labels.push_back(ui.hints.format(entry.shortcut));
   collapsed = false;
   if (!artwork)
     artwork = std::make_shared<MenuIcons>(s.content);
@@ -246,8 +249,8 @@ void CommandMenu::rebuild(const Session &s, Page next) {
       keys.push_back(folded(entry.name));
   } else {
     for (const auto &entry : items) {
-      auto key = std::string(entry.label) + " " + entry.shortcut + " " +
-                 groups[entry.group];
+      auto key = std::string(entry.label) + " " + shortcut_labels[keys.size()] +
+                 " " + groups[entry.group];
       if (entry.command == A::Coupling)
         key += " coupling trailer";
       if (entry.command == A::Terminal)
@@ -528,7 +531,7 @@ void CommandMenu::draw(render::Frame &frame, const Session &s,
       detail = status(entry.command, s, ui);
       if (detail.empty() && !search.empty())
         detail = groups[entry.group];
-      keys_display = entry.shortcut;
+      keys_display = shortcut_labels[i];
       if (on) {
         warn = disabled;
         hint = disabled ? reason : entry.help;
