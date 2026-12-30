@@ -32,14 +32,17 @@ void DILIGENT_CALL_TYPE log_message(DEBUG_MESSAGE_SEVERITY severity,
 }
 
 // A requested software run must not silently select the first discrete GPU.
-Uint32 software_adapter(IEngineFactoryVk &factory) {
+Uint32 select_adapter(IEngineFactoryVk &factory, bool integrated) {
   Uint32 count = 0;
   factory.EnumerateAdapters({}, count, nullptr);
   std::vector<GraphicsAdapterInfo> adapters(count);
   factory.EnumerateAdapters({}, count, adapters.data());
   for (Uint32 i = 0; i < count; ++i)
-    if (adapters[i].Type == ADAPTER_TYPE_SOFTWARE)
+    if (adapters[i].Type ==
+        (integrated ? ADAPTER_TYPE_INTEGRATED : ADAPTER_TYPE_SOFTWARE))
       return i;
+  if (integrated)
+    throw std::runtime_error("No integrated Vulkan adapter found");
   throw std::runtime_error("No Vulkan software adapter found (install Mesa "
                            "lavapipe for software testing)");
 }
@@ -106,7 +109,10 @@ Context::Context(SDL_Window *window, bool sync) : vsync(sync) {
   info.DynamicHeapSize = 32u << 20;
   if (const char *software = SDL_getenv("OPENBUS_VULKAN_SOFTWARE");
       software && std::string_view(software) == "1")
-    info.AdapterId = software_adapter(*factory);
+    info.AdapterId = select_adapter(*factory, false);
+  else if (const char *integrated = SDL_getenv("OPENBUS_VULKAN_INTEGRATED");
+           integrated && std::string_view(integrated) == "1")
+    info.AdapterId = select_adapter(*factory, true);
 #if defined(OPENBUS_DLSS) || defined(OPENBUS_XESS)
   Uint32 count = 0;
   factory->EnumerateAdapters({}, count, nullptr);

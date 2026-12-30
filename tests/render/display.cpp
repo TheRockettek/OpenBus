@@ -381,6 +381,31 @@ void retained_commands(Device& device) {
     auto reference=f;
     reference.static_prefix.reset();
     const auto original=render(reference);
+    // The sphere intersects the frustum at both positions. The box moves
+    // from fully clipped to visible without changing the command bytes.
+    Frame edge=f;
+    edge.draws.resize(1);
+    edge.draws.front().bindings.clear();
+    const float right=4.f*edge.camera.aspect*
+        std::tan(edge.camera.vertical_fov*std::numbers::pi_v<float>/360.f);
+    edge.draws.front().world=Mat4::translation({right+1.05f,0,0});
+    edge.static_prefix=std::make_shared<const Frame::StaticPrefix>(&edge,edge.draws.data(),1);
+    edge.persistent_commands=edge.gpu_commands=true;
+    const auto hidden=render(edge);
+    edge.camera.position.x=.3f;
+    const auto visible=render(edge);
+    check(visible!=hidden && render(edge)==visible,"compute visibility follows camera motion");
+    edge.gpu_commands=false;
+    check(render(edge)==visible,"CPU arguments restore the same visible edge");
+    edge.camera.position.x=0;
+    check(render(edge)==hidden,"CPU and compute agree on clipped edge");
+    for(unsigned flags=0;flags<8;++flags) {
+        f.persistent_commands=(flags&1)!=0;
+        f.ordered_instances=(flags&2)!=0;
+        f.gpu_commands=(flags&4)!=0;
+        check(render(f)==original && render(f)==original,
+              "ordered map submission preserves cold and repeated pixels");
+    }
     for(int i=0;i<4;++i)
         check(render(f)==original,"repeated scenery retains each index range and tint");
     f.environment.light_curves->switch_brightness=0;

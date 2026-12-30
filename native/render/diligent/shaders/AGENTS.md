@@ -4,7 +4,7 @@ GPU programs for the Diligent desktop provider.
 
 ## Ownership
 
-Owns GLSL vertex and fragment stages and their shared definitions.
+Owns GLSL vertex, fragment and compute stages and their shared definitions.
 
 ## Local Contracts
 
@@ -20,6 +20,8 @@ Owns GLSL vertex and fragment stages and their shared definitions.
 - Cascaded shadow sampling addresses the far and near atlas tiles with a transition wholly inside the near coverage. Vanilla retains the single-map PCF.
 - Screen-space effects reconstruct view positions and normals from top-left depth, sample nearby geometry for occlusion and diffuse bounce, trace ground reflection rays and reproject clamped valid TAA history. Meter exposure from a fixed log-luminance sample grid. SMAA wrappers call the reference SMAA 1x stages at texel centres using linear lookup textures.
 - Motion stages use unjittered current and previous transforms and a previous vertex stream where topology is stable, rasterized with current jitter into top-left rows. Pack current-to-previous pixel displacement, device depth and validity; the temporal input stage flips primary color once, marks effects reactive and emits the separate NGX invalid-motion sentinel.
+
+- draw.comp expands packed 24-bit index counts and 8-bit instance counts, first index, base vertex and first instance to five Vulkan words. Pad storage to 64 threads per group and submit only live commands. For retained albedo-only scenery, maps[8..13] stores the local box, maps[14] the section length and maps[15] its validity. Reject only single instances with matching lengths wholly beyond a side plane. Keep all other commands.
 
 ## Work Guidance
 

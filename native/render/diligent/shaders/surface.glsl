@@ -17,7 +17,11 @@ layout(std140, binding=0) uniform Params {
     mat4 objectTransform;
     uint maps[16];
 };
+#ifdef OPENBUS_DRAW_ASSEMBLY
+layout(std430, binding=2) readonly buffer Packets { PacketData packets[]; };
+#else
 #include "packets.glsl"
+#endif
 #else
     mat4 transforms[32];
 } params;

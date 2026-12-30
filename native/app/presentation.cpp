@@ -1611,6 +1611,11 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
   f.temporal_upscaler = sim.options.temporal_upscaler;
   f.frame_generation = sim.options.frame_generation;
   f.batch_opaque_scenery = sim.options.batch_opaque_scenery;
+  f.persistent_commands = sim.options.persistent_commands;
+  f.spatial_culling = sim.options.spatial_culling;
+  f.ordered_instances = sim.options.ordered_instances;
+  f.mirror_hierarchy = sim.options.mirror_hierarchy;
+  f.gpu_commands = sim.options.gpu_commands;
   f.static_occlusion = sim.options.static_occlusion;
   f.min_object_size = sim.options.min_object_size;
   f.min_mirror_object_size = sim.options.min_mirror_object_size;

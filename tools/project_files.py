@@ -27,7 +27,7 @@ FIXTURES = {
     "docs/early-test-writes.tsv", "tools/win32-abi.tsv", "tools/browser.html",
     "tools/manual.html", "tools/form_view.html",
 }
-FORMATS = {"native": {".cpp", ".hpp", ".hlsli", ".vert", ".frag", ".glsl", ".cmake"}, "tests": {".cpp", ".hpp", ".py", ".hlsl"},
+FORMATS = {"native": {".cpp", ".hpp", ".hlsli", ".vert", ".frag", ".comp", ".glsl", ".cmake"}, "tests": {".cpp", ".hpp", ".py", ".hlsl"},
            "examples": {".cpp", ".hpp"}, "docs": {".md"}, "tools": {".py", ".java", ".sh"}}
 
 

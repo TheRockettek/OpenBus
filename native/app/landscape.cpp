@@ -1,6 +1,9 @@
 #include "landscape.hpp"
 #include "editor/project.hpp"
 #include "log.hpp"
+#include "user_files.hpp"
+#include <cstring>
+#include <fstream>
 
 #include "assets/depot_sites.hpp"
 #include "assets/ground_light.hpp"
@@ -75,9 +78,62 @@ render::Draw draw_instance(const Mat4 &pose, assets::Instance part) {
   return out;
 }
 
+// Store only deterministic vertex data. Rebuild topology and all layer
+// bindings from live definitions, including seasonal and editor changes.
+std::uint64_t terrain_hash(std::string_view bytes) {
+  std::uint64_t value = 14695981039346656037ull;
+  for (char byte : bytes)
+    value = (value ^ static_cast<unsigned char>(byte)) * 1099511628211ull;
+  return value;
+}
+
+struct TerrainCache {
+  fs::path file;
+  std::string key;
+
+  bool read(const fs::path &folder, const TerrainGrid &grid, float width,
+            std::vector<Vertex> &vertices) {
+    if (folder.empty())
+      return false;
+    static_assert(sizeof(Vertex) == 8 * sizeof(float));
+    key.assign(reinterpret_cast<const char *>(&width), sizeof(width));
+    key.append(reinterpret_cast<const char *>(grid.elevations.data()),
+               grid.elevations.size() * sizeof(float));
+    file = folder / (std::to_string(terrain_hash(key)) + ".bin");
+    std::ifstream input(file, std::ios::binary);
+    if (!input)
+      return false;
+    const auto size = grid.elevations.size() * sizeof(Vertex);
+    std::string bytes(key.size() + size, '\0');
+    std::uint64_t checksum{};
+    if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        !input.read(reinterpret_cast<char *>(&checksum), sizeof(checksum)) ||
+        !bytes.starts_with(key) || terrain_hash(bytes) != checksum)
+      return false;
+    vertices.resize(grid.elevations.size());
+    std::memcpy(vertices.data(), bytes.data() + key.size(), size);
+    return true;
+  }
+
+  void store(const std::vector<Vertex> &vertices) {
+    if (file.empty())
+      return;
+    key.append(reinterpret_cast<const char *>(vertices.data()),
+               vertices.size() * sizeof(Vertex));
+    const auto checksum = terrain_hash(key);
+    key.append(reinterpret_cast<const char *>(&checksum), sizeof(checksum));
+    try {
+      fs::create_directories(file.parent_path());
+      platform::write_atomic(file, key, true, [] {});
+    } catch (const std::exception &) {
+      // Read-only profiles and concurrent writers can use the live mesh.
+    }
+  }
+};
+
 render::Draw terrain(const TerrainGrid &grid,
                      const std::vector<world::GroundLayer> &layers,
-                     Point3 origin, float width) {
+                     Point3 origin, float width, const fs::path &folder) {
   if (!(width > 0 && std::isfinite(width)))
     throw std::invalid_argument("invalid terrain width");
   constexpr int n = TerrainGrid::cells, stride = TerrainGrid::stride;
@@ -89,28 +145,35 @@ render::Draw terrain(const TerrainGrid &grid,
   result.ground = true;
   result.stage = RenderStage::Terrain;
   result.source.layer = render::Layer::Terrain;
-  mesh->vertices.reserve(stride * stride);
-  for (int z = 0; z <= n; ++z)
-    for (int x = 0; x <= n; ++x) {
-      const auto u = static_cast<float>(x) / n, v = static_cast<float>(z) / n;
-      int a = std::max(0, x - 1), b = std::min(n, x + 1),
-          c = std::max(0, z - 1), d = std::min(n, z + 1);
-      const auto sx = (grid.vertex(b, z) - grid.vertex(a, z)) * n /
-                      (width * static_cast<float>(b - a));
-      const auto sz = (grid.vertex(x, d) - grid.vertex(x, c)) * n /
-                      (width * static_cast<float>(d - c));
-      // Keep coplanar road patches visible without changing physics heights.
-      mesh->vertices.push_back(
-          {{u * width, grid.vertex(x, z) - .023f, v * width},
-           normalized({-sx, 1, -sz}),
-           u,
-           1 - v});
-      if (z < n && x < n) {
-        auto i = static_cast<std::uint32_t>(z * stride + x);
-        mesh->indices.insert(mesh->indices.end(), {i, i + stride + 1, i + 1, i,
-                                                   i + stride, i + stride + 1});
-      }
+  TerrainCache cache;
+  const bool hit = cache.read(folder, grid, width, mesh->vertices);
+  mesh->indices.reserve(n * n * 6);
+  for (int z = 0; z < n; ++z)
+    for (int x = 0; x < n; ++x) {
+      auto i = static_cast<std::uint32_t>(z * stride + x);
+      mesh->indices.insert(mesh->indices.end(), {i, i + stride + 1, i + 1, i,
+                                                 i + stride, i + stride + 1});
     }
+  if (!hit) {
+    mesh->vertices.reserve(stride * stride);
+    for (int z = 0; z <= n; ++z)
+      for (int x = 0; x <= n; ++x) {
+        const auto u = static_cast<float>(x) / n, v = static_cast<float>(z) / n;
+        int a = std::max(0, x - 1), b = std::min(n, x + 1),
+            c = std::max(0, z - 1), d = std::min(n, z + 1);
+        const auto sx = (grid.vertex(b, z) - grid.vertex(a, z)) * n /
+                        (width * static_cast<float>(b - a));
+        const auto sz = (grid.vertex(x, d) - grid.vertex(x, c)) * n /
+                        (width * static_cast<float>(d - c));
+        // Keep coplanar road patches visible without changing physics heights.
+        mesh->vertices.push_back(
+            {{u * width, grid.vertex(x, z) - .023f, v * width},
+             normalized({-sx, 1, -sz}),
+             u,
+             1 - v});
+      }
+    cache.store(mesh->vertices);
+  }
   for (std::size_t i = 0; i < layers.size(); ++i) {
     const auto &layer = layers[i];
     if (i > 0 && (layer.mask.empty() || layer.texture.empty()))
@@ -147,9 +210,11 @@ struct Landscape::Assembly {
     unsigned seed;
     float parking;
 
-    explicit Settings(const Options &o)
+    fs::path folder;
+    Settings(const Options &o, const fs::path &cache)
         : scene(o.needs_scene()), collisions(o.collisions), shadows(o.shadows),
-          standins(o.standins), seed(o.seed), parking(o.parking) {}
+          standins(o.standins), seed(o.seed), parking(o.parking),
+          folder(o.terrain_cache ? cache : fs::path{}) {}
     bool operator==(const Settings &) const = default;
   };
   Settings options;
@@ -164,8 +229,9 @@ struct Landscape::Assembly {
     if (options.scene) {
       const auto index = region.tile.index;
       region.geometry.reserve(region.tile.objects.size() + 3);
-      auto &ground = region.geometry.emplace_back(terrain(
-          map.grid(index), region.tile.layers, region.origin, region.width));
+      auto &ground = region.geometry.emplace_back(
+          terrain(map.grid(index), region.tile.layers, region.origin,
+                  region.width, options.folder));
       ground.source.id = index;
     }
     for (const auto &obj : region.tile.objects)
@@ -443,6 +509,11 @@ Landscape::Landscape(const Content &content, const Selection &s,
   // Editor projects may replace terrain grids or definitions. Their live
   // loader stays authoritative; installed maps can use an independent reader.
   if (options.needs_scene() && !options.project) {
+    try {
+      terrain_folder = user_folder(content, false, false) / "terrain-v1";
+    } catch (const std::exception &) {
+      terrain_folder.clear();
+    }
     auto demand = std::make_shared<Prefetch::Demand>();
     for (auto &reader : readers) {
       reader = std::make_unique<Prefetch>(content, s.map, map,
@@ -618,7 +689,7 @@ void Landscape::Assembly::place(Region &region, const world::Instance &obj,
                                           return name == "buildings" ||
                                                  name == "dbc buildings" ||
                                                  name.starts_with("gebaeude") ||
-                                                 name == "gebäude";
+                                                 name == "gebÃ¤ude";
                                         });
       if (building && !parts.empty() && !sample->second.building_bounds) {
         constexpr float high = std::numeric_limits<float>::max();
@@ -770,7 +841,7 @@ Region Landscape::load(std::size_t index) {
       prefetch->upcoming.clear();
       prefetch->published = std::move(result.pixels);
       prefetch->published_season = result.season;
-      if (result.completed == Assembly::Settings(options) &&
+      if (result.completed == Assembly::Settings(options, terrain_folder) &&
           std::ranges::none_of(result.substitutes, [&](const auto &entry) {
             return substitutes.contains(entry.first);
           })) {
@@ -864,7 +935,7 @@ Region Landscape::load(std::size_t index) {
                         ModelSample{std::move(prepared[i].sample), {}, {}});
       }
   }
-  Assembly assembly{Assembly::Settings(options),
+  Assembly assembly{Assembly::Settings(options, terrain_folder),
                     assets,
                     parking,
                     models,
@@ -932,7 +1003,7 @@ void Landscape::stream(Point3 focus, const Progress &progress,
     if (reader)
       reader->retire();
   std::vector<std::pair<float, std::size_t>> todo;
-  bool changed = false;
+  std::vector<std::size_t> touched;
   for (std::size_t i = 0; i < map.tiles.size(); ++i) {
     const auto &t = map.tiles[i];
     const float distance = distance_xz(focus, origins[i], t.width);
@@ -941,7 +1012,7 @@ void Landscape::stream(Point3 focus, const Progress &progress,
       if (options.collisions)
         collision.remove(i);
       loaded.erase(i);
-      changed = true;
+      touched.push_back(i);
     } else if (distance <= options.range + 40 && !loaded.contains(i) &&
                !unavailable.contains(i)) {
       if (!t.available())
@@ -970,7 +1041,7 @@ void Landscape::stream(Point3 focus, const Progress &progress,
                             world::ContactKind::parked);
       }
       traffic.add(region.tile, region.origin);
-      changed = true;
+      touched.push_back(i);
     } catch (const std::exception &ex) {
       if (options.collisions)
         collision.remove(i);
@@ -983,10 +1054,10 @@ void Landscape::stream(Point3 focus, const Progress &progress,
   }
   if (progress)
     progress("Connecting map tiles", 1);
-  if (changed) {
+  if (!touched.empty()) {
     ++revision;
     if (options.needs_scene())
-      refresh_ground_lights();
+      refresh_ground_lights(touched);
     traffic.connect();
   }
   prefetch_next(focus, season);
@@ -1017,7 +1088,8 @@ void Landscape::prefetch_next(Point3 focus, assets::Season season) {
       reader->stop.request_stop();
     return;
   }
-  const auto predicted = focus + travel * (96.f / distance);
+  const float horizon = options.tile_lookahead ? 192.f : 96.f;
+  const auto predicted = focus + travel * (horizon / distance);
   const float boundary = options.range + 40.f;
   std::vector<std::pair<float, std::size_t>> candidates;
   for (std::size_t i = 0; i < map.tiles.size(); ++i) {
@@ -1027,8 +1099,8 @@ void Landscape::prefetch_next(Point3 focus, assets::Season season) {
     const float gap = distance_xz(focus, origins[i], tile.width) - boundary;
     // Between stream calls a tile can already be inside the demand radius.
     // Keep preparing it until the normal publication tick consumes it.
-    if (gap <= 96.f && (gap <= 33.f || distance_xz(predicted, origins[i],
-                                                   tile.width) <= boundary))
+    if (gap <= horizon && (gap <= 33.f || distance_xz(predicted, origins[i],
+                                                      tile.width) <= boundary))
       candidates.emplace_back(gap, i);
   }
   // A turn can bring two adjacent tiles into view on the same tick. Keep
@@ -1068,15 +1140,16 @@ void Landscape::prefetch_next(Point3 focus, assets::Season season) {
       reader->stop = std::stop_source{};
       reader->season_in_flight = season;
       reader->upcoming.clear();
-      reader->pending = std::async(
-          std::launch::async, [owner = reader.get(), index = reader->index,
-                               token = reader->stop.get_token(), season,
-                               textures = !options.headless, cars = parking,
-                               settings = Assembly::Settings(options),
-                               origin = origins[reader->index]] {
-            return owner->read(index, token, season, textures, cars, settings,
-                               origin);
-          });
+      reader->pending =
+          std::async(std::launch::async,
+                     [owner = reader.get(), index = reader->index,
+                      token = reader->stop.get_token(), season,
+                      textures = !options.headless, cars = parking,
+                      settings = Assembly::Settings(options, terrain_folder),
+                      origin = origins[reader->index]] {
+                       return owner->read(index, token, season, textures, cars,
+                                          settings, origin);
+                     });
     } catch (const std::system_error &) {
       // Demand loading is always available without a worker.
     }
@@ -1086,7 +1159,7 @@ void Landscape::prefetch_next(Point3 focus, assets::Season season) {
 // A tile's original lamp raster already covers its eight neighbours. Keep
 // those samples unless the source layout changed. New or edited light fields
 // come from the streamed placements and are never written to the installation.
-void Landscape::refresh_ground_lights() {
+void Landscape::refresh_ground_lights(std::span<const std::size_t> touched) {
   std::set<std::size_t> changed;
   for (const auto &[i, r] : loaded) {
     const auto &t = map.tiles[i];
@@ -1102,6 +1175,12 @@ void Landscape::refresh_ground_lights() {
   std::map<std::size_t, std::vector<assets::GroundLamp>> cached;
   for (auto &[i, r] : loaded) {
     if (r.geometry.empty())
+      continue;
+    // A lamp raster depends only on the owning tile and its eight
+    // neighbours. Include departures as well as arrivals in the dirty set.
+    if (options.tile_lookahead && !options.project &&
+        std::ranges::none_of(touched,
+                             [&](auto index) { return nearby(i, index); }))
       continue;
     const auto &source = r.tile.lightmap;
     const auto dynamic =

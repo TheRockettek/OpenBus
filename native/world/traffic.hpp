@@ -85,7 +85,7 @@ public:
     const std::vector<Agent>& trailers() const;
     const std::vector<Agent>& agents() const;
     // Test only the published civilian population, including pedestrians.
-    bool overlaps_population(const Agent&, float clearance = 0) const;
+    bool overlaps_population(const Agent&, float clearance = 0, bool tight = false) const;
     // The host uses 20 ms ticks. Two ticks select the optional 25 Hz solver.
     void set_update_interval(unsigned ticks);
     void set_model(TrafficModel model);

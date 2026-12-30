@@ -441,6 +441,35 @@ void Planner::prepare_draws(const Frame &f, bool prepare_mirrors) {
                               draw.stage > RenderStage::Surface;
     world.push_back({b, &it->second, offset, size_culling, draw.casts_shadow});
   }
+  if (!prefix || !(f.spatial_culling || f.mirror_hierarchy) || !reuse) {
+    leaves.clear();
+    branches.clear();
+  }
+  if (prefix && (f.spatial_culling || f.mirror_hierarchy) && leaves.empty()) {
+    // A loose parent sphere is sufficient. Non-local coordinates force
+    // descent so that rounding cannot reject a borderline object.
+    const auto build = [](auto &nodes, std::size_t count, auto child) {
+      for (std::size_t i = 0; i < count; i += leaf_size) {
+        const auto end = std::min(count, i + leaf_size);
+        Point3 center{};
+        for (auto j = i; j < end; ++j)
+          center = center + child(j).center;
+        center = center * (1.f / static_cast<float>(end - i));
+        float radius = 0;
+        for (auto j = i; j < end; ++j) {
+          const auto b = child(j);
+          if (!bounded_sphere(b)) {
+            radius = std::numeric_limits<float>::infinity();
+            break;
+          }
+          radius = std::max(radius, length(b.center - center) + b.radius);
+        }
+        nodes.push_back({center, radius + .25f});
+      }
+    };
+    build(leaves, prefix->count, [&](auto i) { return world[i].sphere; });
+    build(branches, leaves.size(), [&](auto i) { return leaves[i]; });
+  }
   prepared_prefix = std::move(prefix);
   if (!prepared_prefix || !f.static_occlusion)
     occlusion.reset();
@@ -1005,9 +1034,31 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
     // for rounding. Survivors still receive all current visibility tests.
     std::span<const std::size_t> selected;
     auto draw_count = prefix_count;
-    if (!shadows && same_prefix && prefix_count >= 1200 &&
-        saved.visible < prefix_count / 6 && camera.vertical_fov <= 150 &&
-        camera.aspect <= 4 && bounded_sphere({camera.position, 0})) {
+    if (!shadows && (secondary ? f.mirror_hierarchy : f.spatial_culling) &&
+        bounded_sphere({camera.position, 0}) && !branches.empty()) {
+      auto &indices = work.survivors;
+      indices.clear();
+      const auto outside = [&](Bounds b) {
+        return bounded_sphere(b) && !frustum.visible(b.center, b.radius);
+      };
+      for (std::size_t i = 0; i < branches.size(); ++i) {
+        if (outside(branches[i]))
+          continue;
+        const auto end = std::min(leaves.size(), (i + 1) * leaf_size);
+        for (auto j = i * leaf_size; j < end; ++j) {
+          if (outside(leaves[j]))
+            continue;
+          const auto last = std::min(prefix_count, (j + 1) * leaf_size);
+          for (auto k = j * leaf_size; k < last; ++k)
+            indices.push_back(k);
+        }
+      }
+      selected = indices;
+      draw_count = selected.size();
+      plan.culled += prefix_count - draw_count;
+    } else if (!shadows && same_prefix && prefix_count >= 1200 &&
+               saved.visible < prefix_count / 6 && camera.vertical_fov <= 150 &&
+               camera.aspect <= 4 && bounded_sphere({camera.position, 0})) {
       auto &set = work.candidates;
       if (set.prefix != prepared_prefix ||
           !within_candidate_view(set.camera, camera)) {

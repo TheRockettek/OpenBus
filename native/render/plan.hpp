@@ -116,6 +116,7 @@ class Planner {
             Camera camera;
             std::vector<std::size_t> draws;
         } boundary, candidates;
+        std::vector<std::size_t> survivors;
         OrderedPrefix ordered;
         Occlusion::Mask mask;
         std::array<std::unique_ptr<Partition>,3> partitions;
@@ -159,6 +160,9 @@ class Planner {
     unsigned sweeps{};
     Plan result;
     std::vector<WorldDraw> world;
+    // Contiguous leaves preserve authored order across partitions.
+    static constexpr std::size_t leaf_size = 16;
+    std::vector<Bounds> leaves, branches;
     // Shared by all views of the static draw prefix. Per-view visibility
     // and mirror targets still determine which parts can appear or join.
     std::vector<MaterialUse> materials;

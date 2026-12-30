@@ -114,6 +114,44 @@ Windows Clang-cl Release, Diligent Vulkan, Ryzen 9 7900X3D and RTX 3080 Ti. The 
 
 The short paired runs show similar GPU cost. The Grundorf host tail increased, with no matching GPU tail change. The two-frame installed cab captures preserve the scene reports byte-for-byte, with mirrors and native UI visible. Retain the images, commands, logs and per-frame CSVs under the ignored `build/quality/panini-review/` directory. The screenshots were reviewed for framing; the optional vendor temporal SDK paths remain unverified on compatible hardware.
 
+## Imported mesh locality
+
+Windows Clang-cl Release, Diligent Vulkan, Ryzen 9 7900X3D and RTX 3080 Ti, with meshoptimizer 1.1. The 1366 x 768 driving suite used native driving UI, 500 m scenery, 100 cars and walkers, staggered mirrors, uncapped presentation and one 20 ms simulation tick per frame. Audio and VSync were disabled. Each case used 80 warmup and 1,200 measured paired host/GPU samples. All comparisons matched simulation ticks and primary and reflected scene workloads. Repeat runs used the same isolated executable in cache, vertex and Vanilla order.
+
+| Map and preparation | Host median / p95 / p99 (ms) | GPU median / p95 (ms) | Source vertex bytes removed |
+| --- | ---: | ---: | ---: |
+| Kowloon Vanilla | 0.961 / 1.353 / 1.961 | 0.557 / 0.889 | 0 |
+| Kowloon vertex | 0.969 / 1.351 / 2.106 | 0.554 / 0.857 | 360,576 |
+| Kowloon cache | 0.976 / 1.377 / 2.159 | 0.555 / 0.894 | 360,576 |
+| Grundorf Vanilla | 0.892 / 1.114 / 1.336 | 0.325 / 0.374 | 0 |
+| Grundorf vertex | 0.887 / 1.121 / 1.339 | 0.325 / 0.373 | 149,120 |
+| Grundorf cache | 0.885 / 1.120 / 1.237 | 0.324 / 0.373 | 149,120 |
+
+The vertex mode removed 11,268 of 421,338 candidate vertices in Kowloon and 4,660 of 105,195 in Grundorf. Cache mode additionally prepared 37 and 5 opaque scenery variants respectively, accepting triangle reordering only where the simulated vertex cache improves. All modes retained the same allocated geometry buffer capacity during the drives (96 MiB in Kowloon and 48 MiB in Grundorf). In a fixed Kowloon cab view with direct drawing, allocated geometry buffers fell from 17,343,248 to 17,171,952 bytes with either optimization. These counters measure geometry allocations only. The fixed-view comparisons of the Kowloon cab, Grundorf cab and Grundorf exterior were pixel-identical to Vanilla, as were the direct Kowloon comparisons.
+
+The timings show no consistent throughput improvement. Vanilla remains the default and simplification remains unevaluated. An earlier, shorter sweep overlapped other builds and had more variable tail timings. Retain the final commands, manifests, paired CSVs and comparison JSONs under `build/quality/meshopt-final-*`. Use `OPENBUS_MESHOPT=vanilla`, `vertex` or `cache` before each launch with the driving suite below, selecting `^(kowloon-ui|grundorf-ui)$`, 80 warmup frames and 1,200 samples.
+
+## Map performance options on integrated and discrete Vulkan
+
+Windows 11, Ryzen 9 7900X3D, Clang-cl Release, NVIDIA GeForce RTX 3080 Ti (32.0.16.2147) and integrated AMD Radeon Graphics (32.0.21030.2001). Each hidden 1366 x 768 case ran 48 warmup and 600 timed frames, with synchronized GPU samples, one 20 ms tick per frame, seed 17, driving aids, live roads, 500 m range, staggered two-frame mirrors without a refresh cap, 60 Hz player scripts, 100 cars and 100 walkers. Audio and VSync were off. Kowloon drove the automatic 8A service. Grundorf and Porto used their starting cabs. Median planned primary packets were 2,099, 233 and 4,732 respectively. Mesh preparation was Vanilla.
+
+The first column of measurements uses the earlier executable with adapter selection added. The remaining columns use the final executable with the [map controls](rendering.md) off, seven enabled with CPU draw assembly, and all eight enabled. Host columns give median / p95 / p99 in ms. GPU columns give median / p95 in ms. All cases matched the original ticks, visible and culled draws, calls, primary and reflected triangles, mirror counts, lights, particles and overlays on every row.
+
+| Adapter and map | Original host | Off host | CPU host | All host | Off GPU | All GPU |
+| --- | --- | --- | --- | --- | --- | --- |
+| RTX Kowloon | 0.903 / 1.354 / 1.921 | 0.877 / 1.229 / 1.913 | 0.882 / 1.334 / 2.010 | 0.804 / 1.228 / 1.919 | 0.558 / 0.703 | 0.568 / 0.766 |
+| RTX Grundorf | 0.705 / 0.914 / 1.115 | 0.663 / 0.855 / 1.028 | 0.679 / 0.873 / 1.053 | 0.693 / 0.871 / 1.020 | 0.329 / 0.378 | 0.338 / 0.386 |
+| RTX Porto | 1.561 / 3.366 / 9.556 | 0.927 / 1.302 / 1.832 | 0.876 / 1.085 / 1.437 | 0.964 / 1.187 / 1.519 | 0.597 / 0.616 | 0.607 / 0.695 |
+| Radeon Kowloon | 21.742 / 24.256 / 24.761 | 23.096 / 24.473 / 25.062 | 21.711 / 24.293 / 24.847 | 21.602 / 24.496 / 25.126 | 23.099 / 24.465 | 21.600 / 24.508 |
+| Radeon Grundorf | 11.263 / 12.329 / 12.481 | 10.344 / 12.338 / 12.437 | 11.428 / 12.397 / 12.687 | 11.228 / 12.262 / 12.445 | 10.915 / 12.329 | 11.241 / 12.256 |
+| Radeon Porto | 24.351 / 25.839 / 26.148 | 24.290 / 25.759 / 26.104 | 24.347 / 25.984 / 26.303 | 23.630 / 25.601 / 26.116 | 24.294 / 25.756 | 23.631 / 25.593 |
+
+Porto's initial RTX run coincided with other workspace activity. Its off repeat was substantially faster. Use the same-executable controls for interpreting the options. CPU assembly gave the lowest RTX Porto median and p95. The Radeon remained GPU-limited and its p95 changed little across the three maps. Grundorf's all-on median increased on both devices relative to off. Single runs in each configuration and short travel limit attribution. The Radeon Porto CPU case used the quality runner with Steam integration disabled. These measurements exclude startup and cannot establish a loading or tile-transition gain.
+
+All six original and all-on three-frame PNG pairs were byte-identical on their respective adapters. Six additional four-frame RTX pairs matched using shadow and mirror removal, 75% scale with FSR 1 and SMAA requested, HDR with bloom and cascades and AO, 1 km mirrors every frame, TAA with Panini, and static occlusion with opaque batching. The scaled pair used meshoptimizer vertex mode and the HDR pair used cache mode. These checks apply at the sampled poses.
+
+Reproduce with the driving command below, selecting `--case '^(kowloon|grundorf|porto)-ui$'` and `--map-optimizations off`, `cpu` or `all`. Set `OPENBUS_VULKAN_INTEGRATED=1` for the Radeon. The local `build/map-review/` directory holds the manifest, scripts, paired CSVs, PNGs, logs and summary. The `final`, `control` and `cpu` files correspond to all, off and CPU. The `after` files cover an intermediate compute implementation.
+
 ## What to measure next
 
 1. **Porto primary submission.** A separate 1 km diagnostic view contained about 18,000 packets, 16,845 static packets and 380 depth-state changes. The planner could retain the sorted static order, yet the main thread still rebuilt many [indirect commands](../native/render/diligent/indirect.cpp). Measure argument assembly, descriptor changes, buffer uploads and driver calls separately. Try reusing larger spans across compatible passes. Verify first-instance indices, depth writes, glass order, day/night switches and texture-table rollover against the direct Vulkan path. A separate list of weak mesh owners gave no consistent improvement across four maps.

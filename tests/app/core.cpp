@@ -547,6 +547,15 @@ void setting_profiles() {
           configured.minimap_buildings && configured.baked_minimap && configured.batch_opaque_scenery &&
           configured.adaptive_traffic && configured.mirror_range==350 && configured.static_occlusion,
           "driving aid, scenery, mirror and traffic preferences round trip");
+    const auto map_options=Options::parse(std::to_array<std::string_view>({
+        "--persistent-commands","--ordered-instances","--gpu-commands","--spatial-culling",
+        "--mirror-hierarchy","--terrain-cache","--tile-lookahead","--traffic-bounds"}));
+    Preferences::current(map_options).save(content,saved);
+    const auto maps=Preferences::read(saved).values;
+    for(auto field : {&Options::persistent_commands,&Options::ordered_instances,
+                      &Options::gpu_commands,&Options::spatial_culling,&Options::mirror_hierarchy,
+                      &Options::terrain_cache,&Options::tile_lookahead,&Options::traffic_bounds})
+        check(!(Options{}.*field) && maps.*field,"map optimization opt-in round trip");
     const auto vanilla_effects=Options{}.graphics_effects();
     check(!vanilla_effects.hdr && !vanilla_effects.cascades && !vanilla_effects.smaa &&
           !vanilla_effects.screen_space() && vanilla_effects.auto_exposure==0 && vanilla_effects.bloom==0 &&
@@ -1377,6 +1386,30 @@ void landscape_geometry() {
     check(close(ground.world.point({}),{1,2,3}),"tile origin");
     check(mesh.vertices.front().v==1 && mesh.vertices.back().v==0,"terrain UV direction");
     check(!ground.casts_shadow,"terrain bias");
+    Workspace cache;
+    const auto folder=cache.root/"terrain";
+    const auto compare_cache=[&] {
+        const auto cached=terrain(grid,{}, {},300,folder);
+        check(mesh.indices==cached.mesh->indices && mesh.vertices.size()==cached.mesh->vertices.size(),
+              "terrain cache topology");
+        for(std::size_t i=0;i<mesh.vertices.size();++i) {
+            const auto& a=mesh.vertices[i];
+            const auto& b=cached.mesh->vertices[i];
+            check(a.position==b.position && a.normal==b.normal && a.u==b.u && a.v==b.v,
+                  "terrain cache preserves exact vertices");
+        }
+    };
+    compare_cache();
+    compare_cache();
+    const auto entry=fs::directory_iterator(folder)->path();
+    fs::resize_file(entry,12);
+    compare_cache();
+    check(fs::file_size(entry)>12,"truncated terrain cache is replaced");
+    auto altered=grid;
+    altered.elevations.front()+=1;
+    check(terrain(altered,{}, {},300,folder).mesh->vertices.front().position!=mesh.vertices.front().position &&
+          terrain(grid,{}, {},200,folder).mesh->vertices.back().position.x==200,
+          "terrain cache includes elevation and width");
     fails([&]{terrain(grid,{}, {},0);},"tile width");
     TerrainMap map;
     map.tiles={{-3,4,"",{},300},{0,6,"",{},300},{-4,2,"",{},300}};
@@ -1716,6 +1749,7 @@ void streamed_regions() {
     check(scene.loaded.at(0).buildings.size()==1 &&
           close(scene.loaded.at(0).buildings.front().maximum-scene.loaded.at(0).buildings.front().minimum,{1,1,1}),
           "minimap bounds include building classification and exclude generic scenery");
+    options.tile_lookahead=true;
     for(int x=50;x<=370;x+=40)
         scene.stream({float(x),11,10});
     check(scene.loaded.contains(1) && !scene.loaded.contains(2) && !scene.loaded.contains(3),

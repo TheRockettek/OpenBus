@@ -28,6 +28,8 @@ Preserve tile-local coordinates, path indices and seeded traffic. Test seams and
 - Optional seamless car spawning uses the outer population band, avoids nearby forward spawns, enters at seeded cruising speed, and reserves longitudinal space around civil, scheduled, rail and player bodies. Preserve the seeded Vanilla policy when disabled. Apply this independently of the car following model.
 - Detect closed civilian-car wait chains after ten seconds of stationary blocking. Retire one member at a time, with a ten-second recovery interval before reconsidering the remaining cars. Preserve ordinary signal queues and waits behind external vehicles.
 
+- Traffic bounds optionally narrows the scheduled vehicle clearance search using the minimum projection of regular footprint axes. Preserve exact overlap checks and full scans for skewed or unsupported queries.
+
 ## Work Guidance
 
 ## Verification

@@ -7,6 +7,7 @@
 namespace openbus::render::diligent {
 using namespace Diligent;
 namespace {
+#include "draw.comp.h"
 template <class T>
 void reserve(const Context &gpu, const char *name, BIND_FLAGS usage,
              BufferHandle &buffer, std::size_t preserve, std::size_t count) {
@@ -16,7 +17,7 @@ void reserve(const Context &gpu, const char *name, BIND_FLAGS usage,
     desc.Size = std::bit_ceil(std::max<std::size_t>(count, 1024)) * sizeof(T);
     desc.BindFlags = usage;
     desc.Usage = USAGE_DEFAULT;
-    if (usage == BIND_SHADER_RESOURCE) {
+    if (usage & (BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS)) {
       desc.Mode = BUFFER_MODE_STRUCTURED;
       desc.ElementByteStride = sizeof(T);
     }
@@ -145,7 +146,9 @@ Indirect<Params>::Indirect(const Context &context, MeshArena &arena)
 template <class Params>
 void Indirect<Params>::begin(std::size_t count, ITextureView *fallback,
                              ITextureView *depth, const Lighting *lights) {
-  calls = indexed = hits = copied = 0;
+  calls = indexed = hits = copied = expanded_draws = resident_draws = 0;
+  if (compute && lights)
+    projection = {lights->vp.m, lights->camera_origin};
   last_mesh = nullptr;
   white = fallback;
   shadow = depth;
@@ -195,6 +198,8 @@ template <class Params> void Indirect<Params>::reset_prefix(std::size_t count) {
   // Keep at least half the address range free for dynamic records.
   prefix_capacity =
       static_cast<Uint32>(std::min<std::size_t>(count, max_records / 2));
+  for (auto &slot : resident)
+    slot.previous.clear();
   uploaded = 0;
   pending.clear();
   for (auto &block : blocks) {
@@ -205,10 +210,32 @@ template <class Params> void Indirect<Params>::reset_prefix(std::size_t count) {
   }
 }
 
-template <class Params> bool Indirect<Params>::retain(const Params &params) {
+template <class Params>
+bool Indirect<Params>::retain(const Params &params, const Packet &packet) {
   if (uploaded + pending.size() >= prefix_capacity)
     return false;
-  pending.emplace_back(params);
+  auto &record = pending.emplace_back(params);
+  if constexpr (surface) {
+    // Albedo-only retained records have no secondary image slots. Match
+    // the exact section length because adjacent merged ranges may vary.
+    const auto &part = *packet.part;
+    if (compute && part.index_count &&
+        packet.draw->source.layer == Layer::Scenery) {
+      const auto &mesh = *packet.draw->mesh;
+      Point3 lo = mesh.vertices[mesh.indices[part.first_index]].position,
+             hi = lo;
+      for (auto index : std::span(mesh.indices)
+                            .subspan(part.first_index, part.index_count)) {
+        const auto p = mesh.vertices[index].position;
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+      }
+      const std::array<float, 6> box{lo.x, lo.y, lo.z, hi.x, hi.y, hi.z};
+      std::memcpy(record.maps.data() + 8, box.data(), sizeof(box));
+      record.maps[14] = part.index_count;
+      record.maps[15] = 1;
+    }
+  }
   return true;
 }
 
@@ -497,6 +524,61 @@ Indirect<Params>::bind_table(IPipelineState *state, const Table &table) {
   return binding;
 }
 
+template <class Params> bool Indirect<Params>::expand_commands() {
+  if (!compute || gpu.device->GetDeviceInfo().Features.ComputeShaders !=
+                      DEVICE_FEATURE_STATE_ENABLED)
+    return false;
+  const auto groups = static_cast<Uint32>((commands.size() + 63) / 64);
+  packed.resize(groups * 64);
+  std::fill(packed.begin() + static_cast<std::ptrdiff_t>(commands.size()),
+            packed.end(), std::array<Uint32, 4>{});
+  for (std::size_t i = 0; i < commands.size(); ++i) {
+    const auto &c = commands[i];
+    if (c.indices >= (1u << 24) || c.instances >= 256)
+      return false;
+    packed[i] = {c.indices | (c.instances << 24), c.first, c.base_vertex,
+                 c.first_instance};
+  }
+  if (!assembly) {
+    ShaderCreateInfo shader;
+    shader.Desc = ShaderDesc{"Draw expansion", SHADER_TYPE_COMPUTE};
+    shader.SourceLanguage = SHADER_SOURCE_LANGUAGE_BYTECODE;
+    shader.ByteCode = draw_comp;
+    shader.ByteCodeSize = sizeof(draw_comp);
+    Handle<IShader> program;
+    gpu.device->CreateShader(shader, &program);
+    if (!program)
+      return false;
+    ComputePipelineStateCreateInfo info;
+    info.PSODesc.Name = "Indexed draw expansion";
+    info.PSODesc.ResourceLayout.DefaultVariableType =
+        SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+    info.pCS = program;
+    gpu.device->CreateComputePipelineState(info, &assembly);
+    if (!assembly)
+      return false;
+  }
+  upload(gpu, "Compact draws", BIND_SHADER_RESOURCE, packed_gpu, 0, packed);
+  reserve<Uint32>(gpu, "Expanded draws",
+                  BIND_UNORDERED_ACCESS | BIND_INDIRECT_DRAW_ARGS, expanded_gpu,
+                  0, packed.size() * 5);
+  Handle<IShaderResourceBinding> resources;
+  assembly->CreateShaderResourceBinding(&resources);
+  if (!resources)
+    return false;
+  variable(resources, SHADER_TYPE_COMPUTE, "Packed")
+      ->Set(packed_gpu->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+  variable(resources, SHADER_TYPE_COMPUTE, "Arguments")
+      ->Set(expanded_gpu->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+  variable(resources, SHADER_TYPE_COMPUTE, "Packets")
+      ->Set(records_gpu->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+  variable(resources, SHADER_TYPE_COMPUTE, "Lighting")->Set(lighting);
+  gpu.commands->SetPipelineState(assembly);
+  gpu.commands->CommitShaderResources(resources, transition);
+  gpu.commands->DispatchCompute(DispatchComputeAttribs{groups, 1, 1});
+  return true;
+}
+
 template <class Params> void Indirect<Params>::flush() {
   if (commands.empty())
     return;
@@ -513,11 +595,59 @@ template <class Params> void Indirect<Params>::flush() {
   }
   upload(gpu, "Ordered packet data", BIND_SHADER_RESOURCE, records_gpu,
          prefix_capacity, records);
-  upload(gpu, "Indexed draw arguments", BIND_INDIRECT_DRAW_ARGS, commands_gpu,
-         0, commands);
+  auto &slot = resident[primary ? 0 : 1];
+  // A compute result can contain zero-instance draws for this exact eye.
+  // Never patch CPU arguments over a partially culled command list.
+  if (slot.buffer &&
+      (slot.buffer->GetDesc().BindFlags & BIND_UNORDERED_ACCESS) &&
+      (!compute || slot.view != projection))
+    slot.previous.clear();
+  const bool resident_hit = persistent && slot.previous == commands;
+  const bool expanded = !resident_hit && expand_commands();
+  if (expanded)
+    expanded_draws += commands.size();
+  if (resident_hit)
+    resident_draws += commands.size();
+  if (expanded && persistent) {
+    // Recycle the last compute allocation after the next pass. CPU-only
+    // argument buffers have no storage view and cannot be compute targets.
+    slot.view = projection;
+    std::swap(slot.buffer, expanded_gpu);
+    if (expanded_gpu &&
+        !(expanded_gpu->GetDesc().BindFlags & BIND_UNORDERED_ACCESS))
+      expanded_gpu.Release();
+    slot.previous = commands;
+  } else if (persistent && !resident_hit) {
+    // Equal arguments are safe across material and arena changes. Their
+    // bindings and geometry are still resolved for this specific pass.
+    if (slot.buffer &&
+        (slot.buffer->GetDesc().BindFlags & BIND_UNORDERED_ACCESS)) {
+      slot.previous.clear();
+      slot.buffer.Release();
+    }
+    auto &old = slot.previous;
+    const auto common = std::min(old.size(), commands.size());
+    std::size_t first = 0, end = commands.size();
+    while (first < common && old[first] == commands[first])
+      ++first;
+    while (end > first && end <= common && old[end - 1] == commands[end - 1])
+      --end;
+    if (end > first) {
+      reserve<Command>(gpu, "Resident draws", BIND_INDIRECT_DRAW_ARGS,
+                       slot.buffer, first, commands.size());
+      gpu.commands->UpdateBuffer(slot.buffer, first * sizeof(Command),
+                                 (end - first) * sizeof(Command),
+                                 commands.data() + first, transition);
+      old = commands;
+    }
+  } else if (!expanded && !persistent) {
+    upload(gpu, "Indexed draw arguments", BIND_INDIRECT_DRAW_ARGS, commands_gpu,
+           0, commands);
+  }
   DrawIndexedIndirectAttribs args;
   args.IndexType = VT_UINT32;
-  args.pAttribsBuffer = commands_gpu;
+  args.pAttribsBuffer =
+      persistent ? slot.buffer : (expanded ? expanded_gpu : commands_gpu);
   args.AttribsBufferStateTransitionMode = transition;
   args.DrawArgsStride = sizeof(Command);
   // Lighting is mapped once per view. Raster changes share its dynamic

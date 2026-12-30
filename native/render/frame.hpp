@@ -321,6 +321,12 @@ struct Frame {
     int temporal_upscaler=0, frame_generation=0;
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
+    bool persistent_commands=false;
+    bool spatial_culling=false;
+    bool ordered_instances=false;
+    bool mirror_hierarchy=false;
+    bool gpu_commands=false;
+
     float min_object_size=0, min_mirror_object_size=0;
     float mirror_min_pixels=0;
     // Incremented by the host when the streamed static scene changes.
@@ -393,6 +399,9 @@ public:
     // without live swap control can retain their creation-time setting.
     virtual void set_vsync(bool) {}
     virtual std::string adapter() const = 0;
+    // Allocated world vertex/index buffer capacity, queried outside the
+    // measured frame loop. Alternate providers may omit the diagnostic.
+    virtual std::size_t geometry_storage_bytes() const {return 0;}
     virtual void reset_cache() = 0;
     // Opt in only when the supplied image loader supports concurrent calls.
     virtual void enable_parallel_image_loading() {}

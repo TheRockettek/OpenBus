@@ -1130,6 +1130,18 @@ void Session::finish() const {
             << " unhandled=" << bus->machine().unhandled.size()
             << " map_warnings=" << landscape.warnings.size()
             << " asset_warnings=" << library.warnings().size() << '\n';
+  const auto mesh_stats = library.mesh_optimization_stats();
+  if (mesh_stats.meshes || mesh_stats.cache_meshes)
+    std::cout << "meshopt_meshes=" << mesh_stats.meshes
+              << " meshopt_source_vertices=" << mesh_stats.source_vertices
+              << " meshopt_vertices=" << mesh_stats.vertices
+              << " meshopt_saved_vertex_bytes="
+              << (mesh_stats.source_vertices - mesh_stats.vertices) *
+                     sizeof(Vertex)
+              << " meshopt_cache_meshes=" << mesh_stats.cache_meshes
+              << " meshopt_cache_triangles=" << mesh_stats.cache_triangles
+              << " meshopt_cache_vertices=" << mesh_stats.cache_vertices
+              << '\n';
   for (const auto &[name, count] : bus->machine().unhandled)
     log::write(log::Level::Warn, "script",
                "Unhandled callback " + name + " x " + std::to_string(count));

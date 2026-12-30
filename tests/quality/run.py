@@ -170,7 +170,13 @@ def graphics_details(log):
     check(summary, "Missing graphics workload")
     fields = dict(re.findall(r"(\w+)=(\d+)\b", summary[0]))
     keys = ("visible", "culled", "draw_calls", "triangles", "mirrors", "mirror_triangles")
-    return {"device": device[0], "workload": {key: int(fields[key]) for key in keys}}
+    result = {"device": device[0], "workload": {key: int(fields[key]) for key in keys}}
+    if "geometry_buffer_bytes" in fields:
+        result["geometry_buffer_bytes"] = int(fields["geometry_buffer_bytes"])
+    mesh = re.search(r"^meshopt_meshes=.+$", log, re.M)
+    if mesh:
+        result["mesh_optimization"] = {key: int(value) for key, value in re.findall(r"(\w+)=(\d+)\b", mesh[0])}
+    return result
 
 
 def scene_checks(case, path):
@@ -298,6 +304,16 @@ def reference_render_flags(help_text):
     return flags
 
 
+def map_optimization_flags(mode):
+    if mode == "off":
+        return []
+    flags = ["--persistent-commands", "--spatial-culling", "--ordered-instances",
+             "--mirror-hierarchy", "--tile-lookahead", "--terrain-cache", "--traffic-bounds"]
+    if mode == "all":
+        flags.append("--gpu-commands")
+    return flags
+
+
 def driving_flags():
     # Use a frame-based schedule so slower runs do identical reflected work.
     return ["--range", "500", "--mirror-interval", "2", "--mirror-fps", "0",
@@ -395,13 +411,16 @@ def run_cases(args, cases, output, benchmark=False):
     driving = benchmark and args.suite == "driving"
     reference_flags = (driving_flags() if driving else
                        reference_render_flags(required([args.binary, "--help"], env=env).stdout))
+    optimization_flags = map_optimization_flags(args.map_optimizations)
     metadata = {"binary": str(args.binary), "sha256": digest(args.binary),
                 "game_dir": str(args.game_dir), "renderer": args.renderer,
                 "cases": cases, "reference_flags": reference_flags,
+                "map_optimization_flags": optimization_flags,
                 "size": args.size, "samples": args.samples,
                 "warmup": args.warmup, "platform": platform.platform(), "machine": platform.machine(),
                 "processor": platform.processor(), "logical_cpus": os.cpu_count(),
-                "submission_override": env.get("OPENBUS_VULKAN_INDIRECT")}
+                "submission_override": env.get("OPENBUS_VULKAN_INDIRECT"),
+                "mesh_optimization": env.get("OPENBUS_MESHOPT", "vanilla")}
     if any("control" in case for case in cases):
         metadata["content_signature"] = content_signature(args.game_dir)
     write_json(output / "manifest.json", metadata)
@@ -410,7 +429,7 @@ def run_cases(args, cases, output, benchmark=False):
         name = case["id"]
         command = [args.binary, "--game-dir", args.game_dir, "--seed", "17",
                    "--size", args.size, *([] if case.get("audio") else ["--no-audio"]), "--no-vsync",
-                   "--controls", "none", *reference_flags, *case["args"]]
+                   "--controls", "none", *reference_flags, *optimization_flags, *case["args"]]
         if benchmark:
             command += ["--headless" if case.get("cpu") else "--hidden",
                         "--benchmark", args.samples, "--warmup", args.warmup,
@@ -665,6 +684,8 @@ def main():
             p.add_argument("--suite", choices=("visual", "extended", "views", "maps"), default="visual")
         else:
             p.add_argument("--suite", choices=("benchmark", "driving"), default="benchmark")
+        p.add_argument("--map-optimizations", choices=("off", "cpu", "all"), default="off",
+                       help="Enable map options with CPU or GPU draw assembly")
         p.add_argument("--size", default="640x360")
         p.add_argument("--renderer", choices=("software", "hardware"), default="hardware" if os.name == "nt" else "software")
         p.add_argument("--timeout", type=int, default=180)

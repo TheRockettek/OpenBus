@@ -132,7 +132,7 @@ struct RetainedSurfaces {
   };
   std::shared_ptr<const Frame::StaticPrefix> prefix;
   std::uint64_t generation{};
-  bool ground_maps{};
+  bool ground_maps{}, gpu_bounds{};
   std::vector<SurfaceLookup> lookup;
   std::vector<SurfaceEntry> entries;
   std::vector<Layered> layered;
@@ -155,7 +155,7 @@ struct RetainedSurfaces {
     }
     const bool ground = .38f - f.environment.sun.y * 5 > 0;
     if (prefix == stamp && generation == images.file_generation &&
-        ground_maps == ground)
+        ground_maps == ground && gpu_bounds == f.gpu_commands)
       return;
     prefix.reset();
     entries.clear();
@@ -174,6 +174,7 @@ struct RetainedSurfaces {
       indirect->reset_prefix(count);
     generation = images.file_generation;
     ground_maps = ground;
+    gpu_bounds = f.gpu_commands;
     prefix = stamp;
   }
 
@@ -339,6 +340,15 @@ public:
   }
 
   Stats render(const Frame &f) override { return render_scene(f, false); }
+  std::size_t geometry_storage_bytes() const override {
+    auto bytes = arena.storage_bytes();
+    for (const auto &[mesh, buffers] : geometry) {
+      (void)mesh;
+      bytes += static_cast<std::size_t>(buffers.vertices->GetDesc().Size) +
+               static_cast<std::size_t>(buffers.indices->GetDesc().Size);
+    }
+    return bytes;
+  }
   Stats render_frozen(const Frame &, bool reuse) override;
   Image capture() const override {
     if (!width || !height)
@@ -698,6 +708,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
   if (view.passes.empty())
     return;
   begin_textures();
+  const bool instance = f.batch_opaque_scenery || f.ordered_instances;
   ++material_view_id;
   const auto count = view.opaque.size() + view.transparent.size();
   auto lights = lighting(f, camera, light_vp);
@@ -713,6 +724,9 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
   const bool enhanced = cascade_scale > 0 || f.effects.wetness > 0 ||
                         f.effects.scattering > 0 || f.effects.height_fog > 0;
   if (indirect) {
+    indirect->compute = f.gpu_commands;
+    indirect->persistent = f.persistent_commands;
+    indirect->primary = &camera == &f.camera;
     indirect->enhancement(enhanced);
     indirect->begin(count, defaults[Albedo], defaults[ShadowMap], &lights);
   } else {
@@ -737,13 +751,12 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
           for (unsigned i = 0; i < layers.files.count; ++i)
             layers.files.data[i]->last = images.frame;
           indirect->add(packet, layers.params, layers.textures, entry.raster,
-                        f.batch_opaque_scenery);
+                        instance);
         } else if (indirect) {
           if (packets.size() - i >= indirect->min_block) {
             if (const auto n = indirect->add_block(
                     packets.subspan(i), entry, retained.lookup,
-                    retained.entries, f.batch_opaque_scenery, images.frame,
-                    e)) {
+                    retained.entries, instance, images.frame, e)) {
               i += n - 1;
               reused += n;
               continue;
@@ -751,8 +764,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
           }
           entry.texture->last = images.frame;
           indirect->add_retained(packet, entry.record, entry.albedo,
-                                 entry.raster, f.batch_opaque_scenery,
-                                 entry.geometry);
+                                 entry.raster, instance, entry.geometry);
         } else {
           entry.texture->last = images.frame;
           single[Albedo] = entry.albedo;
@@ -760,8 +772,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
           params.world.m[12] -= camera.position.x;
           params.world.m[13] -= camera.position.y;
           params.world.m[14] -= camera.position.z;
-          surface.add(packet, params, single, entry.raster,
-                      f.batch_opaque_scenery);
+          surface.add(packet, params, single, entry.raster, instance);
         }
         ++reused;
         continue;
@@ -878,7 +889,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
             !b.night_active && (!b.night_map.empty() ||
                                 dot(b.night_emission, b.night_emission) != 0);
         if ((params.layers & ~2048) == 0 &&
-            (!indirect || indirect->retain(params))) {
+            (!indirect || indirect->retain(params, packet))) {
           const auto record = retained.singles++;
           retained.entries.push_back(
               {cached.files.data[0], textures[Albedo], raster, record});
@@ -887,7 +898,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
             auto &range = retained.entries.back().geometry;
             range = arena.resolve(packet.draw->mesh);
             indirect->add_retained(packet, record, textures[Albedo], raster,
-                                   f.batch_opaque_scenery, range);
+                                   instance, range);
             continue;
           }
           retained.direct.push_back(params);
@@ -901,12 +912,12 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
         }
       }
       if (indirect)
-        indirect->add(packet, params, textures, raster, f.batch_opaque_scenery);
+        indirect->add(packet, params, textures, raster, instance);
       else {
         params.world.m[12] -= camera.position.x;
         params.world.m[13] -= camera.position.y;
         params.world.m[14] -= camera.position.z;
-        surface.add(packet, params, textures, raster, f.batch_opaque_scenery);
+        surface.add(packet, params, textures, raster, instance);
       }
     }
   }
@@ -962,7 +973,8 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
                  " fixed=%zu animated=%zu depth_changes=%zu cull_changes=%zu "
                  "blend_changes=%zu"
                  " singles=%zu first=%zu runs=%zu longest=%zu"
-                 " limited=%zu occluded=%zu repeated=%zu"
+                 " limited=%zu occluded=%zu repeated=%zu gpu_draws=%zu "
+                 "resident_draws=%zu"
                  " candidates=%zu groups=%zu partitions=%zu"
                  " visibility_reused=%d order_reused=%d packets_copied=%d\n",
                  &camera == &f.camera ? "main" : "mirror", count, calls,
@@ -970,6 +982,8 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
                  indirect ? indirect->table_hits() : 0, fixed, animated, depth,
                  cull, blend, stable, initial, ranges, long_run, limited,
                  view.occluded, indirect ? indirect->repeated() : 0,
+                 indirect ? indirect->expanded_draws : 0,
+                 indirect ? indirect->resident_draws : 0,
                  view.planning.candidates, view.planning.groups,
                  view.planning.partitions, view.planning.reused_visibility,
                  view.planning.reused_order, view.planning.copied_packets);

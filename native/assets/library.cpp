@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "log.hpp"
 #include "masonry.hpp"
 
 namespace openbus::assets::detail {
@@ -195,6 +196,7 @@ Geometry Cache::mesh(const fs::path &path) {
   }
   Imported imported;
   std::vector<std::size_t> missing;
+  std::size_t original_vertices = 0;
   try {
     const auto ext = key(path.extension().string());
     if (ext == ".o3d")
@@ -239,21 +241,84 @@ Geometry Cache::mesh(const fs::path &path) {
         material.blend = false;
       }
     }
+    if (optimization != MeshOptimization::Vanilla && !imported.skin &&
+        imported.mesh->vertices.size() >= 64 &&
+        imported.mesh->indices.size() >= 96) {
+      original_vertices = imported.mesh->vertices.size();
+      optimize_vertex_locality(*imported.mesh);
+    }
   } catch (const std::exception &error) {
     throw std::runtime_error(path.string() + ": " + error.what());
   }
+  const bool rigid = !imported.skin;
   Geometry geometry{std::move(imported.mesh), imported.origin,
-                    std::move(imported.skin), std::move(missing)};
+                    std::move(imported.skin), std::move(missing), rigid};
   std::lock_guard lock(mutex);
-  return meshes.emplace(path, geometry).first->second;
+  const auto [entry, inserted] = meshes.emplace(path, geometry);
+  if (inserted && original_vertices) {
+    ++mesh_stats.meshes;
+    mesh_stats.source_vertices += original_vertices;
+    mesh_stats.vertices += geometry.mesh->vertices.size();
+  }
+  return entry->second;
+}
+
+std::shared_ptr<const Mesh>
+Cache::opaque_mesh(const std::shared_ptr<const Mesh> &source) {
+  {
+    std::lock_guard lock(mutex);
+    if (const auto it = opaque_meshes.find(source.get());
+        it != opaque_meshes.end())
+      return it->second;
+  }
+  auto candidate = std::make_shared<Mesh>(*source);
+  const bool changed = optimize_opaque_cache(*candidate);
+  const std::shared_ptr<const Mesh> result = changed ? candidate : source;
+  std::lock_guard lock(mutex);
+  const auto [entry, inserted] = opaque_meshes.emplace(source.get(), result);
+  if (inserted && changed) {
+    ++mesh_stats.cache_meshes;
+    mesh_stats.cache_triangles += source->indices.size() / 3;
+    mesh_stats.cache_vertices += source->vertices.size();
+  }
+  return entry->second;
 }
 
 } // namespace openbus::assets::detail
 
 namespace openbus::assets {
 
+namespace {
+MeshOptimization configured_mesh_optimization() {
+  const auto mode =
+      platform::utf8(platform::environment_path("OPENBUS_MESHOPT"));
+  if (mode.empty() || mode == "0" || mode == "vanilla")
+    return MeshOptimization::Vanilla;
+  if (mode == "1" || mode == "vertex")
+    return MeshOptimization::VertexLocality;
+  if (mode == "cache")
+    return MeshOptimization::OpaqueCache;
+  throw std::invalid_argument(
+      "OPENBUS_MESHOPT must be vanilla, vertex or cache");
+}
+} // namespace
+
 Library::Library(const Content &content)
-    : data_(std::make_shared<detail::LibraryData>(content)) {}
+    : Library(content, configured_mesh_optimization()) {}
+
+Library::Library(const Content &content, MeshOptimization optimization) {
+  if (optimization != MeshOptimization::Vanilla && !meshoptimizer_available()) {
+    log::write(log::Level::Warn, "assets",
+               "meshoptimizer unavailable; using Vanilla meshes");
+    optimization = MeshOptimization::Vanilla;
+  }
+  data_ = std::make_shared<detail::LibraryData>(content, optimization);
+}
+
+MeshOptimizationStats Library::mesh_optimization_stats() const {
+  std::lock_guard lock(data_->cache->mutex);
+  return data_->cache->mesh_stats;
+}
 
 std::shared_ptr<const Mesh> Library::mesh(const Path &file) {
   const auto path = data_->cache->content.require(file);

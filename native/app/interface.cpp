@@ -254,7 +254,8 @@ void gauges(render::Frame &frame, Minimap &map, const Session &sim,
   c.text(x + 164, y + 60, 14,
          s.door_front > .05f || s.door_rear > .05f
              ? (s.door_front > .05f && s.door_rear > .05f ? "Doors open"
-                : s.door_front > .05f ? "Front door open" : "Rear door open")
+                : s.door_front > .05f                     ? "Front door open"
+                                                          : "Rear door open")
              : (s.engine_on        ? std::string(view_name(scene.cameras.view))
                 : s.traction_ready ? "Electric ready"
                                    : "Engine off"),

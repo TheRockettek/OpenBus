@@ -263,12 +263,22 @@ private:
     std::shared_ptr<detail::ModelData> data_;
 };
 
+// Optional preparation selected once per installation-scoped cache.
+enum class MeshOptimization { Vanilla, VertexLocality, OpaqueCache };
+bool meshoptimizer_available() noexcept;
+
+struct MeshOptimizationStats {
+    std::size_t meshes{}, source_vertices{}, vertices{}, cache_meshes{}, cache_triangles{}, cache_vertices{};
+};
+
 // Reference-counted, installation-scoped cache. Config parsing is eager,
 // mesh loads are deferred until their first visible instance.
 class Library {
     using Path = std::filesystem::path;
 public:
     explicit Library(const Content& content);
+    Library(const Content& content, MeshOptimization optimization);
+    MeshOptimizationStats mesh_optimization_stats() const;
     std::shared_ptr<const Mesh> mesh(const Path& file);
     // Decode an installed image on demand. Unused decoded pixels can be reclaimed.
     std::shared_ptr<const Image> image(const Path& file);

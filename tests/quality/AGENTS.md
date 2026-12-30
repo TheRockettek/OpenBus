@@ -12,11 +12,14 @@ Follow README.md here. Read and write JSON manifests, reports and logs as explic
 
 ## Work Guidance
 
+- Keep map optimization flag sets consistent across captures and driving benchmarks. Record resolved flags and verify the hardware adapter. Compare off, CPU assembly and all options on matching workloads.
+
 - Use driving enhancement scenarios to compare HDR/bloom/atmosphere, cascaded shadows, SMAA, TAA, AO/GI, rainfall surface and screen-space wetness, exposure and snow. Pair rain and snow runs with matching-weather controls. Keep GPU and host samples and compare default cases against the pre-change baseline.
 
 - Select an explicit CMake toolchain preset for Windows mutation campaigns. Initialize the Clang-cl environment before selecting its preset.
 
 - Use separate immutable capture references for each operating system, graphics driver and renderer.
+- Compare mesh preparation modes with the same driving and fixed-view captures, retaining the selected `OPENBUS_MESHOPT` value, loaded geometry counts and synchronized timings.
 
 - Use the opt-in `maps` suite for fixed viewpoints in additional installations. Keep renderer changes explicit when comparing preserved provider captures. Verify primary and mirror workloads in every suite, reject graphics errors and heap pressure, and report synchronized benchmark throughput alongside frame timings.
 - Use `benchmark --suite driving` for live driving aids, both road styles, perspective buildings, audio, diagnostics, range, crowd simulation, mirror cadence and distance, optional wall occlusion, stationary rendering, travel and interpolated display rates. Cap each simulator run at 300 seconds. Keep CPU and GPU samples paired by frame. Report p50, p95, p99, tick and mirror cadence, worst frames and whole frames under 1 ms. Compute time after simulation and before present per row, never by subtracting percentiles. Include present in the whole-frame goal. Compare like-for-like samples using `benchmark-compare`.

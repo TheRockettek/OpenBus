@@ -227,6 +227,24 @@ void ModelData::prepare(Part &part) {
         rule.binding.night_map = std::move(night);
       }
     }
+    // Only an immutable, ordinary scenery part with no material rules or
+    // livery can safely use an independently reordered index sequence.
+    // Other users of this file retain the original triangle order.
+    if (cache->optimization == MeshOptimization::OpaqueCache &&
+        part.geometry.imported_rigid && ext == ".sco" && !info.surface &&
+        !info.tree && !info.editor_only && !info.helper_arrow &&
+        changes.empty() &&
+        (info.render_stage == RenderStage::Scenery1 ||
+         info.render_stage == RenderStage::Scenery2 ||
+         info.render_stage == RenderStage::Scenery3 ||
+         info.render_stage == RenderStage::Scenery4) &&
+        part.rules.empty() && part.animations.empty() && !part.parent &&
+        part.visible.empty() && part.event.empty() &&
+        part.geometry.mesh->indices.size() >= 96 &&
+        std::all_of(materials.begin(), materials.end(), [](const Material &m) {
+          return !m.blend && !m.alpha_test && m.diffuse[3] == 1.f;
+        }))
+      part.geometry.mesh = cache->opaque_mesh(part.geometry.mesh);
   } catch (const std::exception &e) {
     part.geometry = {};
     ++failed;

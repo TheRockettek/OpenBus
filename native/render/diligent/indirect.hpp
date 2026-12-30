@@ -26,6 +26,10 @@ public:
   OPENBUS_TRACE_LEAF Range resolve(const std::shared_ptr<const Mesh> &);
   void bind();
   std::size_t size() const { return allocations.size(); }
+  std::size_t storage_bytes() const {
+    return (vertices ? static_cast<std::size_t>(vertices->GetDesc().Size) : 0) +
+           (indices ? static_cast<std::size_t>(indices->GetDesc().Size) : 0);
+  }
 
 private:
   const Context &gpu;
@@ -81,10 +85,12 @@ public:
   // Albedo-only scenery uses a persistent range at the start of Packets.
   // A material's slot remains valid across views until the next reset.
   void reset_prefix(std::size_t count);
-  OPENBUS_TRACE_LEAF bool retain(const Params &);
+  OPENBUS_TRACE_LEAF bool retain(const Params &, const Packet &);
   OPENBUS_TRACE_LEAF void add_retained(const Packet &, dg::Uint32 id,
       dg::ITextureView *albedo, RasterState, bool batch_opaque_scenery,
       const MeshArena::Range &);
+  bool persistent = false, primary = false, compute = false;
+  std::size_t expanded_draws{}, resident_draws{};
   static constexpr std::size_t min_block = 8;
   OPENBUS_TRACE_LEAF std::size_t add_block(std::span<const Packet>,
       const SurfaceEntry &head, std::span<const SurfaceLookup>, std::span<const SurfaceEntry>,
@@ -94,7 +100,13 @@ public:
   std::size_t table_hits() const { return hits; }
   std::size_t repeated() const { return copied; }
   void sweep();
-  void clear() { bindings.clear(); reset_prefix(0); }
+  void clear() {
+    bindings.clear();
+    resident = {};
+    expanded_gpu.Release();
+    packed_gpu.Release();
+    reset_prefix(0);
+  }
 
 private:
   struct Record {
@@ -109,6 +121,7 @@ private:
   // Layout of one Vulkan indexed indirect command in the arguments buffer.
   struct Command {
     dg::Uint32 indices, instances, first, base_vertex, first_instance;
+    bool operator==(const Command &) const = default;
   };
   static_assert(sizeof(Command) == 20);
   struct Run {
@@ -155,6 +168,21 @@ private:
   const Mesh *last_mesh{};
   MeshArena::Range last_range{};
   BufferHandle records_gpu, commands_gpu;
+  struct Projection {
+    std::array<float,16> vp{};
+    Point3 origin{};
+    bool operator==(const Projection &) const = default;
+  } projection;
+  struct Resident {
+    Projection view;
+    BufferHandle buffer;
+    std::vector<Command> previous;
+  };
+  std::array<Resident, 2> resident;
+  Handle<dg::IPipelineState> assembly;
+  BufferHandle packed_gpu, expanded_gpu;
+  std::vector<std::array<dg::Uint32, 4>> packed;
+  bool expand_commands();
   dg::Uint32 prefix_capacity{}, uploaded{};
   std::vector<Record> pending;
   std::vector<Record> records;

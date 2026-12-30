@@ -41,6 +41,13 @@ class RunnerTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 run.graphics_details("Diligent Vulkan 1.4 | Mesa\n" + summary + "Diligent " + error)
 
+    def test_map_optimization_flags(self):
+        self.assertEqual(run.map_optimization_flags("off"), [])
+        cpu = run.map_optimization_flags("cpu")
+        self.assertEqual(len(set(cpu)), 7)
+        self.assertNotIn("--gpu-commands", cpu)
+        self.assertEqual(run.map_optimization_flags("all"), cpu + ["--gpu-commands"])
+
     def test_driving_scenarios_include_cab_and_live_mirrors(self):
         args = argparse.Namespace(case=[])
         cases = run.selected(args, "driving")

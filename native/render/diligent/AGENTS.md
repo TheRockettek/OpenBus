@@ -18,6 +18,7 @@ Owns DiligentCore integration, device lifetime, passes, resource caches, shaders
 - On eligible live frames the persistent world worker runs the planner while the host completes audio and HUD. The device thread owns mirror selection, late image validation, submission, cancellation and error propagation.
 - On warm frames that can skip texture prefetch, submit published casters and completed reflections in order on the device thread during primary planning. Cold frames wait for a full plan. Join all planning before primary submission or releasing the frame, including after exceptions. Keep the dynamic lighting offset fixed within one indirect pass and rebind between views.
 - Prefer ordered Vulkan indexed indirect submission on capable hardware. Check the native feature and descriptor limits, keep direct submission available through `OPENBUS_VULKAN_INDIRECT=0` and test both paths. Append geometry to persistent arenas and bound fragmentation. Split before exceeding storage, indexed draw or sampled image limits. Keep per-packet firstInstance offsets, instancing barriers and original order.
+- Include allocated indirect arena and direct geometry buffer capacity in the host's finite-run geometry diagnostic, including the shared motion-pass buffers.
 - Within one draw, share a solid caster transform in the indirect shadow pass. Combine only contiguous whole triangle lists and preserve every cutout boundary and skipped range.
 - Indirect opaque packets write alpha one so source-over can share the same depth and cull state with adjacent translucent packets. Keep authored opacity, alpha testing, depth writes and instance eligibility independent of this pipeline choice. Drop cached mesh offsets on expiry or compaction.
 - Index retained materials by original section across the immutable prefix. Bound CPU lookup slots by the packet address space and reserve at most half of the surface record buffer for immutable static inputs. Upload newly resolved entries and dynamic suffixes separately. Preserve the uploaded prefix on growth. Invalidate retained surfaces and their geometry ranges on prefix, file generation or lighting mode changes and whenever arena compaction can relocate live meshes. Keep camera-relative subtraction ahead of the vertex transform.
@@ -45,6 +46,9 @@ Owns DiligentCore integration, device lifetime, passes, resource caches, shaders
 - Use `OPENBUS_VULKAN_STATS=1` for submissions, descriptor reuse, static and animated packet counts, pipeline transitions, retained runs and cache limits, read-ahead, staging occupancy, demand decode and upload timings.
 
 - Pump native window messages at bounded intervals during cold texture batches and immutable mesh uploads on the SDL main thread. Leave event dispatch to the desktop host after rendering.
+
+- OPENBUS_VULKAN_INTEGRATED=1 explicitly requires an integrated Vulkan adapter for hardware comparisons. Explicit software selection takes precedence. Verify the adapter in the log.
+- Optional persistent draws retain separate primary and reflected argument buffers. Compare exact arguments and update changed ranges. GPU draw assembly expands compact commands and tests retained scenery boxes with compute on supported indirect paths. Invalidate visibility results on prefix, projection, camera origin or mode changes. Preserve raster and descriptor runs, fall back for oversized fields, and report gpu_draws and resident_draws with Vulkan statistics.
 
 ## Work Guidance
 

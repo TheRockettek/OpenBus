@@ -845,6 +845,14 @@ void narrow_mirrors() {
     compare({},{0,-1,1},8);
     compare({-800,0,-220},{0,0,1},8);
     compare({17000,0,-220},{0,0,1},8);
+    for(unsigned flags=1;flags<4;++flags) {
+        f.spatial_culling=(flags&1)!=0;
+        f.mirror_hierarchy=(flags&2)!=0;
+        compare({},{0,0,1},8);
+        compare({5,0,0},{.035f,0,1},35);
+        compare({-800,0,-220},{0,0,1},8);
+        compare({17000,0,-220},{0,0,1},8);
+    }
     compare({},{0,0,1},8);
 }
 

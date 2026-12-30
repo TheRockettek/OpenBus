@@ -83,6 +83,7 @@ Default section order:
 - Suppress Clang C++98 compatibility warnings in project and dependency builds while retaining other intended diagnostics. Use the shared `openbus_warning_options` for the standard `-Wall -Wextra -Wpedantic -Wconversion` groups. Pass these through `/clang:` on clang-cl to avoid unintentionally enabling `-Weverything`. Preserve exact floating-point equality where it represents authored values or identity.
 
 - Preserve visual parity for performance changes. Expose substantial visual trade-offs as an optional named implementation alongside Vanilla. Prepare assets concurrently when safe and retain deterministic publication and initial terrain availability.
+- Keep meshoptimizer optional with a Vanilla default. Compare order-preserving vertex preparation and conservative opaque-cache preparation under `OPENBUS_MESHOPT` before changing the default.
 
 - Use synchronized host-frame and GPU timings with matching primary and reflected workloads to identify the limiting stage. Prioritize reducing CPU work when it remains the graphics bottleneck.
 - Limit each performance investigation run to five minutes. Iterate with UI-on drives on Kowloon and other maps, include varying workloads and retain the captures, sample counts and tail timings that support decisions.

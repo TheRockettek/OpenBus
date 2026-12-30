@@ -12,9 +12,14 @@ find_program(OPENBUS_GLSLANG_VALIDATOR NAMES glslangValidator glslang HINTS ${gl
 if(NOT OPENBUS_GLSLANG_VALIDATOR)
     message(FATAL_ERROR "A host glslangValidator is required to compile shaders. With vcpkg, install glslang[tools] for the host triplet, or set OPENBUS_GLSLANG_VALIDATOR to the executable path.")
 endif()
-set(shader_headers)
-set(openbus_texture_slots 512)
 set(openbus_packet_bits 18)
+set(draw_shader "${CMAKE_CURRENT_BINARY_DIR}/draw.comp.h")
+add_custom_command(OUTPUT "${draw_shader}"
+    COMMAND "${OPENBUS_GLSLANG_VALIDATOR}" -V "-DOPENBUS_PACKET_BITS=${openbus_packet_bits}" --vn draw_comp -o "${draw_shader}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/draw.comp"
+    DEPENDS shaders/draw.comp shaders/surface.glsl VERBATIM)
+set(shader_headers "${draw_shader}")
+set(openbus_texture_slots 512)
 foreach(program surface shadow sky stars particle flare weather overlay ui_mesh fsr motion temporal_inputs post meter smaa_edges smaa_weights smaa_blend indirect_surface indirect_shadow enhanced_surface enhanced_indirect_surface enhanced_sky enhanced_weather enhanced_overlay)
     foreach(stage vert frag)
         string(REGEX REPLACE "^enhanced_" "" base_program "${program}")

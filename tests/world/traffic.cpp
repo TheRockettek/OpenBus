@@ -1034,6 +1034,7 @@ void retained_occupancy() {
                         return footprints_overlap(probe,agent,gap);
                     });
                     CHECK(traffic.overlaps_population(probe,gap)==expected);
+                    CHECK(traffic.overlaps_population(probe,gap,true)==expected);
                 };
                 verify(retained,.04f);
                 verify(rebuilt,1.f);

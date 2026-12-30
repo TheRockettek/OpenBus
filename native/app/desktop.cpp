@@ -845,7 +845,7 @@ struct Ride {
       debug->presented(SDL_GetTicksNS());
 #endif
   }
-  void report() const {
+  void report(const render::Device &device) const {
     const auto &r = ui.last;
     scene.report_actors(std::cout);
     std::cout << "visible=" << r.visible << " culled=" << r.culled
@@ -860,7 +860,9 @@ struct Ride {
               << " vehicle_body=" << scene.body_source()
               << " interactions=" << scene.interaction_count()
               << " mirrors=" << r.mirrors
-              << " mirror_triangles=" << r.mirror_triangles << '\n';
+              << " mirror_triangles=" << r.mirror_triangles
+              << " geometry_buffer_bytes=" << device.geometry_storage_bytes()
+              << '\n';
     if (sound) {
       const auto &a = sound->stats();
       std::cout << "sound_nodes=" << a.nodes << " clips=" << a.loaded
@@ -1509,7 +1511,7 @@ int desktop(Options options) {
         SDL_DelayNS(period - elapsed);
     }
   }
-  ride->report();
+  ride->report(*device);
   // Publish finite-run diagnostics before destroying the graphics device.
   std::cout << std::flush;
   return 0;

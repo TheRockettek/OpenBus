@@ -692,7 +692,8 @@ struct Traffic::Data {
     return false;
   }
 
-  bool overlaps_population(const Body &probe, float clearance) const {
+  bool overlaps_population(const Body &probe, float clearance,
+                           bool tight = false) const {
     const auto hit = [&](const Body &body) {
       return probe.overlaps(body, clearance);
     };
@@ -700,9 +701,11 @@ struct Traffic::Data {
     // axes gives at least half its length on one of them. A civilian fits
     // within 4 m of its centre on any axis (the largest is 4.35 by 1.8).
     // Unusual external poses and large queries retain the complete scan.
-    const float radius =
-        2 * (std::abs(probe.half_length) + std::abs(probe.half_width) + 4 +
-             std::max(0.f, clearance));
+    // The Gram matrix of regular axes has minimum eigenvalue above .79.
+    // One projection exceeds .62 of horizontal separation. Round up.
+    const float radius = (tight ? 1.65f : 2.f) * (std::abs(probe.half_length) +
+                                                  std::abs(probe.half_width) +
+                                                  4 + std::max(0.f, clearance));
     if (radius <= 64 && valid(probe.centre) && std::isfinite(clearance) &&
         probe.regular_axes())
       return any_candidate(probe.centre, radius,
@@ -2062,12 +2065,13 @@ const std::vector<Agent> &Traffic::trailers() const { return data->trailers; }
 const std::vector<Agent> &Traffic::agents() const {
   return data->public_agents;
 }
-bool Traffic::overlaps_population(const Agent &agent, float clearance) const {
+bool Traffic::overlaps_population(const Agent &agent, float clearance,
+                                  bool tight) const {
   const Body probe(agent);
   // Between completed slices we already own every oriented footprint.
   // A tile change, spawn or removal may publish a different population.
   if (data->occupancy_current)
-    return data->overlaps_population(probe, clearance);
+    return data->overlaps_population(probe, clearance, tight);
   return std::ranges::any_of(data->public_agents, [&](const Agent &other) {
     return probe.overlaps(Body(other), clearance);
   });

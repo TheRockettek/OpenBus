@@ -1,0 +1,47 @@
+#version 450
+// Expand one 16-byte packet to the Vulkan 20-byte indexed draw layout.
+// The dispatch is padded to whole groups. Only live draws are submitted.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Packed { uvec4 items[]; };
+layout(std430, binding = 3) writeonly buffer Arguments { uint words[]; };
+#extension GL_GOOGLE_include_directive : require
+#define OPENBUS_DRAW_ASSEMBLY
+#define OPENBUS_TEXTURE_SLOTS 1
+#include "surface.glsl"
+
+// Reject only boxes wholly outside a side plane. Bound roundoff by the
+// absolute terms of both transforms, including cancellation in local space.
+bool outside(uint id, uint count) {
+    if (packets[id].maps[15] == 0 || packets[id].maps[14] != count)
+        return false;
+    vec3 lo = uintBitsToFloat(uvec3(packets[id].maps[8], packets[id].maps[9], packets[id].maps[10]));
+    vec3 hi = uintBitsToFloat(uvec3(packets[id].maps[11], packets[id].maps[12], packets[id].maps[13]));
+    mat4 world = packets[id].objectTransform;
+    precise vec3 relativeOrigin = world[3].xyz - cameraOrigin;
+    world[3].xyz = relativeOrigin;
+    mat4 clip = vp * world;
+    vec4 center = clip * vec4((lo+hi)*.5, 1.);
+    vec3 halfSize = (hi-lo)*.5;
+    vec4 radius = abs(clip[0])*halfSize.x + abs(clip[1])*halfSize.y + abs(clip[2])*halfSize.z;
+    vec3 extent = max(abs(lo), abs(hi));
+    vec4 magnitude = abs(world[0])*extent.x + abs(world[1])*extent.y +
+                     abs(world[2])*extent.z + abs(world[3]);
+    vec4 error = (abs(vp[0])*magnitude.x + abs(vp[1])*magnitude.y +
+                  abs(vp[2])*magnitude.z + abs(vp[3])*magnitude.w)*.0001 + .01;
+    return any(greaterThan(abs(center.xy), vec2(center.w + radius.w + error.w) +
+                           radius.xy + error.xy));
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uvec4 item = items[i];
+    words[5*i] = item.x & 0xffffffu;
+    uint instances = item.x >> 24;
+    uint id = item.w & ((1u << OPENBUS_PACKET_BITS) - 1u);
+    if (instances == 1 && outside(id, item.x & 0xffffffu))
+        instances = 0;
+    words[5*i+1] = instances;
+    words[5*i+2] = item.y;
+    words[5*i+3] = item.z;
+    words[5*i+4] = item.w;
+}

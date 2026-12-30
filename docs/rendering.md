@@ -173,6 +173,21 @@ On capable Vulkan adapters, the [indirect path](../native/render/diligent/indire
 
 `draw_calls` and benchmark `calls` count planned packets on both paths. `OPENBUS_VULKAN_STATS=1` logs packets, indexed draws, submissions, retained records, repeated commands, pipeline changes and occlusion counts per view. The planning counters report the immutable draws tested during recollection (`candidates`), distance groups and collection partitions. `visibility_reused`, `order_reused` and `packets_copied` flag successively more reuse of static work. `repeated` counts packets in matching Vulkan argument blocks, with up to 1,024 retained runs of 8–128 packets each. The extra diagnostic walks affect CPU measurements.
 
+The following map controls default to off. Each accepts a matching `--no-` flag. The mirror control appears under Mirrors and the others appear under Graphics. Existing profiles use Vanilla defaults for missing keys.
+
+| Setting | Command line | Work affected |
+| --- | --- | --- |
+| Persistent draws | `--persistent-commands` | Retain Vulkan draw arguments between views. Update the changed range on CPU or reuse an identical compute result for the same projection and eye. |
+| Map hierarchy | `--spatial-culling` | Test groups of static draws before individual bounds in the primary view. Combined shadow collection keeps its full scan. |
+| Mirror hierarchy | `--mirror-hierarchy` | Share immutable group bounds across mirrors, testing each camera independently. |
+| Ordered instances | `--ordered-instances` | Instance adjacent compatible opaque road and scenery sections in their existing order. |
+| GPU draw assembly | `--gpu-commands` | On capable indirect Vulkan devices, expand compact arguments and reject retained single-instance scenery boxes wholly outside a side plane. CPU planning still determines order and coarse visibility. |
+| Extended streaming | `--tile-lookahead` | Extend prediction from 96 to 192 metres and refresh ground lighting around arrivals and departures. Tile publication stays on the normal simulation boundary. |
+| Terrain cache | `--terrain-cache` | Store compiled ground vertices under `terrain-v1` in the user state directory. Each unique grid and width costs about 131 KiB. Entries persist until removed. Layers and textures resolve live. Editor projects bypass the cache. |
+| Traffic bounds | `--traffic-bounds` | Use a tighter spatial search for scheduled vehicles checking civilian traffic. Keep exact footprint tests. |
+
+For hardware comparisons, set `OPENBUS_VULKAN_INTEGRATED=1` before launch and verify the reported adapter. A missing integrated Vulkan device fails explicitly. Leave the variable unset for normal selection. The explicit software override takes precedence. Vulkan statistics include `gpu_draws` for compute-expanded arguments and `resident_draws` for complete argument buffer hits.
+
 Vanilla preserves authored ordering and visibility. Two optional settings trade some of that fidelity for less work. `--batch-opaque-scenery` groups compatible opaque depth-writing scenery within a pass, which can change the winner on coplanar faces. `--static-occlusion` uses a low-resolution depth grid of nearby opaque walls to reject hidden static geometry. Check the affected sightlines, mirrors and thin surfaces before enabling either in a comparison.
 
 ### Map passes and authored materials

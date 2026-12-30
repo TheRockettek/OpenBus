@@ -405,6 +405,109 @@ void optional_images(const Fixture& f) {
 #endif
 }
 
+Data optimization_grid(bool skin = false, bool disconnected = false) {
+    constexpr unsigned side=11, points=side*side;
+    Data b;
+    b.word(0x1984); b.byte(7); b.byte(1); b.dword(0xffffffff);
+    b.byte(0x17); b.dword(1+2*points+1);
+    for (float value:{-50.f,0.f,0.f,0.f,0.f,1.f,0.f,0.f}) b.real(value);
+    for (unsigned copy=0;copy<2;++copy)
+        for (unsigned y=0;y<side;++y)
+            for (unsigned x=0;x<side;++x)
+                for (float value:{float(x),float(y),0.f,0.f,0.f,1.f,float(x)/10,float(y)/10})
+                    b.real(value);
+    // Same position and normal, different UV. A remapper must retain this seam.
+    for (float value:{0.f,0.f,0.f,0.f,0.f,1.f,.25f,.75f}) b.real(value);
+    std::vector<std::array<unsigned,4>> faces;
+    if (disconnected) {
+        for (unsigned i=1;i+2<=points;i+=3) faces.push_back({i,i+1,i+2,0});
+    } else {
+        for (unsigned y=0;y+1<side;++y)
+            for (unsigned x=0;x+1<side;++x) {
+                const unsigned i=1+y*side+x;
+                faces.push_back({i,i+side,i+1,y%2});
+                faces.push_back({i+points+1,i+points+side,i+points+side+1,y%2});
+            }
+        faces.front()[0]=1+2*points;
+    }
+    std::mt19937 rng(123);
+    std::shuffle(faces.begin(),faces.end(),rng);
+    b.byte(0x49); b.dword(static_cast<unsigned>(faces.size()));
+    for (const auto& face:faces) {
+        for (unsigned i=0;i<3;++i) b.dword(face[i]);
+        b.word(face[3]);
+    }
+    b.byte(0x26); b.word(2);
+    for (const auto name:{"Grass.bmp","Other.bmp"}) {
+        for (float value:{1.f,1.f,1.f,1.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f}) b.real(value);
+        b.name(name);
+    }
+    if (skin) {
+        b.byte(0x54); b.word(1); b.name("bone"); b.word(1); b.dword(1+points); b.real(1);
+    }
+    return b;
+}
+
+void mesh_optimization(const Fixture& f) {
+    f.put("MeshOpt/Model/grid.o3d",optimization_grid());
+    f.put("MeshOpt/Model/skin.o3d",optimization_grid(true));
+    f.put("MeshOpt/Model/disconnected.o3d",optimization_grid(false,true));
+    f.put("MeshOpt/Texture/Grass.bmp",bmp());
+    f.put("MeshOpt/Texture/Other.bmp",bmp());
+    f.put("MeshOpt/Plain.sco","[mesh]\ngrid.o3d\n");
+    f.put("MeshOpt/Transparent.sco","[mesh]\ngrid.o3d\n[matl]\nGrass.bmp\n0\n[matl_alpha]\n2\n");
+    f.put("MeshOpt/Disconnected.sco","[mesh]\ndisconnected.o3d\n");
+    const Content content(f.root);
+    Library vanilla(content,MeshOptimization::Vanilla);
+    Library optimized(content,MeshOptimization::VertexLocality);
+    const auto source=vanilla.mesh("MeshOpt/Model/grid.o3d");
+    const auto compact=optimized.mesh("MeshOpt/Model/grid.o3d");
+    if (!meshoptimizer_available()) {
+        check(compact->indices==source->indices && compact->vertices.size()==source->vertices.size(),"missing meshoptimizer keeps Vanilla");
+        return;
+    }
+    using Bits=std::array<std::uint32_t,8>;
+    using Triangle=std::array<Bits,3>;
+    const auto triangles=[](const Mesh& m,const Primitive& p) {
+        std::vector<Triangle> result;
+        for (std::size_t i=p.first_index;i<p.first_index+p.index_count;i+=3) {
+            Triangle triangle;
+            for (std::size_t j=0;j<3;++j) triangle[j]=std::bit_cast<Bits>(m.vertices.at(m.indices.at(i+j)));
+            result.push_back(triangle);
+        }
+        return result;
+    };
+    const auto same_ranges=[&](const Mesh& a,const Mesh& b,bool ordered) {
+        check(a.parts.size()==b.parts.size() && a.materials==b.materials,"material identity preserved");
+        for (std::size_t i=0;i<a.parts.size();++i) {
+            const auto& p=a.parts[i]; const auto& q=b.parts[i];
+            check(p.first_index==q.first_index && p.index_count==q.index_count && p.material==q.material,"original material ranges");
+            auto x=triangles(a,p),y=triangles(b,q);
+            if (!ordered) {std::sort(x.begin(),x.end());std::sort(y.begin(),y.end());}
+            check(x==y,"exact triangles and winding");
+        }
+    };
+    check(compact->vertices.size()==123 && compact->vertices.size()<source->vertices.size(),"exact duplicate elimination retains UV seam and unused vertex");
+    check(std::bit_cast<Bits>(compact->vertices.front())==std::bit_cast<Bits>(source->vertices.front()),"first unused vertex preserved");
+    same_ranges(*source,*compact,true);
+    check(optimized.mesh("MeshOpt/Model/grid.o3d")==compact,"cached optimized mesh identity");
+    const auto skin=optimized.mesh("MeshOpt/Model/skin.o3d");
+    check(skin->vertices.size()==source->vertices.size() && skin->indices==source->indices,"skinned vertex identities retained");
+    Library cache(content,MeshOptimization::OpaqueCache);
+    const auto raw=cache.mesh("MeshOpt/Model/grid.o3d");
+    const auto opaque=cache.model("MeshOpt/Plain.sco")->instances().at(0).mesh;
+    const auto transparent=cache.model("MeshOpt/Transparent.sco")->instances().at(0).mesh;
+    same_ranges(*source,*opaque,false);
+    check(opaque!=raw && transparent==raw,"only fixed opaque scenery uses the reordered variant");
+    same_ranges(*source,*transparent,true);
+    const auto stats=cache.mesh_optimization_stats();
+    check(stats.meshes==1 && stats.source_vertices==source->vertices.size() &&
+          stats.vertices==compact->vertices.size() && stats.cache_meshes==1,"asset preparation metrics");
+    const auto disconnected=cache.mesh("MeshOpt/Model/disconnected.o3d");
+    check(cache.model("MeshOpt/Disconnected.sco")->instances().at(0).mesh==disconnected,
+          "no reordered variant when the cache model cannot reduce transforms");
+}
+
 void meshes(const Fixture& f) {
     f.put("Art/Model/one.o3d", o3d(1));
     f.put("Art/Model/three.o3d", o3d(3, true));
@@ -2039,6 +2142,7 @@ int main(int argc, char** argv) try {
     instruments();
     optional_images(f);
     meshes(f);
+    mesh_optimization(f);
     render_priorities(f);
     scenery_textures(f);
     texture_opacity(f);

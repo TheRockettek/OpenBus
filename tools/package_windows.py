@@ -76,6 +76,7 @@ def main():
         for directory, dependency in (("diligent-licenses", "DiligentCore"),
                                       ("imgui-licenses", "DearImGui"),
                                       ("fsr-licenses", "AMD-FSR1"),
+                                      ("meshoptimizer-licenses", "meshoptimizer"),
                                       ("smaa-licenses", "SMAA")):
             notices = args.build / directory
             if notices.is_dir():

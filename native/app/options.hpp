@@ -85,6 +85,15 @@ struct Options {
     }
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
+    bool persistent_commands=false;
+    bool spatial_culling=false;
+    bool ordered_instances=false;
+    bool mirror_hierarchy=false;
+    bool gpu_commands=false;
+    bool tile_lookahead=false;
+    bool terrain_cache=false;
+    bool traffic_bounds=false;
+
     bool scenery_audio=true,traffic_audio=true,sound_doppler=true;
     unsigned ai_script_interval=5,scenery_script_interval=5;
     float ai_script_near=0,scenery_script_near=0;

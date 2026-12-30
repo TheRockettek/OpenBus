@@ -1,6 +1,21 @@
-add_library(omsi_assets config.cpp curbside.cpp dds.cpp depot_sites.cpp font.cpp ground_light.cpp human.cpp image.cpp instruments.cpp library.cpp livery.cpp masonry.cpp mesh.cpp model.cpp parking.cpp particles.cpp rail.cpp rail_bodies.cpp railway.cpp rolling_stock.cpp season.cpp standins.cpp streets.cpp x.cpp)
+add_library(omsi_assets config.cpp curbside.cpp dds.cpp depot_sites.cpp font.cpp ground_light.cpp human.cpp image.cpp instruments.cpp library.cpp livery.cpp masonry.cpp mesh.cpp mesh_optimization.cpp model.cpp parking.cpp particles.cpp rail.cpp rail_bodies.cpp railway.cpp rolling_stock.cpp season.cpp standins.cpp streets.cpp x.cpp)
 target_link_libraries(omsi_assets PUBLIC omsi_script)
 target_compile_options(omsi_assets PRIVATE ${openbus_warning_options})
+
+find_package(meshoptimizer CONFIG QUIET)
+if(TARGET meshoptimizer::meshoptimizer)
+    target_link_libraries(omsi_assets PRIVATE meshoptimizer::meshoptimizer)
+    target_compile_definitions(omsi_assets PRIVATE OPENBUS_MESHOPTIMIZER=1)
+    message(STATUS "Optional meshoptimizer asset preparation enabled")
+    if(EXISTS "${meshoptimizer_DIR}/copyright")
+        configure_file("${meshoptimizer_DIR}/copyright"
+            "${CMAKE_BINARY_DIR}/meshoptimizer-licenses/LICENSE.txt" COPYONLY)
+        install(DIRECTORY "${CMAKE_BINARY_DIR}/meshoptimizer-licenses"
+            DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+    endif()
+else()
+    message(STATUS "Optional meshoptimizer asset preparation unavailable")
+endif()
 
 find_package(PNG QUIET)
 if(PNG_FOUND)

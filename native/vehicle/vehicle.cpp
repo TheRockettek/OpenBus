@@ -507,9 +507,10 @@ struct Bus::Impl {
     timed_door_buttons = uses("trigger:bus_doorfront0", "startdooropentimer") &&
                          uses("macro:door_frame", "dooropentimer") &&
                          uses("macro:door_frame", "doorclosetimer");
-    rear_parking = rear_parking ||
-                   (timed_middle_door && uses("macro:door_frame", "bremse_feststell") &&
-                    uses("macro:door_frame", "startmiddooropentimer"));
+    rear_parking =
+        rear_parking ||
+        (timed_middle_door && uses("macro:door_frame", "bremse_feststell") &&
+         uses("macro:door_frame", "startmiddooropentimer"));
     // A script-driven 256 by 256 alpha transfer invokes the pixel
     // callback 65,536 times in a single redraw of the destination sign.
     if (program.blocks.contains("macro:rhlib_draw_transmap"))
@@ -545,7 +546,8 @@ struct Bus::Impl {
     else if (safe_door_parking &&
              uses("trigger:bus_doorfront0", "safe_door_opening") &&
              (!program.blocks.contains("trigger:bus_doorfront1") ||
-              program.blocks.at("trigger:bus_doorfront1").instructions.empty()) &&
+              program.blocks.at("trigger:bus_doorfront1")
+                  .instructions.empty()) &&
              (!program.blocks.contains("trigger:bus_dooraft") ||
               uses("trigger:bus_dooraft", "kneel_mode")))
       layout = Doors::FrontOnly;
@@ -984,8 +986,8 @@ struct Bus::Impl {
     if (timed_door_buttons) {
       if (rear && !timed_middle_door)
         return false;
-      const bool closing = rear ? state.door_rear > .05f
-                                : state.door_front > .05f;
+      const bool closing =
+          rear ? state.door_rear > .05f : state.door_front > .05f;
       const bool second = rear || (!timed_middle_door && closing);
       auto &held = second ? rear_button : front_button;
       // The authored button release cancels an unfinished timer. Hold
@@ -1096,7 +1098,8 @@ struct Bus::Impl {
     }
     case Doors::AllClose:
       if ((rear ? state.door_rear : state.door_front) > .05f) {
-        if (uses("macro:trg_bus_doorallclose", "door_bell") && v["door_bell"] == 0)
+        if (uses("macro:trg_bus_doorallclose", "door_bell") &&
+            v["door_bell"] == 0)
           return pulse("bell");
         return pulse("bus_doorallclose");
       }

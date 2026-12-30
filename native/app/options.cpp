@@ -246,6 +246,22 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--no-mipmaps",
         "--batch-opaque-scenery",
         "--no-batch-opaque-scenery",
+        "--persistent-commands",
+        "--no-persistent-commands",
+        "--spatial-culling",
+        "--no-spatial-culling",
+        "--ordered-instances",
+        "--no-ordered-instances",
+        "--mirror-hierarchy",
+        "--no-mirror-hierarchy",
+        "--gpu-commands",
+        "--no-gpu-commands",
+        "--tile-lookahead",
+        "--no-tile-lookahead",
+        "--terrain-cache",
+        "--no-terrain-cache",
+        "--traffic-bounds",
+        "--no-traffic-bounds",
         "--static-occlusion",
         "--no-static-occlusion",
         "--particle-limit",
@@ -705,6 +721,22 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.mipmaps = k == "--mipmaps";
     else if (k == "--batch-opaque-scenery" || k == "--no-batch-opaque-scenery")
       o.batch_opaque_scenery = k == "--batch-opaque-scenery";
+    else if (k == "--persistent-commands" || k == "--no-persistent-commands")
+      o.persistent_commands = k == "--persistent-commands";
+    else if (k == "--spatial-culling" || k == "--no-spatial-culling")
+      o.spatial_culling = k == "--spatial-culling";
+    else if (k == "--ordered-instances" || k == "--no-ordered-instances")
+      o.ordered_instances = k == "--ordered-instances";
+    else if (k == "--mirror-hierarchy" || k == "--no-mirror-hierarchy")
+      o.mirror_hierarchy = k == "--mirror-hierarchy";
+    else if (k == "--gpu-commands" || k == "--no-gpu-commands")
+      o.gpu_commands = k == "--gpu-commands";
+    else if (k == "--tile-lookahead" || k == "--no-tile-lookahead")
+      o.tile_lookahead = k == "--tile-lookahead";
+    else if (k == "--terrain-cache" || k == "--no-terrain-cache")
+      o.terrain_cache = k == "--terrain-cache";
+    else if (k == "--traffic-bounds" || k == "--no-traffic-bounds")
+      o.traffic_bounds = k == "--traffic-bounds";
     else if (k == "--static-occlusion" || k == "--no-static-occlusion")
       o.static_occlusion = k == "--static-occlusion";
     else if (k == "--particle-limit")
@@ -1573,6 +1605,14 @@ Presentation
   --ui-scale 75..150         Interface size percentage (default 100)
   --mipmaps / --no-mipmaps   Generate and sample texture mipmaps (default on)
   --batch-opaque-scenery / --no-batch-opaque-scenery  Group opaque scenery geometry (default Vanilla)
+  --persistent-commands / --no-persistent-commands  Reuse identical Vulkan argument ranges between frames. (default off)
+  --spatial-culling / --no-spatial-culling  Reject groups of static objects outside the main view. (default off)
+  --ordered-instances / --no-ordered-instances  Instance adjacent opaque road and scenery parts in source order. (default off)
+  --mirror-hierarchy / --no-mirror-hierarchy  Share the map hierarchy across independent mirror views. (default off)
+  --gpu-commands / --no-gpu-commands  Generate indexed draws with Vulkan compute on supported hardware. (default off)
+  --tile-lookahead / --no-tile-lookahead  Prepare upcoming tiles up to 192 metres ahead. (default off)
+  --terrain-cache / --no-terrain-cache  Cache compiled ground vertices on disk for future tile loads. (default off)
+  --traffic-bounds / --no-traffic-bounds  Tighten scheduled vehicle searches while retaining exact contact tests. (default off)
   --static-occlusion / --no-static-occlusion  Skip scenery hidden behind opaque faces (default off)
   --particle-limit N         Maximum rendered smoke and spray particles (0 to 2048)
   --no-sound-doppler         Disable moving traffic pitch shifts

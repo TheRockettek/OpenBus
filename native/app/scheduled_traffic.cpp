@@ -628,6 +628,7 @@ void step_traffic(world::Traffic &traffic, float dt, const vehicle::Bus &bus) {
 }
 
 struct ScheduledTraffic::Data : TimetableRoutes {
+  bool tight_bounds = false;
   Index limit{};
   float radius{}, until_scan{};
   std::vector<Service> active;
@@ -661,7 +662,7 @@ struct ScheduledTraffic::Data : TimetableRoutes {
              const world::Traffic &traffic, float padding) const {
     if (player_overlap(own, observer, traffic, padding))
       return false;
-    if (traffic.overlaps_population(own, padding))
+    if (traffic.overlaps_population(own, padding, tight_bounds))
       return false;
     for (const auto &train : traffic.trains())
       if (world::footprints_overlap(own, train, padding))
@@ -1008,6 +1009,7 @@ struct ScheduledTraffic::Data : TimetableRoutes {
   }
 
   void step(float dt, Landscape &landscape, const TrafficPlayer &state) {
+    tight_bounds = landscape.options.traffic_bounds;
     const auto &observer = state.head;
     if (dt == 0) {
       active.clear();

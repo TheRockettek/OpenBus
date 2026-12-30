@@ -70,6 +70,7 @@ struct Spawn {
 
 struct Landscape {
     const Options& options;
+    fs::path terrain_folder;
     assets::Library& assets;
     assets::ParkingLot parking;
     TerrainMap map;
@@ -116,7 +117,7 @@ struct Landscape {
     void warn(const std::string&);
 private:
     std::vector<DepotSite> sites(const world::Tile&,Point3 origin);
-    void refresh_ground_lights();
+    void refresh_ground_lights(std::span<const std::size_t> touched);
     Region load(std::size_t index);
     struct ModelSample {
         std::vector<assets::Instance> parts;
@@ -133,6 +134,7 @@ private:
 };
 
 render::Draw draw_instance(const Mat4& pose,assets::Instance part);
-render::Draw terrain(const TerrainGrid&,const std::vector<world::GroundLayer>&,Point3 origin,float width);
+render::Draw terrain(const TerrainGrid&,const std::vector<world::GroundLayer>&,Point3 origin,float width,
+                     const fs::path& folder={});
 std::vector<Point3> tile_origins(const TerrainMap&,std::size_t reference);
 } // namespace openbus::app

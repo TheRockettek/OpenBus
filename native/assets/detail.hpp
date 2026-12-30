@@ -81,15 +81,19 @@ struct Geometry {
     Mat4 origin;
     std::shared_ptr<const Skin> skin{};
     std::vector<std::size_t> unresolved{};
+    bool imported_rigid = false;
 };
 
 struct FontIndex;
 
 struct Cache {
-    explicit Cache(const Content& content) : content(content) {}
+    explicit Cache(const Content& content, MeshOptimization optimization) : content(content), optimization(optimization) {}
     Content content;
+    const MeshOptimization optimization;
     mutable std::mutex mutex;
     std::unordered_map<fs::path, Geometry> meshes;
+    std::unordered_map<const Mesh*, std::shared_ptr<const Mesh>> opaque_meshes;
+    MeshOptimizationStats mesh_stats;
     std::unordered_map<fs::path, std::weak_ptr<const Image>> images;
     std::unordered_map<fs::path, std::unordered_map<fs::path, fs::path>> textures;
     std::unordered_map<fs::path, std::unordered_map<std::string, fs::path>> variants, variant_folders;
@@ -98,13 +102,14 @@ struct Cache {
     std::shared_ptr<FontIndex> fonts;
 
     Geometry mesh(const fs::path& path);
+    std::shared_ptr<const Mesh> opaque_mesh(const std::shared_ptr<const Mesh>& source);
     fs::path texture(const fs::path& source, const fs::path& name);
     fs::path texture_variant(const fs::path& base, std::string_view directory);
     void warn(const std::string& message);
 };
 
 struct LibraryData {
-    explicit LibraryData(const Content& content) : cache(std::make_shared<Cache>(content)) {}
+    explicit LibraryData(const Content& content, MeshOptimization optimization) : cache(std::make_shared<Cache>(content, optimization)) {}
     std::shared_ptr<Cache> cache;
     std::unordered_map<fs::path, std::shared_ptr<const Model>> models;
 };
@@ -136,6 +141,11 @@ public:
 };
 Imported read_o3d(const fs::path& path);
 Imported read_x(const fs::path& path);
+// Exact attribute remapping preserves all unique vertices and triangle order.
+void optimize_vertex_locality(Mesh& mesh);
+// Reorder triangles within their original material section, then remap fetches.
+// The caller must establish that the model's opaque depth-writing state is fixed.
+bool optimize_opaque_cache(Mesh& mesh);
 Image read_image(const fs::path& path);
 std::optional<Glyph> find_glyph(Cache&, Library&, std::string_view font, char16_t character);
 std::shared_ptr<ModelData> read_model(std::shared_ptr<Cache> cache, const fs::path& path);

@@ -12,6 +12,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 - Verify accented CP1252 scenery, spline and root-relative texture references on native filesystems. Check legacy repeated open lanes, parallel object lane changes, unique stale-path and distant pedestrian outlier replacement, shared platform projection and rejection of ambiguous or vertically separated paths. Exercise installed unmatched conditional closure and shared trigger suffix execution.
 - Asset opacity tests cover reflective body paint with an empty transparency map, distant paint with an environment mask, and explicit blend overrides.
+- Asset tests verify meshoptimizer's exact vertex attributes, UV seams, unused vertices, material sections, ordered and reordered triangle lists, retained skin identities, shared cached variants, transparent exclusion and unavailable-package fallback.
 - Host contact regression exercises manual impact, AUTO passage through the same wall, and manual takeover with a second impact. Check surface sampling, contact counters, script triggers and retained collision preference.
 - Check authored help-arrow visibility independently of F8 and overlay visibility, quick Aids action toggling, editor-helper exclusion, placement transforms, shadow exclusion and toggling on a reused frame without streaming again.
 
@@ -81,6 +82,8 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Map asset audit regression covers monotonic phase and unique-reference progress, deduplicated paths, legacy and modern AI lists, human and driver lists, missing mesh, texture and terrain files, Chrono replacements, invalid OSC keywords and the standalone button layout. The host startup-menu fixture checks full-width wrapping and preservation of long missing paths. Run the isolated case with `ctest -R map-asset-audit`. Use `host-test --map-audit GAME_ROOT MAP_NAME` for read-only installed-map reports.
 
 - Control-profile and devices fixtures verify OMSI DirectInput key conversion, modifier chords, duplicate reporting, native persistence, malformed entries and held-action release after modifier changes.
+
+- Exercise map feature preference round trips, terrain cache invalidation and truncation, extended tile preparation, exact scheduled clearance, moving hierarchy visibility and direct/indirect pixel equality across ordered, resident and compute submissions.
 
 ## Work Guidance
 

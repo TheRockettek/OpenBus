@@ -29,6 +29,7 @@ OpenBus is under active development. Many installed OMSI 2 assets and workflows 
 - A Vulkan graphics driver for desktop use. Linux supports X11, Wayland and offscreen rendering.
 - A C compiler, Git, Python 3 and `glslangValidator` or `glslang` for the desktop build. CMake fetches pinned versions of DiligentCore and Dear ImGui on first configuration. See the [offline build instructions](docs/build.md#diligentcore-and-shader-builds) to reuse local sources.
 - Development packages for SDL3, SDL3_ttf, Fontconfig and libpng. Linux also uses iconv, X11, XCB and Wayland headers.
+- Optional meshoptimizer CMake package for experimental model preparation (`vcpkg install meshoptimizer:x64-windows` for the Clang-cl preset).
 - A locally installed OMSI 2 content directory for driving and installed-content tests.
 
 See the [build guide](docs/build.md) for dependency installation and troubleshooting.
@@ -54,6 +55,8 @@ export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 ```
 
 `OPENBUS_DIR` selects the content directory. `OPENBUS_UI_FONT` optionally selects the UI font. Project CMake settings use the `OPENBUS_` prefix.
+
+When built with meshoptimizer, set `OPENBUS_MESHOPT=vertex` before launch to opt into exact vertex deduplication and fetch ordering of larger rigid installed meshes. Set `OPENBUS_MESHOPT=cache` to additionally reorder triangles within the material ranges of eligible fixed opaque scenery. The default is `vanilla`. These modes preserve mesh detail and skin indices, and installed files remain read-only.
 
 Desktop sessions attempt to connect to Steam as OMSI 2 (App ID 252530), so Steam can track play time when the client is running and the account owns OMSI 2. On Linux, OpenBus looks for the Steamworks redistributable in the system library path or `~/OpenBusTest/third_party/steamworks/redistributable_bin`. On Windows, it checks for `steam_api64.dll` beside the executable, in `third_party/steamworks/redistributable_bin/win64` in the development checkout or adjacent `OpenBusTest` checkout, and through the Windows loader search. Set `OPENBUS_STEAM_API_PATH` to select a specific 64-bit library. OpenBus continues normally if Steam is unavailable. Steam controls whether time is credited.
 
