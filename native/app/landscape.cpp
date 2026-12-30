@@ -232,6 +232,86 @@ std::vector<Point3> tile_origins(const TerrainMap &map, std::size_t reference) {
   return world::tile_origins(map, reference);
 }
 
+std::vector<MapPatch> map_patches(const world::Tile &tile,
+                                  const TerrainMap &map, Point3 origin) {
+  std::vector<MapPatch> patches;
+  if (tile.water_mesh.vertices.empty() &&
+      std::ranges::none_of(tile.objects, &world::Instance::tree))
+    return patches;
+  const float width = map.tiles.at(tile.index).width;
+  // A lone roadside tree is weak evidence of a park. Require clusters in
+  // two dimensions and merge adjacent cells into strips for the overlay.
+  constexpr int cells = 30;
+  const float step = width / cells;
+  const auto cell = [](int x, int z) { return std::size_t(z * cells + x); };
+  std::array<int, cells * cells> trees{};
+  for (const auto &object : tile.objects) {
+    if (!object.tree || object.editor_only)
+      continue;
+    const auto p = object.transform.point({});
+    if (p.x >= 0 && p.z >= 0 && p.x < width && p.z < width)
+      ++trees[cell(std::min(cells - 1, int(p.x / step)),
+                   std::min(cells - 1, int(p.z / step)))];
+  }
+  const auto &vertices = tile.water_mesh.vertices;
+  const int side = int(std::sqrt(vertices.size()));
+  const auto &grid = map.grid(tile.index);
+  std::array<float, cells> levels{};
+  const auto classify = [&](int x, int z) {
+    auto &height = levels[std::size_t(x)];
+    height = grid.vertex(2 * x + 1, 2 * z + 1);
+    if (side > 1) {
+      // Water is an entire height sheet, often buried under dry terrain.
+      const float u = (float(x) + .5f) * float(side - 1) / cells;
+      const float v = (float(z) + .5f) * float(side - 1) / cells;
+      const int i = int(u), j = int(v);
+      const float dx = u - float(i), dz = v - float(j);
+      const auto level = [&](int col, int row) {
+        return vertices[std::size_t(row * side + col)].position.y;
+      };
+      // Use the same diagonal as the two water triangles in each grid cell.
+      const float water =
+          level(i, j) * (1 - std::max(dx, dz)) +
+          level(i + 1, j + 1) * std::min(dx, dz) +
+          (dx > dz ? level(i + 1, j) * (dx - dz) : level(i, j + 1) * (dz - dx));
+      if (water > height) {
+        height = water;
+        return 2;
+      }
+    }
+    int count = 0;
+    bool across = false, along = false;
+    for (int j = std::max(0, z - 1); j <= std::min(cells - 1, z + 1); ++j)
+      for (int i = std::max(0, x - 1); i <= std::min(cells - 1, x + 1); ++i) {
+        const auto n = trees[cell(i, j)];
+        if (!n)
+          continue;
+        count += n;
+        across |= i != x;
+        along |= j != z;
+      }
+    return trees[cell(x, z)] && count >= 5 && across && along ? 1 : 0;
+  };
+  for (int z = 0; z < cells; ++z) {
+    int begin = 0, previous = 0;
+    for (int x = 0; x <= cells; ++x) {
+      const int type = x < cells ? classify(x, z) : 0;
+      if (type == previous)
+        continue;
+      if (previous) {
+        const float y = levels[std::size_t((begin + x - 1) / 2)];
+        patches.push_back(
+            {origin + Point3{float(begin) * step, y, float(z) * step},
+             origin + Point3{float(x) * step, y, float(z + 1) * step},
+             previous == 2});
+      }
+      begin = x;
+      previous = type;
+    }
+  }
+  return patches;
+}
+
 // The reader and the demand loader place objects using the same immutable
 // inputs. Only the session publishes a completed region to traffic and physics.
 struct Landscape::Assembly {
@@ -263,6 +343,7 @@ struct Landscape::Assembly {
           terrain(map.grid(index), region.tile.layers, region.origin,
                   region.width, options.folder));
       ground.source.id = index;
+      region.patches = map_patches(region.tile, map, region.origin);
     }
     for (const auto &obj : region.tile.objects)
       place(region, obj, samples);

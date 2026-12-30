@@ -12,6 +12,7 @@ constexpr auto ink = rgb(0x10202a), white = rgb(0xf5f8f3);
 constexpr std::array<unsigned, 4> colors{0xffffff, 0xfaf1d5, 0xf8d78d,
                                          0xffb969};
 constexpr unsigned outline = 0xb3bec8, background = 0xe2e8ec;
+constexpr unsigned water_color = 0x88cbe9, park_color = 0xb9dcae;
 constexpr float tile_metres = 512;
 constexpr float tile_step = 128;
 constexpr int tile_size = 1024;
@@ -86,6 +87,9 @@ void stroke(Image &image, Point3 a, Point3 b, float radius, Pixel color) {
 
 void Minimap::prepare(const Session &sim) {
   points.clear();
+  patches.clear();
+  for (const auto &[id, region] : sim.landscape.loaded)
+    patches.insert(patches.end(), region.patches.begin(), region.patches.end());
   for (auto &tier : roads)
     tier.clear();
   for (const auto &[id, region] : sim.landscape.loaded)
@@ -146,8 +150,19 @@ struct Minimap::Tile {
     const auto fill = pixel(background);
     for (std::size_t i = 0; i < bitmap->rgba.size(); i += 4)
       std::copy(fill.begin(), fill.end(), bitmap->rgba.data() + i);
-    for (const auto &s : lines)
-      stroke(*bitmap, s.from, s.to, s.radius, s.color);
+    for (const auto &s : lines) {
+      if (s.radius > 0) {
+        stroke(*bitmap, s.from, s.to, s.radius, s.color);
+        continue;
+      }
+      // Zero-radius entries fill north-up land strips below the roads.
+      for (int y = std::max(0, int(s.to.z));
+           y < std::min(tile_size, int(s.from.z)); ++y)
+        for (int x = std::max(0, int(s.from.x));
+             x < std::min(tile_size, int(s.to.x)); ++x)
+          std::copy(s.color.begin(), s.color.end(),
+                    bitmap->rgba.data() + 4 * (y * tile_size + x));
+    }
     return bitmap;
   }
 };
@@ -161,6 +176,12 @@ std::shared_ptr<Minimap::Tile> Minimap::make_tile(Point3 center,
     const auto d = (point - center) * pixels_per_metre;
     return Point3{tile_size * .5f + d.x, 0, tile_size * .5f - d.z};
   };
+  for (const auto &patch : patches) {
+    const auto a = project(patch.lo), b = project(patch.hi);
+    if (b.x > 0 && a.x < tile_size && a.z > 0 && b.z < tile_size)
+      result->strokes.push_back(
+          {a, b, 0, pixel(patch.water ? water_color : park_color)});
+  }
   for (std::size_t tier = 0; tier < roads.size(); ++tier)
     for (bool border : {true, false}) {
       const float width = road_width(tier) + (border ? 1.2f : 0);
@@ -237,11 +258,14 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
   const float m = width / 2, n = height / 2;
   const float rx = m - 10, rz = n - 10;
   const bool perspective = sim.options.minimap_3d;
+  const float shift = std::min(18.f, height * .10f);
+  const float horizon = -.60f * n, player_y = .32f * n;
+  constexpr float setback = 92, focal = 96, near_plane = setback - 5;
   constexpr auto ground = rgb(background);
   c.box(0, 0, width, height, perspective ? rgb(0xb2d5ed) : ground, 12);
   if (perspective) {
-    c.box(0, n - 41, width, n + 41, ground, 12);
-    c.box(0, n - 41, width, 20, ground);
+    c.box(0, n + horizon, width, n - horizon, ground, 12);
+    c.box(0, n + horizon, width, 20, ground);
   }
   const auto forward = state.transform().vector({0, 0, 1});
   const auto direction = [&](Point3 v) OPENBUS_TRACE_LEAF {
@@ -251,19 +275,20 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
   const auto project = [&](Point3 p) OPENBUS_TRACE_LEAF {
     const auto local = direction(p - state.position);
     if (!perspective)
-      return local * .74f;
+      return local * .74f + Point3{0, 0, shift};
     // Virtual camera behind the bus, pitched towards the road.
-    const float depth = std::max(5.f, 58.f - local.z);
-    return Point3{local.x * 85.f / depth, 0,
-                  -41.f +
-                      (59.f * 58.f - (p.y - state.position.y) * 85.f) / depth};
+    const float depth = std::max(5.f, setback - local.z);
+    return Point3{local.x * focal / depth, 0,
+                  horizon + ((player_y - horizon) * setback -
+                             (p.y - state.position.y) * focal) /
+                                depth};
   };
   const auto inside = [&](Point3 p) OPENBUS_TRACE_LEAF {
     return std::abs(p.x) < rx - 11 && std::abs(p.z) < rz - 11;
   };
   // The rotated viewport fits within its half-diagonal at every heading.
   const float extent =
-      std::hypot(rx, rz) /
+      std::hypot(rx, rz + shift) /
       (.74f * std::max(.000001f, std::hypot(forward.x, forward.z)));
   // Clip segments at the map border, including roads crossing the entire view.
   const auto clip_path =
@@ -276,7 +301,7 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
           auto start = previous, end = line[i];
           previous = end;
           if (perspective) {
-            const float near = 53.f;
+            const float near = near_plane;
             const float da = direction(start - state.position).z;
             const float db = direction(end - state.position).z;
             if (da >= near && db >= near)
@@ -304,8 +329,9 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
             const float scale =
                 perspective
                     ? std::clamp(
-                          58.f / std::max(5.f,
-                                          58.f - direction((start + end) * .5f -
+                          setback /
+                              std::max(5.f,
+                                       setback - direction((start + end) * .5f -
                                                            state.position)
                                                      .z),
                           .15f, 1.3f)
@@ -320,11 +346,44 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
       c.line(m + segment.from.x, n + segment.from.z, m + segment.to.x,
              n + segment.to.z, color, thickness * segment.scale);
   };
+  std::vector<Point3> polygon, clipped;
+  const auto paint = [&](const std::array<Point3, 4> &quad,
+                         render::Color color) {
+    // Clip the projected face to the map rectangle, preserving buildings
+    // that intersect the edge of the view.
+    // Reuse scratch space for dense city blocks and water strips.
+    polygon.assign(quad.begin(), quad.end());
+    for (const auto axis : {Point3{1, 0, 0}, Point3{-1, 0, 0}, Point3{0, 0, 1},
+                            Point3{0, 0, -1}}) {
+      if (polygon.empty())
+        break;
+      clipped.clear();
+      const float edge = axis.x != 0 ? rx : rz;
+      auto a = polygon.back();
+      for (const auto b : polygon) {
+        const float da = dot(a, axis) - edge, db = dot(b, axis) - edge;
+        if ((da <= 0) != (db <= 0))
+          clipped.push_back(a + (b - a) * (da / (da - db)));
+        if (db <= 0)
+          clipped.push_back(b);
+        a = b;
+      }
+      polygon.swap(clipped);
+    }
+    for (auto &point : polygon)
+      point = (point + Point3{m, 0, n}) * c.scale;
+    for (std::size_t i = 2; i < polygon.size(); ++i)
+      c.out.triangle(polygon[0], polygon[i - 1], polygon[i], color);
+  };
   // Wide views and near-vertical poses can exceed the cached tile.
   // In that case the original clipped geometry still covers the full view.
-  if (!perspective && sim.options.baked_minimap && extent <= 176.f) {
+  if (!perspective && sim.options.baked_minimap && extent <= 190.f) {
     select_tile(state.position);
-    const auto offset = state.position - tile->center;
+    // Translate the sampled window by the same screen offset as live roads.
+    const auto offset =
+        state.position - tile->center +
+        Point3{forward.x, 0, forward.z} *
+            (shift / (.74f * (forward.x * forward.x + forward.z * forward.z)));
     const float factor =
         (2 * rx) /
         (tile_metres * .74f * (forward.x * forward.x + forward.z * forward.z));
@@ -334,6 +393,25 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
                {.5f + offset.x / tile_metres, .5f - offset.z / tile_metres,
                 forward.z * factor, forward.x * factor});
   } else {
+    for (const auto &patch : patches) {
+      const auto a = patch.lo, b = patch.hi;
+      if (!perspective &&
+          (b.x < state.position.x - extent || a.x > state.position.x + extent ||
+           b.z < state.position.z - extent || a.z > state.position.z + extent))
+        continue;
+      std::array<Point3, 4> corners{a, Point3{a.x, a.y, b.z}, b,
+                                    Point3{b.x, b.y, a.z}};
+      if (perspective && std::ranges::all_of(corners, [&](Point3 p) {
+            return direction(p - state.position).z >= near_plane;
+          }))
+        continue;
+      for (auto &p : corners)
+        p = project(p);
+      if (std::ranges::all_of(corners, [&](Point3 p) { return p.x < -rx; }) ||
+          std::ranges::all_of(corners, [&](Point3 p) { return p.x > rx; }))
+        continue;
+      paint(corners, rgb(patch.water ? water_color : park_color));
+    }
     for (std::size_t tier = 0; tier < roads.size(); ++tier) {
       projected.clear();
       for (const auto &path : roads[tier])
@@ -357,16 +435,17 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
     for (const auto &[id, region] : sim.landscape.loaded)
       for (const auto &building : region.buildings) {
         std::array<Point3, 8> corners;
-        std::array<float, 8> depths;
         bool visible = true;
         float left = rx, right = -rx, top = rz, bottom = -rz;
         for (unsigned i = 0; i < corners.size(); ++i) {
           const auto lo = building.minimum, hi = building.maximum;
-          const auto world = building.pose.point(
+          auto world = building.pose.point(
               {i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z});
+          // Limit cartographic height so nearby towers retain visible roofs.
+          if (i & 2)
+            world.y -= std::max(0.f, hi.y - lo.y - 24.f);
           corners[i] = project(world);
-          depths[i] = direction(world - state.position).z;
-          visible &= depths[i] < 53;
+          visible &= direction(world - state.position).z < near_plane;
           left = std::min(left, corners[i].x);
           right = std::max(right, corners[i].x);
           top = std::min(top, corners[i].z);
@@ -375,16 +454,21 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
         if (!visible || left >= rx || right <= -rx || top >= rz ||
             bottom <= -rz)
           continue;
+        // Give all faces a common sort key. Stable order paints the roof last.
+        const float depth =
+            direction(building.pose.point(
+                          (building.minimum + building.maximum) * .5f) -
+                      state.position)
+                .z;
         for (std::size_t i = 0; i < sides.size(); ++i) {
           Face face{{},
-                    0,
+                    depth,
                     i == 4  ? rgb(0xc4c9ce)
                     : i < 2 ? rgb(0x9daab4)
                             : rgb(0xb0bbc4)};
           for (std::size_t j = 0; j < 4; ++j) {
             const auto index = sides[i][j];
             face.points[j] = corners[index];
-            face.depth += depths[index];
           }
           faces.push_back(face);
         }
@@ -394,48 +478,35 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
         faces.begin(), faces.end(),
         [](const auto &a, const auto &b) { return a.depth < b.depth; });
     for (const auto &face : faces) {
-      // Clip the projected face to the map rectangle, preserving buildings
-      // that intersect the edge of the view.
-      std::vector<Point3> polygon(face.points.begin(), face.points.end());
-      for (const auto axis : {Point3{1, 0, 0}, Point3{-1, 0, 0},
-                              Point3{0, 0, 1}, Point3{0, 0, -1}}) {
-        if (polygon.empty())
-          break;
-        std::vector<Point3> clipped;
-        const float edge = axis.x != 0 ? rx : rz;
-        auto a = polygon.back();
-        for (const auto b : polygon) {
-          const float da = dot(a, axis) - edge, db = dot(b, axis) - edge;
-          if ((da <= 0) != (db <= 0))
-            clipped.push_back(a + (b - a) * (da / (da - db)));
-          if (db <= 0)
-            clipped.push_back(b);
-          a = b;
-        }
-        polygon = std::move(clipped);
-      }
-      for (auto &point : polygon)
-        point = (point + Point3{m, 0, n}) * c.scale;
-      for (std::size_t i = 2; i < polygon.size(); ++i)
-        c.out.triangle(polygon[0], polygon[i - 1], polygon[i], face.color);
+      paint(face.points, face.color);
     }
   }
   projected.clear();
   if (perspective) {
-    for (const auto &path : sim.route.lines)
-      clip_path(path, projected);
+    for (std::size_t i = 0; i < sim.route.lines.size(); ++i)
+      if (sim.route.active_line(i))
+        clip_path(sim.route.lines[i], projected);
   } else {
     if (line_revision != sim.route.line_revision)
       prepare_route(sim.route);
     for (const auto &[line, path] : stretches)
-      if (!path.outside(state.position, extent))
+      if (sim.route.active_line(line) && !path.outside(state.position, extent))
         clip_path(
             std::span(sim.route.lines[line]).subspan(path.first, path.count),
             projected);
   }
-  draw_segments(projected, rgb(0x497cfe), 3.2f);
-  for (const auto &stop : sim.route.stands) {
-    if (!stop.located)
+  if (perspective) {
+    // Distant roads taper, but the route needs a legible core and casing.
+    for (auto &segment : projected)
+      segment.scale = std::max(.75f, segment.scale);
+    draw_segments(projected, white, 6.f);
+  }
+  draw_segments(projected, rgb(0x356cf3), 3.2f);
+  for (std::size_t i = 0; i < sim.route.stands.size(); ++i) {
+    const auto &stop = sim.route.stands[i];
+    if (!sim.route.active_stop(i) || sim.route.waypoint(i) || !stop.located ||
+        (perspective &&
+         direction(stop.position - state.position).z >= near_plane))
       continue;
     auto p = project(stop.position);
     if (!inside(p))
@@ -445,12 +516,68 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
           size);
     c.box(m + p.x - 2, n + p.z - 2, 4, 4, white, 2);
   }
+  std::vector<Point3> labels;
   const auto marker = [&](const Mat4 &pose, const std::string &line,
-                          render::Color color) {
+                          render::Color color, bool player) {
     const auto p = project(pose.point({}));
-    if ((perspective && direction(pose.point({}) - state.position).z >= 53) ||
+    if ((perspective &&
+         direction(pose.point({}) - state.position).z >= near_plane) ||
         !inside(p))
       return;
+    if (perspective) {
+      // Project a small bus in world space. Keep the route plate upright,
+      // regardless of heading, and reserve the foreground for our bus.
+      const float depth =
+          setback - direction(pose.point({}) - state.position).z;
+      if (!player && (depth > 360 || length(p - Point3{0, 0, player_y}) < 19))
+        return;
+      const float size = player ? 1.f : .78f;
+      const auto corner = [&](float x, float y, float z) {
+        return project(pose.point(Point3{x, y, z} * size));
+      };
+      const auto a = corner(-6, 0, -10), b = corner(6, 0, -10),
+                 d = corner(-6, 0, 10), e = corner(6, 0, 10);
+      const Point3 lift{0, 0, -8 * size * std::min(1.3f, setback / depth)};
+      const auto side = [&](Point3 l, Point3 r) {
+        paint({l, r, r + lift, l + lift}, ink);
+        const Point3 stripe = lift * .35f;
+        paint({l, r, r + stripe, l + stripe}, color);
+      };
+      side(a, d);
+      side(b, e);
+      side(a, b);
+      side(d, e);
+      paint({a + lift, b + lift, e + lift, d + lift}, white);
+      paint({corner(-5, 0, -9) + lift, corner(5, 0, -9) + lift,
+             corner(5, 0, 9) + lift, corner(-5, 0, 9) + lift},
+            color);
+      const auto nose = (d + e) * .5f + lift;
+      const auto aim = normalized(nose - (p + lift), {0, 0, -1});
+      const Point3 wing{-aim.z, 0, aim.x};
+      const auto arrow = [&](float span, render::Color fill) {
+        const auto base = nose - aim * span;
+        paint({nose + aim * span, base + wing * span, nose - aim * (span * .4f),
+               base - wing * span},
+              fill);
+      };
+      arrow(4.5f, ink);
+      arrow(3.f, white);
+      if (line.empty())
+        return;
+      const float px = std::clamp(m + p.x, 18.f, width - 18);
+      const float py =
+          std::clamp(n + p.z + (player ? 17.f : -22.f), 10.f, height - 10);
+      if (!player && (depth > 235 || std::ranges::any_of(labels, [&](Point3 l) {
+                        return std::abs(px - l.x) < 32 &&
+                               std::abs(py - l.z) < 15;
+                      })))
+        return;
+      labels.push_back({px, 0, py});
+      c.box(px - 15, py - 7, 30, 14, player ? rgb(0x1354a2) : ink, 4);
+      c.text(px - 13, py - 6, 10, line, white, 26,
+             render::Overlay::Align::Center);
+      return;
+    }
     const auto forward_point = project(pose.point({0, 0, 5}));
     const auto facing = normalized(forward_point - p, {0, 0, -1});
     const float w = 14, h = 24;
@@ -478,10 +605,30 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
                  ink, h * c.scale, render::Overlay::Align::Center, rotation);
     }
   };
+  // Cars use compact directional marks so route plates remain exclusive
+  // to buses. Reject behind-camera traffic before projecting the footprint.
+  if (perspective)
+    for (const auto &car : sim.landscape.traffic.agents()) {
+      if (car.kind != 0)
+        continue;
+      const auto center = car.transform.point({});
+      const float depth = setback - direction(center - state.position).z;
+      if (depth < 20 || depth > 200)
+        continue;
+      const auto p = project(center);
+      if (!inside(p) || length(p - Point3{0, 0, player_y}) < 15)
+        continue;
+      const auto at = [&](float x, float z) {
+        return project(car.transform.point({x, 1, z}));
+      };
+      paint({at(-2, -3), at(2, -3), at(2, 3), at(-2, 3)}, rgb(0x40566a));
+      paint({at(-1.6f, 1), at(1.6f, 1), at(1.6f, 2.5f), at(-1.6f, 2.5f)},
+            white);
+    }
   for (const auto &bus : sim.scheduled.buses())
     if (inside(project(bus.transform.point({}))))
-      marker(bus.transform, bus.line, scene.service_color(bus.id));
-  marker(state.transform(), state.line, scene.player_color());
+      marker(bus.transform, bus.line, scene.service_color(bus.id), false);
+  marker(state.transform(), state.line, scene.player_color(), true);
   if (perspective)
     return;
   const float bar = width < 156 ? 37.f : 74.f;

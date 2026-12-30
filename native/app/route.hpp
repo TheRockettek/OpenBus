@@ -74,6 +74,17 @@ struct Route {
     float dwell=0;
     std::vector<TourLeg> services;
     std::size_t service{};
+    // Line i leads into stand i. At a shared terminus that incoming line
+    // still belongs to the previous trip.
+    bool active_stop(std::size_t i) const {
+        return service>=services.size() ||
+               (i>=services[service].first && i<=services[service].last);
+    }
+    bool active_line(std::size_t i) const {
+        return active_stop(i) && (!service || service>=services.size() ||
+                                  i>services[service].first ||
+                                  services[service-1].last!=i);
+    }
     float layover{};
     // Prepare a connected player tour before creating its vehicle. A
     // single trip uses the normal vehicle schedule loader.

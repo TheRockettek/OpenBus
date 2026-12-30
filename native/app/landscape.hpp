@@ -36,7 +36,16 @@ struct DepotSite {
     Point3 size{},centre{}; // full dimensions and centre in model-local metres
     bool petrolstation{},depot{},approximate{};
 };
+// Cartographic estimates only. Coordinates include the owning tile origin.
+struct MapPatch {
+    Point3 lo, hi;
+    bool water{};
+    bool operator==(const MapPatch&) const = default;
+};
+std::vector<MapPatch> map_patches(const world::Tile&, const TerrainMap&, Point3 origin);
+
 struct Region {
+    std::vector<MapPatch> patches;
     Point3 origin{};
     float width{};
     world::Tile tile;

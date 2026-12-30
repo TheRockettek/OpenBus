@@ -334,35 +334,40 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
       std::to_string(std::lround(std::abs(sim.display_speed(s.speed))));
   const auto &road = rt.road();
   const auto equipment = sim.bus->equipment();
+  const auto map_item =
+      std::ranges::find(sim.options.hud, "minimap", &HudItem::kind);
+  const bool show_map = map_item != sim.options.hud.end() && map_item->visible;
   const bool limit =
       road.located && road.speed_limit > 0 && road.speed_limit < 80;
   const bool gate = road.signal_aspect >= 0 && road.signal_distance >= 0 &&
                     road.signal_distance <= 120;
-  if (limit || gate) {
+  const auto speed_sign = [&](float left, float top) {
+    c.box(left, top, 36, 36, rgb(0xed6159), 18);
+    c.box(left + 3, top + 3, 30, 30, theme::text, 15);
+    const auto sign =
+        std::to_string(speed_limit_label(sim.display_speed(road.speed_limit)));
+    c.text(left + 5, top + 8, 16, sign, theme::surface, 26,
+           render::Overlay::Align::Center);
+  };
+  const bool fallback = limit && !show_map;
+  if (fallback || gate) {
     const auto red = rgb(0xed6159);
-    c.box(x, y - 53, gate ? 202.f : 53.f, 46, theme::hud);
-    if (limit) {
-      c.box(x + 8, y - 48, 36, 36, red, 18);
-      c.box(x + 11, y - 45, 30, 30, theme::text, 15);
-      const auto sign = std::to_string(
-          speed_limit_label(sim.display_speed(road.speed_limit)));
-      c.text(x + (sign.size() == 1   ? 21.f
-                  : sign.size() == 2 ? 16.f
-                                     : 13.f),
-             y - 40, 16, sign, theme::surface, 26);
-    }
+    c.box(x, y - 53, gate ? (fallback ? 202.f : 158.f) : 53.f, 46, theme::hud);
+    if (fallback)
+      speed_sign(x + 8, y - 48);
     if (gate) {
+      const float signal_x = x + (fallback ? 44.f : 0.f);
       const int lamp = road.signal_aspect;
       const auto color = lamp >= 6   ? rgb(0x76edbc)
                          : lamp >= 3 ? theme::warning
                                      : red;
-      c.box(x + 54, y - 37, 13, 13, color, 7);
-      c.text(x + 76, y - 41, 15,
+      c.box(signal_x + 10, y - 37, 13, 13, color, 7);
+      c.text(signal_x + 32, y - 41, 15,
              lamp >= 6   ? "Go"
              : lamp >= 3 ? "Wait"
                          : "Stop",
              color, 49);
-      c.text(x + 128, y - 41, 15, metres(road.signal_distance), theme::text,
+      c.text(signal_x + 84, y - 41, 15, metres(road.signal_distance), theme::text,
              64);
     }
   }
@@ -409,15 +414,17 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
     c.text(x + 258, y + 9, 25, "←", theme::accent);
   if (s.indicator_right)
     c.text(x + 284, y + 9, 25, "→", theme::accent);
-  const float extra = limit || gate ? 53.f : 0.f;
+  const float extra = fallback || gate ? 53.f : 0.f;
   place_hud(frame, sim.options, glass, "gauges", first,
             {x, y - extra, 322, 98 + extra});
   journey_header(frame, sim, scene, equipment, automatic, center_badge);
-  if (const auto it = std::ranges::find(sim.options.hud, "minimap", &HudItem::kind);
-      it != sim.options.hud.end() && it->visible) {
+  if (show_map) {
     const auto start = frame.ui.items.size();
-    const float width = float(it->width), height = float(it->height);
+    const float width = float(map_item->width),
+                height = float(map_item->height);
     map.draw(frame, sim, scene, width, height);
+    if (limit)
+      speed_sign(7, 7);
     place_hud(frame, sim.options, glass, "minimap", start,
               {0, 0, width, height});
   }

@@ -88,6 +88,7 @@ PreviewMap bake_preview(Content content, fs::path folder, TerrainMap map,
     return result;
   const auto origins = tile_origins(map, 0);
   PreviewBounds bounds;
+  std::vector<MapPatch> patches;
   for (Index i = 0; i < map.tiles.size(); ++i) {
     if (!map.tiles[i].available())
       continue;
@@ -113,6 +114,9 @@ PreviewMap bake_preview(Content content, fs::path folder, TerrainMap map,
       region.origin = origins[i];
       region.tile.paths = std::move(tile.paths);
       region.tile.stops = std::move(tile.stops);
+      // A missing terrain grid must not discard otherwise usable routes.
+      const auto land = map_patches(tile, map, origins[i]);
+      patches.insert(patches.end(), land.begin(), land.end());
     } catch (const std::exception &) {
       ++result.missing;
     }
@@ -137,6 +141,14 @@ PreviewMap bake_preview(Content content, fs::path folder, TerrainMap map,
                   0,
                   (.5f - (p.z - result.center.z) / result.span) * raster_size};
   };
+  for (const auto &patch : patches) {
+    const auto a = project(patch.lo), b = project(patch.hi);
+    const Pixel color =
+        patch.water ? Pixel{115, 184, 219, 255} : Pixel{116, 166, 115, 255};
+    for (int y = int(b.z); y < int(a.z); ++y)
+      for (int x = int(a.x); x < int(b.x); ++x)
+        fill(x, y, color);
+  }
   for (bool border : {true, false})
     for (const auto &[id, region] : result.regions)
       for (const auto &path : region.tile.paths) {
@@ -284,12 +296,13 @@ struct Setup::Data {
       preview_route.prepare(*schedule, file);
       preview_route.bind(preview.regions, *schedule);
       PreviewBounds bounds;
-      for (const auto &segment : preview_route.lines)
-        for (auto p : segment)
-          bounds.include(p);
-      for (const auto &stand : preview_route.stands)
-        if (stand.located)
-          bounds.include(stand.position);
+      for (Index i = 0; i < preview_route.lines.size(); ++i)
+        if (preview_route.active_line(i))
+          for (auto p : preview_route.lines[i])
+            bounds.include(p);
+      for (Index i = 0; i < preview_route.stands.size(); ++i)
+        if (preview_route.active_stop(i) && preview_route.stands[i].located)
+          bounds.include(preview_route.stands[i].position);
       if (bounds.valid()) {
         preview_center = bounds.center();
         preview_span =
@@ -347,12 +360,16 @@ struct Setup::Data {
       return p.x >= pad && p.z >= pad && p.x <= preview_size - pad &&
              p.z <= preview_size - pad;
     };
-    for (const auto &segment : preview_route.lines)
+    for (Index leg = 0; leg < preview_route.lines.size(); ++leg) {
+      if (!preview_route.active_line(leg))
+        continue;
+      const auto &segment = preview_route.lines[leg];
       for (Index i = 1; i < segment.size(); ++i) {
         auto a = project(segment[i - 1]), b = project(segment[i]);
         if (clip_preview(a, b))
           c.line(x + a.x, y + a.z, x + b.x, y + b.z, render::rgb(0x1665b5), 3);
       }
+    }
     if (key(preview_bus_map) == key(maps[map]))
       for (const auto &[position, line] : preview_buses) {
         const auto p = project(position);
@@ -365,12 +382,14 @@ struct Setup::Data {
     const auto &stands = preview_route.stands;
     std::string hovered;
     Index first_call = 0, last_call = stands.size();
-    while (first_call < stands.size() && preview_route.waypoint(first_call))
+    if (!preview_route.services.empty())
+      last_call = std::min(last_call, preview_route.services.front().last + 1);
+    while (first_call < last_call && preview_route.waypoint(first_call))
       ++first_call;
     while (last_call > first_call && preview_route.waypoint(last_call - 1))
       --last_call;
     Index call = 0;
-    for (Index i = 0; i < stands.size(); ++i) {
+    for (Index i = 0; i < last_call; ++i) {
       if (preview_route.waypoint(i))
         continue;
       ++call;
@@ -419,17 +438,15 @@ struct Setup::Data {
            theme::text, preview_size - 30);
     if (run()) {
       const auto origin =
-          first_call < stands.size() && stands[first_call].located
+          first_call < last_call && stands[first_call].located
               ? stands[first_call].stop.name
               : run()->origin;
       c.text(x, y + preview_size + 9, 13, "START  " + origin,
              render::rgb(0x71dba0), preview_size);
-      const auto *last = &day()->trips[std::min(
-          day()->trips.size() - 1, trip + settings.trip_count - 1)];
       const auto destination =
           last_call > first_call && stands[last_call - 1].located
               ? stands[last_call - 1].stop.name
-              : last->destination;
+              : run()->destination;
       c.text(x, y + preview_size + 26, 13, "END      " + destination,
              render::rgb(0xff8c83), preview_size);
     } else

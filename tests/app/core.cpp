@@ -452,7 +452,7 @@ void startup_menu() {
     render::Frame dimensions;
     dimensions.width=1280; dimensions.height=720;
     settings.draw(dimensions,context);
-    for (const auto* label:{"Width","Height","184","172"})
+    for (const auto* label:{"Width","Height","232","156"})
         check(std::ranges::any_of(dimensions.ui.items,[&](const auto& i){return i.text==label;}),
               "editor shows independent map dimensions");
     click_editor(604,28); // Empty
@@ -666,7 +666,10 @@ void setting_profiles() {
     const auto old_layout=w.root/"old-layout.omsp";
     const auto legacy_map="OMSI_NATIVE_SETTINGS 1\ndriving-aids 1\nhud-layout 1\nhud-item minimap 8 0 0 100 200 0 85 1 0 \"\"";
     std::ofstream(old_layout)<<legacy_map<<'\n';
-    check(Preferences::read(old_layout).values.hud.front()==HudItem{"minimap",8},
+    HudItem legacy_square{"minimap",8};
+    check(legacy_square.width==224 && legacy_square.height==160,"new minimap starts landscape");
+    legacy_square.width=legacy_square.height=176;
+    check(Preferences::read(old_layout).values.hud.front()==legacy_square,
           "ignore old placeholder width and keep 176 square");
     for(const auto* bad:{" 119"," 721"," 157.5"," 130 extra"}) {
         std::ofstream(old_layout)<<legacy_map<<bad<<'\n';
@@ -1605,6 +1608,26 @@ void landscape_geometry() {
     fails([&]{terrain(grid,{}, {},0);},"tile width");
     TerrainMap map;
     map.tiles={{-3,4,"",{},300},{0,6,"",{},300},{-4,2,"",{},300}};
+    map.set_grid(0,TerrainGrid{});
+    world::Tile land;
+    land.index=0;
+    land.water_mesh.vertices.resize(4);
+    for(auto& v:land.water_mesh.vertices) v.position.y=-1;
+    check(map_patches(land,map,{}).empty(),"buried water does not flood the map");
+    for(auto& v:land.water_mesh.vertices) v.position.y=1;
+    auto water=map_patches(land,map,{10,0,12});
+    check(water.size()==30 && water.front().water && close(water.front().lo.x,10) &&
+          close(water.back().hi.z,312),"exposed water strips respect tile origin");
+    land.water_mesh={};
+    for(int i=0;i<6;++i) {
+        auto& tree=land.objects.emplace_back();
+        tree.tree=true;
+        tree.transform=Mat4::translation({float(i%3)*6+1,0,float(i/3)*11+1});
+    }
+    const auto park=map_patches(land,map,{});
+    check(!park.empty() && !park.front().water,"dense vegetation adds green space");
+    land.objects.resize(1);
+    check(map_patches(land,map,{}).empty(),"single tree is not a park");
     auto locations=tile_origins(map,0);
     check(close(locations[0],{}) && close(locations[1],{900,0,600}) && close(locations[2],{-300,0,-600}),"signed tile offsets");
 }
@@ -1943,9 +1966,15 @@ void automatic_contacts() {
               "0\n9\n0\n11\n0\n2\n0\n0\n0\n1\n0\nStart\n");
         std::string grid(4+61*61*4,'\0'); grid[0]=60;
         write(preview_map/"road.map.terrain",grid);
+        auto water_grid=grid;
+        for(std::size_t i=4;i<water_grid.size();i+=4) {
+            water_grid[i+2]=char(128);
+            water_grid[i+3]=char(63);
+        }
+        write(preview_map/"road.map.water",water_grid);
         write(w.root/"Splines/road.sli","[path]\n0\n1\n0\n2.7\n0\n");
         write(w.root/"Scenery/stop.sco","[onlyeditor]\n[busstop]\n");
-        write(preview_map/"road.map","[version]\n14\n[terrain]\n"
+        write(preview_map/"road.map","[version]\n14\n[terrain]\n[water]\n"
               "[spline]\n0\nSplines\\road.sli\n41\n0\n0\n10\n0\n0\n0\n60\n0\n0\n0\n0\n0\n0\n0\n0\n\n"
               "[rule]\n0\nspeedlimit\n48\n0\n"
               "[object]\n0\nScenery\\stop.sco\n42\n12\n15\n0\n0\n0\n0\n7\nWest\n2\n1\n\n25\n1\nA\n"
@@ -1971,6 +2000,10 @@ void automatic_contacts() {
         const auto whole=tile(frame);
         check(whole!=frame.ui.items.end() && whole->tile_uv[2]==1.f,"free drive fits baked map");
         const auto bitmap=frame.images.at(":menu/route-map");
+        constexpr std::array<std::uint8_t,4> blue_water{115,184,219,255};
+        const auto middle=std::size_t(bitmap->height/2*bitmap->width+bitmap->width/2)*4;
+        check(std::equal(blue_water.begin(),blue_water.end(),bitmap->rgba.data()+middle),
+              "route preview includes water above terrain");
         constexpr std::array<std::uint8_t,4> map_background{161,165,159,255};
         check(std::equal(map_background.begin(),map_background.end(),bitmap->rgba.begin()) &&
               std::ranges::find(frame.ui.items,std::string("N"),&render::Overlay::Item::text)==frame.ui.items.end(),

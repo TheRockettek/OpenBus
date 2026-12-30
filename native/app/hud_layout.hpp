@@ -17,7 +17,7 @@ struct HudItem {
   std::string kind;
   int default_width() const {
     if (kind == "minimap")
-      return 176;
+      return 224;
     if (kind == "route")
       return 382;
     if (kind == "status")
@@ -30,7 +30,7 @@ struct HudItem {
   }
   int default_height() const {
     if (kind == "minimap")
-      return 176;
+      return 160;
     if (kind == "route")
       return 100;
     if (kind == "status")

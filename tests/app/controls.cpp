@@ -125,7 +125,8 @@ struct Tester:Rig {
               }),"rectangular map retains baked roads and independent clipping bounds");
         map_item.width=440;
         check(!draw().images.contains(":map/roads"),"oversize map uses live roads beyond baked coverage");
-        map_item.width=map_item.height=176;
+        map_item.width=224;
+        map_item.height=160;
         const auto here=sim.state().position;
         auto& leg=sim.route.lines.emplace_back(65,here+Point3{-300,0,0});
         ++sim.route.line_revision;
@@ -159,6 +160,62 @@ struct Tester:Rig {
         check(std::any_of(perspective.ui.items.begin(),perspective.ui.items.end(),[](const auto& item) {
             return item.kind==render::Overlay::Kind::Triangle;
         }),"perspective minimap draws simplified building faces");
+        check(std::ranges::any_of(perspective.ui.items,[&](const auto& item) {
+            return item.text==sim.state().line && item.x>900 && item.y>560 && item.rotation==0;
+        }),"player route plate stays upright below the map centre");
+        check(std::ranges::any_of(perspective.ui.items,[](const auto& item) {
+            return item.kind==render::Overlay::Kind::Triangle && item.color==render::rgb(0xc4c9ce);
+        }),"projected building includes its roof");
+        const auto original_services=sim.route.services;
+        const auto original_lines=sim.route.lines;
+        const auto original_service=sim.route.service;
+        sim.route.lines={{},{here+Point3{-15,0,0},here+Point3{15,0,0}},
+                         {here+Point3{0,0,-10},here,here+Point3{0,0,10}}};
+        sim.route.services.resize(2);
+        sim.route.services[0].first=0;
+        sim.route.services[0].last=sim.route.services[1].first=1;
+        sim.route.services[1].last=2;
+        ++sim.route.line_revision;
+        for(bool mode:{false,true}) {
+            sim.options.minimap_3d=mode;
+            for(std::size_t leg=0;leg<2;++leg) {
+                sim.route.service=leg;
+                const auto trip=draw();
+                int strokes=0;
+                bool route_seen=false;
+                for(const auto& item:trip.ui.items) {
+                    if(item.kind==render::Overlay::Kind::Line && item.color==render::rgb(0x356cf3)) {
+                        ++strokes;
+                        route_seen=true;
+                    }
+                    if(item.kind==render::Overlay::Kind::Triangle && item.color==render::rgb(0xc4c9ce))
+                        check(!route_seen,"route paints above building roofs");
+                }
+                check(strokes==int(leg)+1 && sim.route.active_stop(1) &&
+                      !sim.route.active_stop(leg?0:2),"only active service geometry and shared terminal");
+            }
+        }
+        sim.route.services=original_services;
+        sim.route.lines=original_lines;
+        sim.route.service=original_service;
+        ++sim.route.line_revision;
+        openbus::app::Route::Observation reading{};
+        reading.forward={0,0,1};
+        reading.guided.speed_limit=50.f/3.6f;
+        sim.route.observe_road(.02f,sim.landscape.traffic,reading);
+        const auto sign_x=[&] {
+            const auto frame=draw();
+            const auto found=std::ranges::find_if(frame.ui.items,[](const auto& i){
+                return i.kind==render::Overlay::Kind::Box && i.color==render::rgb(0xed6159) &&
+                       std::abs(i.w-36)<.1f;
+            });
+            check(found!=frame.ui.items.end(),"speed sign visible");
+            return found->x;
+        };
+        check(sign_x()>890,"speed sign follows minimap");
+        map_item.visible=false;
+        check(sign_x()<100,"hidden map restores speed sign to instruments");
+        map_item.visible=true;
         buildings.pop_back();
         sim.options.minimap_3d=sim.options.minimap_buildings=false;
         key(SDL_SCANCODE_F8);

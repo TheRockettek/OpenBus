@@ -650,6 +650,8 @@ Preferences Preferences::read(const fs::path &path) {
         if (hud_group(item.kind))
           item.width = item.default_width();
         item.height = item.default_height();
+        if (item.kind == "minimap")
+          item.width = item.height = 176;
       }
       if (item.width < item.min_width() || item.height < item.min_height() ||
           item.height > 720)

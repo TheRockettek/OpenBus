@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/frame.hpp"
+#include "landscape.hpp"
 
 namespace openbus::app {
 class Session;
@@ -32,6 +32,7 @@ class Minimap {
     Point3 from, to;
     float scale;
   };
+  std::vector<MapPatch> patches;
   std::vector<Point3> points;
   std::array<std::vector<Path>, 4> roads;
   std::vector<Stretch> stretches;
@@ -46,7 +47,7 @@ class Minimap {
 
 public:
   OPENBUS_TRACE_BOUNDARY void draw(render::Frame &, const Session &,
-                                   const Presentation &, float width = 176,
-                                   float height = 176);
+                                   const Presentation &, float width = 224,
+                                   float height = 160);
 };
 } // namespace openbus::app
