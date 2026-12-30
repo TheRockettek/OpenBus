@@ -30,6 +30,8 @@ Preserve tile-local coordinates, path indices and seeded traffic. Test seams and
 
 - Traffic bounds optionally narrows the scheduled vehicle clearance search using the minimum projection of regular footprint axes. Preserve exact overlap checks and full scans for skewed or unsupported queries.
 
+- Read spline height intervals in standard order. Accept paired endpoints only on pathless walls with multiple strips, a vertical face and an exact match to every two-point visual profile in order. Derive implicit cant width after normalization.
+
 ## Work Guidance
 
 - Anticipate civilian turn indicators on the planned lane sequence without consuming additional routing randomness.

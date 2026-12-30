@@ -12,6 +12,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 - Host text display coverage includes the London E200MMC's wide scrolling texture and fallback to authored materials for invalid text dimensions.
 
+- Test paired wall profiles beside a sloped road in the world fixture. Check the wall top, lane support and standard interpretation on incomplete matches. Use `tests/world/porto108.drive` with the optional fixed camera check in `docs/world.md`.
 - Verify accented CP1252 scenery, spline and root-relative texture references on native filesystems. Check legacy repeated open lanes, parallel object lane changes, unique stale-path and distant pedestrian outlier replacement, shared platform projection and rejection of ambiguous or vertically separated paths. Exercise installed unmatched conditional closure and shared trigger suffix execution.
 - Asset opacity tests cover reflective body paint with an empty transparency map, distant paint with an environment mask, and explicit blend overrides.
 - Asset tests verify meshoptimizer's exact vertex attributes, UV seams, unused vertices, material sections, ordered and reordered triangle lists, retained skin identities, shared cached variants, transparent exclusion and unavailable-package fallback.

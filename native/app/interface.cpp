@@ -204,8 +204,9 @@ void journey_header(render::Frame &frame, const Session &sim,
     const auto &items = sim.options.hud;
     const auto it = std::ranges::find(items, kind, &HudItem::kind);
     return it != items.end() && it->visible && !it->free &&
-           it->width == it->default_width() && it->height == it->default_height() &&
-           it->anchor == anchor && it->x == 0 && it->y == 0 && it->scale == 100;
+           it->width == it->default_width() &&
+           it->height == it->default_height() && it->anchor == anchor &&
+           it->x == 0 && it->y == 0 && it->scale == 100;
   };
   const bool paired = sim.options.hud_avoid_mirrors && unchanged("route", 0) &&
                       unchanged("status", 2);
@@ -367,8 +368,8 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
              : lamp >= 3 ? "Wait"
                          : "Stop",
              color, 49);
-      c.text(signal_x + 84, y - 41, 15, metres(road.signal_distance), theme::text,
-             64);
+      c.text(signal_x + 84, y - 41, 15, metres(road.signal_distance),
+             theme::text, 64);
     }
   }
   c.text(x + 16, y + 4, 48, v, road.speeding ? theme::warning : theme::text,

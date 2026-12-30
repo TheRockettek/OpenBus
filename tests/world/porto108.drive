@@ -1,0 +1,7 @@
+# Uphill wheel contact at Soutelo. Use the fixed camera and start in docs/world.md.
+0 brake 1
+10 drive
+35 parking
+40 brake 0
+40 throttle 1
+45 steer 0.28

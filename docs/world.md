@@ -243,6 +243,23 @@ Subdivision uses the largest of one interval, one per three metres of length, on
 
 Longitudinal V ordinarily equals `(station + start_z) × v_per_m`. A typical multiplier of 0.2 tiles once every 5 m. The length-scaled variant uses `t × v_per_m`. Each adjacent pair of patchwork transition letters describes a compatible atlas strip. The loader chooses a weighted successor matching the previous end letter. An allowed reverse traverses the same strip with the V endpoints swapped. The generator is seeded by the spline ID, so unrelated streaming operations cannot change the chosen sequence. Exact visual parity of patch choices with the original implementation has not been established.
 
+#### Wall profiles beside sloping roads
+
+Some wall splines list each physical endpoint as an X and height pair. Reading those values as ordinary intervals can extend a hidden ramp into the next lane. On Grande Porto 2022 route 108, the uphill bend before Soutelo could then draw a front wheel below the cobbles in manual and automatic driving.
+
+OpenBus accepts paired endpoints only for splines without paths where two or more physical strips match the visible two-point strips exactly, in order, and include a vertical face. Other splines retain the standard field order. The correction applies when loading the map and requires no change to collision settings or installed files.
+
+For a visual regression with Grande Porto 2022 and the Caetano e.CityGold 3D installed, run this from the repository root with the desktop build. Check that the front bumper clears the cobbles and the bus continues uphill. Compare captures at the same tick from the fixed roadside camera.
+
+```sh
+./omsi-linux --game-dir "$OPENBUS_DIR" --map "Grande Porto 2022" \
+  --bus "Caetano e.CityGold/e.CityGold_3D.bus" --hof GrandePorto2022.hof \
+  --schedule none --place -17 27 32.70 178.58 102 --time 12:00 --range 160 \
+  --look-at tile -17 27 48 77.65 171 37 76.6 177 52 --auto-start-bus \
+  --drive tests/world/porto108.drive --frames 265 --size 1280x720 \
+  --no-audio --hidden --driving-aids --capture build/porto108.png
+```
+
 #### Missing contact surfaces on expanded roads
 
 Some add-ons retain the physical cross-section of an earlier narrow street after widening the visible road. In other layouts the visible spline and all of its traffic lanes live in separate files. A missing interval can briefly put a wheel on the ground beneath a bridge. The [spline builder](../native/world/splines.cpp) uses the following additional evidence before adding a wheel-contact strip.

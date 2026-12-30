@@ -301,10 +301,29 @@ void append_layout(const fs::path &file, Tile &tile, Layout &layout,
   }
 }
 
+// Some walls store paired (x, height) endpoints. Reading them as two
+// bounds followed by two heights creates ramps extending into adjacent lanes.
+// Require an exact, complete match to the drawn strips, including a vertical
+// face, before changing the ordinary interval interpretation.
+static bool paired_wall_profile(const SplineDefinition &s) {
+  if (!s.paths.empty() || s.heights.size() < 2 ||
+      s.heights.size() != s.profiles.size())
+    return false;
+  bool vertical = false;
+  for (std::size_t i = 0; i < s.heights.size(); ++i) {
+    const auto &p = s.profiles[i].points;
+    const auto &h = s.heights[i];
+    if (p.size() != 2 || p[0].x != h.left || p[0].y != h.right ||
+        p[1].x != h.y_left || p[1].y != h.y_right)
+      return false;
+    vertical |= p[0].x == p[1].x && p[0].y != p[1].y;
+  }
+  return vertical;
+}
+
 SplineDefinition read_spline(const Content &content, const fs::path &file) {
   Reader r(file);
   SplineDefinition result;
-  float width = 0;
   std::string tag;
   while (r.tag(tag)) {
     if (tag == "[onlyeditor]")
@@ -348,8 +367,6 @@ SplineDefinition read_spline(const Content &content, const fs::path &file) {
     } else if (tag == "[heightprofile]") {
       result.heights.push_back(
           {r.number(), r.number(), r.number(), r.number()});
-      const auto &p = result.heights.back();
-      width = std::max({width, -p.left, p.right});
     } else if (tag == "[halfcantwidth]") {
       result.half_cant_width = r.number();
     } else if (tag == "[path]" || tag == "[path_2]") {
@@ -363,8 +380,15 @@ SplineDefinition read_spline(const Content &content, const fs::path &file) {
         path.cant = r.number();
     }
   }
-  if (result.half_cant_width < 0)
-    result.half_cant_width = width;
+  if (paired_wall_profile(result))
+    for (auto &h : result.heights)
+      std::swap(h.right, h.y_left);
+  if (result.half_cant_width < 0) {
+    result.half_cant_width = 0;
+    for (const auto &p : result.heights)
+      result.half_cant_width =
+          std::max({result.half_cant_width, -p.left, p.right});
+  }
   for (auto &profile : result.profiles)
     if (profile.texture >= result.textures.size())
       r.fail("profile references a missing texture");

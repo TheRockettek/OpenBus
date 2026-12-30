@@ -592,7 +592,8 @@ std::string Preferences::encode() const {
     out << "hud-item " << item.kind << ' ' << item.anchor << ' ' << item.x
         << ' ' << item.y << ' ' << item.scale << ' ' << item.width << ' '
         << item.color << ' ' << item.background << ' ' << item.visible << ' '
-        << item.free << ' ' << std::quoted(item.pattern) << ' ' << item.height << '\n';
+        << item.free << ' ' << std::quoted(item.pattern) << ' ' << item.height
+        << '\n';
   return out.str();
 }
 void Preferences::save(const Content &content, const fs::path &path) const {

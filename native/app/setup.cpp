@@ -437,10 +437,9 @@ struct Setup::Data {
            hovered.empty() ? "Drag to pan  |  Scroll to zoom" : hovered,
            theme::text, preview_size - 30);
     if (run()) {
-      const auto origin =
-          first_call < last_call && stands[first_call].located
-              ? stands[first_call].stop.name
-              : run()->origin;
+      const auto origin = first_call < last_call && stands[first_call].located
+                              ? stands[first_call].stop.name
+                              : run()->origin;
       c.text(x, y + preview_size + 9, 13, "START  " + origin,
              render::rgb(0x71dba0), preview_size);
       const auto destination =

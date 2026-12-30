@@ -266,6 +266,34 @@ void test_bridge_detector() {
     }
 }
 
+void test_wall_contact() {
+    Fixture files;
+    const auto map=TerrainMap::load(files.map);
+    Content content(files.root);
+    write(files.map/"tile_0_0.map",
+          "[version]\n14\n[spline]\n0\nsplines\\wall.sli\n10\n0\n0\n100\n8\n100\n0\n12\n0\n10\n10\n0\n0\n0\n0\n0\n\n");
+    auto load=[&](std::string heights) {
+        write(files.root/"Splines/Wall.sli",heights+
+              "[texture]\nTarmac.bmp\n"
+              "[profile]\n0\n[profilepnt]\n-0.2\n0\n0\n1\n[profilepnt]\n-0.2\n2\n1\n1\n"
+              "[profile]\n0\n[profilepnt]\n-0.2\n2\n0\n1\n[profilepnt]\n0.2\n2\n1\n1\n"
+              "[profile]\n0\n[profilepnt]\n0.2\n2\n0\n1\n[profilepnt]\n0.2\n0\n1\n1\n");
+        return world::Loader(content,files.map,map).load(0);
+    };
+    const std::string pairs="[heightprofile]\n-0.2\n0\n-0.2\n2\n"
+        "[heightprofile]\n-0.2\n2\n0.2\n2\n[heightprofile]\n0.2\n2\n0.2\n0\n";
+    auto wall=load(pairs);
+    CHECK(!wall.road_height(101,105,8.6f));
+    CHECK(near(wall.road_height(100,105,10.5f).value_or(-1),10.5f));
+    // A front wheel climbing a 10% grade must stay on the higher lane.
+    wall.surfaces.add({100,8.6f,100},{100,9.8f,112},{103,8.6f,100});
+    CHECK(near(wall.road_height(101,105,8.6f).value_or(-1),9.1f));
+    // An unmatched authored span keeps standard interval semantics.
+    auto mixed=load(pairs+"[heightprofile]\n3\n4\n1\n1\n");
+    CHECK(near(mixed.road_height(103.5f,105,9.5f).value_or(-1),9.5f));
+    CHECK(mixed.road_height(101,105,8.6f));
+}
+
 void test_extended_decks() {
     Fixture files;
     auto map=TerrainMap::load(files.map);
@@ -671,7 +699,7 @@ void test_layout() {
 int main() {
     try { test_geometry(); test_layout(); test_accented_references(); test_waiting_areas(); test_rail_detector(); test_graded_junction(); test_junction_pavement();
           test_junction_mouth(); test_parallel_lanes();
-          test_junction_decks(); test_junction_corners(); test_junction_outlier(); test_bridge_detector(); test_extended_decks(); }
+          test_junction_decks(); test_junction_corners(); test_junction_outlier(); test_bridge_detector(); test_wall_contact(); test_extended_decks(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     std::cout << "Native world geometry and placement tests passed\n";
 }
