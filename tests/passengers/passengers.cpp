@@ -394,6 +394,36 @@ void chain(const std::filesystem::path& tests) {
     check(tail_steps>0 && tail_link,"last section sound pack and script link");
 }
 
+void loaded_sections(const std::filesystem::path& tests) {
+    const Content content(tests);
+    vehicle::Config config;
+    config.bus=content.require("vehicle/joint.bus");
+    config.passenger_balance=100;
+    vehicle::Bus bus(config);
+    Cabin cabin(content,config.bus);
+    auto tail_mass=[&] {
+        // Refresh to static equilibrium after an immediate service handover.
+        bus.set_surface({});
+        const auto wheels=bus.wheel_contacts();
+        check(wheels.size()==6 && wheels[4].section==1,"linked section survey");
+        return (wheels[4].load+wheels[5].load)/9.81f;
+    };
+    const auto empty=tail_mass();
+    cabin.restore(2,bus,47);
+    check(bus.uses_passenger_balance() && cabin.onboard()==2,"restore both seats");
+    // The rear seat is behind the axle on a body without a bounding box.
+    // Its weight stops at that axle. The other rider sits in the front body.
+    check(std::abs(tail_mass()-empty-75)<1,"trailer seat supports one rider");
+    const auto wheels=bus.wheel_contacts();
+    check(wheels[4].load>wheels[5].load,"left-hand seat shifts the trailer load left");
+    const std::array<vehicle::PassengerLoad,2> hitch{{{}, {1,0,3}}};
+    bus.set_passengers(1,hitch);
+    check(std::abs(tail_mass()-empty)<1,"rider over the hitch is supported by the parent");
+    cabin.restore(0,bus,47);
+    check(std::abs(tail_mass()-empty)<1 && bus.machine().locals.at("humans_count")==0,
+          "empty cabin clears the load");
+}
+
 void linked(const std::filesystem::path& tests) {
     Content content(tests);
     vehicle::Config config;
@@ -468,6 +498,7 @@ int main(int argc, char** argv) try {
     partial_exit(game,config);
     vehicle::Bus bus(config);
     counters(cabin, bus);
+    loaded_sections(std::filesystem::path(argv[2]).parent_path().parent_path());
     linked(std::filesystem::path(argv[2]).parent_path().parent_path());
     chain(std::filesystem::path(argv[2]).parent_path().parent_path());
     std::cout << "Passenger tests passed\n";

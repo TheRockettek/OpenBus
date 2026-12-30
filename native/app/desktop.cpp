@@ -1316,7 +1316,8 @@ int desktop(Options options) {
     for (int i = 0; i < options.frames; ++i) {
       [[maybe_unused]] trace::FrameScope trace_frame;
       const auto start_ns = options.frame_chart ? SDL_GetTicksNS() : 0;
-      if (options.resume.empty() || options.explicit_frames)
+      if (!options.capture_initial &&
+          (options.resume.empty() || options.explicit_frames))
         ride->step(false);
       if (i % 20 == 0) {
         SDL_Event e;

@@ -1,4 +1,4 @@
-add_library(omsi_navigation autodrive.cpp)
+add_library(omsi_navigation autodrive.cpp clearance.cpp)
 target_link_libraries(omsi_navigation PUBLIC omsi_session omsi_timetable)
 target_compile_options(omsi_navigation PRIVATE ${openbus_warning_options})
 if(BUILD_TESTING)

@@ -1,0 +1,8 @@
+# Straight departure on Grundorf tile 1,2. Brake after 11.1 simulated seconds.
+0 brake 1
+10 drive
+35 parking
+40 brake 0
+40 throttle 1
+555 throttle 0
+555 brake 1

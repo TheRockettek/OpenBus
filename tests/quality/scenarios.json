@@ -687,6 +687,38 @@
       "frames": 2
     },
     {
+      "id": "ui-hud-editor",
+      "args": ["--camera", "cab", "--hud-editor"],
+      "frames": 2
+    },
+    {
+      "id": "ui-hud-template",
+      "args": ["--camera", "cab", "--hud-editor", "--settings", "tests/quality/overlay.omsp"],
+      "frames": 2
+    },
+    {
+      "id": "ui-hud-preview",
+      "args": ["--camera", "cab", "--capture-initial", "--hud-preview", "--settings", "tests/quality/overlay.omsp"],
+      "frames": 1,
+      "active_hud": "ui-hud-active",
+      "hidden_hud": "ui-hud-hidden"
+    },
+    {
+      "id": "ui-hud-active",
+      "args": ["--camera", "cab", "--capture-initial", "--driving-aids", "--settings", "tests/quality/overlay.omsp"],
+      "frames": 1
+    },
+    {
+      "id": "ui-hud-hidden",
+      "args": ["--camera", "cab", "--capture-initial", "--no-ui", "--settings", "tests/quality/overlay.omsp"],
+      "frames": 1
+    },
+    {
+      "id": "ui-wheel-contact",
+      "args": ["--camera", "cab", "--sheet", "wheels"],
+      "frames": 2
+    },
+    {
       "id": "ui-settings-mirrors",
       "args": ["--camera", "cab", "--sheet", "settings-mirrors"],
       "frames": 2
@@ -1477,6 +1509,145 @@
       "expect_min": {
         "agents": 100
       }
+    }
+  ],
+  "routes": [
+    {
+      "id": "berlin-line5",
+      "title": "Line 5 outbound",
+      "args": ["--schedule", "5 & 5N.ttl", "--tour", "0", "--trip", "1"],
+      "calls": 30
+    },
+    {
+      "id": "berlin-return",
+      "title": "Line 5 return",
+      "args": ["--schedule", "5 & 5N.ttl", "--tour", "0", "--trip", "2"],
+      "calls": 32
+    },
+    {
+      "id": "berlin-depot",
+      "title": "Depot departure and line 5",
+      "args": ["--schedule", "5 & 5N.ttl", "--tour", "0", "--trip", "0", "--trip-count", "2"],
+      "calls": 44
+    },
+    {
+      "id": "berlin-night",
+      "title": "13N night service",
+      "args": ["--schedule", "13N.ttl", "--tour", "0", "--trip", "1", "--trip-count", "2"],
+      "calls": 39
+    },
+    {
+      "id": "berlin-chrono",
+      "title": "Line 137 on 3 June 1991",
+      "args": ["--date", "1991-06-03", "--chrono", "--schedule", "137.ttl", "--tour", "0", "--trip", "2"],
+      "calls": 38
+    }
+  ],
+  "ride": [
+    {
+      "id": "berlin-junction",
+      "purpose": "Cross the tile boundary with the D92 front axle on the Seegefelder junction and the rear axle on the connecting road",
+      "args": ["--map", "Berlin-Spandau", "--bus", "MAN_SD202/MAN_D92.bus",
+               "--time", "12:00", "--schedule", "none", "--seed", "1",
+               "--place", "2400", "11280", "84", "198.85", "285.498",
+               "--range", "180", "--auto-start-bus", "--no-traffic", "--no-ui",
+               "--drive", "tests/quality/berlin-junction.drive",
+               "--look-at", "tile", "2400", "11280", "55", "36.2", "197", "55", "34.8", "207", "55"],
+      "frames": 400,
+      "response": "junction-grades",
+      "require_road": true,
+      "min_vanilla_height_span_m": 0.8,
+      "max_height_span_m": 0.025,
+      "min_riders": 0,
+      "axles": 2
+    },
+    {
+      "id": "berlin-depot-clearance",
+      "purpose": "Leave the depot service stop beside the streetlight at Metzer Straße",
+      "args": ["--map", "Berlin-Spandau", "--bus", "MAN_SD202/MAN_D92.bus",
+               "--schedule", "5 & 5N.ttl", "--tour", "0", "--trip", "0", "--trip-count", "2",
+               "--range", "1000", "--player-script-hz", "60",
+               "--match-trip", "--seed", "1", "--collisions", "--autodrive", "--no-ui",
+               "--look-at", "tile", "2401", "11276", "328.8", "37.5", "267.65",
+               "325.1", "36.4", "266.2", "57"],
+      "frames": 10631,
+      "response": "auto-clearance",
+      "require_road": true,
+      "min_left_shift_m": 0.12,
+      "min_vanilla_height_span_m": 0.12,
+      "max_height_span_m": 0.02,
+      "min_riders": 0,
+      "axles": 2
+    },
+    {
+      "id": "berlin-return-clearance",
+      "purpose": "Unwind the steering before the return bus reaches the pole at Zeppelinstraße",
+      "args": ["--map", "Berlin-Spandau", "--bus", "MAN_SD202/MAN_D92.bus",
+               "--schedule", "5 & 5N.ttl", "--tour", "0", "--trip", "2",
+               "--range", "1000", "--player-script-hz", "60",
+               "--match-trip", "--seed", "1", "--collisions", "--autodrive", "--no-ui",
+               "--look-at", "tile", "2400", "11283", "39.25", "37.8", "125.4",
+               "36.45", "36.7", "127.66", "57"],
+      "frames": 43086,
+      "response": "auto-clearance",
+      "require_road": true,
+      "min_left_shift_m": 0.12,
+      "min_riders": 1,
+      "axles": 2
+    },
+    {
+      "id": "grundorf-snow-braking",
+      "purpose": "Isolate tyre grip during a recorded snowy stop on the straight south of Bauernhof",
+      "args": ["--map", "Grundorf", "--seed", "1", "--player-script-hz", "60",
+               "--time", "12:00", "--range", "1000", "--no-traffic", "--auto-start-bus",
+               "--temperature", "-4", "--precipitation", "snow", "--rain", "1",
+               "--schedule", "none", "--place", "1", "2", "192.60", "96", "180",
+               "--drive", "tests/quality/snow-braking.drive", "--camera", "exterior", "--driving-aids"],
+      "frames": 640,
+      "response": "tyre-response",
+      "streetcond": 2,
+      "require_road": true,
+      "min_speed_change_mps": 0.05,
+      "min_riders": 0,
+      "axles": 2
+    },
+    {
+      "id": "grundorf-articulated",
+      "purpose": "Isolate rear-section passenger weight on a loaded GN92 departure",
+      "args": ["--map", "Grundorf", "--bus", "MAN_NL_NG/MAN_GN92_main.bus", "--seed", "1",
+               "--player-script-hz", "60", "--time", "12:00", "--range", "1000", "--no-traffic",
+               "--auto-start-bus", "--autodrive", "--passenger-factor", "350", "--collisions",
+               "--camera", "exterior", "--driving-aids"],
+      "frames": 15600,
+      "response": "passenger-balance",
+      "min_riders": 35,
+      "min_tail_riders": 12,
+      "min_tail_load_change_N": 250,
+      "axles": 3
+    },
+    {
+      "id": "grundorf-load",
+      "purpose": "Rainy departure with a busy cabin and driving aids",
+      "args": ["--map", "Grundorf", "--seed", "1", "--player-script-hz", "60",
+               "--time", "12:00", "--range", "1000", "--rain", ".7", "--precipitation", "rain",
+               "--passenger-factor", "350", "--autodrive", "--collisions",
+               "--camera", "exterior", "--driving-aids"],
+      "frames": 15000,
+      "min_riders": 35,
+      "axles": 2
+    },
+    {
+      "id": "porto-108",
+      "purpose": "Fixed view of the uphill road and paired retaining walls",
+      "args": ["--map", "Grande Porto 2022", "--bus", "Caetano e.CityGold/e.CityGold_3D.bus",
+               "--hof", "GrandePorto2022.hof", "--schedule", "none", "--seed", "1",
+               "--player-script-hz", "60", "--place", "-17", "27", "32.70", "178.58", "102",
+               "--time", "12:00", "--range", "160", "--look-at", "tile", "-17", "27",
+               "48", "77.65", "171", "37", "76.6", "177", "52", "--auto-start-bus",
+               "--drive", "tests/world/porto108.drive", "--driving-aids"],
+      "frames": 265,
+      "min_riders": 0,
+      "axles": 2
     }
   ],
   "maps": [

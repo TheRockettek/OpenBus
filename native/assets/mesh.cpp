@@ -44,7 +44,12 @@ void read_vertices(Reader &r, Mesh &mesh, const Header &header) {
       65000u);
   std::uint8_t salt = 0;
   for (auto &v : mesh.vertices) {
-    v.position = r.point();
+    // Plain exporters can leave NaNs in unused slots. Defer position
+    // validation until faces are known. Keyed positions feed arithmetic.
+    v.position = decoded ? r.point()
+                         : Point3{std::bit_cast<float>(r.u32()),
+                                  std::bit_cast<float>(r.u32()),
+                                  std::bit_cast<float>(r.u32())};
     v.normal = r.point();
     v.u = r.real();
     v.v = r.real();
@@ -168,6 +173,8 @@ std::shared_ptr<Skin> read_weights(Reader &r, std::size_t vertex_count,
 std::pair<std::size_t, std::size_t> prune_positions(Mesh &mesh, Skin *skin) {
   const auto unusable = [](const Vertex &v) {
     const auto [x, y, z] = v.position;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+      return true;
     return std::max({std::abs(x), std::abs(y), std::abs(z)}) > 1.0e7f;
   };
   if (std::none_of(mesh.vertices.begin(), mesh.vertices.end(), unusable))
@@ -289,11 +296,20 @@ Imported read_o3d(const fs::path &path) {
       throw std::runtime_error("unknown or repeated O3D section at " +
                                std::to_string(r.pos - 1));
   }
+  // Some single-material exports still reference a second slot. Keep
+  // those triangles with the sole authored material and report the repair.
+  std::size_t fallback_faces = 0;
+  if (mesh->materials.size() == 1)
+    for (auto &slot : materials)
+      if (slot == 1) {
+        slot = 0;
+        ++fallback_faces;
+      }
   batch(*mesh, materials);
   const auto [removed_vertices, removed_faces] =
       prune_positions(*mesh, skin.get());
-  return {std::move(mesh), origin, std::move(skin), removed_vertices,
-          removed_faces};
+  return {std::move(mesh),  origin,        std::move(skin),
+          removed_vertices, removed_faces, fallback_faces};
 }
 
 } // namespace openbus::assets::detail

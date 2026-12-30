@@ -1,4 +1,4 @@
-add_library(omsi_world chrono.cpp collision.cpp following.cpp geometry.cpp junction.cpp loader.cpp parse.cpp rail.cpp splines.cpp traffic.cpp waiting.cpp)
+add_library(omsi_world chrono.cpp collision.cpp following.cpp geometry.cpp junction.cpp junction_grades.cpp loader.cpp parse.cpp rail.cpp splines.cpp traffic.cpp waiting.cpp)
 target_link_libraries(omsi_world PUBLIC omsi_script PRIVATE Threads::Threads)
 target_compile_options(omsi_world PRIVATE ${openbus_warning_options})
 if(BUILD_TESTING)

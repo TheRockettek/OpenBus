@@ -48,6 +48,36 @@ int main() try {
     require(read() == "first", "failed validation preserves prior file");
     platform::write_atomic(file, "second", true);
     require(read() == "second", "atomic replacement");
+#ifdef _WIN32
+    // A local reader can allow reads and writes but deny delete sharing.
+    // Release it on the next validation without racing a background thread.
+    std::ifstream reader(file);
+    require(reader.is_open(), "open temporary reader");
+    unsigned validations = 0;
+    platform::write_atomic(file, "third", true, [&] {
+        if (++validations == 2)
+            reader.close();
+    });
+    require(validations >= 2 && read() == "third", "retry a brief Windows reader lock");
+    reader.open(file);
+    require(reader.is_open(), "open persistent reader");
+    validations = 0;
+    reject([&] {
+        platform::write_atomic(file, "wrong", true, [&] {
+            if (++validations > 1)
+                throw std::runtime_error("destination changed");
+        });
+    });
+    require(validations == 2 && read() == "third", "revalidate before each retry");
+    validations = 0;
+    reject([&] { platform::write_atomic(file, "wrong", true, [&] { ++validations; }); });
+    reader.close();
+    require(validations > 1 && validations <= 7 && read() == "third",
+            "persistent lock leaves the previous file intact");
+    for (const auto &entry : fs::directory_iterator(root))
+        require(!entry.path().filename().wstring().starts_with(L".openbus-tmp-"),
+                "failed replacement leaked a temporary file");
+#endif
     const auto nested = root / "nested";
     fs::create_directory(nested);
     const auto link = nested / "alias.txt";

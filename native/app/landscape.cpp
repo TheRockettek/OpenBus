@@ -316,15 +316,16 @@ std::vector<MapPatch> map_patches(const world::Tile &tile,
 // inputs. Only the session publishes a completed region to traffic and physics.
 struct Landscape::Assembly {
   struct Settings {
-    bool scene, collisions, shadows, standins, auto_lights;
+    bool scene, collisions, shadows, standins, auto_lights, junction_grades;
     unsigned seed;
     float parking;
 
     fs::path folder;
     Settings(const Options &o, const fs::path &cache)
-        : scene(o.needs_scene()), collisions(o.collisions), shadows(o.shadows),
-          standins(o.standins), auto_lights(o.auto_lights), seed(o.seed),
-          parking(o.parking), folder(o.terrain_cache ? cache : fs::path{}) {}
+        : scene(o.needs_scene()), collisions(o.needs_collision_index()),
+          shadows(o.shadows), standins(o.standins), auto_lights(o.auto_lights),
+          junction_grades(o.junction_grades), seed(o.seed), parking(o.parking),
+          folder(o.terrain_cache ? cache : fs::path{}) {}
     bool operator==(const Settings &) const = default;
   };
   Settings options;
@@ -474,7 +475,7 @@ struct Landscape::Prefetch {
               const assets::ParkingLot &parking, Assembly::Settings options,
               Point3 origin) {
     if (!loader)
-      loader.emplace(content, folder, map, date);
+      loader.emplace(content, folder, map, date, options.junction_grades);
     Result result;
     auto &region = result.region;
     region.origin = origin;
@@ -574,7 +575,8 @@ Landscape::Landscape(const Content &content, const Selection &s,
                      const Options &opt, assets::Library &lib)
     : options(opt), assets(lib), parking(lib, s.map, opt.standins),
       map(TerrainMap::load(s.map)),
-      loader(content, s.map, map, opt.selection.service_date),
+      loader(content, s.map, map, opt.selection.service_date,
+             opt.junction_grades),
       traffic(opt.seed) {
   if (options.project)
     options.project->apply(map, s.map);
@@ -818,7 +820,25 @@ void Landscape::Assembly::place(Region &region, const world::Instance &obj,
             samples
                 .emplace(obj.file, ModelSample{default_sample(*model), {}, {}})
                 .first;
-      const auto &parts = sample->second.parts;
+      // Keep the shared model untouched. Wheel contact and the renderer use
+      // the very same fitted triangles, including in a prefetched region.
+      std::vector<assets::Instance> fitted;
+      if (obj.grade_index && !dynamic_scenery(*model, obj.signal)) {
+        world::SurfaceIndex original;
+        for (const auto &part : sample->second.parts)
+          original.add(*part.mesh, obj.transform * part.transform);
+        auto grade = region.tile.grades.at(obj.grade_index - 1);
+        if (grade.check_deck(original)) {
+          fitted = sample->second.parts;
+          for (auto &part : fitted) {
+            auto mesh = std::make_shared<Mesh>(*part.mesh);
+            grade.apply(*mesh, obj.transform * part.transform);
+            part.mesh = std::move(mesh);
+            part.lods.reset();
+          }
+        }
+      }
+      const auto &parts = fitted.empty() ? sample->second.parts : fitted;
       // Only authored building categories enter the navigation map.
       const auto &info = model->info();
       const bool building = !obj.surface && !info.tree && !info.editor_only &&
@@ -867,9 +887,9 @@ void Landscape::Assembly::place(Region &region, const world::Instance &obj,
                          obj.id};
           draw.receives_map_light = model->info().receives_map_light;
         };
-        if (model->has_scenery_textures()) {
+        if (!fitted.empty() || model->has_scenery_textures()) {
           // Placement-specific paint must be applied to an independent copy.
-          auto painted = parts;
+          auto painted = fitted.empty() ? parts : std::move(fitted);
           model->apply_scenery_textures(painted, obj.id, options.seed);
           for (auto &part : painted)
             set_placement(region.geometry.emplace_back(
@@ -895,7 +915,7 @@ void Landscape::Assembly::place(Region &region, const world::Instance &obj,
           }
         }
       }
-      found = !parts.empty();
+      found = !sample->second.parts.empty();
       if (!found && !obj.surface && model->failed_mesh_count() == 0)
         return;
       const auto &emitters = model->info().emitters;
@@ -1153,7 +1173,7 @@ void Landscape::stream(Point3 focus, const Progress &progress,
     const float distance = distance_xz(focus, origins[i], t.width);
     if (distance > options.range + 150 && loaded.contains(i)) {
       traffic.remove(i);
-      if (options.collisions)
+      if (options.needs_collision_index())
         collision.remove(i);
       loaded.erase(i);
       touched.push_back(i);
@@ -1176,7 +1196,7 @@ void Landscape::stream(Point3 focus, const Progress &progress,
     ++done;
     try {
       auto &region = loaded.emplace(i, load(i)).first->second;
-      if (options.collisions) {
+      if (options.needs_collision_index()) {
         collision.add(region.tile, region.origin, [this](const fs::path &file) {
           return assets.mesh(file);
         });
@@ -1187,7 +1207,7 @@ void Landscape::stream(Point3 focus, const Progress &progress,
       traffic.add(region.tile, region.origin);
       touched.push_back(i);
     } catch (const std::exception &ex) {
-      if (options.collisions)
+      if (options.needs_collision_index())
         collision.remove(i);
       loaded.erase(i);
       if (distance == 0)

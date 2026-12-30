@@ -87,6 +87,55 @@ Each capture records the final PNG, scene report, command log, graphics device, 
 
 An extended suite asserts live onboard passenger, scheduled service, train and traffic counts, and adds a water view. Capture and compare it with --suite extended and distinct output/baseline directories. The standard suite and extended suite have separate immutable manifests.
 
+### Overlay and driving responses
+
+Use the same desktop build, GPU and installed content for both passes. The overlay cases use the synthetic [overlay profile](overlay.omsp). The ride cases require Berlin-Spandau with the D92, Grundorf with the default bus and MAN GN92, and Grande Porto 2022 with the Caetano e.CityGold. Select `--case '^(berlin|grundorf)'` in both ride commands if Porto is unavailable.
+
+```sh
+exe=build/dev-desktop/omsi-native
+python3 -O tests/quality/run.py baseline --binary "$exe" --game-dir "$OPENBUS_DIR" \
+  --suite visual --case '^ui-(hud-|wheel-contact)' --output local-baselines/hud-1
+python3 -O tests/quality/run.py compare --binary "$exe" --game-dir "$OPENBUS_DIR" \
+  --suite visual --case '^ui-(hud-|wheel-contact)' --baseline local-baselines/hud-1 --output build/quality/hud-1
+python3 -O tests/quality/run.py baseline --binary "$exe" --game-dir "$OPENBUS_DIR" \
+  --suite ride --output local-baselines/ride-1
+python3 -O tests/quality/run.py compare --binary "$exe" --game-dir "$OPENBUS_DIR" \
+  --suite ride --baseline local-baselines/ride-1 --output build/quality/ride-1
+```
+
+The `ui-hud-preview` case includes the active and hidden controls. All three start at tick zero with `--capture-initial`. The runner requires visible instruments and permits the preview to change pixels only in the centred help strip, clear of the instruments. It also checks the size and location of that strip. Repeat with distinct output directories and `--size 480x270`, `1024x768` and `2560x1080` for compact, 4:3 and wide displays. Inspect the editor, custom text and wheel table captures at each size.
+
+The `ride` suite creates a Vanilla control, an explicit off control and an enabled variant for each scenario. Matching any variant selects its whole group. The disabled image, wheel table, movement and workload must equal Vanilla. The enabled variant is compared to its own reference, with zero pixel tolerance by default. Each group writes a `*-comparison.json` file with per-wheel data, load and speed changes and the number of pixels affected. An enabled image can intentionally differ from Vanilla.
+
+Open `ride.html` in the output directory. Drag the slider or use the arrow keys to compare Vanilla with the selected response. Check wheel loads, speeds and rear-section rider counts alongside the images. Follow **Measurements** for the full survey and **Off control** for the unchanged image. In compare mode, `report.html` shows each variant against the earlier executable.
+
+| Scenario | Purpose |
+| --- | --- |
+| `berlin-junction` | Replays the [D92 crossing](berlin-junction.drive). At tick 400 Vanilla must span at least 0.8 m in road height. Fitted junction slopes must reduce the range to 25 mm or less and carry load on all four wheels. |
+| `berlin-depot-clearance` | Checks the depot departure at tick 10,631. Predictive AUTO must move the front axle left by at least 12 cm and reduce the 15 cm kerb step to at most 2 cm. |
+| `berlin-return-clearance` | Compares the right turn into a stop at tick 43,086. Checks lateral movement at the same speed, distance and rider count. |
+| `grundorf-snow-braking` | Replays [snow braking](snow-braking.drive) with only tyre response enabled. Checks scripted road state, wheel support on the road and a higher remaining speed at tick 640. |
+| `grundorf-articulated` | Isolates passenger balance on a moving GN92. Checks rider counts in the rear section and a load shift at its axle. |
+| `grundorf-load` | Combines all three responses on a busy rainy departure. Requires at least 35 riders. |
+| `porto-108` | Replays the [uphill approach](../world/porto108.drive) from a fixed camera between the retaining walls. |
+
+The two clearance cases use the service checks' 60 Hz scripts, seed 1 and 1,000 m streaming distance. The legacy 50 Hz graphics setting puts the bus short of the depot pole at this tick. Measure the displacement along the original front axle. Use the body sweep to check for contact. Individual mirrors can extend beyond that body.
+
+For older binaries that predate the new switches, compare the previous visual cases with `--case '^(?!ui-(hud-|wheel-contact|settings-general|inspector)).+'`. Review the deliberate additions to General Settings and the scene inspector separately. Keep old captures intact.
+
+### Full Berlin service comparisons
+
+Use a desktop or headless executable with the installed Berlin-Spandau map and D92. The runner creates a new output folder and private settings for each drive. The five cases cover line 5 in both directions, a depot departure, a two-trip 13N night service and line 137 using the historical 3 June 1991 map. Filter by case ID with `--case berlin-depot` for a shorter check.
+
+```sh
+python3 -O tests/quality/run.py routes --binary build/dev-headless/omsi-native \
+  --game-dir "$OPENBUS_DIR" --output build/quality/berlin-services
+```
+
+Open `routes.html` in the output directory. Each group uses seed 1, the matched departure, solid body diagnostics and a complete service. The three runs use Vanilla, `--junction-grades`, then `--junction-grades --auto-clearance`. The checks require identical vehicles, timetables and call sequences, route length within 1%, complete contact samples, passenger accounting and a parked finish. Both fitted runs must have no wheel events, a peak step below 18 cm and maximum absolute travel below 35 cm. Junction fitting must introduce no additional body overlap on any tile. Predictive steering must clear all static overlaps and preserve passenger counts at every stop.
+
+Keep the audit JSON, logs, manifest and report together. When a service needs review, inspect the recorded tile, local position and peak tick. The default run can legitimately flag road discontinuities. Use the [D92 crossing](berlin-junction.drive) in the ride suite for a much shorter fixed-camera check of one of these joins.
+
 ### Additional maps
 
 `--suite maps` covers twelve installed add-on maps beyond Grundorf and Berlin-Spandau. The cases include Kowloon and Numazu cab views, central London, Hamburg in rain, Chicago at dusk, X10 at night, autumn foliage in Yorkshire and overlapping road surfaces at Massy. See [scenarios.json](scenarios.json) for the exact map names, clocks, cameras and spawn points. Choose the same subset in both runs when only some maps are installed.
@@ -172,6 +221,8 @@ The runner accepts `Diligent` and `Graphics device` adapter lines and recognizes
 
 
 ## Cross-subsystem mutation campaigns
+
+Use `--suite systems --case vehicle-response --case cabin-balance --case hud-editor --case route-audit --case platform` to target tyre, spring, section load, template, numeric range, survey and file replacement faults. Run the offline tests with `ctest -R "vehicle-response|passengers|hud-editor|route-audit|platform"`. Windows additionally exercises locks and repeated validation. The [route audit guide](../../docs/inspector.md#audit-a-route) explains how to investigate an installed service with `--route-audit` and `--verify-trip`.
 
 The four mutation suites cover scripts and terrain, rendering, display-free systems, and desktop audio and virtual wheels. Run the catalog checks after editing the manifests. Each manifest group declares the exact build targets and CTest names for its mutations. Existing simulator source is copied to an isolated tree with its tests and examples. The runner builds and verifies the selected unmodified tests first, then applies one source change, compiles the affected targets, checks the selected tests, and restores the original source bytes after every mutation. At completion it rebuilds and reruns the restored baseline. Both LF and CRLF checkouts are supported. A deliberately selected operating-system-specific mutation can be marked as a platform skip.
 

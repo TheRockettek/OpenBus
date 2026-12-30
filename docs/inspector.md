@@ -1,6 +1,6 @@
 # Scene inspector and frame reports
 
-The inspector answers three questions about a drive. What has the simulation loaded? Which items became a frame? What would remain if one category were hidden? You can inspect a paused ride, save a machine-readable report or use the same filters with an alternative renderer. All operations here use the Linux runtime.
+The inspector shows what the simulation loaded, which items reached a frame and what remains if a category is hidden. You can inspect a paused ride, save a machine-readable report or use the same filters with an alternative renderer. Examples use the Linux launcher. On Windows use the desktop executable for the inspector or either build for a headless route audit.
 
 ## Open the inspector
 
@@ -27,7 +27,39 @@ The second example keeps the player's bus free so another scheduled bus can run 
 
 The view holds the simulation at the current tick. Use the lower pane to read complete fields without interpreting a clipped column as a shortened data value. The panel builds a category on demand and keeps the rows until a refresh, filter change or category change. This avoids traversing every loaded road and object on each UI redraw. Closing the panel keeps the visibility selection for the current desktop session. Reopen it and press **R** to undo the changes. **F9** alone controls the small render statistics display and **Shift + F9** controls [the timing chart](profiling.md).
 
+### Check wheel contact
+
+Select **Wheel contact** or start with `--sheet wheels`. The table lists each axle in script order, left then right, beginning at axle 0. Section 0 is the leading body. The row shows the sampled surface, signed spring travel, load in newtons, slip speed, elevation, horizontal position and upward normal. Negative travel usually indicates compression. An incomplete survey clears the rows so the previous road is never mistaken for current support.
+
+## Audit a route
+
+Run a fresh drive without a window and write a UTF-8 report outside the installation.
+
+```sh
+./omsi-linux --map Grundorf --match-trip --collisions --verify-trip \
+  --route-audit build/grundorf.json
+```
+
+`--route-audit FILE.json` selects automatic driving unless you supply a `--drive` recording or `--demo`. Use `--frames N` for a fixed length. Omit it on AUTO to follow the service until parking or a guard stops the drive. Use a different file for each run. The writer protects unrelated files, the game directory and other session outputs. A route audit cannot resume a checkpoint or run inside a benchmark or menu.
+
+Read `end_reason` first. It can be `parked`, `frame_limit`, `stalled`, `no_route` or `frozen`. The report uses the schema `openbus-route-audit/v1`. Check `served` against `expected`, then inspect `visits` for timings, run numbers and passenger exchanges. `guide_issues` lists unlocated stands and failed route segments. The summary also records wheel sample counts by source, maxima, impact and missing-surface counts and all five driving realism settings.
+
+| Event | What to check |
+| --- | --- |
+| `missing_surface` | A wheel survey could not be completed. Inspect the tile, bridge level and surroundings. |
+| `step_m` | A wheel changed height by more than 0.18 m plus 35% of its horizontal travel since the previous tick. |
+| `right_minus_left_m` | The two patches of one axle differed in elevation by more than 0.45 m. |
+| `travel_m` | Absolute spring travel exceeded 0.5 m. |
+| `contact_mps` | Physical impact speed during manual driving. |
+| `auto_overlap` | With `--collisions` or `--auto-clearance`, a separate sweep found a static object along the completed AUTO movement. AUTO still bypasses physical collision response. Moving traffic is excluded from this extra check. |
+
+Each event combines consecutive ticks for one kind, section, wheel and object. `first` and `last` are inclusive. `peak` gives the tick of the largest absolute value, with the signed measurement, stop index, world XYZ and tile coordinates at that tick. Wheel numbers count individual left and right patches from zero. A value of −1 refers to the body. `tile` is null outside the map. At most 4,096 events are stored. Check `omitted_samples` before treating the list as complete.
+
+These thresholds identify places to inspect. A banked road can trigger a warning on a valid route. To see the peak, repeat the same selection, conditions, seed and inputs on the desktop with `--frames N --capture build/peak.png --scene-report build/peak.json`, using the peak tick for N and `--autodrive` for an automatic service. Leave the audit and paused sheet switches off for the replay. The separate [trip verifier](architecture.md) can return exit code 2 for a failed service after the report is written.
+
 ## Compare two frames
+
+Use `--capture-initial --capture build/initial.png` to capture the initial state before the first driving tick. Omit `--frames` or use `--frames 1`. This lets an active HUD, a paused editor preview and a hidden HUD use the same starting frame.
 
 Use a directory outside the installed data. The examples use the existing build directory.
 
@@ -118,6 +150,7 @@ print("Mirror triangles", totals["mirror_triangles"])
 | Key | Interpretation |
 | --- | --- |
 | `layers` | Name, filter state, before and after counts and a short description. Counts apply to this snapshot |
+| `wheels` | Last complete wheel survey in axle order. `support` is `road` for a triangle, `edge` for seam support, `terrain` for the height field or `other` for an unclassified source. Travel and elevation are metres, load is newtons and slip is m/s. |
 | `summary` | Name/value/unit triples. Includes tick, dates, view, drawable extent, pass totals, indexed resources, pose cache, service model counts, physical state, passenger counts and script totals |
 | `textures` | One row per path and role, with assignment count, storage class and known dimensions. File references are checked for existence. A present file can still fail decoding |
 | `geometry` | One row per kept draw before visibility tests. Mesh numbers identify shared resources within this frame. Coordinates are the transformed local origin, not a bounding-box centre. `caster` indicates eligibility before the shadow distance test |

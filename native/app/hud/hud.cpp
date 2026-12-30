@@ -1,5 +1,5 @@
 #include "hud.hpp"
-#include "canvas.hpp"
+#include "app/canvas.hpp"
 
 namespace openbus::app {
 namespace {
@@ -30,7 +30,10 @@ constexpr HudTemplate templates[]{
     {"Journey panel", "route", ""},
     {"Clock panel", "status", ""},
     {"Instruments", "gauges", ""},
-    {"Driver prompts", "hints", ""}};
+    {"Driver prompts", "hints", ""},
+    {"Speed and gear", "label", "{speed}    {gear}"},
+    {"Next stop distance", "label", "{distance}    {stop}"},
+    {"Door status", "label", "{doors}"}};
 constexpr std::array colors{theme::text,           theme::accent,
                             render::rgb(0x76edbc), theme::warning,
                             theme::alert,          render::rgb(0xd9afff)};
@@ -44,6 +47,22 @@ std::string value(std::string_view key, const Session &sim) {
     return sim.route.complete ? "Service complete" : s.stop;
   if (key == "time")
     return clock_string(s.time);
+  if (key == "speed")
+    return number(sim.display_speed(std::abs(s.speed))) + " " +
+           sim.speed_unit();
+  if (key == "gear")
+    return s.manual && s.manual_gear > 0 ? std::to_string(s.manual_gear)
+                                         : std::string(gear_name(s.gear));
+  if (key == "distance")
+    return sim.route.current() && !sim.route.complete
+               ? number(sim.route.distance) + " m"
+               : "--";
+  if (key == "doors")
+    return s.door_front > .05f
+               ? (s.door_rear > .05f ? "Doors open" : "Front open")
+               : (s.door_rear > .05f ? "Rear open" : "Doors closed");
+  if (key == "capacity")
+    return std::to_string(sim.route.capacity);
   if (key == "outside")
     return number(sim.options.temperature);
   if (key == "inside")
@@ -214,13 +233,23 @@ void place_hud(render::Frame &f, const Options &o,
 render::Color hud_color(const HudItem &item) {
   return colors.at(static_cast<std::size_t>(item.color));
 }
-void draw_labels(render::Frame &f, const Session &sim,
+float hud_bar_fraction(std::string_view kind, const Session *sim) {
+  if (!sim)
+    return .6f; // Sample level before a vehicle is selected.
+  const auto &s = sim->state();
+  const float amount = kind == "brake"      ? s.brake
+                       : kind == "throttle" ? s.throttle
+                       : kind == "clutch"   ? s.clutch
+                       : kind == "fuel"     ? sim->bus->maintenance().fraction
+                                            : s.rpm / 2400.f;
+  return std::clamp(amount, 0.f, 1.f);
+}
+void draw_labels(render::Frame &f, const Session &sim, const Options &layout,
                  std::span<const MirrorPanel> glass) {
-  const auto &s = sim.state();
-  for (const auto &item : sim.options.hud) {
+  for (const auto &item : layout.hud) {
     if (!item.visible || hud_group(item.kind))
       continue;
-    const auto r = hud_bounds(sim.options, item, f.width, f.height, glass);
+    const auto r = hud_bounds(layout, item, f.width, f.height, glass);
     const float z = r.w / float(item.width);
     const auto color = hud_color(item);
     auto bg = theme::hud;
@@ -230,22 +259,29 @@ void draw_labels(render::Frame &f, const Session &sim,
     const float content = std::min(z, r.h / float(item.default_height()));
     const float top =
         item.kind == "label" ? r.y + (r.h - 36 * content) / 2 : r.y;
-    f.ui.text(r.x + 10 * z, top + 6 * content, 17 * content,
-              hud_text(item.pattern, &sim), color, r.w - 20 * z);
+    using Align = render::Overlay::Align;
+    const auto alignment = item.alignment == 1   ? Align::Center
+                           : item.alignment == 2 ? Align::Right
+                                                 : Align::Left;
+    const float size =
+        std::min(float(item.text_size) * content,
+                 (item.kind == "label" ? r.h : 30 * content) * .8f);
+    // Centre changes around the original 17 px baseline, retaining the same
+    // fit on short panels and always reserving space for the track.
+    const float text_y =
+        std::max(r.y, top + 6 * content + (17 * content - size) * .57f);
+    f.ui.text(r.x + 10 * z, text_y, size, hud_text(item.pattern, &sim), color,
+              r.w - 20 * z, alignment);
     if (item.kind == "label")
       continue;
-    const auto amount = item.kind == "brake"      ? s.brake
-                        : item.kind == "throttle" ? s.throttle
-                        : item.kind == "clutch"   ? s.clutch
-                        : item.kind == "fuel" ? sim.bus->maintenance().fraction
-                                              : s.rpm / 2400.f;
+    const auto amount = hud_bar_fraction(item.kind, &sim);
     const auto width = r.w - 20 * z;
     const float track = r.h - 40 * content;
     f.ui.box(r.x + 10 * z, top + 32 * content, width, track, theme::control,
              3 * z);
     if (amount > 0)
-      f.ui.box(r.x + 10 * z, top + 32 * content, width * std::min(1.f, amount),
-               track, color, 3 * z);
+      f.ui.box(r.x + 10 * z, top + 32 * content, width * amount, track, color,
+               3 * z);
   }
 }
 } // namespace openbus::app

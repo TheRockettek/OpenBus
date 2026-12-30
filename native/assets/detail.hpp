@@ -74,6 +74,7 @@ struct Imported {
     Mat4 origin;
     std::shared_ptr<const Skin> skin{};
     std::size_t removed_vertices{}, removed_faces{};
+    std::size_t fallback_faces{};
 };
 
 struct Geometry {

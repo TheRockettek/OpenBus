@@ -552,6 +552,21 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
       2 * dot(delta, right) / std::max(2.0f, dot(delta, delta));
   c.steer =
       std::clamp(curvature / std::max(0.001f, bus.max_curvature), -1.0f, 1.0f);
+  if (session.options.auto_clearance && session.bus->trailers().empty()) {
+    // Forecast at 10 Hz. Measure the guide command before applying any
+    // correction so a successful avoidance never amplifies itself.
+    preview_elapsed += dt;
+    if (!previous_target || preview_elapsed + 1e-6f >= .1f) {
+      const float trend =
+          (c.steer - previous_target.value_or(c.steer)) / preview_elapsed;
+      steering_bias = corner_clearance(session.landscape.collision,
+                                       &session.landscape.traffic, bus, state,
+                                       c.steer, trend);
+      previous_target = c.steer;
+      preview_elapsed = 0;
+    }
+    c.steer = std::clamp(c.steer + steering_bias, -1.f, 1.f);
+  }
 
   if (state.manual && phase == Phase::loading && route.layover > 15 &&
       std::abs(state.speed) < .1f) {

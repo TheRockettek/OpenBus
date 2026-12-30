@@ -38,7 +38,10 @@ void write_user_file(const Content &content, const fs::path &destination,
                      std::string_view bytes,
                      bool (*accept_header)(std::string_view)) {
   verify_output(content, destination);
-  if (fs::exists(destination) && fs::file_size(destination)) {
+  platform::write_atomic(destination, bytes, true, [&] {
+    verify_output(content, destination);
+    if (!fs::exists(destination) || !fs::file_size(destination))
+      return;
     std::ifstream existing(destination);
     char header[512]{};
     existing.getline(header, sizeof header);
@@ -48,8 +51,6 @@ void write_user_file(const Content &content, const fs::path &destination,
     if (!existing || !accept_header(first))
       throw std::invalid_argument("refusing to replace an unrelated file: " +
                                   destination.string());
-  }
-  platform::write_atomic(destination, bytes, true,
-                         [&] { verify_output(content, destination); });
+  });
 }
 } // namespace openbus::app

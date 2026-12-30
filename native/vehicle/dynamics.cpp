@@ -6,6 +6,14 @@
 #include <numbers>
 #include <stdexcept>
 
+namespace openbus::vehicle {
+float steering_rate(float speed, float actual, float requested) {
+  return std::abs(requested) < std::abs(actual)
+             ? 1.4f
+             : 0.85f / (1 + std::abs(speed) * 0.055f);
+}
+} // namespace openbus::vehicle
+
 namespace openbus::vehicle::detail {
 
 namespace {
@@ -19,6 +27,12 @@ float finite(float value, float fallback = 0) {
 
 float approach(float x, float target, float amount) {
   return x + std::clamp(target - x, -amount, amount);
+}
+
+float response(unsigned percent) {
+  if (percent > 100)
+    throw std::out_of_range("vehicle response exceeds 100 percent");
+  return static_cast<float>(percent) / 100.f;
 }
 
 double initial_odometer(const Spec &spec, const Config &config) {
@@ -51,8 +65,10 @@ double initial_odometer(const Spec &spec, const Config &config) {
 
 Dynamics::Dynamics(const Spec &s, State &v, Machine &vm, const Config &c)
     : spec(s), state(v), vars(vm.locals), surface(c.surface),
-      collision(c.collision_query), mass(s.mass_kg), level(c.position.y),
-      odometer_km(initial_odometer(s, c)) {
+      collision(c.collision_query), tyre_response(response(c.tyre_response)),
+      suspension_response(response(c.suspension_response)),
+      passenger_balance(response(c.passenger_balance)), mass(s.mass_kg),
+      level(c.position.y), odometer_km(initial_odometer(s, c)) {
   attach(c.bus);
   balance(0);
   const auto count = spec.axles.size() + tails.size();
@@ -97,19 +113,47 @@ float Dynamics::clearance(Point3 local) const {
   return road ? world.y - road->elevation : 1024;
 }
 
+std::vector<WheelContact> Dynamics::wheel_contacts() const {
+  std::vector<WheelContact> result;
+  if (state.surface_missing)
+    return result;
+  result.reserve(wheels.size());
+  for (const auto &w : wheels) {
+    const auto section = rear(w) ? 1 + w.axle - spec.axles.size() : 0;
+    result.push_back({section,
+                      w.axle,
+                      w.x > 0,
+                      {w.patch_x, w.ground.elevation, w.patch_z},
+                      w.ground.normal,
+                      w.ground.source,
+                      w.displacement,
+                      w.load,
+                      w.slip});
+  }
+  return result;
+}
+
 bool Dynamics::survey(float next_x, float next_z, float heading) {
   // Commit all contact samples together. A streamed-out tile must not
   // leave half of an axle at the new position and half at the old one.
-  std::array<Surface, 64> samples;
+  struct Patch {
+    Surface ground;
+    float x, z;
+  };
+  std::array<Patch, 64> samples;
+  const auto read = [&](std::size_t index, float px, float pz) {
+    const auto ground = sample(px, pz);
+    if (!ground)
+      return false;
+    samples[index] = {*ground, px, pz};
+    return true;
+  };
   const float c = std::cos(heading), s = std::sin(heading);
   for (std::size_t i = 0; i < head().size(); ++i) {
     const auto &wheel = wheels[i];
     const float f = spec.axles[wheel.axle].longitudinal;
-    auto ground =
-        sample(next_x + c * wheel.x + s * f, next_z + c * f - s * wheel.x);
-    if (!ground)
+    if (!read(i, next_x + c * wheel.x + s * f, next_z + c * f - s * wheel.x))
       return false;
-    samples[i] = *ground;
   }
   if (!tails.empty()) {
     std::array<float, 32> headings{};
@@ -126,10 +170,8 @@ bool Dynamics::survey(float next_x, float next_z, float heading) {
         const auto index = 2 * (spec.axles.size() + i) + side;
         const auto &wheel = wheels[index];
         const auto p = next.pose.point({wheel.x, 0, axle(wheel).longitudinal});
-        auto ground = sample(p.x, p.z);
-        if (!ground)
+        if (!read(index, p.x, p.z))
           return false;
-        samples[index] = *ground;
       }
       parent = tails[i].transform();
     }
@@ -138,8 +180,12 @@ bool Dynamics::survey(float next_x, float next_z, float heading) {
       tails[i].heading = headings[i];
     }
   }
-  for (std::size_t i = 0; i < wheels.size(); ++i)
-    wheels[i].ground = samples[i];
+  for (std::size_t i = 0; i < wheels.size(); ++i) {
+    wheels[i].previous_height = wheels[i].ground.elevation;
+    wheels[i].ground = samples[i].ground;
+    wheels[i].patch_x = samples[i].x;
+    wheels[i].patch_z = samples[i].z;
+  }
   return true;
 }
 
@@ -196,13 +242,6 @@ void Dynamics::set_collision_query(SweepQuery query) {
   state.impact_speed = state.impact_energy = 0;
 }
 
-void Dynamics::set_passengers(unsigned count) {
-  if (count > 1000)
-    throw std::out_of_range("passenger count exceeds 1000");
-  vars["humans_count"] = static_cast<float>(count);
-  balance(75 * static_cast<float>(count));
-}
-
 float Dynamics::stiffness(const Wheel &w) const {
   return axle(w).stiffness * std::clamp(finite(vars[w.spring], 1), 0.05f, 5.0f);
 }
@@ -224,6 +263,10 @@ void Dynamics::settle() {
   float xx = 0, zz = 0, xz = 0;
   float xh = gravity * (mass * cx - pin_mass * pin.x),
         zh = gravity * (mass * cz - pin_mass * pin.z);
+  if (uses_passenger_balance()) {
+    xh -= gravity * payload_x;
+    zh -= gravity * payload_z;
+  }
   for (const auto &w : head()) {
     const float k = stiffness(w);
     const float dx = w.x - cx, dz = spec.axles[w.axle].longitudinal - cz;
@@ -241,6 +284,8 @@ void Dynamics::settle() {
   height_speed = pitch_speed = roll_speed = 0;
   for (auto &w : head()) {
     const auto &a = spec.axles[w.axle];
+    // Reacquisition and teleportation have no continuous incoming road.
+    w.previous_height = w.ground.elevation;
     w.displacement = state.position.y + w.x * state.roll +
                      a.longitudinal * state.pitch - w.ground.elevation;
     vars[w.travel] = w.displacement;
@@ -268,10 +313,22 @@ void Dynamics::suspension(float dt, float lateral) {
         pin_mass * gravity * pin.z;
     float roll_moment = mass * lateral * spec.centre_of_mass_height -
                         pin_mass * gravity * pin.x;
+    if (uses_passenger_balance()) {
+      roll_moment -= gravity * payload_x;
+      pitch_moment -= gravity * payload_z;
+    }
     for (auto &w : head()) {
       const auto &a = spec.axles[w.axle];
+      // The contact solver surveys once per tick. Spread the elevation
+      // change over the spring substeps, reaching the exact patch on the
+      // last one. Vanilla applies the entire step to the first damper.
+      float road = w.ground.elevation;
+      if (suspension_response > 0) {
+        const float remaining = float(substeps - step - 1) / substeps;
+        road += (w.previous_height - road) * remaining * suspension_response;
+      }
       const float travel = state.position.y + state.pitch * a.longitudinal +
-                           state.roll * w.x - w.ground.elevation;
+                           state.roll * w.x - road;
       const float velocity = (travel - w.displacement) / h;
       w.displacement = travel;
       w.load = std::clamp(-stiffness(w) * travel - a.damping * velocity, 0.0f,
@@ -346,7 +403,14 @@ void Dynamics::publish(float dt, float curvature, float lateral,
 float Dynamics::friction() const {
   const auto condition = vars.find("streetcond");
   const auto value = condition == vars.end() ? 0.f : condition->second;
-  return value >= 2 ? 0.25f : value >= 1 ? 0.55f : 0.85f;
+  const float base = value >= 2 ? 0.25f : value >= 1 ? 0.55f : 0.85f;
+  if (tyre_response == 0 || value < 1)
+    return base;
+  // Experimental speed sensitivity. Retain the authored surface class
+  // and parking grip. The extra loss saturates at 90 km/h in either gear.
+  const float speed = std::min(std::abs(state.speed) / 25.f, 1.f);
+  const float loss = value >= 2 ? .15f : .25f;
+  return base * (1 - tyre_response * loss * speed * speed);
 }
 
 // Integrate steering, axle forces and body motion for one physics substep.
@@ -354,9 +418,7 @@ float Dynamics::friction() const {
 void Dynamics::update(float dt, float steering) {
   const float previous = state.speed;
   const float speed = std::abs(previous);
-  const float slew = std::abs(steering) < std::abs(state.steer)
-                         ? 1.4f
-                         : 0.85f / (1 + speed * 0.055f);
+  const float slew = steering_rate(speed, state.steer, steering);
   state.steer = approach(state.steer, steering, slew * dt);
   state.curvature = spec.max_curvature * state.steer;
 
@@ -398,6 +460,7 @@ void Dynamics::update(float dt, float steering) {
   const float torque = std::clamp(finite(vars["m_wheel"]), -1e6f, 1e6f);
   const float braking = std::max(0.0f, finite(vars["brakeforce"]));
   const float count = static_cast<float>(wheels.size());
+  const float average_load = total_mass * gravity / count;
   state.brake_force = state.drive_force = 0;
   float resistance = 0;
   for (auto &j : joints)
@@ -409,7 +472,13 @@ void Dynamics::update(float dt, float steering) {
     const float drive =
         a.driven ? torque / (a.diameter * static_cast<float>(driven)) : 0;
     const float brake = braking / count + std::max(0.0f, finite(vars[w.brake]));
-    const float available = longitudinal * w.load;
+    float available = longitudinal * w.load;
+    if (tyre_response > 0) {
+      // A loaded tyre gains force less than proportionally to load.
+      // Limit the correction on bumps and never give grip to a lifted tyre.
+      const float transfer = std::clamp(w.load / average_load - 1, -1.f, 2.f);
+      available *= 1 - .1f * tyre_response * transfer;
+    }
     const float delivered = std::clamp(drive, -available, available);
     const auto index = rear(w) ? w.axle - spec.axles.size() : 0;
     const float rolling =

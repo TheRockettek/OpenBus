@@ -14,6 +14,8 @@ Resolve inputs from explicit paths. Keep generated outputs separate from origina
 
 - `metar_stations.py` filters a supplied station CSV against the NOAA directory modification dates for the previous 30 days. Refresh the compiled catalogue and document its validation date together.
 
+- Include the synthetic `tests/quality/overlay.omsp`, `tests/quality/snow-braking.drive`, `tests/quality/berlin-junction.drive` and `tests/world/porto108.drive` in the explicit source fixture inventory. Keep user profiles and local driving captures private.
+
 - Include native CMake helpers, Vulkan GLSL vertex, fragment and compute stages and shared includes, pinned SMAA source and lookup data, and root build launchers in the rebuildable source inventory. Decode the upstream Latin-1 SMAA shader only for the manual viewer; preserve its bytes in archives.
 - tools/package_windows.py reads Windows x64 imports with GNU or LLVM objdump and packages runtime dependencies and notices. Include staged DiligentCore, Dear ImGui, AMD FSR 1, SMAA and meshoptimizer notices when built. Supply runtime dependency folders explicitly.
 

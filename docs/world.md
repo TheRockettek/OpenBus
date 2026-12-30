@@ -29,6 +29,7 @@ The following files are useful entry points.
 | [detail.hpp](../native/world/detail.hpp) | Private parsed definitions, placement records and shared declarations |
 | [parse.cpp](../native/world/parse.cpp) | File syntax, version handling, model metadata, ground layers and water |
 | [loader.cpp](../native/world/loader.cpp) | Resolution, caching, placement hierarchy, repetition and stop records |
+| [junction_grades.cpp](../native/world/junction_grades.cpp) | Vanilla approach fitting and optional junction mesh and lane adjustment |
 | [geometry.cpp](../native/world/geometry.cpp) | Spline evaluation, tangent frames and indexed surface query |
 | [splines.cpp](../native/world/splines.cpp) | Cross-section extrusion, visual profiles, traffic paths and physical height profiles |
 | [junction.cpp](../native/world/junction.cpp) | Junction surface generation from lanes and spline mouths |
@@ -312,6 +313,8 @@ For example, the level crossing on Straße der Jugend near Falkensee waits at se
 
 ### Query contract
 
+The selected sample carries a surface source. Exact road triangles, nearby edge support across a seam and the terrain height field are distinguished in the [wheel inspector](inspector.md#check-wheel-contact). A custom query without a source remains valid and is reported as `other`. Classification leaves the surface selection and normal unchanged.
+
 `SurfaceIndex::add(a, b, c)` accepts tile-space triangle vertices. `add(mesh, transform)` reads a triangle list and transforms each referenced vertex into tile space. An incomplete index triplet raises `invalid_argument`. Invalid vertex indexes fail a checked access. Degenerate, almost vertical, nonfinite and out-of-range faces are ignored. Triangle normals may arrive in either winding. The returned normal always points upward.
 
 A sparse grid indexes horizontal bounding rectangles using signed 8 m cells. A triangle spanning more than 256 buckets is kept in a separate list examined on every query, bounding the insertion cost of unusually large triangles. `sample(x, z, near_y)` tests candidate triangles using double-precision barycentric determinants on the XZ projection. Each containing triangle yields an interpolated height. Among those triangles the nearest height to `near_y` wins, with the higher one winning an exact tie. This is important for stacked surfaces such as a bridge and the street beneath it.
@@ -380,7 +383,7 @@ The affected references on the sampled Hamburg maps were `290539:127`, `96447:13
 
 Some junctions have flat text paths and attach to an elevated road through a separate deformation model. The original [object setup](../recovered/src/mc_complMapObj/TComplMapObj.c#L1995) and [height lookup](../recovered/src/mc_progMan/TProgMan.c#L923) identify the role of this model. The native reader uses the presence of `[crossing_heightdeformation]` as a hint. It derives the ramp independently from measured text paths. The routine neither resolves the model name nor reads the model.
 
-[`fit_approach`](../native/world/loader.cpp) runs after applying the junction transform, before building the junction field or publishing paths for traffic and navigation. It operates on each `[splinehelper]` mouth and searches only splines on the same tile. The tests below are geometric acceptance conditions for this native approximation.
+In Vanilla, [`fit_approach`](../native/world/junction_grades.cpp) runs after applying the junction transform, before building the junction field or publishing paths for traffic and navigation. It operates on each `[splinehelper]` mouth and searches only splines on the same tile. The tests below are geometric acceptance conditions for this native approximation.
 
 1. Use the helper's horizontal outward unit vector `n` and lateral vector `r = (n.z, 0, −n.x)`. Require a vehicle spline endpoint within 0.35 m of the mouth plane and within half a metre of its lateral range. The segment away from the mouth must advance more than 0.01 m with a direction cosine of at least 0.98 along `n`.
 2. Find a vehicle path endpoint inside the junction within 0.35 m horizontally of that spline endpoint. Collect the elevation difference and the grade along `n`. If any new difference disagrees with the running mean by more than 0.15 m, abandon the fit. This prevents a single ramp being assigned across conflicting bridge levels.
@@ -391,6 +394,21 @@ Some junctions have flat text paths and attach to an elevated road through a sep
 The same corrected points feed guide heights, agent paths, the generated asphalt and the wheel contact triangles. This also matters for a side road on Berlin object 3210258. Prior to applying the ramp field to all helper positions, the side road still had an apron at 34.2 m while its four adjusted paths ended near 33 m. The native midpoint check then reported eight mismatches exceeding 0.2 m. With consistent elevations those eight samples pass. Sparse junction paths, a neighbouring tile that supplies the only connecting spline, skewed mouths, compound ramps, an absent helper or inconsistent endpoint heights can leave a discontinuity. The interpolation preserves the supplied XZ projection. It cannot infer the exact surface between widely spaced lane samples.
 
 On the installed Berlin base map, tile index 46 contains junction 323570. Six vehicle paths at elevation 33.4 m meet the approaches of splines 315345 and 2278390 at about 35.897 m. The measured grade of about 6.44% gives roughly 77 m of blend. Before fitting, a depot run on `5 & 5N` experienced a 1.26 m vertical change within one 20 ms tick near 2.14 km. After fitting, no change over 0.35 m appeared in the first 31,000 ticks of the same drive. The two-trip run continued through all 44 rows. [Navigation checks](navigation.md#night-lines-and-depot-moves) describe the command and the distinction between passenger calls and pass-through markers.
+
+### Fitted junction slopes
+
+Choose **Settings → General → Junction slopes → Fitted** before starting a journey or use `--junction-grades`. Choose **Vanilla** or `--no-junction-grades` to return to the standard behaviour. This is an experimental reconstruction using public lane geometry. It leaves installed files unchanged.
+
+This mode addresses a particular discontinuity. A junction with `[crossing_heightdeformation]` may have a flat visible mesh and flat text paths even when the road reaching it is at a different height. A tyre crossing the seam can abruptly change level. A [wheel inspection](inspector.md#check-wheel-contact) distinguishes that step from changes in suspension travel.
+
+1. Read motor lane ends from the owning tile and its eight neighbours with the same Chrono date. This uses the tile projection and spline profiles without loading adjacent scenery or waiting for the neighbour to stream. The loader caches endpoint data. The fit skips skewed splines, editor-only splines and splines without height profiles.
+2. Match the fixed surface object's motor lane ends within 0.35 m horizontally, with a direction cosine above 0.95. This also works when a helper points the wrong way. If two junctions touch directly on the same tile, require facing helpers and at least two corresponding lanes. Only the unmarked junction may provide a fixed reference.
+3. Reject conflicting levels. Blend height differences of at least 6 cm across up to 120 m of available approach, with a maximum mean grade of 10%. A cubic joins the level interior to the mouth, with a bounded slope derived from the road. Blend overlapping approaches and fade over 10 m outside the road profile. Apply the field to the vehicle and walking paths and to the helpers. An unsupported fit retains the usual path handling.
+4. Check static model geometry 10 cm inside each matched lane end. When the original surface is missing or differs from the starting lane height by over 5 cm, skip that arm's mesh adjustment. This protects already graded decks. Otherwise transform the displacement and normals into model coordinates on an independent mesh copy. Close a measured longitudinal seam only for vertices within the 25 mm wheel margin and within 5 mm of the predicted gap. Both rendering and wheel contact use that copy. Animated models keep their authored meshes. The path-based fallback uses the fitted paths.
+
+The result depends on the original mesh detail and lane coverage. Independent buildings, lamps and other scenery keep their authored positions. The setting does not attempt to smooth every curb or bridge. Review the [route audit](inspector.md#audit-a-route) and check the appearance before choosing it for a map.
+
+The [Berlin ride case](../tests/quality/README.md) puts the D92 astride a tile boundary on Seegefelder Straße. At tick 400 the range of road heights under the four wheels fell from 900 mm to about 4 mm in the fitted run. The same map's line 5 drive with `--match-trip --seed 1 --collisions --verify-trip` served all 30 stops in both modes. Its peak wheel step fell from 0.900 to 0.152 m and peak absolute spring travel from 1.284 to 0.266 m. These are comparisons of the two OpenBus modes on the installed map.
 
 ## Traffic engine
 

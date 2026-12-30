@@ -48,6 +48,7 @@ struct HudItem {
   bool visible = true, free = false;
   std::string pattern{};
   int height = default_height();
+  int text_size = 17, alignment = 0; // left, centre, right
   bool operator==(const HudItem &) const = default;
 };
 using HudLayout = std::vector<HudItem>;

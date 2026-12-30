@@ -94,6 +94,8 @@ For a simpler simulation, call `update(dt, target, bus)`. It uses the bus's curr
 
 `--passenger-factor PCT` scales new boarding demand. The default 100 preserves the unscaled demand at a map multiplier of one. Zero suppresses new boarders, while 200 doubles the predicted count. This changes the number of people approaching and boarding. It never changes the vehicle's seating layout, physical payload per accepted rider, alighting rules or the background pedestrian limit.
 
+[Passenger balance](vehicle.md#optional-driving-responses) can distribute this weight by cabin position. The cabin records each admitted rider’s section and local X and Z, including movement to a seat. People waiting to buy a ticket and those already counted as alighting are excluded. A vehicle without usable cabin positions still carries the full weight in the standard centred distribution.
+
 Three separate inputs determine demand.
 
 1. The [route](../native/app/route.cpp) and prior-service estimator share a stable base count for each stand. The [common draw](../native/passengers/density.cpp) rounds the stop's minimum and maximum, bounds them between zero and 120, then uses the route seed and stop ID to select an integer in that inclusive range. Pass-through waypoints and final stops have no boarding demand.

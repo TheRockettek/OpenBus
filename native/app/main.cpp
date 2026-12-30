@@ -15,6 +15,7 @@
 #include "interface.hpp"
 #include "journey.hpp"
 #include "render/plan.hpp"
+#include "route_audit.hpp"
 #include "save_slots.hpp"
 #include "scene_report.hpp"
 #include "setup.hpp"
@@ -234,6 +235,9 @@ int run(Options options) {
     return 0;
   }
   const bool until_parked = journey.automatic && !sim.options.explicit_frames;
+  std::optional<RouteAudit> audit;
+  if (!sim.options.route_audit.empty())
+    audit.emplace(sim);
   auto last_distance = sim.state().distance;
   int last_move = sim.frame;
   auto last_boarded = sim.route.boarded, last_alighted = sim.route.alighted;
@@ -242,6 +246,7 @@ int run(Options options) {
     frames =
         std::min(20000000, frames * static_cast<int>(sim.options.trip_count));
   const auto end = sim.frame + frames;
+  std::string_view end_reason = "frame_limit";
   const bool frozen =
       (sim.options.inspect_frame && sim.options.reading_lesson) ||
       sim.options.menu ||
@@ -250,10 +255,14 @@ int run(Options options) {
        sim.options.sheet != Sheet::Doors);
   while (sim.frame < end && !frozen) {
     journey.step(journey.automatic);
+    if (audit)
+      audit->observe(sim, journey.automatic);
     if (!until_parked)
       continue;
-    if (parked(sim) || sim.route.stands.size() < 2)
+    if (parked(sim) || sim.route.stands.size() < 2) {
+      end_reason = parked(sim) ? "parked" : "no_route";
       break;
+    }
     if (sim.route.layover > 0 || sim.state().distance - last_distance > 1 ||
         sim.route.boarded != last_boarded ||
         sim.route.alighted != last_alighted) {
@@ -265,6 +274,7 @@ int run(Options options) {
     // A broken guide or an incompatible door script must not keep a
     // validator waiting indefinitely. Fixed-length runs always finish.
     if (sim.frame - last_move > 9000) {
+      end_reason = "stalled";
       log::write(log::Level::Warn, "autodrive",
                  "No movement for 180 simulated seconds near stop " +
                      std::to_string(sim.route.index));
@@ -278,6 +288,9 @@ int run(Options options) {
               << " parked=" << parked(sim) << '\n';
   if (sim.options.inspect_frame)
     inspect_scene(journey);
+  if (audit)
+    audit->write(sim, journey.automatic ? journey.driver.status() : "manual",
+                 parked(sim), frozen ? "frozen" : end_reason);
   journey.finish();
   if (sim.options.verify_trip) {
     std::cout << "trip_verification=" << (passed(sim) ? "passed" : "failed")

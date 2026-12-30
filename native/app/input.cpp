@@ -1295,21 +1295,49 @@ bool hud_editor_event(SettingsPanel &panel, const MenuContext &context,
     panel.action(context, e.wheel.y > 0 ? Key::Up : Key::Down);
   else if (e.type == SDL_EVENT_KEY_DOWN) {
     const auto code = e.key.scancode;
+    using Command = HudEditor::Command;
+    const bool ctrl = (e.key.mod & SDL_KMOD_CTRL) != 0;
+    const bool shift = (e.key.mod & SDL_KMOD_SHIFT) != 0;
     const int step = (e.key.mod & SDL_KMOD_SHIFT) ? 10 : 1;
-    if (code == SDL_SCANCODE_ESCAPE)
+    if (ctrl && code == SDL_SCANCODE_Z)
+      panel.editor_command(shift ? Command::Redo : Command::Undo);
+    else if (ctrl && code == SDL_SCANCODE_Y)
+      panel.editor_command(Command::Redo);
+    else if (code == SDL_SCANCODE_ESCAPE && !e.key.repeat)
       panel.action(context, Key::Cancel);
-    else if (code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_KP_ENTER)
+    else if ((code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_KP_ENTER) &&
+             !e.key.repeat)
       panel.action(context, Key::Confirm);
     else if (text) {
       if (code == SDL_SCANCODE_BACKSPACE)
         panel.editor_text("\b");
-      if (code == SDL_SCANCODE_V && (e.key.mod & SDL_KMOD_CTRL)) {
+      else if (code == SDL_SCANCODE_LEFT)
+        panel.editor_command(Command::Left);
+      else if (code == SDL_SCANCODE_RIGHT)
+        panel.editor_command(Command::Right);
+      else if (code == SDL_SCANCODE_HOME)
+        panel.editor_command(Command::Home);
+      else if (code == SDL_SCANCODE_END)
+        panel.editor_command(Command::End);
+      else if (code == SDL_SCANCODE_DELETE)
+        panel.editor_command(Command::Delete);
+      else if (ctrl && code == SDL_SCANCODE_A)
+        panel.editor_command(Command::SelectAll);
+      else if (code == SDL_SCANCODE_V && ctrl) {
         if (auto *clipboard = SDL_GetClipboardText()) {
           panel.editor_text(clipboard);
           SDL_free(clipboard);
         }
       }
-    } else if (code == SDL_SCANCODE_UP)
+    } else if (code == SDL_SCANCODE_SPACE && !e.key.repeat)
+      panel.editor_command(Command::Preview);
+    else if (code == SDL_SCANCODE_DELETE && !e.key.repeat)
+      panel.editor_command(Command::Remove);
+    else if (ctrl && code == SDL_SCANCODE_D && !e.key.repeat)
+      panel.editor_command(Command::Duplicate);
+    else if (code == SDL_SCANCODE_TAB)
+      panel.editor_command(shift ? Command::Previous : Command::Next);
+    else if (code == SDL_SCANCODE_UP)
       panel.editor_move(0, -step);
     else if (code == SDL_SCANCODE_DOWN)
       panel.editor_move(0, step);

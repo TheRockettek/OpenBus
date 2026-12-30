@@ -55,17 +55,20 @@ SettingsTab tab_for(const Preference &field) {
       field.name == "wear" || field.name == "auto-start-bus" ||
       field.name == "auto-indicators" || field.name == "auto-heating" ||
       field.name == "auto-metar" || field.name == "auto-lights" ||
-      field.name == "auto-interior-lights" || field.name == "auto-doors")
+      field.name == "auto-interior-lights" || field.name == "auto-doors" ||
+      field.driving_response() || field.name == "junction-grades" ||
+      field.name == "auto-clearance")
     return SettingsTab::General;
   return SettingsTab::Traffic;
 }
 bool slider(const Preference &field) {
-  return field.name == "volume" || field.name == "range" ||
-         field.name == "parking" || field.name == "passenger-factor" ||
-         field.name == "cars" || field.name == "walkers" ||
-         field.name == "buses" || field.name == "trains" ||
-         field.name == "max-fps" || field.name == "mirror-fps" ||
-         field.name == "mirror-range" || field.name == "particle-limit";
+  return field.driving_response() || field.name == "volume" ||
+         field.name == "range" || field.name == "parking" ||
+         field.name == "passenger-factor" || field.name == "cars" ||
+         field.name == "walkers" || field.name == "buses" ||
+         field.name == "trains" || field.name == "max-fps" ||
+         field.name == "mirror-fps" || field.name == "mirror-range" ||
+         field.name == "particle-limit";
 }
 Rect tab(std::size_t index) {
   return {20 + 102 * static_cast<float>(index), 2, 101, 42};
@@ -76,9 +79,12 @@ std::size_t column_rows(SettingsTab page, std::size_t count) {
     return (count + 1) / 2;
   return std::max(per_column, (count + 1) / 2);
 }
-Rect row_bounds(std::size_t index, std::size_t rows_per_column) {
+Rect row_bounds(std::size_t index, std::size_t rows_per_column,
+                SettingsTab page) {
+  // General also hosts the preset chooser below the preference rows.
+  const float available = page == SettingsTab::General ? 222.f : 398.f;
   const float pitch =
-      std::min(37.f, 398.f / static_cast<float>(rows_per_column));
+      std::min(37.f, available / static_cast<float>(rows_per_column));
   return {index >= rows_per_column ? 492.f : 20.f,
           60 + pitch * static_cast<float>(index % rows_per_column), 448,
           pitch - 1};
@@ -114,14 +120,13 @@ void SettingsPanel::apply_next(Options &o) const {
 void SettingsPanel::show(const MenuContext &s, SettingsTab initial) {
   status.clear();
   visible = true;
-  controls_requested = editing = typing = dragging = false;
+  controls_requested = false;
+  overlay.close();
   files.clear();
   profile = 0;
   select(initial);
   draft = Preferences::current(s.options);
   apply_next(draft.values);
-  if (s.options.hud_editor)
-    open_editor();
   try {
     files = installed_presets(s.content);
   } catch (const std::exception &ex) {
@@ -148,18 +153,15 @@ void SettingsPanel::load(const MenuContext &s, int index) {
 void SettingsPanel::action(const MenuContext &s, Key k) {
   if (!visible)
     return;
-  if (editing) {
-    if (k == Key::Cancel || k == Key::Confirm || k == Key::Accept) {
-      if (catalogue)
-        catalogue = false;
-      else if (typing)
-        typing = false;
-      else
-        editing = dragging = false;
-    } else if (k == Key::Up || k == Key::Down) {
-      if (!draft.values.hud.empty())
-        select_item(k == Key::Up ? (current ? current - 1 : 0) : current + 1);
-    } else if (k == Key::Left || k == Key::Right)
+  if (editor()) {
+    using Command = HudEditor::Command;
+    if (k == Key::Cancel)
+      editor_command(Command::Back);
+    else if (k == Key::Confirm || k == Key::Accept)
+      editor_command(Command::Confirm);
+    else if (k == Key::Up || k == Key::Down)
+      editor_command(k == Key::Up ? Command::Previous : Command::Next);
+    else if (k == Key::Left || k == Key::Right)
       editor_move(k == Key::Left ? -1 : 1, 0);
     return;
   }
@@ -258,8 +260,8 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
                             int h, bool down) {
   if (!visible)
     return;
-  if (editing) {
-    editor_pointer(x, y, w, h, down);
+  if (editor()) {
+    overlay.pointer(draft.values, x, y, w, h, down);
     return;
   }
   if (!down)
@@ -308,7 +310,7 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
     }
   }
   for (std::size_t i = 0; i < rows.size(); ++i) {
-    const auto row = row_bounds(i, column_rows(page, rows.size()));
+    const auto row = row_bounds(i, column_rows(page, rows.size()), page);
     if (!hit(row))
       continue;
     selected = static_cast<int>(i);
@@ -343,8 +345,8 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
 void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   if (!visible)
     return;
-  if (editing) {
-    draw_editor(f, s);
+  if (editor()) {
+    overlay.draw(f, draft.values, s);
     return;
   }
   dialog::Form form(f, width, height);
@@ -373,7 +375,7 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
 
   for (std::size_t i = 0; i < rows.size(); ++i) {
     const auto &field = *rows[i];
-    auto row = row_bounds(i, rows_per_column);
+    auto row = row_bounds(i, rows_per_column, page);
     const auto r = value_bounds(row);
     const bool active = static_cast<int>(i) == selected;
     const bool changed = field.get(s.options) != field.get(draft.values);
@@ -383,7 +385,8 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
       form.fill(row, active ? theme::active : theme::row);
     if (active)
       form.fill({row.x, row.y, 3, row.h}, theme::accent);
-    form.label(row.x + 12, row.y + 10, std::string(field.label), 207);
+    const auto inset = page == SettingsTab::General ? (row.h - 17) / 2 : 10.f;
+    form.label(row.x + 12, row.y + inset, std::string(field.label), 207);
     auto value = field.display(draft.values);
     const auto color = changed ? theme::accent : theme::text;
     if (std::holds_alternative<bool Options::*>(field.member)) {
@@ -405,7 +408,7 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   if (page == SettingsTab::Interface)
     form.button(edit_overlay, "E    Edit driving overlay", true);
   if (page == SettingsTab::General) {
-    form.label(20, 279, "Preferences", 250, theme::text, 19);
+    form.label(20, 288, "Preferences", 250, theme::text, 19);
     form.fill({20, 315, 920, 1}, theme::line);
     const auto source =
         profile == -2   ? "Saved preferences"

@@ -2084,6 +2084,9 @@ const Trailer *Bus::trailer() const { return impl_->dynamics.trailer(); }
 std::span<const Trailer> Bus::trailers() const {
   return impl_->dynamics.trailers();
 }
+std::vector<WheelContact> Bus::wheel_contacts() const {
+  return impl_->dynamics.wheel_contacts();
+}
 const Program &Bus::program() const { return impl_->program; }
 Machine &Bus::machine() { return edit().vm; }
 const Machine &Bus::machine() const { return impl_->vm; }
@@ -2334,8 +2337,12 @@ void Bus::set_service(const Text &line, const Text &target, const Text &profile,
   edit();
   impl_->service(line, target, profile, leg, first);
 }
-void Bus::set_passengers(unsigned count) {
-  edit().dynamics.set_passengers(count);
+bool Bus::uses_passenger_balance() const {
+  return impl_->dynamics.uses_passenger_balance();
+}
+void Bus::set_passengers(unsigned count,
+                         std::span<const PassengerLoad> sections) {
+  edit().dynamics.set_passengers(count, sections);
 }
 bool Bus::set_sign(std::string_view line, int code, bool target_only) {
   return edit().sign(line, code, target_only);

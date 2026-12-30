@@ -55,7 +55,7 @@ void run() {
     fails([]{validate_slot(std::string(65,'a'));},"name length");
     auto quick=slot_path(content,"quick",true);
     check(quick==quick_file(content,false),"quick slot location");
-    for(int i=1;i<=13;++i) {
+    for(int i=1;i<=16;++i) {
         auto file=slot_path(content,"Kurs Ü "+std::to_string(i),true);
         write(file,i,12,i%2==0);
         auto row=preview_journey(file);
@@ -67,19 +67,23 @@ void run() {
         o.resume=file;
         fails([&]{prepare_resume(o);},"preview bypassed replay validation");
     }
+    for(int invalid:{0,-1,17}) {
+        write(quick,invalid,12,false);
+        fails([&]{preview_journey(quick);},"unsupported journal header");
+    }
     write(quick,8,13,false);
     fails([&]{preview_journey(quick);},"inconsistent tick");
     const auto entries=saved_journeys(content);
-    check(entries.size()==14 && std::count_if(entries.begin(),entries.end(),[](const auto& row){return row.valid;})==13,
+    check(entries.size()==17 && std::count_if(entries.begin(),entries.end(),[](const auto& row){return row.valid;})==16,
           "unreadable entry");
     auto path=slot_path(content,"redirect",true);
     if (openbus::fixtures::symlink(quick,path)) {
-    check(saved_journeys(content).size()==14,"symlink listing");
+    check(saved_journeys(content).size()==17,"symlink listing");
     fails([&]{slot_path(content,"redirect",true);},"redirected slot write");
     fails([&]{slot_path(content,"redirect",false);},"redirected slot read");
     }
     fs::create_hard_link(quick,path.parent_path()/"another.omsi");
-    check(saved_journeys(content).size()==13,"hardlink listing");
+    check(saved_journeys(content).size()==16,"hardlink listing");
     fails([&]{slot_path(content,"quick",true);},"hardlink write");
     const auto bad=files.root/"linked";
     fs::create_directories(bad/"omsi-native");

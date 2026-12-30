@@ -8,7 +8,7 @@ class InspectorPanel {
 public:
     enum class Key { PrevTab,NextTab,Up,Down,First,Last,PrevPage,NextPage,Left,Right,Toggle,Reset,Refresh,Close };
     bool open() const {return active;}
-    void show();
+    void show(TableId initial=TableId::Layers);
     void close();
     void sound(const audio::Stats& value) {mixer=value;}
     void action(Session&,Key);

@@ -86,7 +86,8 @@ Surface TerrainGrid::sample(float x, float z, float width) const {
   const double norm = std::hypot(sx, spacing, sz);
   return {static_cast<float>(a + dx * sx + dz * sz),
           {static_cast<float>(-sx / norm), static_cast<float>(spacing / norm),
-           static_cast<float>(-sz / norm)}};
+           static_cast<float>(-sz / norm)},
+          SurfaceSource::Terrain};
 }
 
 Point3 EntryPoint::transform(Point3 local) const {

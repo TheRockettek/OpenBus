@@ -45,6 +45,7 @@ public:
 
 // Publish a staged file or directory. Failure must leave an existing target intact.
 void publish(const fs::path& source, const fs::path& destination, bool replace);
+// The validation callback must be safe to repeat before each publication attempt.
 void write_atomic(const fs::path& destination, std::string_view bytes, bool replace,
                   const std::function<void()>& before_publish = {});
 }

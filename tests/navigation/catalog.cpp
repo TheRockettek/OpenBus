@@ -266,6 +266,47 @@ void duty_search() {
     CHECK(rejects([&]{app::take_duty(content,o,changed.front(),1);}));
 }
 
+void corner_clearance() {
+    vehicle::Spec bus;
+    bus.size={2.5f,3.5f,11.f};
+    bus.centre={0,1.75f,0};
+    bus.max_curvature=.11f;
+    bus.pivot=-3.2f;
+    vehicle::State state;
+    state.speed=3;
+    world::CollisionIndex index;
+    auto forecast=[&](float steer,float trend=0.f) {
+        return navigation::corner_clearance(index,nullptr,bus,state,steer,trend);
+    };
+    CHECK(forecast(.14f)==0);
+    for(float side:{-1.f,1.f}) {
+        const auto post=Mat4::translation({1.7f*side,2,8.5f});
+        index.add_box(1,10,post,{.18f,4,.18f});
+        const auto bias=forecast(.14f*side);
+        CHECK(bias*side<0 && std::abs(bias)<=.36f);
+        CHECK(forecast(0)==0 && forecast(0,.4f*side)*side<0);
+        CHECK(forecast(-.14f*side)==0);
+        state.speed=8;
+        CHECK(forecast(.14f*side)==0);
+        state.speed=-1;
+        CHECK(forecast(.14f*side)==0);
+        state.speed=3;
+        // A second post blocks the escape. Do not turn into it.
+        index.add_box(2,11,Mat4::translation({-1.3f*side,2,8.5f}),{.4f,4,.18f});
+        CHECK(forecast(.14f*side)==0);
+        index.remove(2);
+        index.remove(1);
+        index.add_box(1,10,post,{.18f,4,.18f},{},world::ContactKind::parked);
+        CHECK(forecast(.14f*side)==0);
+        index.remove(1);
+    }
+    index.add_box(1,20,Mat4::translation({1.7f,.06f,8.5f}),{.18f,.12f,.18f});
+    index.add_box(1,21,Mat4::translation({1.7f,5,8.5f}),{.18f,.4f,.18f});
+    CHECK(forecast(.14f)==0);
+    index.add_box(1,22,Mat4::translation({0,2,8.5f}),{7,4,.18f});
+    CHECK(forecast(.14f)==0);
+}
+
 void berth_approach() {
     app::Guide guide;
     guide.points={{0,0,0},{0,0,20},{0,0,30},{3,0,38},{3,0,42}};
@@ -733,7 +774,7 @@ void test() {
 
 int main() {
     try {
-        test(); calendar(); berth_approach(); lane_change(); legacy_track(); timetable_layers(); updated_junction(); recover_stale_track();
+        test(); calendar(); berth_approach(); corner_clearance(); lane_change(); legacy_track(); timetable_layers(); updated_junction(); recover_stale_track();
         common_projection(); platform_start(); short_approach(); joined_tour(); rail_offsets(); duty_search();
     }
     catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

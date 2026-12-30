@@ -18,6 +18,10 @@ Keep simulation ticks independent of render time. Document option defaults in he
 - Interface speed units are Auto (default), mph or km/h. Auto counts authored speed-limit rules across the map, including spline and junction paths, without loading distant geometry. Use km/h without prevailing imperial evidence. Apply units to native speed displays and speed-limit signs, preserving simulation units. Round displayed speed-limit signs to the nearest five in the selected units, with halfway values rounded up.
 - Free textures targeting the light map replace that binding independently of the screen artwork.
 - The driving HUD distinguishes front-only and rear-only door opening from both door groups being open.
+- Expose tyre response, suspension response and passenger balance (0–100%), Junction slopes and AUTO clearance independently in General and the CLI for the next journey. Omit disabled keys from profiles. Write journey version 16 only when one of these settings is enabled. Store automatic headlights, the three percentages, Junction slopes and AUTO clearance after the seed row. Preserve earlier writers, implicit headlights in version 15 and Vanilla values in versions 1–15.
+- Use the same junction setting in live and prefetched road assembly. Verify the starting deck before deforming static junction parts. Give wheel contact and rendering the same placement-specific geometry without mutating a shared model or reusing its unfitted LODs.
+- Keep `--route-audit` a fresh, headless observer of completed ticks. Record field values, indexed stop visits, guide failures, event ranges with peak tile positions, omissions and the termination reason. Prepare and use the static collision index with solid contacts or AUTO clearance. Keep physical manual contacts under the solid contacts switch. Report AUTO static overlaps separately from physical impacts. Keep `--verify-trip` independent. Use the same wheel samples for the inspector and scene reports.
+- Restrict `--capture-initial` to a single capture before the first tick. Preserve ordinary finite-run timing.
 - Include opt-in mesh preparation totals and exact vertex-byte reduction in finite session telemetry, alongside desktop geometry buffer capacity.
 
 - Save accepted settings and explicitly saved previews to the local preferences profile. Restore it automatically on interactive launches, respecting explicit CLI values and preference sources. Fixed workloads and resumed journeys retain their explicit settings.
@@ -105,7 +109,7 @@ Keep simulation ticks independent of render time. Document option defaults in he
 - Toggle free flight with the active `free-camera` shortcut or camera menu. Restore the previous view and lens on return. Use presentation time for normalized movement while running or paused, with Interface speed and Shift boost. Reserve WASD and T/Y during flight ahead of bus bindings, preserve pause and camera toggles, and keep idle paused views event-driven.
 
 - Resolve driving shortcuts from the active keyboard profile after loading and applying bindings. Use available native fallbacks, account for exact modifiers and suppressed defaults, and keep SDL out of portable UI code.
-- Enable the driving overlay by default. Keep independent elements, nine anchors, pixel offsets, 32 px default edge padding, optional mirror avoidance and configurable templates in Settings > Interface. Persist layout changes in the native preferences draft. Keep simulation values read-only and derive editor and runtime positions from the same bounds.
+- Enable the driving overlay by default. Settings owns the preferences draft and Apply or Cancel. Keep SDL input in the desktop host and use the same instrument drawing path for the in-journey overlay preview and active drive.
 
 
 - Interface exposes `Interior camera transition` (`--camera-transition 0..1000` milliseconds). Zero preserves instant Vanilla switching. Interpolate cab/passenger position, shortest yaw, pitch, near offset and FOV in vehicle-local space using monotonic presentation time and smoothstep. Start interrupted interior transitions from their currently sampled pose; reset on exterior, map or free selection. Keep simulation ticks and saved viewpoint indices independent of the transition.
@@ -115,6 +119,7 @@ Keep simulation ticks independent of render time. Document option defaults in he
 - Graphics exposes `Scenery level of detail` and `--scenery-lod 0..3` (Vanilla, Conservative, Balanced, Aggressive). Default to Vanilla, persist the choice with other effects, and pass shared render-only variants through scenery draw templates. Startup selection prepares variants on the asset workers; a live change uses the same lazy shared variants. Preserve installed authored LOD and authoritative collision geometry.
 
 - Use native/platform/ for file locks, user folders, clocks and arguments. Preserve save formats and safe publication.
+- Verify the output path before staging a user file. Recheck the destination and require the expected header on every replacement attempt.
 
 ## Verification
 
@@ -122,4 +127,4 @@ Keep simulation ticks independent of render time. Document option defaults in he
 
 ## Child DOX Index
 
-None.
+- [hud/AGENTS.md](hud/AGENTS.md) covers driving overlay layout, text fields, editing and preview. The host owns the settings profile, instrument content and SDL dispatch.

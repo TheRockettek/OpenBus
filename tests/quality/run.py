@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 
 from view_cases import view_cases
+import driving_checks
+import ride_report
+import route_checks
+from driving_checks import changed_mask
 
 
 def read_json(path):
@@ -107,6 +111,8 @@ def selected(args, key):
     else:
         manifest = read_json(HERE / "scenarios.json")
         cases = manifest[key]
+        if key == "ride":
+            cases = list(driving_checks.ride_cases(cases))
         if key == "driving":
             # Reuse the exact installed vehicle, livery and departure in
             # the capture manifest. Save resolved arguments in each run.
@@ -116,12 +122,24 @@ def selected(args, key):
                     case["args"] = [a for a in maps[case["map_case"]] if a != "--no-ui"] + case["args"]
     if args.case:
         names = {case["id"] for case in cases if any(re.search(pattern, case["id"]) for pattern in args.case)}
+        if key == "ride":
+            # Always capture the matching Vanilla, zero and full-strength runs.
+            groups = {case["ride"] for case in cases if case["id"] in names}
+            names.update(case["id"] for case in cases if case["ride"] in groups)
         for case in cases:
             if case["id"] in names:
-                names.update(case[k] for k in ("control", "control_for") if k in case)
+                names.update(case[k] for k in ("control", "control_for", "active_hud", "hidden_hud")
+                             if k in case)
         cases = [case for case in cases if case["id"] in names]
     if not cases:
         raise ValueError("No scenarios matched")
+    for case in cases:
+        flags = case["args"]
+        if "--settings" in flags:
+            profile = ROOT / flags[flags.index("--settings") + 1]
+            case["settings_sha256"] = digest(profile)
+        if "ride" in case and "--drive" in flags:
+            case["drive_sha256"] = digest(ROOT / flags[flags.index("--drive") + 1])
     situation_dir = getattr(args, "situation_dir", None)
     if situation_dir is not None:
         root = args.game_dir.resolve()
@@ -196,13 +214,6 @@ def scene_checks(case, path):
     check(summary["visible"] > 0 and summary["triangles"] > 0, "Empty render plan")
     return {"layer_source": source, "layer_kept": kept,
             **{k: summary[k] for k in ("visible", "culled", "opaque", "transparent", "triangles")}}
-
-
-def changed_mask(a, b, delta=8):
-    from PIL import ImageChops
-    channels = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).split()
-    largest = ImageChops.lighter(ImageChops.lighter(channels[0], channels[1]), channels[2])
-    return largest.point(lambda value: 255 if value > delta else 0)
 
 
 def effect_masks(output, cases):
@@ -469,6 +480,11 @@ def run_cases(args, cases, output, benchmark=False):
                 row.update(throughput(log))
             else:
                 row["scene_sha256"] = digest(output / (name + ".json"))
+                if "ride" in case:
+                    row["wheels"] = driving_checks.wheel_metrics(case, read_json(output / (name + ".json")))
+                if "--capture-initial" in case["args"]:
+                    row["tick"] = read_json(output / (name + ".json"))["tick"]
+                    check(row["tick"] == 0, "Expected initial capture before the first tick")
                 from PIL import Image
                 with Image.open(artifact) as image:
                     image.load()
@@ -484,6 +500,19 @@ def run_cases(args, cases, output, benchmark=False):
         write_json(output / "results.json", rows)
     if not all(row["status"] == "pass" for row in rows):
         raise RuntimeError(f"Failed scenarios in {output / 'results.json'}")
+    results = {row["id"]: row for row in rows}
+    rides = []
+    for case in cases:
+        if "active_hud" in case:
+            comparison = driving_checks.hud_difference(output, case, results)
+            write_json(output / (case["id"] + "-comparison.json"), comparison)
+            driving_checks.check_hud_delta(**comparison)
+        if case.get("variant") == "full" and "ride" in case:
+            comparison = driving_checks.compare_ride(output, case, results)
+            write_json(output / (case["ride"] + "-comparison.json"), comparison)
+            rides.append((case, comparison))
+    if rides:
+        (output / "ride.html").write_text(ride_report.document(rides), encoding="utf-8")
     if any("control" in case for case in cases):
         effect_masks(output, cases)
         check(content_signature(args.game_dir) == metadata["content_signature"], "Content changed during capture")
@@ -575,6 +604,40 @@ def compare(args, cases):
         raise RuntimeError(f"Visual regressions: {actual / 'report.html'}")
 
 
+def run_routes(args, cases):
+    """Compare three driving configurations in separate, private profiles."""
+    output = args.output
+    output.mkdir(parents=True, exist_ok=False)
+    options = ["--verify-trip", "--map", "Berlin-Spandau", "--match-trip",
+               "--seed", "1", "--collisions", "--no-audio"]
+    write_json(output / "manifest.json", {"binary": str(args.binary), "sha256": digest(args.binary),
+                                        "options": options, "modes": route_checks.MODES, "cases": cases})
+    results = []
+    for case in cases:
+        name = case["id"]
+        row = {"id": name, "title": case["title"], "status": "review"}
+        audits = {}
+        try:
+            for mode, flags in route_checks.MODES.items():
+                stem = name + "-" + mode
+                path = output / (stem + ".json")
+                cmd = [args.binary, "--game-dir", args.game_dir, *options, *case["args"],
+                       "--route-audit", path, *flags]
+                result = execute(cmd, env=environment(output / stem, "headless"), timeout=285)
+                (output / (stem + ".log")).write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
+                check(result.returncode == 0, f"{mode} service failed, see {stem}.log")
+                audits[mode] = read_json(path)
+            row.update(route_checks.compare(case, **audits))
+            row["status"] = "pass"
+        except (RuntimeError, KeyError, ValueError, TypeError, OSError, subprocess.TimeoutExpired) as error:
+            row["error"] = str(error)
+        results.append(row)
+        print(name, row["status"], row.get("error", ""), flush=True)
+        write_json(output / "results.json", results)
+    (output / "routes.html").write_text(route_checks.document(results), encoding="utf-8")
+    check(all(r["status"] == "pass" for r in results), "Service differences need review in routes.html")
+
+
 def mutation(args):
     from mutation_runner import run_mutations
     run_mutations(args, ROOT)
@@ -659,6 +722,12 @@ def main():
     sub = parser.add_subparsers(dest="mode", required=True)
     data = sub.add_parser("data")
     data.add_argument("--core", type=Path, required=True)
+    routes = sub.add_parser("routes", help="Compare Berlin services with Vanilla, fitted junctions and predictive AUTO")
+    routes.set_defaults(suite="routes")
+    routes.add_argument("--binary", type=Path, required=True)
+    routes.add_argument("--game-dir", type=Path, required=True)
+    routes.add_argument("--output", type=Path, required=True)
+    routes.add_argument("--case", action="append", help="Filter route ids by regular expression")
     mut = sub.add_parser("mutation")
     mut.add_argument("--output", type=Path)
     mut.add_argument("--jobs", type=int, default=4)
@@ -685,7 +754,7 @@ def main():
         p.add_argument("--situation-dir", type=Path,
                        help="Use saved situations from this directory inside the game root")
         if mode != "benchmark":
-            p.add_argument("--suite", choices=("visual", "extended", "views", "maps"), default="visual")
+            p.add_argument("--suite", choices=("visual", "extended", "views", "maps", "ride"), default="visual")
         else:
             p.add_argument("--suite", choices=("benchmark", "driving"), default="benchmark")
         p.add_argument("--map-optimizations", choices=("off", "cpu", "all"), default="off",
@@ -708,7 +777,7 @@ def main():
     if args.mode == "benchmark" and not 1 <= args.timeout <= 300:
         parser.error("Per-run benchmark timeout must be between 1 and 300 seconds")
     if args.mode == "compare":
-        strict = args.suite == "views"
+        strict = args.suite in ("views", "ride")
         for name, default in (("pixel_delta", 8), ("changed_fraction", .005), ("mean_delta", .25)):
             if getattr(args, name) is None:
                 setattr(args, name, 0 if strict else default)
@@ -727,7 +796,9 @@ def main():
         if args.output.is_relative_to(args.game_dir):
             parser.error("Output must be outside installed game content")
         cases = selected(args, args.suite)
-        if args.mode == "compare":
+        if args.mode == "routes":
+            run_routes(args, cases)
+        elif args.mode == "compare":
             compare(args, cases)
         else:
             run_cases(args, cases, args.output, args.mode == "benchmark")

@@ -280,6 +280,7 @@ add_library(omsi_driver native/driver/records.cpp)
 target_link_libraries(omsi_driver PUBLIC omsi_script)
 add_library(omsi_session
     native/app/options.cpp native/app/preferences.cpp native/app/landscape.cpp native/app/route.cpp native/app/session.cpp
+    native/app/route_audit.cpp
     native/navigation/catalog.cpp native/app/inspect.cpp native/app/import.cpp)
 target_sources(omsi_session PRIVATE native/app/atmosphere.cpp native/app/metar.cpp native/app/scheduled_traffic.cpp native/app/rail.cpp native/app/user_files.cpp native/app/drivers.cpp native/app/driver_cards.cpp)
 target_link_libraries(omsi_session PRIVATE Threads::Threads PUBLIC omsi_tutorial omsi_driver omsi_assets omsi_world omsi_passengers omsi_ticketing omsi_situation omsi_render)
@@ -293,7 +294,8 @@ add_library(omsi_presentation
     native/app/minimap.cpp
     native/app/start_screen.cpp native/app/map_audit.cpp native/app/daytime.cpp native/app/menu_icons.cpp native/app/quick_commands.cpp
     native/app/command_menu.cpp native/app/benchmark.cpp native/app/scene_report.cpp native/app/inspector_panel.cpp native/app/duty_panel.cpp native/app/driver_panel.cpp native/app/save_panel.cpp native/app/body.cpp native/app/camera.cpp native/app/displays.cpp native/app/fleet.cpp native/app/presentation.cpp
-    native/app/hud.cpp native/app/hud_editor.cpp native/app/settings_panel.cpp native/app/maintenance_panel.cpp native/app/weather_panel.cpp native/app/lesson_panel.cpp native/app/interface.cpp native/app/service_sheet.cpp native/app/climate_panel.cpp native/app/terminal_panel.cpp native/app/setup.cpp)
+    native/app/hud/hud.cpp native/app/hud/editor.cpp native/app/hud/editor_view.cpp
+    native/app/settings_panel.cpp native/app/maintenance_panel.cpp native/app/weather_panel.cpp native/app/lesson_panel.cpp native/app/interface.cpp native/app/service_sheet.cpp native/app/climate_panel.cpp native/app/terminal_panel.cpp native/app/setup.cpp)
 target_link_libraries(omsi_presentation PUBLIC omsi_session omsi_actors PRIVATE omsi_journey)
 add_executable(omsi-native native/app/main.cpp)
 target_link_libraries(omsi-native PRIVATE omsi_journey omsi_presentation omsi_input_profile)
@@ -450,7 +452,15 @@ if(BUILD_TESTING)
     target_link_libraries(host-test PRIVATE omsi_presentation)
     list(APPEND host_targets host-test plan-test sky-test)
     add_test(NAME host COMMAND host-test)
+    add_executable(hud-editor-test tests/app/hud_editor.cpp)
+    target_link_libraries(hud-editor-test PRIVATE omsi_presentation)
+    list(APPEND host_targets hud-editor-test)
+    add_test(NAME hud-editor COMMAND hud-editor-test)
     add_test(NAME map-asset-audit COMMAND host-test --map-audit)
+    if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME route-audit COMMAND "${Python3_EXECUTABLE}" -O
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/app/route_audit.py" $<TARGET_FILE:omsi-native>)
+    endif()
     add_executable(tutorial-test tests/tutorial/course.cpp)
     target_link_libraries(tutorial-test PRIVATE omsi_tutorial)
     list(APPEND host_targets tutorial-test)

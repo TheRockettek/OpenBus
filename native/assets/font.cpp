@@ -20,14 +20,18 @@ struct FontIndex {
 
 namespace {
 
-int number(const std::string &s) {
+int number(const std::string &s, bool coordinate = false) {
   const auto token = trim(s);
   int result = 0;
   const auto [end, ec] =
       std::from_chars(token.data(), token.data() + token.size(), result);
-  if (ec != std::errc{} || end != token.data() + token.size() ||
-      result < -16384 || result > 16384)
+  if (ec != std::errc{} || end != token.data() + token.size())
     throw std::runtime_error("invalid OFT metric");
+  if (result < -16384 || result > 16384) {
+    if (coordinate)
+      return -1; // Skip this glyph without losing later characters.
+    throw std::runtime_error("invalid OFT metric");
+  }
   return result;
 }
 
@@ -63,8 +67,8 @@ void parse_font(FontIndex &index, const fs::path &file) {
     } else if (tag == "[char]" && face) {
       const auto name =
           from_utf8(argument()); // A single space is a valid glyph.
-      const int x = number(argument()), right = number(argument()),
-                y = number(argument());
+      const int x = number(argument(), true), right = number(argument(), true),
+                y = number(argument(), true);
       // Several matrix fonts use a reversed one- or two-pixel span
       // as a negative advance control, with no ink of its own.
       if (name.empty() || x < 0 || right < 0 || right + 2 < x || y < 0)

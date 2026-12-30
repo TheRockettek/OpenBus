@@ -432,13 +432,26 @@ void DirectoryLock::sync() const {
     fail("syncing output directory");
 #endif
 }
-void publish(const fs::path &source, const fs::path &destination,
-             bool replace) {
+namespace {
+void publish_checked(const fs::path &source, const fs::path &destination,
+                     bool replace, const std::function<void()> &validate) {
+  if (validate)
+    validate();
 #ifdef _WIN32
-  if (!MoveFileExW(source.c_str(), destination.c_str(),
-                   MOVEFILE_WRITE_THROUGH |
-                       (replace ? MOVEFILE_REPLACE_EXISTING : 0)))
-    fail("publishing file");
+  const DWORD flags =
+      MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0);
+  // A short-lived reader can share data access but deny replacement.
+  // Only retry guarded replacements. Never remove the destination first.
+  for (DWORD delay = 2;
+       !MoveFileExW(source.c_str(), destination.c_str(), flags); delay *= 2) {
+    const DWORD code = GetLastError();
+    if (!replace || !validate || delay > 64 ||
+        (code != ERROR_ACCESS_DENIED && code != ERROR_SHARING_VIOLATION))
+      throw std::system_error(static_cast<int>(code), std::system_category(),
+                              "publishing file");
+    Sleep(delay);
+    validate();
+  }
 #else
   const int result = replace
                          ? ::rename(source.c_str(), destination.c_str())
@@ -447,6 +460,11 @@ void publish(const fs::path &source, const fs::path &destination,
   if (result != 0)
     fail("publishing file");
 #endif
+}
+} // namespace
+void publish(const fs::path &source, const fs::path &destination,
+             bool replace) {
+  publish_checked(source, destination, replace, {});
 }
 void write_atomic(const fs::path &destination, std::string_view bytes,
                   bool replace, const std::function<void()> &before_publish) {
@@ -504,9 +522,7 @@ void write_atomic(const fs::path &destination, std::string_view bytes,
     if (closed != 0)
       fail("closing temporary file");
 #endif
-    if (before_publish)
-      before_publish();
-    publish(staged, destination, replace);
+    publish_checked(staged, destination, replace, before_publish);
   } catch (...) {
 #ifdef _WIN32
     if (handle != INVALID_HANDLE_VALUE)

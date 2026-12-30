@@ -1,6 +1,7 @@
 #include "platform/platform.hpp"
 #include "rig.hpp"
 #include "app/setup.hpp"
+#include "app/hud/editor_layout.hpp"
 #include "tutorial/course.hpp"
 
 namespace {
@@ -468,6 +469,65 @@ struct Tester:Rig {
         }
         click(853,574);
         check(sim.state().line=="76" && sim.state().destination=="Krankenhaus","mouse confirmation");
+    }
+    void overlay_editor() {
+        const auto frame=sim.frame;
+        const auto layout=sim.options.hud;
+        const auto before=sim.state().parking_brake;
+        const dialog::Layout form(1152,675,hud_controls::width,hud_controls::height);
+        auto press=[&](dialog::Rect b) {
+            click(form.left(b.x+b.w/2),form.top(b.y+b.h/2));
+        };
+        auto ctrl=[&](SDL_Scancode code) {
+            SDL_Event e{};
+            e.type=SDL_EVENT_KEY_DOWN;
+            e.key.down=true;
+            e.key.mod=SDL_KMOD_CTRL;
+            e.key.scancode=code;
+            input.event(e);
+        };
+        auto type=[&](const char* text) {
+            SDL_Event e{};
+            e.type=SDL_EVENT_TEXT_INPUT;
+            e.text.text=text;
+            input.event(e);
+        };
+        ui.settings.show(sim,SettingsTab::Interface);
+        key(SDL_SCANCODE_E);
+        check(ui.settings.editor() && ui.frozen(),"open HUD editor with E");
+        press(hud_controls::top(2));
+        press(hud_controls::prop(3));
+        type("317");
+        key(SDL_SCANCODE_RETURN);
+        check(ui.settings.editor() && !ui.settings.entering_text(),
+              "Enter commits just the chosen dimension");
+        press(hud_controls::field);
+        ctrl(SDL_SCANCODE_A);
+        type("M\xc3\xbcnchen !");
+        key(SDL_SCANCODE_LEFT);
+        press(hud_controls::token(23));
+        key(SDL_SCANCODE_ESCAPE);
+        check(ui.settings.editor() && !ui.settings.entering_text(),"escape only leaves template input");
+        ctrl(SDL_SCANCODE_D);
+        ctrl(SDL_SCANCODE_Z);
+        ctrl(SDL_SCANCODE_Y);
+        key(SDL_SCANCODE_SPACE);
+        const auto* draft=ui.settings.overlay_preview();
+        check(draft && draft->hud.size()==5 && draft->hud.back().width==317 &&
+              draft->hud.back().pattern=="M\xc3\xbcnchen {speed}!" && sim.options.hud==layout,
+              "SDL typing, token insertion, undo, redo and duplicate");
+        const auto preview=draw();
+        check(std::ranges::count_if(preview.ui.items,[](const auto& item) {
+            return item.text.starts_with("M\xc3\xbcnchen ") && !item.text.contains('{');
+        })==2,"in-journey preview expands templates");
+        advance(4);
+        check(sim.frame==frame && sim.state().parking_brake==before,"preview consumes driving keys");
+        key(SDL_SCANCODE_SPACE);
+        key(SDL_SCANCODE_DELETE);
+        key(SDL_SCANCODE_ESCAPE);
+        key(SDL_SCANCODE_ESCAPE);
+        check(!ui.frozen() && !ui.settings.open() && sim.options.hud==layout,
+              "return from preview and cancel");
     }
     void preferences() {
         const float initial=sim.options.volume;
@@ -1281,6 +1341,7 @@ void verify_desktop(Options options,SDL_Window* window,const fs::path& path) {
     test.climate();
     test.console();
     test.timetable();
+    test.overlay_editor();
     test.preferences();
     test.weather();
     test.choice();

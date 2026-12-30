@@ -1,5 +1,6 @@
 #include "chrono.hpp"
 #include "detail.hpp"
+#include "origins.hpp"
 #include "platform/platform.hpp"
 
 #include <algorithm>
@@ -45,97 +46,6 @@ void add_stop(Tile &tile, const Instance &object) {
 }
 
 using Links = std::unordered_map<Id, std::size_t>;
-
-// A junction can declare a separate height-deformation model while its
-// text paths stay flat. Fit a ramp from the matching road endpoints.
-// Read only the path geometry and the spline helpers on this tile.
-void fit_approach(Tile &tile, const Instance &object, const Approach &port,
-                  std::size_t first_path, std::size_t first_approach) {
-  const auto direction = normalized({port.outward.x, 0, port.outward.z});
-  const Point3 right{direction.z, 0, -direction.x};
-  const auto centre = port.position;
-  float rise = 0, slope = 0;
-  unsigned count = 0;
-  for (std::size_t i = 0; i < first_path; ++i) {
-    const auto &lane = tile.paths[i];
-    if (!lane.spline || lane.kind != 0 || lane.points.size() < 2)
-      continue;
-    const auto last = lane.points.size() - 1;
-    for (auto k : {std::size_t(0), last}) {
-      const auto p = lane.points[k];
-      if (std::abs(dot(p - centre, direction)) > .35f)
-        continue;
-      const auto x = dot(p - centre, right);
-      if (x < port.left - .5f || x > port.right + .5f)
-        continue;
-      const auto delta = lane.points[k ? last - 1 : 1] - p;
-      const auto run = dot(delta, direction);
-      if (run <= .01f || run < .98f * length(delta))
-        continue;
-      for (std::size_t j = first_path; j < tile.paths.size(); ++j) {
-        const auto &inside = tile.paths[j];
-        if (inside.kind != 0 || inside.points.empty())
-          continue;
-        auto endpoint = [&](Point3 q) {
-          return std::hypot(p.x - q.x, p.z - q.z) < .35f;
-        };
-        Point3 q;
-        if (endpoint(inside.points.front()))
-          q = inside.points.front();
-        else if (endpoint(inside.points.back()))
-          q = inside.points.back();
-        else
-          continue;
-        // Reject ambiguous multi-level connections. The same
-        // correction must fit every matched lane on this arm.
-        if (count && std::abs(p.y - q.y - rise / float(count)) > .15f)
-          return;
-        rise += p.y - q.y;
-        slope += delta.y / run;
-        ++count;
-        break;
-      }
-    }
-  }
-  if (!count)
-    return;
-  rise /= float(count);
-  slope /= float(count);
-  if (std::abs(rise) < .06f || std::abs(rise) > 12)
-    return;
-  const float arm = dot(centre - object.transform.point({}), direction);
-  const float available = std::min(120.f, .8f * arm);
-  if (available < 10 || std::abs(rise) > .12f * available)
-    return;
-  // A parabolic transition of length 2h/g has a flat entry and the
-  // measured exit grade. Bound that length by the approach arm and
-  // use a cubic Hermite segment for the remaining cases.
-  const auto depth = std::clamp(
-      slope * rise > .001f ? 2 * rise / slope : available, 10.f, available);
-  const auto grade = std::clamp(slope * depth / rise, 0.f, 3.f);
-  const auto lift = [&](Point3 &p) {
-    const float u =
-        std::clamp(1 + dot(p - centre, direction) / depth, 0.f, 1.f);
-    const auto x = dot(p - centre, right);
-    const float v = std::clamp(
-        std::max(port.sidewalk_left - x, x - port.sidewalk_right) / 10.f, 0.f,
-        1.f);
-    p.y += rise * u * u * ((3 - grade) + (grade - 2) * u) *
-           (1 - v * v * (3 - 2 * v));
-  };
-  // A side street can join midway down this same ramp. Its apron must
-  // use the same elevation field as the lanes that reach it, even if
-  // its helper occurred earlier than the main road in the source.
-  for (std::size_t i = first_approach; i < tile.approaches.size(); ++i)
-    lift(tile.approaches[i].position);
-  for (std::size_t j = first_path; j < tile.paths.size(); ++j) {
-    auto &lane = tile.paths[j];
-    if (lane.kind != 0 && lane.kind != 1)
-      continue;
-    for (auto &p : lane.points)
-      lift(p);
-  }
-}
 
 template <class Place>
 void repeat(Tile &tile, const Placement &p, const Links &links, Place place) {
@@ -186,10 +96,13 @@ struct Loader::Data {
   std::unordered_map<fs::path, fs::path> files;
   std::unordered_map<fs::path, ObjectDefinition> objects;
   std::unordered_map<fs::path, SplineDefinition> splines;
+  bool junction_grades;
+  std::unordered_map<std::size_t, std::vector<RoadEnd>> ends;
 
   Data(const Content &source, const fs::path &path, const TerrainMap &terrain,
-       std::optional<std::chrono::year_month_day> service_date)
-      : content(source), folder(content.require(path)), map(terrain) {
+       std::optional<std::chrono::year_month_day> service_date, bool grades)
+      : content(source), folder(content.require(path)), map(terrain),
+        junction_grades(grades) {
     if (!fs::is_directory(folder))
       folder = folder.parent_path();
     if (service_date)
@@ -219,6 +132,59 @@ struct Loader::Data {
     if (auto it = objects.find(path); it != objects.end())
       return it->second;
     return objects.emplace(path, read_object(content, path)).first->second;
+  }
+
+  // Do not wait for adjacent terrain to stream in. Match the same dated
+  // spline endpoints in the demand reader and each independent worker.
+  const std::vector<RoadEnd> &road_ends(std::size_t index, const Tile &owner) {
+    if (auto found = ends.find(index); found != ends.end())
+      return found->second;
+    std::vector<RoadEnd> roads;
+    if (index == owner.index) {
+      for (const auto &s : owner.splines)
+        if (auto def = splines.find(s.file); def != splines.end())
+          collect_road_ends(roads, s, def->second);
+    } else {
+      Tile adjacent;
+      adjacent.index = index;
+      const auto file = content.require(folder, map.tiles[index].filename);
+      auto layout = read_layout(file, adjacent);
+      overlays.apply(file, adjacent, layout);
+      for (auto &s : adjacent.splines) {
+        if (s.length <= 0)
+          continue;
+        try {
+          auto path = resolve(s.file);
+          if (path.empty())
+            continue;
+          const auto &def = spline(path);
+          s.half_cant_width = def.half_cant_width;
+          collect_road_ends(roads, s, def);
+        } catch (const std::runtime_error &) {
+          // The owning tile reports its own missing or malformed splines.
+        }
+      }
+    }
+    return ends.emplace(index, std::move(roads)).first->second;
+  }
+
+  std::vector<GradeRegion> grade_regions(const Tile &tile) {
+    const auto &base = map.tiles[tile.index];
+    const auto origins = tile_origins(map, tile.index);
+    std::vector<GradeRegion> regions;
+    for (std::size_t i = 0; i < map.tiles.size(); ++i) {
+      const auto &other = map.tiles[i];
+      if (!other.available() || other.generated ||
+          std::abs(double(other.x) - base.x) > 1 ||
+          std::abs(double(other.z) - base.z) > 1)
+        continue;
+      try {
+        regions.push_back({origins[i], road_ends(i, tile)});
+      } catch (const std::runtime_error &) {
+        // A neighbour that cannot be read must not prevent this tile loading.
+      }
+    }
+    return regions;
   }
 
   bool has_site(const Layout &layout) {
@@ -310,6 +276,7 @@ struct Loader::Data {
     }
 
     Links parents;
+    std::vector<JunctionSite> marked, fixed;
     std::vector<std::size_t> routing_lanes;
     for (auto &p : layout.placements) {
       auto &obj = p.object;
@@ -391,10 +358,17 @@ struct Loader::Data {
             warn(e.what());
           }
         }
-        if (definition->deform_approaches)
-          for (auto i = first_approach; i < tile.approaches.size(); ++i)
-            fit_approach(tile, instance, tile.approaches[i], first_path,
-                         first_approach);
+        const JunctionSite site{tile.objects.size() - 1, first_path,
+                                tile.paths.size() - first_path, first_approach,
+                                tile.approaches.size() - first_approach};
+        if (junction_grades && obj.surface &&
+            p.type == Placement::Type::fixed) {
+          if (definition->deform_approaches)
+            marked.push_back(site);
+          else if (site.port_count && site.path_count)
+            fixed.push_back(site);
+        } else if (definition->deform_approaches)
+          fit_junction(tile, site);
       };
 
       if (p.type == Placement::Type::fixed) {
@@ -424,6 +398,9 @@ struct Loader::Data {
         place(parent.transform * anchor * p.orientation);
       }
     }
+    // A marked crossroads can abut a fixed one placed later in the file.
+    if (!marked.empty())
+      fit_junctions(tile, marked, fixed, grade_regions(tile));
     // Some maps separate an elevated carriageway's visible strips
     // and all of its traffic paths into different files. Only the
     // absolute-height helper lanes identify these independent decks.
@@ -445,8 +422,10 @@ struct Loader::Data {
 
 Loader::Loader(const Content &content, const fs::path &map_folder,
                const TerrainMap &map,
-               std::optional<std::chrono::year_month_day> service_date)
-    : data(std::make_unique<Data>(content, map_folder, map, service_date)) {}
+               std::optional<std::chrono::year_month_day> service_date,
+               bool junction_grades)
+    : data(std::make_unique<Data>(content, map_folder, map, service_date,
+                                  junction_grades)) {}
 Loader::~Loader() = default;
 Loader::Loader(Loader &&) noexcept = default;
 Loader &Loader::operator=(Loader &&) noexcept = default;

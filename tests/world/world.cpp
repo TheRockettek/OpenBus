@@ -193,6 +193,8 @@ void test_geometry() {
     CHECK(near(surfaces.sample(-1,1,6)->elevation,5));
     CHECK(!surfaces.sample(-1,10,0));
     CHECK(near(surfaces.sample(-1,-.015f,2)->elevation,1.8f));
+    CHECK(surfaces.sample(-1,1,2)->source==SurfaceSource::Road);
+    CHECK(surfaces.sample(-1,-.015f,2)->source==SurfaceSource::Edge);
     CHECK(!surfaces.sample(-1,-.03f,2));
     CHECK(!surfaces.sample(std::numeric_limits<float>::infinity(),1,2));
     // Equal distance to overlapping decks selects the higher surface, regardless of registration order.
@@ -625,6 +627,132 @@ void test_graded_junction() {
     CHECK(near(tile.paths.back().points.back().y,10.1f));
 }
 
+void test_cross_tile_grade() {
+    Fixture files;
+    write(files.map/"global.cfg","[map]\n0\n0\ntile_0_0.map\n[map]\n0\n1\nnorth.map\n");
+    grid(files.map/"north.map.terrain",60,10);
+    // The helper faces inward, 20 m away. The actual vehicle lane continues
+    // across a 15 mm joint into a 0.9 m higher spline on the next tile.
+    const std::string paths =
+        "[splinehelper]\nSplines\\Test.sli\n0\n0\n70\n180\n0\n0\n"
+        "[path]\n1\n0\n0.1\n0\n0\n50\n0\n0\n0\n3\n0\n0\n";
+    write(files.root/"Scenery/Graded.sco",
+          "[surface]\n[absheight]\n[crossing_heightdeformation]\nunused.o3d\n"+paths);
+    write(files.map/"tile_0_0.map",
+          "[version]\n14\n[terrain]\n[object]\n0\nScenery\\Graded.sco\n20\n100\n250\n10\n0\n0\n0\n0\n");
+    const std::string north = "[version]\n14\n[terrain]\n"
+        "[spline]\n0\nSplines\\Test.sli\n31\n0\n0\n100\n10.9\n0.015\n0\n24\n0\n0\n0\n0\n0\n0\n0\n0\n\n";
+    write(files.map/"north.map", north);
+    auto map=TerrainMap::load(files.map);
+    Content content(files.root);
+    auto load=[&](bool enabled, bool reverse=false) {
+        world::Loader loader(content,files.map,map,{},enabled);
+        if (reverse) (void)loader.load(1);
+        return loader.load(0);
+    };
+    const auto vanilla=load(false);
+    CHECK(vanilla.grades.empty() && near(vanilla.paths[0].points.back().y,10.1f));
+    auto fitted=load(true);
+    CHECK(fitted.warnings.empty() && fitted.grades.size()==1);
+    CHECK(near(fitted.paths[0].points.front(),{101,10.1f,250}));
+    CHECK(near(fitted.paths[0].points.back(),{101,11,300}));
+    CHECK(near(load(true,true).paths[0].points.back(),fitted.paths[0].points.back()));
+    CHECK(fitted.paths[0].index==vanilla.paths[0].index);
+    CHECK(fitted.objects[0].grade_index==1);
+    const auto &grade=fitted.grades.at(fitted.objects[0].grade_index-1);
+    CHECK(near(grade.offset({101,0,275}),.45f));
+    CHECK(near(grade.offset({120,0,300}),0));
+    // Static mesh positions and normals must remain in model space.
+    Mesh mesh;
+    const auto pose=Mat4::translation({100,10,250})*Mat4::scale({-1,2,1});
+    for (float z:{0.f,25.f,50.f})
+        for (float x:{-3.f,3.f})
+            mesh.vertices.push_back({{x,.05f,z},{0,1,0},x,z});
+    mesh.indices={0,1,2,2,1,3,2,3,4,4,3,5};
+    grade.apply(mesh,pose);
+    const auto &v=mesh.vertices[2];
+    CHECK(near(pose.point(v.position),{103,10.55f,275}));
+    CHECK(near(length(v.normal),1) && v.normal.z<-.01f && v.normal.y>.99f);
+    CHECK(v.u==-3 && v.v==25 && mesh.indices.size()==12);
+    CHECK(near(pose.point(mesh.vertices[4].position).z,300.015f));
+    world::SurfaceIndex contact;
+    contact.add(mesh,pose);
+    CHECK(near(contact.sample(101,275,10)->elevation,10.55f));
+    CHECK(near(contact.sample(101,300,10)->elevation,11));
+    auto guarded=grade;
+    CHECK(!guarded.check_deck(contact));
+    CHECK(near(guarded.offset({101,0,300}),0));
+    fitted.add_junction(fitted.objects[0]);
+    CHECK(near(*fitted.road_height(101,275,10),10.55f,.02f));
+
+    // Apply the neighbour's dated edits even before it is streamed.
+    write(files.map/"Chrono/001/Chrono.cfg","[startdate]\n19920601\n");
+    write(files.map/"Chrono/001/north.map","[version]\n14\n[selspline]\n31\n[delete]\n");
+    using namespace std::chrono;
+    CHECK(world::Loader(content,files.map,map,1992y/May/31,true).load(0).grades.size()==1);
+    CHECK(world::Loader(content,files.map,map,1992y/June/1,true).load(0).grades.empty());
+
+    // Stacked roads, a malformed adjacent tile and unmarked junctions
+    // must never trigger an inferred mesh correction.
+    write(files.map/"north.map",north+
+          "[spline]\n0\nSplines\\Test.sli\n32\n0\n0\n100\n20\n0.015\n0\n24\n0\n0\n0\n0\n0\n0\n0\n0\n\n");
+    CHECK(load(true).grades.empty());
+    write(files.map/"north.map","[version]\n14\n[spline]\n0\nMissing.sli\n1\n");
+    CHECK(load(true).grades.empty());
+    write(files.map/"north.map",north);
+    write(files.root/"Scenery/Graded.sco","[surface]\n[absheight]\n"+paths);
+    CHECK(load(true).grades.empty());
+}
+
+void test_adjoining_junctions() {
+    Fixture files;
+    Content content(files.root);
+    const auto map=TerrainMap::load(files.map);
+    const std::string first=
+        "[object]\n0\nScenery\\Ramp.sco\n51\n100\n100\n10\n0\n0\n0\n0\n";
+    const std::string second=
+        "[object]\n0\nScenery\\Fixed.sco\n52\n100\n160\n10.3\n0\n0\n0\n0\n";
+    write(files.root/"Scenery/Ramp.sco",
+          "[surface]\n[absheight]\n[crossing_heightdeformation]\nunused.o3d\n"
+          "[splinehelper]\nSplines\\Test.sli\n0\n0\n50\n0\n0\n0\n"
+          "[path]\n1\n0\n0.1\n0\n0\n50\n0\n0\n0\n2\n0\n0\n"
+          "[path]\n-1\n0\n0.1\n0\n0\n50\n0\n0\n0\n2\n0\n0\n");
+    const std::string fixed="[surface]\n[absheight]\n"
+        "[splinehelper]\nSplines\\Test.sli\n0\n0\n-10\n180\n0\n0\n"
+        "[path]\n1\n-10\n0.1\n0\n0\n20\n0\n0\n0\n2\n0\n0\n";
+    const auto lane="[path]\n-1\n-10\n0.1\n0\n0\n20\n0\n0\n0\n2\n0\n0\n";
+    write(files.root/"Scenery/Fixed.sco",fixed+lane);
+    auto load=[&](bool reverse) {
+        write(files.map/"tile_0_0.map","[version]\n14\n[terrain]\n"+
+              (reverse ? second+first : first+second));
+        return world::Loader(content,files.map,map,{},true).load(0);
+    };
+    for (bool reverse:{false,true}) {
+        auto tile=load(reverse);
+        const auto ramp_index=reverse?1u:0u;
+        CHECK(tile.grades.size()==1 && tile.objects[ramp_index].grade_index==1);
+        CHECK(tile.objects[1-ramp_index].grade_index==0);
+        auto &ramp=tile.paths[reverse?2:0], &flat=tile.paths[reverse?0:2];
+        CHECK(near(ramp.points.front().y,10.1f));
+        CHECK(near(ramp.points.back(),flat.points.front()));
+        CHECK(near(flat.points.back().y,10.4f));
+        CHECK(near(tile.approaches[ramp_index].position.y,10.4f));
+        if (reverse) {
+            // A scenery overlay can compact the placement list. The
+            // surviving grade reference must follow its placement.
+            tile.objects.erase(tile.objects.begin());
+            CHECK(near(tile.grades.at(tile.objects.front().grade_index-1)
+                       .offset({100,0,150}),.3f));
+        }
+    }
+    // One matching lane alone cannot identify a fixed neighbouring junction.
+    write(files.root/"Scenery/Fixed.sco",fixed);
+    CHECK(load(false).grades.empty());
+    write(files.root/"Scenery/Fixed.sco",
+          "[crossing_heightdeformation]\nunused.o3d\n"+fixed+lane);
+    CHECK(load(false).grades.empty());
+}
+
 void test_layout() {
     Fixture files;
     auto map = TerrainMap::load(files.map);
@@ -698,6 +826,7 @@ void test_layout() {
 
 int main() {
     try { test_geometry(); test_layout(); test_accented_references(); test_waiting_areas(); test_rail_detector(); test_graded_junction(); test_junction_pavement();
+          test_cross_tile_grade(); test_adjoining_junctions();
           test_junction_mouth(); test_parallel_lanes();
           test_junction_decks(); test_junction_corners(); test_junction_outlier(); test_bridge_detector(); test_wall_contact(); test_extended_decks(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

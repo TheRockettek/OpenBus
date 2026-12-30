@@ -32,7 +32,7 @@ struct Elevation {
 };
 
 constexpr float cell_size = 8;
-constexpr float contact_margin = .025f;
+constexpr float contact_margin = SurfaceIndex::seam_margin;
 constexpr float limit = 1'000'000;
 constexpr std::uint64_t large = std::uint64_t(1) << 63;
 int cell(float x) { return static_cast<int>(std::floor(x / cell_size)); }
@@ -182,7 +182,8 @@ std::optional<Surface> SurfaceIndex::sample(float x, float z,
           (distance == best && result && h <= result->elevation))
         continue;
       Point3 n = normalized(cross(u, v), {0, 1, 0});
-      result = Surface{h, n.y < 0 ? -n : n};
+      result = Surface{h, n.y < 0 ? -n : n,
+                       outside ? SurfaceSource::Edge : SurfaceSource::Road};
       best = distance;
     }
   }

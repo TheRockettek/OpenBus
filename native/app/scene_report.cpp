@@ -3,6 +3,8 @@
 
 #include "presentation.hpp"
 #include "render/plan.hpp"
+#include "report_json.hpp"
+#include "route_audit.hpp"
 #include "user_files.hpp"
 
 #include <charconv>
@@ -16,42 +18,8 @@ namespace {
 constexpr std::string_view header = R"({"schema":"omsi-native-scene/v1",)";
 constexpr std::size_t row_limit = 100000, report_limit = 128u * 1024u * 1024u;
 
-void quoted(std::ostream &out, std::string_view text) {
-  // Keep authored UTF-8. Malformed filenames are still safe to inspect.
-  bool utf8 = true;
-  try {
-    (void)from_utf8(text);
-  } catch (const std::exception &) {
-    utf8 = false;
-  }
-  constexpr char hex[] = "0123456789abcdef";
-  out << '"';
-  for (char raw : text) {
-    const auto c = static_cast<unsigned char>(raw);
-    if (c == '\\' || c == '"')
-      out << '\\' << raw;
-    else if (c < 32 || (!utf8 && c >= 128))
-      out << "\\u00" << hex[c >> 4] << hex[c & 15];
-    else
-      out << raw;
-  }
-  out << '"';
-}
-
 std::string relative_name(const Session &sim, const fs::path &file) {
-  if (!file.is_absolute())
-    return file.generic_string();
-  const auto local = file.lexically_relative(sim.content.root());
-  if (local.empty() || *local.begin() == "..")
-    return file.filename().string();
-  return local.generic_string();
-}
-std::string local_message(const Session &sim, std::string text) {
-  const auto root = sim.content.root().string();
-  if (!root.empty())
-    for (auto i = text.find(root); i != text.npos; i = text.find(root, i + 6))
-      text.replace(i, root.size(), "<game>");
-  return text;
+  return report_path(sim.content.root(), file);
 }
 void summary(SceneTable &out, const Session &sim, const Presentation &scene,
              const render::Frame &f) {
@@ -251,7 +219,7 @@ void Cell::json(std::ostream &out) const {
   if (literal)
     out << text;
   else
-    quoted(out, std::string_view(text));
+    json_string(out, std::string_view(text));
 }
 void SceneTable::add(std::vector<Cell> row) {
   if (row.size() != columns.size())
@@ -267,7 +235,7 @@ void SceneTable::write(std::ostream &out) const {
   for (auto c : columns) {
     if (!first)
       out << ',';
-    quoted(out, c);
+    json_string(out, c);
     first = false;
   }
   out << "],\"omitted\":" << omitted << ",\"rows\":[";
@@ -357,7 +325,8 @@ SceneTable inspect_table(TableId table, const Session &sim,
                    "parked",  "substitutes", "unresolved"};
     for (const auto &[i, r] : landscape.loaded) {
       const auto &tile = landscape.map.tiles.at(i);
-      out.add({i, tile.x, tile.z, relative_name(sim, tile.filename),
+      out.add({i, tile.x, tile.z,
+               relative_name(sim, platform::path(tile.filename)),
                r.tile.objects.size(), r.tile.paths.size(), r.tile.stops.size(),
                r.tile.surfaces.size(), r.parked, r.substitutes, r.unresolved});
     }
@@ -485,7 +454,7 @@ SceneTable inspect_table(TableId table, const Session &sim,
   case TableId::Issues: {
     out.columns = {"source", "detail", "count"};
     for (const auto &text : landscape.warnings)
-      out.add({"map", local_message(sim, text), 1});
+      out.add({"map", report_message(sim.content.root(), text), 1});
     for (const auto tile : landscape.unavailable)
       out.add({"unavailable tile", tile, 1});
     const auto &miss = bus.machine().unhandled;
@@ -510,6 +479,17 @@ SceneTable inspect_table(TableId table, const Session &sim,
                  m.z, m.position.x, m.position.y, m.position.z});
     }
     break;
+  case TableId::Wheels:
+    out.columns = {"wheel",    "support",  "travel_m",    "load_N", "section",
+                   "axle",     "slip_mps", "elevation_m", "x",      "z",
+                   "normal_x", "normal_y", "normal_z"};
+    for (const auto &w : bus.wheel_contacts()) {
+      out.add({std::to_string(w.axle) + (w.right ? " R" : " L"),
+               surface_name(w.source), w.travel, w.load, w.section, w.axle,
+               w.slip, w.patch.y, w.patch.x, w.patch.z, w.normal.x, w.normal.y,
+               w.normal.z});
+    }
+    break;
   case TableId::Count:
     throw std::out_of_range("invalid inspection category");
   }
@@ -524,7 +504,7 @@ void write_scene_report(const Session &sim, const Presentation &scene,
   verify_output(sim.content, file);
   std::ostringstream out;
   out << header << "\n\"tick\":" << sim.frame << ",\n\"hidden\":";
-  quoted(out, render::layer_names(sim.options.hidden_layers));
+  json_string(out, render::layer_names(sim.options.hidden_layers));
   out << ",\n\"tables\":{";
   for (std::size_t i = 0; i < tables.size(); ++i) {
     if (i)

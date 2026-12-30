@@ -68,32 +68,6 @@ void Dynamics::attach(const std::filesystem::path &file) {
   pin = joints.front().pin;
 }
 
-void Dynamics::balance(float passengers_kg) {
-  // Distribute payload by unladen mass. Resolve the vertical reactions
-  // from the last section forward, including each following pin load.
-  float empty = spec.mass_kg;
-  for (const auto &t : tails)
-    empty += t.spec.mass_kg;
-  total_mass = empty + passengers_kg;
-  const float factor = total_mass / empty;
-  pin_mass = 0;
-  for (std::size_t i = tails.size(); i > 0;) {
-    auto &j = joints[--i];
-    const auto &section = tails[i].spec;
-    const float own = section.mass_kg * factor;
-    j.section_mass = own;
-    const float hitch = section.coupling_front->z;
-    const float rear = i + 1 < tails.size() ? joints[i + 1].pin.z : 0;
-    j.load_mass = (own * hitch + pin_mass * (hitch - rear)) / j.drawbar;
-    if (!std::isfinite(j.load_mass) || j.load_mass <= 0)
-      throw std::runtime_error("trailer axle has no supported load");
-    pin_mass += own - j.load_mass;
-  }
-  mass = spec.mass_kg * factor + pin_mass;
-  if (mass < 50 || !std::isfinite(mass))
-    throw std::runtime_error("trailer lifts the head off its axles");
-}
-
 Dynamics::Projection Dynamics::project_trailer(std::size_t section,
                                                const Mat4 &parent,
                                                const Projection &next) const {
@@ -215,8 +189,10 @@ void Dynamics::align_trailer(float dt, float curvature) {
               yaw_rate * hitch.x;
 
     const float load = 0.5f * j.load_mass * gravity;
-    const float moment =
+    float moment =
         t.speed * yaw_rate * j.load_mass * t.spec.centre_of_mass_height;
+    if (uses_passenger_balance())
+      moment -= gravity * j.lateral_moment;
     const float shift = std::clamp(moment / a.track, -load, load);
     const float yl = left.ground.elevation - (load + shift) / stiffness(left);
     const float yr =

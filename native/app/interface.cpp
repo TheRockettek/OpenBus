@@ -1,6 +1,6 @@
 #include "interface.hpp"
 #include "canvas.hpp"
-#include "hud.hpp"
+#include "hud/hud.hpp"
 #include "pause.hpp"
 
 #include <iomanip>
@@ -179,7 +179,8 @@ std::string tenths(float value) {
 void journey_header(render::Frame &frame, const Session &sim,
                     const Presentation &scene,
                     const vehicle::Equipment &equipment,
-                    std::string_view automatic, bool center_badge) {
+                    std::string_view automatic, bool center_badge,
+                    const Options &layout_options) {
   using Align = render::Overlay::Align;
   const auto &s = sim.state();
   const auto &rt = sim.route;
@@ -201,21 +202,21 @@ void journey_header(render::Frame &frame, const Session &sim,
   // Keep the standard pair together when the cab glass leaves a narrow gap.
   // Independently positioned panels use the same placement as custom labels.
   const auto unchanged = [&](std::string_view kind, int anchor) {
-    const auto &items = sim.options.hud;
+    const auto &items = layout_options.hud;
     const auto it = std::ranges::find(items, kind, &HudItem::kind);
     return it != items.end() && it->visible && !it->free &&
            it->width == it->default_width() &&
            it->height == it->default_height() && it->anchor == anchor &&
            it->x == 0 && it->y == 0 && it->scale == 100;
   };
-  const bool paired = sim.options.hud_avoid_mirrors && unchanged("route", 0) &&
-                      unchanged("status", 2);
+  const bool paired = layout_options.hud_avoid_mirrors &&
+                      unchanged("route", 0) && unchanged("status", 2);
   float x = 0, y = 0, right = 0;
   if (paired) {
     const auto layout = DrivingHeader::fit(
         c.w, c.h, route_height, status_height, glass, center_badge,
-        float(sim.options.hud_padding_x) / c.scale,
-        float(sim.options.hud_padding_y) / c.scale);
+        float(layout_options.hud_padding_x) / c.scale,
+        float(layout_options.hud_padding_y) / c.scale);
     c.scale *= layout.scale;
     x = layout.route_x / layout.scale;
     y = layout.y / layout.scale;
@@ -285,7 +286,7 @@ void journey_header(render::Frame &frame, const Session &sim,
   }
 
   if (!paired)
-    place_hud(frame, sim.options, glass, "route", first,
+    place_hud(frame, layout_options, glass, "route", first,
               {x, y, route_width, route_height});
   const auto clock_start = frame.ui.items.size();
   c.box(right, y, status_width, status_height, theme::hud);
@@ -317,13 +318,14 @@ void journey_header(render::Frame &frame, const Session &sim,
     status(label, equipment.retarder_active ? theme::accent : theme::warning);
   }
   if (!paired)
-    place_hud(frame, sim.options, glass, "status", clock_start,
+    place_hud(frame, layout_options, glass, "status", clock_start,
               {right, y, status_width, status_height});
 }
 
 void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
             const Session &sim, const Presentation &scene,
-            std::string_view automatic, bool center_badge) {
+            std::string_view automatic, bool center_badge,
+            const Options &layout_options) {
   Canvas c(frame, true);
   auto &s = sim.state();
   const auto &rt = sim.route;
@@ -335,9 +337,10 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
       std::to_string(std::lround(std::abs(sim.display_speed(s.speed))));
   const auto &road = rt.road();
   const auto equipment = sim.bus->equipment();
-  const auto map_item =
-      std::ranges::find(sim.options.hud, "minimap", &HudItem::kind);
-  const bool show_map = map_item != sim.options.hud.end() && map_item->visible;
+  const auto map_item = std::ranges::find(
+      layout_options.hud, std::string_view{"minimap"}, &HudItem::kind);
+  const bool show_map =
+      map_item != layout_options.hud.end() && map_item->visible;
   const bool limit =
       road.located && road.speed_limit > 0 && road.speed_limit < 80;
   const bool gate = road.signal_aspect >= 0 && road.signal_distance >= 0 &&
@@ -416,9 +419,10 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
   if (s.indicator_right)
     c.text(x + 284, y + 9, 25, "→", theme::accent);
   const float extra = fallback || gate ? 53.f : 0.f;
-  place_hud(frame, sim.options, glass, "gauges", first,
+  place_hud(frame, layout_options, glass, "gauges", first,
             {x, y - extra, 322, 98 + extra});
-  journey_header(frame, sim, scene, equipment, automatic, center_badge);
+  journey_header(frame, sim, scene, equipment, automatic, center_badge,
+                 layout_options);
   if (show_map) {
     const auto start = frame.ui.items.size();
     const float width = float(map_item->width),
@@ -426,10 +430,10 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
     map.draw(frame, sim, scene, width, height);
     if (limit)
       speed_sign(7, 7);
-    place_hud(frame, sim.options, glass, "minimap", start,
+    place_hud(frame, layout_options, glass, "minimap", start,
               {0, 0, width, height});
   }
-  draw_labels(frame, sim, glass);
+  draw_labels(frame, sim, layout_options, glass);
   std::string hint;
   const auto work = sim.bus->maintenance();
   const auto ignition = sim.bus->ignition();
@@ -483,7 +487,7 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
     c.box((c.w - width) / 2, c.h - 64, width, 42, theme::hud);
     c.text((c.w - width) / 2 + 18, c.h - 54, 15, hint, theme::text, width - 36,
            render::Overlay::Align::Center);
-    place_hud(frame, sim.options, glass, "hints", start,
+    place_hud(frame, layout_options, glass, "hints", start,
               {(c.w - width) / 2, c.h - 64, width, 42});
   }
 }
@@ -718,6 +722,8 @@ Interface::Interface(const Session &s)
     menu = true;
   else if (s.options.sheet == Sheet::Inspector)
     inspector.show();
+  else if (s.options.sheet == Sheet::Wheels)
+    inspector.show(TableId::Wheels);
   else if (s.options.sheet == Sheet::Duties)
     duties.show(s);
   else if (s.options.sheet == Sheet::NewDriver) {
@@ -729,9 +735,11 @@ Interface::Interface(const Session &s)
     drivers.show(s);
   else if (s.options.sheet == Sheet::Save || s.options.sheet == Sheet::Load)
     saves.show(s.content, s.options.sheet == Sheet::Save);
-  else if (s.options.sheet == Sheet::Settings)
+  else if (s.options.sheet == Sheet::Settings) {
     settings.show(s, s.options.settings_tab);
-  else if (s.options.sheet == Sheet::Maintenance)
+    if (s.options.hud_editor)
+      settings.open_editor(s.options.hud_preview);
+  } else if (s.options.sheet == Sheet::Maintenance)
     maintenance.show();
   else if (s.options.sheet == Sheet::Weather)
     atmosphere.show(s);
@@ -985,6 +993,9 @@ void Interface::draw(render::Frame &f, const Session &s,
     return;
   }
   if (settings.open()) {
+    if (const auto *layout = settings.overlay_preview())
+      gauges(f, minimap, hints, s, scene, autodrive ? driver_status : "",
+             lesson.available() || scene.cameras.followed(s), *layout);
     settings.draw(f, s);
     return;
   }
@@ -1028,7 +1039,7 @@ void Interface::draw(render::Frame &f, const Session &s,
   }
   if (s.options.ui && !help) {
     if (aids)
-      gauges(f, minimap, hints, s, scene, automatic, center_badge);
+      gauges(f, minimap, hints, s, scene, automatic, center_badge, s.options);
     else if (s.status_seconds > 0 && !s.status.empty())
       c.text(4, 4, 15, s.status, theme::alert, c.w - 8);
   }

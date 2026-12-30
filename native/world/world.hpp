@@ -41,6 +41,8 @@ struct Instance {
     Point3 box_size{}, box_centre{};
     bool fixed{}, no_collision{}, visual_collision{}, breakaway{}, signal_head{};
     bool depot{}, petrolstation{}, sound{};
+    // Placements can move when an editor overlay hides unrelated scenery.
+    std::uint32_t grade_index{}; // one-based in Tile::grades, zero for Vanilla
 };
 
 struct Rule {
@@ -105,6 +107,22 @@ struct Approach {
     float left{}, right{}, sidewalk_left{}, sidewalk_right{};
 };
 
+class SurfaceIndex;
+
+// A placement-local height field measured from adjoining drivable lanes.
+// Coordinates and offsets are in the owning tile, including adjacent roads.
+struct JunctionGrade {
+    struct Arm {
+        Point3 centre{}, outward{};
+        float left{}, right{}, depth{}, rise{}, slope{}, gap{};
+        Point3 lane_end{};
+    };
+    std::vector<Arm> arms;
+    float offset(Point3 point) const;
+    bool check_deck(const SurfaceIndex& original);
+    void apply(Mesh& mesh, const Mat4& to_tile) const;
+};
+
 // Horizontal spatial index of drivable triangles. A query selects the sheet
 // closest to near_y. Add transformed object meshes after loading their models.
 class SurfaceIndex {
@@ -112,6 +130,7 @@ class SurfaceIndex {
     std::vector<Triangle> triangles;
     std::unordered_map<std::uint64_t,std::vector<std::uint32_t>> cells;
 public:
+    static constexpr float seam_margin = .025f;
     void add(Point3 a, Point3 b, Point3 c);
     void add(const Mesh& mesh, const Mat4& transform = {});
     std::optional<Surface> sample(float x, float z, float near_y = 0) const;
@@ -129,6 +148,7 @@ struct Tile {
     std::vector<GroundLayer> layers;
     std::vector<SignalGroup> signals;
     std::vector<Approach> approaches;
+    std::vector<JunctionGrade> grades;
     std::vector<std::string> warnings;
     SurfaceIndex surfaces;
     std::filesystem::path lightmap, water;
@@ -149,7 +169,8 @@ public:
     // Keep map alive through the loader's lifetime. A loader caches parsed
     // definitions and accesses the lazy terrain cache from its calling thread.
     Loader(const Content& content, const std::filesystem::path& map_folder, const TerrainMap& map,
-           std::optional<std::chrono::year_month_day> service_date = {});
+           std::optional<std::chrono::year_month_day> service_date = {},
+           bool junction_grades = false);
     ~Loader();
     Loader(Loader&&) noexcept;
     Loader& operator=(Loader&&) noexcept;

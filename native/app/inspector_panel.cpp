@@ -21,9 +21,9 @@ std::string display(std::string_view s) {
 }
 } // namespace
 
-void InspectorPanel::show() {
+void InspectorPanel::show(TableId initial) {
   active = true;
-  select(0);
+  select(static_cast<std::size_t>(initial));
 }
 void InspectorPanel::close() {
   active = false;
@@ -172,7 +172,11 @@ void InspectorPanel::draw(render::Frame &f, const Session &s,
            theme::muted, positions[i + 1] - positions[i] - 10);
   }
   if (!n)
-    c.text(x + 267, y + 164, 17, "No entries in this frame.", theme::muted);
+    c.text(x + 267, y + 164, 17,
+           table() == TableId::Wheels && s.state().surface_missing
+               ? "Missing wheel support. No complete axle survey this tick."
+               : "No entries in this frame.",
+           theme::muted);
   for (auto j = first(); j < std::min(n, first() + rows); ++j) {
     const float at = y + top + static_cast<float>(j - first()) * stride;
     const auto focus = j == row();

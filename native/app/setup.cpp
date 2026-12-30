@@ -100,7 +100,8 @@ PreviewMap bake_preview(Content content, fs::path folder, TerrainMap map,
     return result;
   result.center = bounds.center();
   result.span = std::max(100.f, bounds.span() * 1.12f);
-  world::Loader loader(content, folder, map, options.selection.service_date);
+  world::Loader loader(content, folder, map, options.selection.service_date,
+                       options.junction_grades);
   for (Index i = 0; i < map.tiles.size(); ++i) {
     if (stop.stop_requested())
       return {};

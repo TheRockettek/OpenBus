@@ -159,6 +159,7 @@ struct Cabin::Impl {
   std::bitset<8> entry_lanes, exit_lanes;
   bool entry_flags_declared = false;
   std::vector<Rider> riders;
+  std::vector<vehicle::PassengerLoad> loads;
   std::vector<std::string> departures;
   std::vector<std::string> footfalls;
   std::vector<Motion> motions;
@@ -806,7 +807,7 @@ struct Cabin::Impl {
     cooldown = interval;
   }
 
-  void publish(vehicle::Bus &bus) const {
+  void publish(vehicle::Bus &bus) {
     platform.publish(bus, layout, door_numbers);
     for (std::size_t i = 0; i < exit_requests.size(); ++i)
       if (exit_requests[i])
@@ -824,7 +825,15 @@ struct Cabin::Impl {
     auto &host = bus.host();
     host.path_occupants.clear();
     host.seat_occupants.clear();
+    const bool balance = onboard && bus.uses_passenger_balance();
+    if (balance)
+      loads.assign(1 + bus.trailers().size(), {});
     for (const auto &rider : riders) {
+      // Admission and discharge are authoritative, even while the person
+      // is still visible at the fare desk or walking through an exit.
+      if (balance && !rider.alighting && !rider.buying &&
+          rider.section < loads.size())
+        loads[rider.section].add(rider.position);
       if (rider.link != none) {
         const auto &gaps = layout.gangways;
         const auto next =
@@ -839,7 +848,10 @@ struct Cabin::Impl {
         ++host.seat_occupants[static_cast<int>(original)];
       }
     }
-    bus.set_passengers(onboard);
+    if (balance)
+      bus.set_passengers(onboard, loads);
+    else
+      bus.set_passengers(onboard);
   }
 };
 

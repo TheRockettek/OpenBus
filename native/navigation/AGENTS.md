@@ -20,12 +20,14 @@ Preserve service day, direction and stop identity. Validate guide continuity and
 
 - AUTO initializes the selected timetable and HOF sign when taking control. AUTO selects supported climate controls using cabin temperature and humidity and adjusts wipers for current precipitation.
 - When automatic heating assistance is enabled, the session owns heater, temperature, fan and air-conditioning decisions. AUTO retains wiper and defrost control.
+- Keep predictive AUTO clearance opt-in for slow forward turns with rigid buses. Use the actual steering rate, pivot and recent guide demand. Accept only a bounded bias that clears the predicted front corner and traffic check. Retain Vanilla steering in the absence of a clear alternative. Leave manual driving, braking and stop identity unchanged.
 
 ## Work Guidance
 
 ## Verification
 
 - `ctest --preset desktop -R "catalog"`
+- Compare the five Berlin services and both fixed-camera clearance turns with `tests/quality/run.py`. Verify installed replay across a steering correction.
 
 ## Child DOX Index
 

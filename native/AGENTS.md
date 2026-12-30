@@ -10,6 +10,8 @@ Owns native/ and its unlisted descendants.
 
 Keep library code usable without a display. Preserve file layouts, units and diagnostic context. Resolve existing content and sibling-file references through platform canonical paths before validating directory containment.
 
+- A successful `Surface` query carries elevation, normal and a source tag. Use Terrain for a grid, Road for a triangle, Edge for a seam fallback and Other for unclassified providers. The tag is diagnostic and does not influence surface selection.
+
 - Resolve the complete native content path first on both platforms, checking the canonical target against the installation root. Fall back to component-wise case matching when the native lookup misses. Keep timetable basenames and content-selection labels UTF-8 across filesystem boundaries.
 
 - `log.hpp` provides a synchronized severity-filtered diagnostic sink for console and optional file records. Keep structured diagnostic messages separate from machine-readable stdout, and avoid logging within high-frequency rendering and simulation loops.

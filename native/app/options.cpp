@@ -165,6 +165,7 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--load-slot",
         "--trace",
         "--capture",
+        "--capture-initial",
         "--camera",
         "--look-at",
         "--benchmark",
@@ -409,6 +410,16 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.inspect_sky = true;
     else if (k == "--list-weather")
       o.list_weather = true;
+    else if (k == "--tyre-response")
+      o.tyre_response = count(100);
+    else if (k == "--suspension-response")
+      o.suspension_response = count(100);
+    else if (k == "--passenger-balance")
+      o.passenger_balance = count(100);
+    else if (k == "--junction-grades" || k == "--no-junction-grades")
+      o.junction_grades = k == "--junction-grades";
+    else if (k == "--auto-clearance" || k == "--no-auto-clearance")
+      o.auto_clearance = k == "--auto-clearance";
     else if (k == "--collisions")
       o.collisions = true;
     else if (k == "--strict-scripts")
@@ -869,6 +880,8 @@ Options Options::parse(std::span<const std::string_view> args) {
                                                : SettingsTab::Graphics;
       } else if (sheet == "inspector")
         o.sheet = Sheet::Inspector;
+      else if (sheet == "wheels")
+        o.sheet = Sheet::Wheels;
       else if (sheet == "duties")
         o.sheet = Sheet::Duties;
       else if (sheet == "drivers")
@@ -887,7 +900,7 @@ Options Options::parse(std::span<const std::string_view> args) {
             "settings-sound, settings-traffic, "
             "settings-effects, settings-post-effects, save, load, "
             "drivers, "
-            "duties, inspector, actions, labels or pause");
+            "duties, inspector, wheels, actions, labels or pause");
     } else if (k == "--size") {
       auto size = next();
       const auto x = size.find('x');
@@ -918,8 +931,13 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.hidden_layers |= render::parse_layers(next());
     else if (k == "--scene-report")
       o.scene_report = platform::path(next());
-    else if (k == "--capture")
+    else if (k == "--route-audit") {
+      o.route_audit = platform::path(next());
+      o.headless = true;
+    } else if (k == "--capture")
       o.capture = platform::path(next());
+    else if (k == "--capture-initial")
+      o.capture_initial = true;
     else if (k == "--log-file") {
       o.diagnostic_log = platform::path(next());
       if (o.diagnostic_log.empty())
@@ -960,10 +978,11 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.ui = false;
     else if (k == "--driving-aids" || k == "--no-driving-aids")
       o.driving_aids = k == "--driving-aids";
-    else if (k == "--hud-editor") {
+    else if (k == "--hud-editor" || k == "--hud-preview") {
       o.sheet = Sheet::Settings;
       o.settings_tab = SettingsTab::Interface;
       o.hud_editor = true;
+      o.hud_preview = k == "--hud-preview";
     } else if (k == "--route-markers")
       o.route_markers = true;
     else if (k == "--no-standins")
@@ -1029,6 +1048,16 @@ Options Options::parse(std::span<const std::string_view> args) {
     throw std::invalid_argument(
         "choose one of --resume FILE or --load-slot NAME");
   const bool resuming = !o.resume.empty() || !o.load_slot.empty();
+  if (o.specified.contains("--route-audit")) {
+    if (key(platform::utf8(o.route_audit.extension())) != ".json")
+      throw std::invalid_argument("--route-audit requires a .json file");
+    if (o.benchmark.samples || o.benchmark.sweep_seconds || o.menu ||
+        o.sheet != Sheet::None || o.terminal || resuming)
+      throw std::invalid_argument(
+          "--route-audit requires a fresh headless drive");
+    if (o.drive.empty() && !o.demo)
+      o.autodrive = true;
+  }
   if (o.list_saves && (resuming || !o.save.empty() || !o.save_slot.empty()))
     throw std::invalid_argument("--list-saves is a separate operation");
   if (o.benchmark.sweep_seconds &&
@@ -1221,6 +1250,10 @@ Options Options::parse(std::span<const std::string_view> args) {
         "input diagnostics are separate from a desktop session");
   if (o.headless && !o.capture.empty())
     throw std::invalid_argument("capture requires graphics, use --hidden");
+  if (o.capture_initial &&
+      (o.capture.empty() || (o.explicit_frames && o.frames != 1)))
+    throw std::invalid_argument(
+        "--capture-initial requires a single --capture frame");
   if (!o.needs_scene() && (o.menu || o.sheet != Sheet::None || o.terminal))
     throw std::invalid_argument("menus require --inspect-frame or the desktop");
   if (!o.explicit_frames) {
@@ -1571,7 +1604,7 @@ Presentation
                              settings-general, settings-controls, settings-interface,
                              settings-mirrors, settings-sound,
                              settings-traffic, settings-effects, settings-post-effects, save,
-                             load, drivers, duties, inspector, actions, labels or pause
+                             load, drivers, duties, inspector, wheels, actions, labels or pause
   --terminal                 Show the live IBIS or EFAD console and printer
   --list-inputs              Enumerate SDL devices without opening a map
   --monitor-inputs           Print raw axes, buttons and hats for --frames ticks (default 500)
@@ -1591,6 +1624,13 @@ Presentation
   --cloud N --rain N         Coverage and intensity in [0,1]
   --cars N --walkers N       Traffic targets (16,24), also --no-traffic
   --collisions               Enable manual-driving body contacts with scenery and traffic
+  --tyre-response PCT        Load and wet-speed grip response, 0-100 (Vanilla 0)
+  --suspension-response PCT  Spread road input over spring substeps, 0-100 (Vanilla 0)
+  --passenger-balance PCT    Use rider positions for axle loading, 0-100 (Vanilla 0)
+  --junction-grades / --no-junction-grades
+                             Fit marked junctions to adjoining roads (default off)
+  --auto-clearance / --no-auto-clearance
+                             Preview rigid bus front corners in slow AUTO turns (default off)
   --parking N                Fraction of parked vehicle markers used (0.65)
   --buses N                  Scheduled bus target (8, up to 100)
   --traffic-interval N       Road traffic solver interval (1=50 Hz, 2=25 Hz)
@@ -1683,6 +1723,7 @@ Presentation
   --auto-doors                Serve scheduled stops with automatic doors
   --no-driving-aids          Hide the default driving overlay (toggle with F8)
   --hud-editor               Open the driving overlay editor
+  --hud-preview              Preview the full-size overlay in the editor
   --route-markers            Show authored directional arrows in the world
   --minimap-3d --minimap-buildings  Perspective driving map and building blocks
   --baked-minimap            Sample cached top-down road tiles (default Vanilla)
@@ -1710,6 +1751,7 @@ Testing
   --hidden                   Render with a hidden window, 1 tick by default
   --frames N                 Exact 20 ms ticks, exit after N
   --capture OUT.png          Write last render, implies 1 tick unless --frames
+  --capture-initial          Capture the loaded scene before advancing simulation
   --log-file FILE            Append diagnostic records outside the installation
                              Interactive desktop launches default to a user-state log
   --log-level LEVEL          DEBUG, INFO, WARN or ERROR (default INFO)
@@ -1717,6 +1759,8 @@ Testing
   --mouse-drive              Enable mouse steering and pedals. Click to engage, right click to stop
   --autodrive                Follow a mapped service with native vehicle controls
   --verify-trip              Run headless automatic service, return 2 if incomplete
+  --route-audit OUT.json     Inspect wheel support and guide faults during a headless
+                             AUTO, --drive or --demo run. Add --collisions for body checks
   --save FILE                Save the native journey on exit
   --resume FILE              Replay a native save and continue the journey
   --demo                     Deterministic departure, stop and door sequence

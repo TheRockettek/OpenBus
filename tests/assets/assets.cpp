@@ -540,6 +540,23 @@ void mesh_optimization(const Fixture& f) {
 
 void meshes(const Fixture& f) {
     f.put("Art/Model/one.o3d", o3d(1));
+    f.put("Art/Texture/Fence.bmp", bmp());
+    f.put("Art/Texture/Roof.dds", bmp());
+    auto padded = o3d(1);
+    Data unused;
+    for (float x : {std::numeric_limits<float>::quiet_NaN(), 2.3e22f})
+        for (float value : {x, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f})
+            unused.real(value);
+    // Append two unused records before the v1 triangle section.
+    padded[4] = 6;
+    padded.insert(6 + 4 * 32, unused);
+    f.put("Art/Model/padded.o3d", padded);
+    auto single = o3d(1);
+    const auto materials = 6 + 4 * 32 + 3 + 2 * 8;
+    single[materials + 1] = 1;
+    single.erase(materials + 3 + 45 + std::string_view("Grass.bmp").size(),
+                 45 + std::string_view("K\xFC" "bel.tga").size());
+    f.put("Art/Model/single.o3d", single);
     const auto panel = o3d(3, false, false, -1, {"IBISTicket.JPG", .75f}, {"Ticket.jpg"});
     f.put("Art/Model/FareGo/screen.o3d", panel);
     f.put("Art/Model/other.o3d", panel);
@@ -608,6 +625,18 @@ void meshes(const Fixture& f) {
     }
     check(library.mesh("art/model/ONE.o3d") == library.mesh("Art\\Model\\one.o3d"), "shared path alias");
     check(library.texture("Art/Model/one.o3d", "grass.bmp").filename() == "Grass.dds", "DDS preference");
+    check(library.texture("Art/Model/one.o3d", "Fence.tga").filename() == "Fence.bmp" &&
+          library.texture("Art/Model/one.o3d", "Roof.dds.001").filename() == "Roof.dds" &&
+          library.texture("Art/Model/one.o3d", "Roof.dds.bad").empty(), "texture aliases");
+    const auto warnings = library.warnings().size();
+    const auto clean = library.mesh("Art/Model/padded.o3d");
+    check(clean->vertices.size() == 4 && clean->indices == library.mesh("Art/Model/one.o3d")->indices &&
+          library.warnings().size() == warnings, "unused invalid positions preserve all faces quietly");
+    const auto repaired = library.mesh("Art/Model/single.o3d");
+    check(repaired->parts.size() == 1 && repaired->parts.front().material == 0 &&
+          repaired->indices.size() == 6 && library.warnings().size() == warnings + 1 &&
+          library.warnings().back().find("missing slot 1") != std::string::npos,
+          "single-material fallback retains triangles and reports substitution");
     const auto filtered = library.mesh("Art/Model/partly-usable.o3d");
     check(filtered->vertices.size() == 3 && filtered->indices == std::vector<unsigned>{0, 1, 2} &&
           filtered->parts.size() == 1 && filtered->parts[0].material == 0 &&
@@ -1197,7 +1226,8 @@ void parking(const Fixture& f) {
 }
 
 void font_and_standins(const Fixture& f) {
-    f.put("Fonts/sample.oft", "[newfont]\nDemo\nColor.bmp\nAlpha.bmp\n1\n2\n[char]\n \n0\n1\n0\n[char]\nA\n0\n2\n1\n");
+    f.put("Fonts/sample.oft", "[newfont]\nDemo\nColor.bmp\nAlpha.bmp\n1\n2\n[char]\n \n0\n1\n0\n"
+          "[char]\nQ\n0\n73669\n0\n[char]\nA\n0\n2\n1\n");
     f.put("Fonts/partial.oft","[newfont]\nMask Only\nMissing.bmp\nAlpha.bmp\n2\n1\n"
           "[char]\n~\n2\n0\n0\n[char]\nX\n0\n2\n1\n[char]\nY\n0\n2\n10000\n"
           "[char]\n \n1\n4\n0\n");

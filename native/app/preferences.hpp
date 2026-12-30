@@ -16,6 +16,7 @@ struct Preference {
     double get(const Options&) const;
     void set(Options&,double) const;
     bool explicit_value(const Options&) const;
+    bool driving_response() const;
     void change(Options&,int direction) const;
     std::string display(const Options&) const;
 };

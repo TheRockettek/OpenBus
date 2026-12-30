@@ -1,5 +1,5 @@
 # Both vehicle controls and passenger routing use the same authored layout.
-add_library(omsi_vehicle ../passengers/layout.cpp spec.cpp dynamics.cpp articulation.cpp handoff.cpp collision.cpp script_texture.cpp
+add_library(omsi_vehicle ../passengers/layout.cpp spec.cpp dynamics.cpp payload.cpp articulation.cpp handoff.cpp collision.cpp script_texture.cpp
                          feedback.cpp equipment.cpp climate.cpp maintenance.cpp cab.cpp terminal.cpp terminal_start.cpp vehicle.cpp)
 target_link_libraries(omsi_vehicle PUBLIC omsi_script)
 target_compile_options(omsi_vehicle PRIVATE ${openbus_warning_options})
@@ -8,6 +8,10 @@ if(BUILD_TESTING)
     add_executable(vehicle-test ${PROJECT_SOURCE_DIR}/tests/vehicle/vehicle.cpp)
     target_link_libraries(vehicle-test PRIVATE omsi_vehicle)
     add_test(NAME vehicle COMMAND vehicle-test "${PROJECT_SOURCE_DIR}/tests/vehicle/test.bus")
+    add_executable(vehicle-response-test ${PROJECT_SOURCE_DIR}/tests/vehicle/response.cpp)
+    target_link_libraries(vehicle-response-test PRIVATE omsi_vehicle)
+    target_compile_options(vehicle-response-test PRIVATE ${openbus_warning_options})
+    add_test(NAME vehicle-response COMMAND vehicle-response-test "${PROJECT_SOURCE_DIR}/tests/vehicle/test.bus")
     add_executable(vehicle-compat ${PROJECT_SOURCE_DIR}/tests/vehicle/compatibility.cpp)
     target_link_libraries(vehicle-compat PRIVATE omsi_script)
     add_test(NAME vehicle-compat COMMAND vehicle-compat "${CMAKE_CURRENT_BINARY_DIR}")

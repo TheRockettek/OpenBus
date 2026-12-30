@@ -19,6 +19,8 @@ Bound input sizes. Report missing and substituted resources separately. Keep ima
 - Check complete rows before converting uncompressed 24/32-bit BGR images. Respect padded BMP strides, signed row orientation and TGA origins. Interpret an entirely zero alpha channel as opaque only for unmasked 32-bit BI_RGB.
 
 - Decode keyed O3D vertex data using the file header key and option bits before normalizing normals; accept both unencrypted key sentinels.
+- Prune invalid plain O3D positions after reading faces and skin indices. Warn on lost triangles. For a single authored material, report and bind missing slot 1 to slot 0. Keep other index checks strict.
+- Skip individual OFT glyphs with out-of-bounds coordinates while retaining strict header limits. After normal texture lookup misses, try a same-stem BMP for TGA and strip a three-digit exporter suffix from DDS references.
 
 - Decode little-endian words with a single bounds check using unaligned-safe copies. Keep decoded installed images weakly cached. Decode outside the cache mutex and publish under the lock. Reuse model animation/visibility scratch storage under the model mutex, and preserve independent caller-owned pose history for hidden and visible parts.
 

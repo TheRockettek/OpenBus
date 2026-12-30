@@ -90,6 +90,7 @@ Default section order:
 - Keep all advanced graphics effects independently opt-in with strength or quality controls and disabled by default. Compare matching synchronized CPU/GPU workloads with the default and enabled paths.
 - Expose substantial graphics features as opt-in graphics preferences alongside the existing Vanilla path. Preserve native UI composition and authoritative simulation ticks when changing world resolution or presentation cadence.
 - Keep operator screens consistent, readable and functional. Use Dear ImGui for desktop debug viewing. Preserve the Vanilla driving model alongside alternative civilian traffic behavior.
+- Make added driving realism independently opt-in. Preserve original content behavior with the options disabled. Keep the driving overlay editor approachable through presets and pointer controls, with deeper editing and a reversible preview.
 - Build pinned Dear ImGui for built-in desktop diagnostics by default. Keep `OPENBUS_ENABLE_IMGUI=OFF`, headless and alternate-provider builds independent of that dependency. SDL3 owns the native windows, input, audio and Vulkan surfaces.
 
 When the user requests a durable behavior change, record it here or in the relevant child AGENTS.md

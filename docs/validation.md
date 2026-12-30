@@ -29,6 +29,9 @@ The ordinary CTest targets use examples and synthetic fixtures. They do not need
 | `demo-script`, `demo-cli` | The included example runs through both C++ embedding and CLI. The CLI verifies a final count of six | [Counter script](../examples/counter.osc), [C++ host](../examples/console.cpp) |
 | `terrain`, `profile` | Grid decoding and the separate historical comparison profile's file handling using temporary fixtures | [Terrain](../tests/terrain_test.py), [profile](../tests/profile_test.py) |
 | `host`, `help` | Case folding, unsafe or conflicting paths, controls, time, parser error cases, cameras, terrain layers, body geometry and usage text | [Host](../tests/app/core.cpp) |
+| `route-audit` | Synthetic route, wheel surveys, grouped surface events, tile positions, Unicode stop names, protected report paths and incomplete runs | [Route audit](../tests/app/route_audit.py) |
+| `vehicle-response` | Default, intermediate and full grip, suspension and passenger loads, missing surfaces and settled weight | [Response checks](../tests/vehicle/response.cpp) |
+| `hud-editor` | Responsive layout, history, anchored resizing, exact values, text editing, compatibility with older profiles and draft cancellation | [Overlay checks](../tests/app/hud_editor.cpp) |
 | `render-plan` | Cull totals, stable transparent order, mirror recursion avoidance, shadow depth mapping, invalid indices, nonfinite values and resource lifetime | [Planner](../tests/render/contract.cpp) |
 | `display` | Diligent Vulkan projection, depth ties, occlusion, overlay origin, texture replacement, mipmap switching, masks, particles, mirrors, caching, timing and resized readback | [GPU test](../tests/render/display.cpp) |
 | `normals` | Alternate SDL provider, screen-space depth and near/far clipping. Only configured for the normals example | [Software renderer test](../examples/normals/test.cpp) |
@@ -124,6 +127,14 @@ cmp build/validation/direct.omsi build/validation/rejoined.omsi
 In the recorded three-trip run the save at tick 24,000 had 420 seconds left at the first terminal. A continuation to the original final tick, 106,175 with `--collisions` and map demand, produced a byte-identical final journal. The test covers consistency within a version. It does not imply exact reproduction of Windows physics. See [the journal specification](architecture.md#native-journey-format).
 
 Malformed header, shortened input, extra data, conflicting resume options and output-file collisions are tested explicitly. A format reader can accept the syntax of an older journal and still reject a divergent reconstruction. Preserve the original file when investigating an incompatibility.
+
+### Validate optional driving responses
+
+Run the [paired ride cases](../tests/quality/README.md) and inspect the generated `ride.html`. The default and disabled variants must agree exactly on images, wheel surveys and draw counts. Compare enabled and default wheel loads at the same tick. Replaying a busy articulated departure checks the section distribution. A fixed snowy braking sequence checks grip. For junction slopes the D92 crosses the same road seam in all three runs. Compare wheel elevations and inspect the join between the front and rear axles. The installed Berlin test additionally checks the entire fitted 30-stop service with a peak step under 18 cm and peak travel under 35 cm.
+
+The `routes` command in [the quality runner](../tests/quality/README.md) checks five complete Berlin services in Vanilla, with fitted junctions, then with predictive steering added. Open `routes.html` to compare maximum step and travel, see predicted overlaps and open the original audits. The command fails if any service needs review. Use the two clearance scenes in `ride.html` to inspect the front axle at the recorded depot and return ticks. The installed Berlin suite also compares replayed ticks across a junction and through an active steering correction.
+
+To localise a suspect surface, run the [route audit](inspector.md#audit-a-route) and inspect events around the peak tick. Compare the CSV with and without the audit using the same input recording. The observer must leave the trace unchanged. For journey compatibility, resume an older Vanilla checkpoint with the new executable and compare its result against an uninterrupted drive with identical inputs. Also check the reverse direction with new responses disabled.
 
 ## Trace and diagnostics reference
 

@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import csv
+import json
 import math
 from pathlib import Path
 import os
@@ -347,12 +348,24 @@ def test(game, build, out, desktop, berlin):
 
     def trip(name, expected, minimum, maximum, *args):
         trace = out / f"{name}.csv"
-        report = run("--verify-trip", "--trace", trace, *args)
+        audit = out / f"{name}.json"
+        report = run("--verify-trip", "--trace", trace, "--route-audit", audit, *args)
         v = metrics(report, completed=1, parked=1, parking=1, gear="N", served=expected,
                     expected_stops=expected, onboard=0, missing_surface_ticks=0, unhandled=0,
                     fare_pending=0, trip_verification="passed")
         require(minimum < float(v["distance_m"]) < maximum, f"{name} route length")
         require(v["boarded"] == v["alighted"] and int(v["boarded"]) > 0, f"{name} passenger balance")
+        details = json.loads(audit.read_text(encoding="utf-8"))
+        require(details["end_reason"] == "parked" and details["parked"]
+                and details["ticks"] == int(v["ticks"])
+                and details["wheel_samples"] == 4 * details["ticks"]
+                and details["served"] == details["expected"] == expected
+                and not details["omitted_samples"], f"{name} route audit incomplete")
+        visits = details["visits"]
+        require([call["stop"] for call in visits] == list(range(expected))
+                and sum(call["boarded"] for call in visits) == int(v["boarded"])
+                and sum(call["alighted"] for call in visits) == int(v["alighted"])
+                and visits[-1]["onboard"] == 0, f"{name} stop audit inconsistent")
         total = sum(int(v[key]) for key in ("tickets_sold", "passes", "stamped"))
         require(total == int(v["boarded"]) and int(v["fare_mistakes"]) == 0, f"{name} fare balance")
         seen = set()
@@ -388,11 +401,26 @@ def test(game, build, out, desktop, berlin):
 
     trip("Grundorf-76", 8, 1278, 1300)
     trip("Grundorf-return", 7, 1275, 1300, "--trip", 1, "--match-trip")
-    report=run("--verify-trip", "--collisions")
+    report=run("--verify-trip", "--collisions", "--route-audit", out / "collisions.json")
     metrics(report, trip_verification="passed", impacts=0, contact_ticks=0)
     require(int(metrics(report)["collision_boxes"])>15,"collision broad phase")
+    checks = json.loads((out / "collisions.json").read_text(encoding="utf-8"))
+    require(checks["body_checks"] and not checks["guide_issues"] and not checks["events"],
+            "unexpected Grundorf route contact")
     if berlin:
         trip("Berlin-5", 30, 10600, 10750, "--map", "Berlin-Spandau", "--match-trip")
+        fitted = out / "Berlin-5-graded.json"
+        report = run("--verify-trip", "--map", "Berlin-Spandau", "--match-trip",
+                     "--seed", 1, "--junction-grades", "--collisions", "--route-audit", fitted)
+        metrics(report, trip_verification="passed", served=30, onboard=0, parked=1, missing_surface_ticks=0)
+        audit = json.loads(fitted.read_text(encoding="utf-8"))
+        require(audit["junction_grades"] and audit["body_checks"] and not audit["events"]
+                and not audit["guide_issues"] and not audit["omitted_samples"]
+                and audit["max_step_m"] < .18 and audit["max_travel_m"] < .35
+                and audit["wheel_samples"] == 4 * audit["ticks"],
+                "Fitted Berlin line 5 has a step, missing contact or excessive wheel travel")
+        print(f'Berlin-5 fitted maximum step {audit["max_step_m"]:.3f} m, '
+              f'maximum travel {audit["max_travel_m"]:.3f} m', flush=True)
 
     # The 8P bridge link spans disconnected sets of streamed visual tiles.
     # A low drawing range must never truncate the authoritative timetable.
@@ -403,7 +431,9 @@ def test(game, build, out, desktop, berlin):
         if not all((game / path).is_file() for path in (kowloon_bus, kowloon_hof,
                                                        "maps/HK West Kowloon/TTData/8P.ttl")):
             continue
-        report = run("--verify-trip", "--stop-report", "--frames", 90000, "--map", "HK West Kowloon",
+        audit = out / "kowloon.json"
+        report = run("--verify-trip", "--stop-report", "--route-audit", audit,
+                     "--frames", 90000, "--map", "HK West Kowloon",
                      "--bus", kowloon_bus, "--hof", kowloon_hof, *livery,
                      "--schedule", "8P.ttl", "--tour", 1, "--trip", 30,
                      "--spawn", 9, "--time", "13:30", "--range", 250,
@@ -412,6 +442,11 @@ def test(game, build, out, desktop, berlin):
                          onboard=0, missing_surface_ticks=0, moving_open=0)
         require(int(values["boarded"]) > 0 and values["boarded"] == values["alighted"],
                 f"Kowloon 8P passenger balance for {kowloon_bus}")
+        checks = json.loads(audit.read_text(encoding="utf-8"))
+        require(checks["end_reason"] == "frame_limit" and checks["parked"]
+                and len(checks["visits"]) == 5 and not checks["guide_issues"]
+                and not checks["missing_surface_ticks"] and not checks["omitted_samples"],
+                f"Kowloon audit for {kowloon_bus}")
 
     # A booked duty retains its own ID across checkpoints. An older replay,
     # a repeated load and a second process must not duplicate or lose entries.
@@ -461,6 +496,10 @@ def test(game, build, out, desktop, berlin):
     journals = [
         ("through", through, 24000, 46000),
         ("auto", ["--autodrive"], 3100, 6000),
+        ("response", ["--autodrive", "--passenger-factor", 350, "--rain", .7,
+                      "--precipitation", "rain", "--tyre-response", 75,
+                      "--suspension-response", 85, "--passenger-balance", 100,
+                      "--junction-grades"], 6000, 8000),
         ("demo", ["--demo", "--player-script-hz", 50], 316, 700),
         ("script60", ["--demo", "--player-script-hz", 60], 317, 701),
         ("adaptive", ["--demo", "--traffic-model", "adaptive", "--cars", 70,
@@ -476,6 +515,19 @@ def test(game, build, out, desktop, berlin):
         ("drive", ["--drive", ROOT / "tests/app/lamps.drive"], 3, 100),
         ("solid", ["--demo", "--collisions", "--no-standins", "--destination", 107, "--line", "76"], 42, 100),
     ]
+    if berlin:
+        # Save just before the front wheels reach the graded Seegefelder junction.
+        journals.append(("junction", [
+            "--map", "Berlin-Spandau", "--bus", "MAN_SD202/MAN_D92.bus",
+            "--time", "12:00", "--schedule", "none", "--seed", 1,
+            "--place", 2400, 11280, 84, 198.85, 285.498, "--range", 180,
+            "--auto-start-bus", "--no-traffic", "--junction-grades",
+            "--drive", ROOT / "tests/quality/berlin-junction.drive"], 370, 530))
+        # Save during a steering correction, between the 10 Hz predictions.
+        journals.append(("clearance", [
+            "--map", "Berlin-Spandau", "--schedule", "5 & 5N.ttl", "--tour", 0,
+            "--trip", 0, "--trip-count", 2, "--match-trip", "--seed", 1,
+            "--autodrive", "--collisions", "--junction-grades", "--auto-clearance"], 10607, 10800))
     if "Sturm.owt" in weather:
         journals.append(("storm", ["--user-weather", preset, "--wind-from", 35, "--pressure", 1003], 20, 50))
     if "Bodennebel.owt" in weather:
@@ -506,6 +558,19 @@ def test(game, build, out, desktop, berlin):
         first, restored, direct = (out / f"{label}-{n}.omsi" for n in range(3))
         run("--headless", *args, "--frames", cut, "--save", first)
         report = metrics(run("--headless", "--resume", first), ticks=cut)
+        if label == "response":
+            require((report["tyre_response"], report["suspension_response"],
+                     report["passenger_balance"]) == ("75", "85", "100")
+                    and int(report["onboard"]) > 0, "loaded passenger response on replay")
+            lines = first.read_text(encoding="utf-8").splitlines()
+            require(lines[0] == "OMSI_NATIVE_JOURNEY 16" and lines[8] == "0 75 85 100 1 0",
+                    "response journal must preserve lights independently")
+            bad = out / "bad-response.omsi"
+            for invalid in ("0 75 85", "1 101 0 0 0 0", "0 0 0 101 1 0",
+                            "0 0 -1 0 0 0", "0 0 0 0 2 0", "0 0 0 0 0 2"):
+                lines[8] = invalid
+                bad.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                run("--headless", "--resume", bad, status=1)
         if label == "through":
             require(report["service_index"] == "1" and float(report["layover_s"]) > 300,
                     "expected terminal layover")
@@ -514,7 +579,17 @@ def test(game, build, out, desktop, berlin):
         with t.open() as f:
             rows = list(csv.DictReader(f))
         require(len(rows) == end-cut and int(rows[0]["tick"]) == cut, "replay leaked into trace")
-        run("--headless", *args, "--frames", end, "--save", direct)
+        if label in ("junction", "clearance"):
+            require(report["junction_grades"] == "1" and report["auto_clearance"] == str(int(label == "clearance"))
+                    and all(report[k] == "0" for k in
+                    ("tyre_response", "suspension_response", "passenger_balance")),
+                    f"{label} save did not restore its independent driving settings")
+            straight = out / f"{label}-direct.csv"
+            run("--headless", *args, "--frames", end, "--save", direct, "--trace", straight)
+            with straight.open() as f:
+                require(list(csv.DictReader(f))[cut:] == rows, f"{label} changed after resume")
+        else:
+            run("--headless", *args, "--frames", end, "--save", direct)
         require(restored.read_bytes() == direct.read_bytes(), f"{label} diverged after resume")
         require(str(game).encode() not in first.read_bytes(), "absolute content path in save")
         if label == "script60":

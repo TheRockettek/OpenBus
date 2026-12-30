@@ -1,7 +1,7 @@
 #pragma once
 
 #include "content.hpp"
-#include "hud_layout.hpp"
+#include "hud/layout.hpp"
 #include "duty.hpp"
 #include "passengers/demand.hpp"
 #include "render/layers.hpp"
@@ -17,7 +17,7 @@ namespace openbus::editor {class Project;}
 namespace openbus::app {
 namespace fs=std::filesystem;
 enum class View { Cab, Exterior, Passenger, Map, Free };
-enum class Sheet { None, Timetable, Destination, Equipment, Report, Climate, Doors, Weather, Metar, NewDriver, Maintenance, Settings, Save, Load, Drivers, Duties, Inspector, Actions, Labels, Pause };
+enum class Sheet { None, Timetable, Destination, Equipment, Report, Climate, Doors, Weather, Metar, NewDriver, Maintenance, Settings, Save, Load, Drivers, Duties, Inspector, Actions, Labels, Pause, Wheels };
 enum class SettingsTab { General, Controls, Interface, Graphics, Mirrors, Sound, Traffic, Effects, PostEffects };
 enum class SetupPage { Service,Conditions,Situations,Tutorials,Daytime };
 
@@ -65,7 +65,7 @@ struct Options {
     bool dynamic_mirrors=true,stagger_mirrors=true,mipmaps=true;
     HudLayout hud = standard_hud();
     int hud_padding_x=32, hud_padding_y=32;
-    bool hud_avoid_mirrors=true, hud_editor=false;
+    bool hud_avoid_mirrors=true, hud_editor=false, hud_preview=false;
     int anisotropy=8, render_scale=100, ui_scale=100;
     int camera_transition_ms=0, free_camera_speed=9;
     bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false;
@@ -104,6 +104,8 @@ struct Options {
     unsigned ai_script_interval=5,scenery_script_interval=5;
     float ai_script_near=0,scenery_script_near=0;
     unsigned player_script_hz=60; // fixed for the lifetime of a journey
+    unsigned tyre_response=0, suspension_response=0, passenger_balance=0;
+    bool junction_grades=false, auto_clearance=false;
     bool auto_start_bus=false, minimap_3d=false, minimap_buildings=false, baked_minimap=false;
     int speed_units=0; // 0 auto, 1 mph, 2 km/h
     bool auto_metar=false, auto_lights=false, auto_indicators=false, auto_heating=false, auto_interior_lights=false, auto_doors=false;
@@ -175,12 +177,13 @@ struct Options {
     bool demo=false,autodrive=false,list=false,list_liveries=false,help=false,cold=false,menu=false,diagnostics=false,frame_chart=false,verbose=false,standins=true;
     bool list_maps=false,list_buses=false,list_lines=false,match_trip=false;
     bool explicit_time=false,explicit_trip=false,explicit_frames=false,verify_trip=false;
-    bool manual_sales=false,manual=false,inspect_frame=false;
+    bool manual_sales=false,manual=false,inspect_frame=false,capture_initial=false;
     unsigned trip_count=1;
     bool needs_scene() const {return !headless || inspect_frame || benchmark.samples>0;}
+    bool needs_collision_index() const {return collisions || auto_clearance;}
     bool list_layers=false;
     render::LayerMask hidden_layers;
-    fs::path capture,trace,drive,save,resume,scene_report;
+    fs::path capture,trace,drive,save,resume,scene_report,route_audit;
     std::string save_slot,load_slot;
     bool list_saves=false;
     std::shared_ptr<const Checkpoint> checkpoint;

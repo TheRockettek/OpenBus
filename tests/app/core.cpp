@@ -2,7 +2,7 @@
 #include "platform/platform.hpp"
 #include "app/camera.hpp"
 #include "app/metar.hpp"
-#include "app/hud.hpp"
+#include "app/hud/hud.hpp"
 #include "platform/metar.hpp"
 #include "input/mouse.hpp"
 #include "app/displays.hpp"
@@ -15,6 +15,7 @@
 #include "app/journey.hpp"
 #include "app/save_slots.hpp"
 #include "app/map_audit.hpp"
+#include "app/route_audit.hpp"
 #include "app/settings_panel.hpp"
 #include "app/driver_panel.hpp"
 #include "app/preferences.hpp"
@@ -594,7 +595,7 @@ void startup_menu() {
     std::ofstream(w.root/"Vehicles/Playable"/platform::path("Mar\xc3\xa9" "Bay.hof"));
     Content names(w.root);
     const auto maps=map_names(names);
-    check(std::ranges::find(maps,"Mar\xc3\xa9 Bay")!=maps.end(),"UTF-8 map selector names");
+    check(std::ranges::find(maps,"Mar\xc3\xa9 Bay"sv)!=maps.end(),"UTF-8 map selector names");
     options.map="Mar\xc3\xa9 Bay";
     options.bus="Playable/Driver.bus";
     options.schedule="none";
@@ -699,13 +700,39 @@ void setting_profiles() {
     fails([&]{decode_metar("EGLL",sample,now+days(31));},"old METAR");
     check(std::string_view(stations()[nearest_station(51.477,-.461)].code)=="EGLL","nearest station");
     const auto assists=Options::parse(std::to_array<std::string_view>({
-        "--auto-metar","--auto-lights","--auto-indicators","--auto-heating","--auto-interior-lights","--auto-doors"}));
+        "--auto-metar","--auto-lights","--auto-indicators","--auto-heating","--auto-interior-lights","--auto-doors",
+        "--tyre-response","65","--suspension-response","85","--passenger-balance","55","--junction-grades",
+        "--auto-clearance"}));
+    const auto vanilla=Preferences::current(Options{}).encode();
+    check(!vanilla.contains("tyre-response") && !vanilla.contains("suspension-response") &&
+          !vanilla.contains("passenger-balance") && !vanilla.contains("junction-grades") &&
+          !vanilla.contains("auto-clearance"),
+          "older profile readers need no new keys at zero");
+    auto one_response=Options{};
+    one_response.passenger_balance=75;
+    const auto partial=Preferences::current(one_response).encode();
+    check(partial.contains("passenger-balance 75\n") && !partial.contains("tyre-response") &&
+          !partial.contains("suspension-response"),"only enabled response keys are added to profiles");
+    Preferences::current(one_response).save(content,saved);
+    auto reloaded=assists;
+    Preferences::read(saved).apply(reloaded,false);
+    check(!reloaded.tyre_response && !reloaded.suspension_response && reloaded.passenger_balance==75 &&
+          !reloaded.junction_grades && !reloaded.auto_clearance,
+          "omitted response keys restore Vanilla when switching profiles");
     Preferences::current(assists).save(content,saved);
     const auto enabled_assists=Preferences::read(saved);
     auto disabled_assists=Options::parse(std::to_array<std::string_view>({
-        "--no-auto-metar","--no-auto-lights","--no-auto-indicators","--no-auto-heating","--no-auto-interior-lights","--no-auto-doors"}));
+        "--no-auto-metar","--no-auto-lights","--no-auto-indicators","--no-auto-heating","--no-auto-interior-lights","--no-auto-doors",
+        "--tyre-response","0","--no-junction-grades","--no-auto-clearance"}));
     enabled_assists.apply(disabled_assists);
-    for(auto field:{&Options::auto_metar,&Options::auto_lights,&Options::auto_indicators,&Options::auto_heating,&Options::auto_interior_lights,&Options::auto_doors})
+    check(!Options{}.tyre_response && !Options{}.suspension_response && !Options{}.passenger_balance &&
+          enabled_assists.values.tyre_response==65 && disabled_assists.tyre_response==0 &&
+          disabled_assists.passenger_balance==55 && enabled_assists.values.junction_grades &&
+          !Options{}.junction_grades && !disabled_assists.junction_grades &&
+          !Options{}.auto_clearance && enabled_assists.values.auto_clearance &&
+          !disabled_assists.auto_clearance && !assists.collisions && assists.needs_collision_index() &&
+          disabled_assists.suspension_response==85,"independent driving response profile and overrides");
+    for(auto field:{&Options::auto_metar,&Options::auto_lights,&Options::auto_indicators,&Options::auto_heating,&Options::auto_interior_lights,&Options::auto_doors,&Options::auto_clearance})
         check(!(Options{}.*field) && enabled_assists.values.*field && !(disabled_assists.*field),
               "independent default-off assists and CLI precedence");
     auto imperial=Options::parse(std::to_array<std::string_view>({"--speed-units","mph"}));
@@ -744,9 +771,9 @@ void setting_profiles() {
     Preferences::current(enhanced).save(content,saved);
     check(Preferences::read(saved).values.graphics_effects()==enhanced.graphics_effects(),
           "world enhancements preference round trip");
-    const auto threshold=std::ranges::find(preferences(),"smaa-threshold",&Preference::name);
-    const auto bloom_strength=std::ranges::find(preferences(),"bloom",&Preference::name);
-    const auto lod_quality=std::ranges::find(preferences(),"scenery-lod",&Preference::name);
+    const auto threshold=std::ranges::find(preferences(),"smaa-threshold"sv,&Preference::name);
+    const auto bloom_strength=std::ranges::find(preferences(),"bloom"sv,&Preference::name);
+    const auto lod_quality=std::ranges::find(preferences(),"scenery-lod"sv,&Preference::name);
     check(threshold->display(enhanced)=="0.100" && bloom_strength->display(enhanced)=="40 %" &&
           bloom_strength->display(Options{})=="Off" && lod_quality->display(enhanced)=="Balanced" &&
           lod_quality->display(Options{})=="Vanilla","fine-grained graphics settings display");
@@ -1101,6 +1128,19 @@ void parsing() {
         return Options::parse({args.begin(),args.size()});
     };
     check(parse({"--mouse-drive"}).mouse_drive,"mouse command option");
+    const auto route_check=parse({"--route-audit","route.json"});
+    check(route_check.headless && route_check.autodrive && !route_check.verify_trip && !route_check.collisions &&
+          !parse({"--drive","bend.drive","--route-audit","route.json"}).autodrive &&
+          parse({"--sheet","wheels"}).sheet==Sheet::Wheels,"route audit defaults");
+    fails([&]{parse({"--route-audit","report.csv"});},"audit extension");
+    fails([&]{parse({"--tyre-response","101"});},"tyre response range");
+    fails([&]{parse({"--suspension-response","-1"});},"suspension response range");
+    fails([&]{parse({"--passenger-balance","101"});},"passenger balance range");
+    fails([&]{parse({"--route-audit","report.json","--benchmark","12"});},"audited benchmark");
+    const auto initial_capture=parse({"--capture","first.png","--capture-initial"});
+    check(initial_capture.capture_initial && initial_capture.frames==1,"single initial capture");
+    fails([&]{parse({"--capture-initial"});},"initial render needs a capture");
+    fails([&]{parse({"--capture-initial","--capture","a.png","--frames","2"});},"initial capture is one frame");
     for(auto option:{"--headless","--autodrive","--demo"})
         fails([&]{parse({"--mouse-drive",option});},"mouse mode needs a manual desktop");
     fails([&]{parse({"--mouse-drive","--camera","free"});},"mouse view conflict");
@@ -1254,7 +1294,7 @@ void parsing() {
     check(range.mirror_range==65 && range.static_occlusion,"resumed drive keeps presentation controls");
     check(!parse({"--static-occlusion","--no-static-occlusion"}).static_occlusion,
           "explicitly disable static occlusion");
-    const auto distance=std::ranges::find(preferences(),"mirror-range",&Preference::name);
+    const auto distance=std::ranges::find(preferences(),"mirror-range"sv,&Preference::name);
     check(distance!=preferences().end() && distance->page==Page::Display &&
           distance->display(range)=="65 m","mirror range control");
     distance->change(range,-1);
@@ -1757,7 +1797,7 @@ void automatic_contacts() {
         guidance.options.hud={{"brake",0},{"throttle",1},{"clutch",2},{"rpm",3}};
         render::Frame bars;
         bars.width=1920; bars.height=1080;
-        draw_labels(bars,guidance,{});
+        draw_labels(bars,guidance,guidance.options,{});
         check(std::ranges::count_if(bars.ui.items,[](const auto& i){
             return i.kind==render::Overlay::Kind::Box && close(i.h,9.6f);
         })>=4,"pedal and RPM tracks");
@@ -1766,7 +1806,7 @@ void automatic_contacts() {
         guidance.options.hud.front().height=60;
         bars.ui={};
         bars.width=1152; bars.height=675;
-        draw_labels(bars,guidance,{});
+        draw_labels(bars,guidance,guidance.options,{});
         check(std::ranges::any_of(bars.ui.items,[](const auto& i){
             return i.kind==render::Overlay::Kind::Box && close(i.w,260) && close(i.h,20);
         }),"bar dimensions change both the length and thickness of the track");
@@ -1860,8 +1900,8 @@ void automatic_contacts() {
     }
     check(previous_progress>.9f &&
           std::ranges::any_of(phases,[](const auto& phase){return phase.starts_with("Loading tile 1 of ");}) &&
-          std::ranges::find(phases,"Preparing player vehicle")!=phases.end() &&
-          std::ranges::find(phases,"Preparing road traffic and scheduled services")!=phases.end(),
+          std::ranges::find(phases,"Preparing player vehicle"sv)!=phases.end() &&
+          std::ranges::find(phases,"Preparing road traffic and scheduled services"sv)!=phases.end(),
           "map loading reports tile, vehicle and traffic preparation");
     {
         auto assisted=options;
@@ -1942,12 +1982,52 @@ void automatic_contacts() {
         restored.root=w.root;
         restored.resume=assisted.save;
         restored.headless=true;
+        restored.tyre_response=restored.suspension_response=restored.passenger_balance=100;
+        restored.junction_grades=true;
         prepare_resume(restored);
+        check(!restored.tyre_response && !restored.suspension_response && !restored.passenger_balance &&
+              !restored.junction_grades,
+              "legacy journey restores Vanilla");
         Journey replay(restored);
         check(replay.sim.frame==recorded.sim.frame && replay.sim.options.auto_indicators &&
               replay.sim.bus->machine().locals.at("window")==.25f && replay.sim.options.auto_lights && replay.sim.options.auto_heating && replay.sim.options.auto_interior_lights && replay.sim.options.auto_doors &&
               replay.sim.bus->indicator_direction()==0 && recorded.sim.bus->indicator_direction()==0,
               "assist options and indicator cancellation replay deterministically");
+        for(bool lights:{false,true}) {
+            auto ride=options;
+            ride.auto_lights=lights;
+            ride.tyre_response=75;
+            ride.suspension_response=lights ? 100 : 0;
+            ride.passenger_balance=lights ? 0 : 65;
+            ride.junction_grades=!lights;
+            ride.save=saved.root/"ride.omsi";
+            Journey first(ride);
+            first.sim.gear(vehicle::Gear::Drive);
+            first.sim.action(vehicle::Action::ToggleParkingBrake);
+            for(int i=0;i<100;++i) first.step(false,{.throttle=.8f});
+            first.save(ride.save);
+            check(preview_journey(ride.save).version==16,"response save preview");
+            Options resume;
+            resume.root=w.root;
+            resume.headless=true;
+            resume.resume=ride.save;
+            prepare_resume(resume);
+            Journey second(resume);
+            check(resume.auto_lights==lights && resume.tyre_response==75 &&
+                  resume.junction_grades==ride.junction_grades &&
+                  resume.suspension_response==ride.suspension_response &&
+                  resume.passenger_balance==ride.passenger_balance &&
+                  second.sim.selection.vehicle.passenger_balance==ride.passenger_balance &&
+                  second.sim.selection.vehicle.tyre_response==75 &&
+                  second.sim.selection.vehicle.suspension_response==ride.suspension_response,
+                  "response save keeps independent lights and vehicle configuration");
+            for(int i=0;i<25;++i) {
+                first.step(false,{.brake=.6f});
+                second.step(false,{.brake=.6f});
+            }
+            check(first.sim.state().position==second.sim.state().position &&
+                  first.sim.state().speed==second.sim.state().speed,"response replay continuation");
+        }
     }
     {
         const auto family=vehicles/"Preview";
@@ -2135,7 +2215,13 @@ void automatic_contacts() {
     check(sim.gear(vehicle::Gear::Drive) && sim.action(vehicle::Action::ToggleParkingBrake),
           "collision fixture drive controls");
     const vehicle::Controls throttle{.throttle=1};
-    for(int i=0;i<500 && !sim.state().contact;++i) sim.step(throttle);
+    Workspace reports;
+    sim.options.route_audit=reports.root/"route.json";
+    RouteAudit audit(sim);
+    for(int i=0;i<500 && !sim.state().contact;++i) {
+        sim.step(throttle);
+        audit.observe(sim,false);
+    }
     check(sim.state().contact && sim.state().contact->id==1001 &&
           sim.impacts==1 && close(sim.state().speed,0),"manual driving stops at first wall");
     const auto contacts=sim.contact_ticks;
@@ -2143,6 +2229,7 @@ void automatic_contacts() {
     const auto blocked=sim.state().distance;
     for(int i=0;i<500 && sim.state().distance<blocked+spec.size.z+1;++i) {
         sim.step(throttle,true);
+        audit.observe(sim,true);
         check(!sim.state().contact && !sim.state().trailer_contact &&
               sim.state().impact_speed==0 && sim.state().impact_energy==0 &&
               !sim.state().surface_missing,"AUTO clears contact and retains surface sampling");
@@ -2152,6 +2239,13 @@ void automatic_contacts() {
           sim.bus->machine().locals["impacts"]==script_impacts &&
           sim.options.collisions && sim.landscape.collision.stats().boxes==1,
           "AUTO passes the wall without contact, impact or preference changes");
+    audit.write(sim,"test",false,"frame_limit");
+    {
+        std::ifstream file(sim.options.route_audit);
+        const std::string report{std::istreambuf_iterator<char>(file),{}};
+        check(report.contains("\"kind\":\"contact_mps\"") && report.contains("\"kind\":\"auto_overlap\"") &&
+              report.contains("\"object\":1001"),"audit observes manual and AUTO wall crossings");
+    }
     wall(1002);
     for(int i=0;i<500 && !sim.state().contact;++i) sim.step(throttle);
     check(sim.state().contact && sim.state().contact->id==1002 &&

@@ -12,9 +12,12 @@ struct Point3 {
     float x, y, z;
     bool operator==(const Point3&) const = default;
 };
+// Edge is an accepted contact just outside a mesh triangle at a seam.
+enum class SurfaceSource { Other, Terrain, Road, Edge };
 struct Surface {
     float elevation;
     Point3 normal;
+    SurfaceSource source = SurfaceSource::Other;
 };
 
 // The file is a northward sequence of rows. The executable transposes

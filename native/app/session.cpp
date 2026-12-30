@@ -154,10 +154,10 @@ Session::Session(Options o, Progress progress)
                                 options.controls == "omsi"
                             ? default_config_file("controls.conf")
                             : options.controls;
-  for (const auto &file :
-       {options.capture, options.trace, options.scene_report, options.save,
-        options.logbook, options.export_weather, options.export_settings,
-        options.benchmark.csv, options.benchmark.report}) {
+  for (const auto &file : {options.capture, options.trace, options.scene_report,
+                           options.route_audit, options.save, options.logbook,
+                           options.export_weather, options.export_settings,
+                           options.benchmark.csv, options.benchmark.report}) {
     if (file.empty())
       continue;
     verify_output(content, file);
@@ -246,6 +246,9 @@ Session::Session(Options o, Progress progress)
   };
   config.repair_time_min = landscape.repair_time_min;
   config.wear_lifespan = options.wear_lifespan;
+  config.tyre_response = options.tyre_response;
+  config.suspension_response = options.suspension_response;
+  config.passenger_balance = options.passenger_balance;
   config.surface = [this](float x, float z) { return landscape.sample(x, z); };
   if (options.collisions) {
     config.collision_query =
@@ -1167,7 +1170,7 @@ void Session::finish() const {
               << " transmission_gear=" << s.transmission_gear
               << " clutch=" << s.clutch << '\n';
   }
-  if (options.collisions) {
+  if (options.needs_collision_index()) {
     const auto stats = landscape.collision.stats();
     std::cout << "collision_boxes=" << stats.boxes
               << " collision_meshes=" << stats.meshes
@@ -1224,6 +1227,11 @@ void Session::finish() const {
     std::cout << "timetable_project=" << timetable->project_id << '\n';
   const auto service = bus->maintenance();
   std::cout << "wear_lifespan=" << options.wear_lifespan
+            << " tyre_response=" << options.tyre_response
+            << " suspension_response=" << options.suspension_response
+            << " passenger_balance=" << options.passenger_balance
+            << " junction_grades=" << options.junction_grades
+            << " auto_clearance=" << options.auto_clearance
             << " fuel_available=" << service.fuel
             << " tank_l=" << service.capacity << " fuel_l=" << service.litres
             << " fuel_fraction=" << service.fraction

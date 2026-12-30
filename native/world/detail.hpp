@@ -80,6 +80,32 @@ struct SplineDefinition {
     bool editor_only{};
 };
 
+// Keep only the endpoints for cross-tile grade matching. No neighbouring
+// meshes, models or terrain need to be loaded or retained.
+struct RoadEnd {
+    Point3 centre{}, outward{};
+    float left{}, right{}, slope{};
+    std::vector<Point3> lanes;
+    bool junction{};
+};
+struct GradeRegion {
+    Point3 origin{};
+    std::span<const RoadEnd> roads;
+};
+void collect_road_ends(std::vector<RoadEnd>&, const Spline&, const SplineDefinition&);
+struct JunctionSite {
+    std::size_t placement, first_path, path_count, first_port, port_count;
+    std::span<Path> paths(Tile& tile) const {
+        return std::span(tile.paths).subspan(first_path, path_count);
+    }
+    std::span<Approach> ports(Tile& tile) const {
+        return std::span(tile.approaches).subspan(first_port, port_count);
+    }
+};
+void fit_junction(Tile&, const JunctionSite&, std::span<const GradeRegion> regions = {});
+void fit_junctions(Tile&, std::span<const JunctionSite> marked,
+                   std::span<const JunctionSite> fixed, std::vector<GradeRegion> regions);
+
 Layout read_layout(const fs::path& file, Tile& tile);
 SplineDefinition read_spline(const Content& content, const fs::path& file);
 ObjectDefinition read_object(const Content& content, const fs::path& file);

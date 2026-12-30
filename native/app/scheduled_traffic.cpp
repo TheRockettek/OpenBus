@@ -1185,7 +1185,8 @@ struct Atlas {
   Atlas(const Content &content, const fs::path &folder, const Options &o,
         Index reference)
       : map(TerrainMap::load(folder)),
-        loader(content, folder, map, o.selection.service_date) {
+        loader(content, folder, map, o.selection.service_date,
+               o.junction_grades) {
     if (o.project)
       o.project->apply(map, folder);
     require_duty(reference < map.tiles.size(), "unknown route reference tile");

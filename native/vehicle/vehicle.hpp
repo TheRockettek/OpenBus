@@ -47,6 +47,9 @@ enum class Action {
     ToggleInteriorLights, NextStop, PreviousStop
 };
 
+// Normalized steering rate per second, shared with the AUTO path preview.
+float steering_rate(float speed, float actual, float requested);
+
 struct Controls {
     float throttle = 0;        // [0,1]
     float brake = 0;           // [0,1]
@@ -189,6 +192,28 @@ struct Trailer {
     Mat4 transform() const;
 };
 
+// Last complete survey, in script axle order (left then right). Travel is
+// the raw spring displacement before the animation channel clamps it.
+struct WheelContact {
+    std::size_t section{}, axle{};
+    bool right{};
+    Point3 patch{}, normal{};
+    SurfaceSource source{};
+    float travel{}, load{}, slip{}; // metres, newtons, metres per second
+};
+
+// One entry per body, from the head to the last attached section. Only
+// admitted riders count. Positions use the local axes of their current body.
+struct PassengerLoad {
+    unsigned count{};
+    float sum_x{}, sum_z{};
+    void add(Point3 position) {
+        ++count;
+        sum_x += position.x;
+        sum_z += position.z;
+    }
+};
+
 struct Config {
     std::filesystem::path bus, parent, depot, schedule, tickets, fonts;
     std::string number = "3899";
@@ -222,6 +247,8 @@ struct Config {
     std::vector<Mat4> approach{};
     // Saved dashboard inputs. Journey distance and elapsed time start at zero.
     CabInstruments instruments{};
+    // Independent experimental responses, in percent. Zero is Vanilla.
+    unsigned tyre_response = 0, suspension_response = 0, passenger_balance = 0;
 };
 
 struct State {
@@ -273,6 +300,8 @@ public:
     const State& state() const;
     const Trailer* trailer() const; // nullptr for a rigid bus
     std::span<const Trailer> trailers() const; // ordered from the head toward the rear
+    // No stale contacts are returned while a survey is incomplete.
+    std::vector<WheelContact> wheel_contacts() const;
     const Program& program() const;
     Machine& machine();
     const Machine& machine() const;
@@ -324,7 +353,8 @@ public:
     void clear_schedule(); // detach the timetable and retain the active destination sign
     void set_service(const Text& line,const Text& target,const Text& profile,
                      std::optional<std::size_t> leg={}, std::optional<std::size_t> first={});
-    void set_passengers(unsigned count);
+    bool uses_passenger_balance() const;
+    void set_passengers(unsigned count, std::span<const PassengerLoad> sections = {});
     bool set_sign(std::string_view line, int terminus_code, bool target_only=false);
 
 private:

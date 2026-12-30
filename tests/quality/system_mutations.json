@@ -11,20 +11,134 @@
       [
         "platform-no-replace",
         "native/platform/platform.cpp",
-        "publish(staged, destination, replace);",
-        "publish(staged, destination, true);"
+        "publish_checked(staged, destination, replace, before_publish);",
+        "publish_checked(staged, destination, true, before_publish);"
       ],
       [
         "platform-skip-validation",
         "native/platform/platform.cpp",
-        "if (before_publish)\n      before_publish();",
-        "if (false && before_publish)\n      before_publish();"
+        "if (validate)\n    validate();",
+        "if (false && validate)\n    validate();"
+      ],
+      [
+        "platform-omit-revalidation",
+        "native/platform/platform.cpp",
+        "Sleep(delay);\n    validate();",
+        "Sleep(delay);",
+        ["win32"]
+      ],
+      [
+        "platform-drop-reader-retry",
+        "native/platform/platform.cpp",
+        "delay > 64 ||",
+        "delay > 0 ||",
+        ["win32"]
       ],
       [
         "platform-path-containment",
         "native/platform/platform.cpp",
         "return std::mismatch(root.begin(), root.end(), candidate.begin(),\n                       candidate.end(), equal_part)\n             .first == root.end();",
         "return candidate.generic_string().starts_with(root.generic_string());"
+      ]
+    ]
+  },
+  {
+    "domain": "vehicle-response",
+    "targets": ["vehicle-response-test"],
+    "tests": ["vehicle-response"],
+    "mutations": [
+      [
+        "response-skip-load",
+        "native/vehicle/dynamics.cpp",
+        "available *= 1 - .1f * tyre_response * transfer;",
+        "available *= 1 - 0.f * tyre_response * transfer;"
+      ],
+      [
+        "response-reverse-weather",
+        "native/vehicle/dynamics.cpp",
+        "const float loss = value >= 2 ? .15f : .25f;",
+        "const float loss = value >= 2 ? .25f : .15f;"
+      ],
+      [
+        "response-skip-suspension",
+        "native/vehicle/dynamics.cpp",
+        "if (suspension_response > 0)",
+        "if (false && suspension_response > 0)"
+      ],
+      [
+        "response-ignore-passenger-weight",
+        "native/vehicle/payload.cpp",
+        "const float kg = passenger_kg * strength;",
+        "const float kg = 0;"
+      ],
+      [
+        "response-reverse-passenger-roll",
+        "native/vehicle/dynamics.cpp",
+        "roll_moment -= gravity * payload_x;",
+        "roll_moment += gravity * payload_x;"
+      ]
+    ]
+  },
+  {
+    "domain": "cabin-balance",
+    "targets": ["passengers-test"],
+    "tests": ["passengers"],
+    "mutations": [
+      [
+        "cabin-force-head-section",
+        "native/passengers/passenger.cpp",
+        "loads[rider.section].add(rider.position);",
+        "loads[0].add(rider.position);"
+      ]
+    ]
+  },
+  {
+    "domain": "hud-editor",
+    "targets": ["hud-editor-test"],
+    "tests": ["hud-editor"],
+    "mutations": [
+      [
+        "editor-retain-redo",
+        "native/app/hud/editor.cpp",
+        "future.clear();",
+        "/* stale history */"
+      ],
+      [
+        "editor-invert-resize",
+        "native/app/hud/editor.cpp",
+        "anchor == 1 ? 2 : -1;",
+        "anchor == 1 ? 2 : 1;"
+      ],
+      [
+        "editor-ignore-alignment",
+        "native/app/hud/editor.cpp",
+        "item.alignment = i;",
+        "item.alignment = 0;"
+      ],
+      [
+        "editor-accept-small-map",
+        "native/app/hud/editor.cpp",
+        "v < minimum || v > maximum",
+        "v > maximum"
+      ]
+    ]
+  },
+  {
+    "domain": "route-audit",
+    "targets": ["omsi-native"],
+    "tests": ["route-audit"],
+    "mutations": [
+      [
+        "audit-split-events",
+        "native/app/route_audit.cpp",
+        "if (event.last + 1 == frame)",
+        "if (event.last == frame)"
+      ],
+      [
+        "audit-skip-right",
+        "native/app/route_audit.cpp",
+        "if (wheel.right)",
+        "if (false && wheel.right)"
       ]
     ]
   },
@@ -238,6 +352,30 @@
       "chrono"
     ],
     "mutations": [
+      [
+        "junction-ignore-neighbours",
+        "native/world/loader.cpp",
+        "regions.push_back({origins[i], road_ends(i, tile)});",
+        "if (i == tile.index) regions.push_back({origins[i], road_ends(i, tile)});"
+      ],
+      [
+        "junction-leave-flat-mesh",
+        "native/world/junction_grades.cpp",
+        "v.position += up * offset(p);",
+        "v.position += up * 0.f;"
+      ],
+      [
+        "junction-reuse-graded-deck",
+        "native/world/junction_grades.cpp",
+        "if (!deck || std::abs(deck->elevation - p.y) > .05f)",
+        "if (!deck)"
+      ],
+      [
+        "junction-ignore-fixed-arm",
+        "native/world/junction_grades.cpp",
+        "if (!neighbours.empty())",
+        "if (false && !neighbours.empty())"
+      ],
       [
         "chrono-ignore-removal",
         "native/world/chrono.cpp",
@@ -726,6 +864,30 @@
       "catalog"
     ],
     "mutations": [
+      [
+        "clearance-no-turn",
+        "native/navigation/clearance.cpp",
+        "return input - target;",
+        "return 0;"
+      ],
+      [
+        "clearance-wrong-side",
+        "native/navigation/clearance.cpp",
+        "std::clamp(target - std::copysign(amount, side), -1.f, 1.f);",
+        "std::clamp(target + std::copysign(amount, side), -1.f, 1.f);"
+      ],
+      [
+        "clearance-no-escape-check",
+        "native/navigation/clearance.cpp",
+        "if (trial.hit)",
+        "if (false && trial.hit)"
+      ],
+      [
+        "clearance-ignore-steering-trend",
+        "native/navigation/clearance.cpp",
+        "trend = std::clamp(trend, -1.f, 1.f);",
+        "trend = 0;"
+      ],
       [
         "calendar-ignore-holidays",
         "native/navigation/service_day.hpp",

@@ -10,6 +10,12 @@ Owns native/vehicle/ and its unlisted descendants.
 
 Keep section-local coordinates and callback stack effects explicit. Test cold and running states.
 
+- Share the normalized steering rate between fixed-tick dynamics and the navigation preview. Dynamics owns the actual steering state.
+
+- Publish wheel contacts from the last complete survey in script axle order, left then right, with patch coordinates, support, raw travel, load and slip. Clear the view on a missing survey. Preserve head and attached body identities.
+- Tyre response, suspension response and passenger balance are independent 0–100 percentages, default zero. Retain the Vanilla grip and spring path at zero. Interpolate spring input only between consecutive surfaces and clear history after placement or loss of contact.
+- `payload.cpp` owns the 75 kg rider mass, section reactions and local first moments. Keep gross mass independent of rider position. Use centred weights if the cabin is absent, incomplete or cannot be supported. Verify both static and dynamic equilibrium.
+
 - Driving assists use the latched indicator and hazard switch state, and authored passenger light and window controls. Pulse supported switches only when the requested state differs, in deterministic order; unsupported controls remain untouched.
 
 - Initialise the Road-hog123 Powerblind input to its idle value and dispatch its authored target-selection trigger. Use the ICU400 HOF display indices independently of the advertised line.
@@ -31,7 +37,7 @@ Keep section-local coordinates and callback stack effects explicit. Test cold an
 
 ## Verification
 
-- `ctest --preset desktop -R vehicle`
+- `ctest --preset desktop -R "vehicle|passengers"`
 
 ## Child DOX Index
 

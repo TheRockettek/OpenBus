@@ -322,6 +322,16 @@ steer = clamp(requested curvature / max(0.001, Spec.max_curvature), -1, 1)
 
 Positive steering turns right. The bus model slews the steering wheel and limits actual lateral acceleration according to wheel contact and grip. The controller cannot instantaneously impose a pose or yaw rate.
 
+### Predictive AUTO clearance
+
+Choose **General → AUTO clearance → Predictive** for the next journey or pass `--auto-clearance`. Use `--no-auto-clearance` for Vanilla. The setting prepares the scenery collision index independently of Solid contacts. It leaves manual contacts and the usual AUTO braking, door and service rules alone.
+
+[The corner preview](../native/navigation/clearance.cpp) checks rigid buses in forward turns at 0.5–6 m/s. At 10 Hz it follows the actual steering pivot and rate limit through five short swept segments. The preview covers up to 1.25 seconds or 5 m, whichever is shorter. It extrapolates the change in the uncorrected steering command for at most half a second so the driver can unwind the wheel on the way into a stop.
+
+The forecast adds 15 cm on each side and 5 cm at each end. It leaves the bottom 25 cm out of the steering decision to avoid turning away from low kerbs. If a front corner would meet fixed scenery, the driver tests successively larger offsets away from it up to 36% of the steering range. The first clear path also has to pass a sweep against the current traffic forecast. If none passes, AUTO retains its normal steering. This short view assumes constant speed and road attitude. It excludes articulated buses and cannot guarantee clearance for every protruding mirror, sign or moving object.
+
+To check the result, run the [Berlin service comparisons](../tests/quality/README.md#L126). The [route audit](inspector.md#audit-a-route) independently checks the full body along the movement that actually happened. At the depot and return stops, inspect both the body warnings and the fixed-camera ride comparisons.
+
 ### Speed and braking
 
 The initial target speed is 11.5 m/s. The controller samples upcoming bends in 1.25 m steps out to 65 m. At each sample it forms chord vectors from two metres behind to the sample and from the sample to two metres ahead. The magnitude of the direction change divided by mean chord length estimates curvature. A nominal lateral acceleration of 1.45 m/s² gives the local corner limit `sqrt(1.45 / max(0.001, curvature))`. The preview anticipates the vehicle's front overhang and steering response.

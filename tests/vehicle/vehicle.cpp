@@ -808,6 +808,10 @@ void articulated_chain(Config config) {
     const auto& state=bus.state();
     const auto tails=bus.trailers();
     check(tails.size()==2 && &tails[0]==bus.trailer(),"two-joint exposure");
+    const auto patches=bus.wheel_contacts();
+    check(patches.size()==2*(bus.spec().axles.size()+tails.size()) &&
+          patches.back().section==2 && patches.back().right &&
+          patches[patches.size()-3].section==1,"trailer contact order");
     auto aligned=[&] {
         auto pose=state.transform();
         auto spec=&bus.spec();
@@ -969,6 +973,17 @@ void terrain(Config config) {
     near(s.position.y, 30-5000*9.81/400000);
     near(s.pitch, 0.1);
     near(s.roll, -0.03);
+    const auto patches=a.wheel_contacts();
+    check(patches.size()==4 && !patches.front().right && patches[1].right &&
+          patches[2].axle==1,"both sides of every axle");
+    float support=0;
+    for(const auto& wheel:patches) {
+        near(wheel.patch.y,30+.1f*wheel.patch.z-.03f*wheel.patch.x);
+        near(length(wheel.normal),1);
+        near(wheel.travel,-5000*9.81/400000);
+        support+=wheel.load;
+    }
+    near(support,5000*9.81,1);
     a.step(1, {});
     near(s.speed, 0);
     a.command(Action::ToggleParkingBrake);
@@ -978,11 +993,13 @@ void terrain(Config config) {
     available = false;
     a.step(1, {});
     check(s.surface_missing, "missing surface flag");
+    check(a.wheel_contacts().empty(),"no stale contacts during a failed survey");
     near(s.position.z, last.z);
     near(s.speed, 0);
     available = true;
     a.step(1, {});
     check(!s.surface_missing && s.speed < 0, "surface recovery");
+    check(a.wheel_contacts().size()==4,"complete contact survey restored");
     a.set_surface([](float, float) {return Surface{std::numeric_limits<float>::quiet_NaN(), {}};});
     check(s.surface_missing, "invalid elevation");
     a.set_surface({});

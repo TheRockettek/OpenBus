@@ -80,8 +80,9 @@ fs::path find_texture(const Content &content, fs::path directory,
     return {};
   auto dds = file;
   dds.replace_extension(".dds");
-  const auto find = [&](const fs::path &base) {
-    for (const auto &pick : {dds, file}) {
+  const auto search = [&](const fs::path &base,
+                          std::initializer_list<fs::path> names) {
+    for (const auto &pick : names) {
       std::error_code ec;
       const auto result = content.find(base, pick);
       if (!result.empty() && fs::is_regular_file(result, ec))
@@ -99,16 +100,29 @@ fs::path find_texture(const Content &content, fs::path directory,
       break;
     }
   }
-  if (auto t = find(owner / "Texture"); !t.empty())
-    return t;
-  if (auto t = find(directory); !t.empty())
-    return t;
-  if (owner != directory) {
-    if (auto t = find(directory / "Texture"); !t.empty())
+  const auto find = [&](std::initializer_list<fs::path> names) {
+    if (auto t = search(owner / "Texture", names); !t.empty())
       return t;
-  }
-  if (owner != content.root())
-    return find(content.root() / "Texture");
+    if (auto t = search(directory, names); !t.empty())
+      return t;
+    if (owner != directory) {
+      if (auto t = search(directory / "Texture", names); !t.empty())
+        return t;
+    }
+    if (owner != content.root())
+      return search(content.root() / "Texture", names);
+    return fs::path{};
+  };
+  if (auto t = find({dds, file}); !t.empty())
+    return t;
+  // Try exporter aliases only after all ordinary locations miss.
+  const auto ext = key(platform::utf8(file.extension()));
+  if (ext == ".tga")
+    return find({file.replace_extension(".bmp")});
+  if (ext.size() == 4 && ext.front() == '.' &&
+      ext.find_first_not_of("0123456789", 1) == std::string::npos &&
+      key(platform::utf8(file.stem().extension())) == ".dds")
+    return find({file.replace_extension()});
   return {};
 }
 } // namespace
@@ -205,7 +219,11 @@ Geometry Cache::mesh(const fs::path &path) {
       imported = read_x(path);
     else
       throw std::runtime_error("unsupported mesh type");
-    if (imported.removed_vertices)
+    if (imported.fallback_faces)
+      warn(path.string() + ": used sole O3D material for " +
+           std::to_string(imported.fallback_faces) +
+           " faces referencing missing slot 1");
+    if (imported.removed_faces)
       warn(path.string() + ": omitted " +
            std::to_string(imported.removed_vertices) +
            " out-of-range O3D vertices and " +

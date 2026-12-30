@@ -9,7 +9,8 @@ TOP.update({"build.bat", "build-trace.bat", "build-benchmark.bat",
             "windows_build_parallel.bat", "windows_clang_env.bat"})
 FIXTURES = {
     "tests/quality/data.json", "tests/quality/mutations.json", "tests/quality/render_mutations.json", "tests/quality/system_mutations.json", "tests/quality/scenarios.json",
-    "tests/quality/README.md", "tests/quality/AGENTS.md",
+    "tests/quality/README.md", "tests/quality/AGENTS.md", "tests/quality/overlay.omsp",
+    "tests/world/porto108.drive", "tests/quality/snow-braking.drive", "tests/quality/berlin-junction.drive",
     "examples/coupling.drive", "examples/counter.osc", "examples/climate.drive", "examples/maintenance.drive", "examples/doors.drive", "examples/manual.drive", "examples/terminal.drive", "examples/wheel.controls", "tests/app/lamps.drive",
     "tests/passengers/cabin.cfg", "tests/passengers/curve.cfg", "tests/passengers/fixture.bus", "tests/passengers/head.cfg",
     "tests/passengers/middle.cfg", "tests/passengers/paths.cfg", "tests/passengers/rear.cfg",

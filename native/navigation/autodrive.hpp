@@ -4,6 +4,12 @@
 
 namespace openbus::navigation {
 
+// Return a bounded steering bias only if the predicted corner has a clear
+// alternative. The authoritative movement and collision queries stay unchanged.
+float corner_clearance(const world::CollisionIndex &, const world::Traffic *,
+                       const vehicle::Spec &, const vehicle::State &, float target,
+                       float trend);
+
 struct BerthAim {
     Point3 point;
     float alignment{};
@@ -30,6 +36,8 @@ private:
     std::string message;
     std::optional<Point3> amber_stop;
     float timer{}, retry{}, progress{}, filtered_brake{};
+    float steering_bias{}, preview_elapsed{};
+    std::optional<float> previous_target;
     float previous_front{}, previous_rear{};
     float shift_hold{},shift_lock{}, climate_timer{};
     int shift_target{};

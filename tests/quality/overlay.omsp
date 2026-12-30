@@ -1,0 +1,9 @@
+OMSI_NATIVE_SETTINGS 1
+driving-aids 1
+hud-layout 6
+hud-item label 1 0 0 100 220 1 85 1 0 "{speed}   {gear}" 46 23 1
+hud-item label 0 0 0 100 300 0 90 1 0 "{line}     {stop}    {distance}" 50 18 0
+hud-item label 2 0 0 100 270 2 90 1 0 "{time}    {passengers}/{capacity}" 50 18 2
+hud-item label 7 0 0 100 210 3 85 1 0 "{doors}" 42 17 1
+hud-item rpm 6 0 0 100 240 2 85 1 0 "{rpm} rpm" 46
+hud-item minimap 8 0 0 100 224 0 85 1 0 "" 160

@@ -478,7 +478,7 @@ The stock D92 specification gives 10,930 kg, a 5.8 m wheelbase, 0.94 m tyre diam
 
 At placement the solver computes the weighted least-squares support plane whose springs balance the bus weight and produce zero net roll and pitch moments. A patch at local coordinates `x, z` has suspension travel `u = body_y + x × roll + z × pitch − surface_y` in the small-angle approximation. During motion the solver advances four spring and damper substeps per tick. A patch supplies `clamp(−k × u − c × du/dt, 0, maximum_force)`. Script `axle_springfactor` multiplies the local spring stiffness. Positive acceleration unloads the nose. A positive lateral acceleration increases the load on the left. Bump-stop bounds keep the reduced model stable when a wheel encounters an abrupt height discontinuity.
 
-`set_passengers(n)` updates `humans_count` and adds 75 kg per passenger, up to 1,000 for the generic numerical guard. The application decides actual seating capacity and boarding. Passenger weight is centred. Seat-specific weight transfer and shifting passenger centres of mass are outside this model.
+`set_passengers(n)` updates `humans_count` and adds 75 kg per passenger, up to 1,000 for the generic numerical guard. The application decides actual seating capacity and boarding. The default distribution centres the weight in each body, in proportion to its unladen mass.
 
 ### Drive and steering
 
@@ -487,6 +487,16 @@ The installed engine and gearbox scripts own fuel, idle control, starter, torque
 The supplied road normal projects gravity along the bus forward direction. Total tyre effort is constrained by estimated grip, wheel load and lateral demand. Default friction coefficients are 0.85, 0.55 and 0.25. The maximum lateral demand is 90 percent of available friction acceleration. Excess torque or brake demand affects wheel slip and therefore the next RPM input to the scripted traction and antilock logic. A resistive impulse can bring velocity to zero without reversing it. Drive torque and gravity can initiate motion in either direction.
 
 Steering has finite slew and centre-return rates. For curvature `κ`, longitudinal position `z`, pivot `p` and lateral offset `x` the wheel angle is `atan2(κ × (z − p), 1 − κ × x)`. The inner wheel turns further than the outer wheel. Travel at the pivot integrates an arc with signed heading change `distance × effective_curvature`. The model origin follows at its offset from that pivot. Horizontal position and heading accumulation use double precision. Each wheel's path velocity determines its individual spin. Driven RPM averages wheel RPM weighted by tyre diameter and uses the first axle diameter as reference.
+
+### Optional driving responses
+
+Choose independent strengths in [General](preferences.md#driving-realism). Each percentage becomes a fraction from 0 to 1. A zero setting keeps the existing calculation. These experimental controls use the vehicle's authored geometry, spring settings and script inputs. The blend has no calibration for a specific bus.
+
+- **Tyre grip** uses the current `streetcond` class. At strength `t`, multiply wet grip by `1 − 0.25 t v²` or snowy grip by `1 − 0.15 t v²`, with `v = min(|speed| / 25 m/s, 1)`. The speed term leaves dry and stationary grip unchanged. On all roads, multiply each patch's available force by `1 − 0.1 t clamp(load / average_load − 1, −1, 2)`. An unevenly loaded axle has less total grip at the limit.
+- **Suspension** blends between applying the new height immediately and advancing from the previous sample to the new one in equal increments across the head's four spring substeps. Each tick finishes at the measured height. A new contact after a gap starts from the available surface. Trailer attitude retains its own pin and axle solver.
+- **Passenger balance** uses the existing 75 kg per admitted rider. A fraction follows the rider's current cabin position. The remainder keeps the centred distribution. The cabin supplies a count and signed sums of local X and Z for each section. These first moments determine roll, pitch and the reactions at the pins. During a crossing, the mean position stays within the section's bounds, using support geometry where dimensions are absent. Incomplete positions, inconsistent counts or unsupported loads fall back to the centred distribution. The script count, total mass, boarding decisions and capacity are unchanged.
+
+`Bus::wheel_contacts()` returns the last sampled patches in script axle order, left then right. It includes linked sections. Each record carries the sample position, surface normal and source, signed travel, normal load and slip. The [wheel inspector and route audit](inspector.md#audit-a-route) expose those values without advancing the vehicle.
 
 ### Steering wheel feedback
 
@@ -676,15 +686,15 @@ See the [installed maintenance survey](compatibility.md#maintenance-probe) for t
 
 The GN92 has two unpowered front-section axles. Its 7,200 kg rear section contains the only driven axle. A straight vehicle places the section origins about 8.5 m apart. The distance from the pin to the driven axle is 4.556 m. Both tested AG280s instead drive the second axle under the head. In each case rear wheel variables use index 2. The host computes driven RPM, available grip and braking over all six contact patches. The physics layer can run even when exterior meshes cannot be read. In the development installation the GN92 exterior meshes were unavailable to the native reader. Both AG280 exterior sections loaded normally.
 
-**Supporting the chain.** Treat the centre of mass as the origin of each rear body. Distribute passenger payload in proportion to unloaded mass. Work from the last section toward the head. Let `m` be that section’s loaded mass, `f` its front anchor coordinate, `a` the axle coordinate, `b` the rear anchor coordinate and `P` the downward load transferred from the child in kilograms of equivalent mass. Start with `P = 0` at the last body.
+**Supporting the chain.** The unladen centre of mass is the origin of each rear body. Work from the last section toward the head. Let `m` be that section’s loaded mass, `f` its front anchor coordinate, `a` the axle coordinate, `b` the rear anchor coordinate and `P` the downward load transferred from the child in kilograms of equivalent mass. Start with `P = 0` at the last body. The passenger moment `M_z` in kg·m is zero with the standard distribution.
 
 ```text
 drawbar = f − a
-axle_mass = (m f + P (f − b)) / drawbar
+axle_mass = (m f + P (f − b) − M_z) / drawbar
 P_next = P + m − axle_mass
 ```
 
-The final reaction loads the head at its pin, contributing to pitch and roll moments. A section with no supported axle mass or a head lifted off its axles fails validation. On a single trailer the rear axle therefore carries the fraction `f / (f − a)` of that section's loaded mass.
+The final reaction loads the head at its pin, contributing to pitch and roll moments. A section with no supported axle mass or a head lifted off its axles fails validation even after falling back to the centred distribution. For one trailer with centred weight the rear axle carries the fraction `f / (f − a)` of that section's loaded mass.
 
 **Steering and force transfer.** Work forward from the head. Initialize the signed distance factor `u = 1` and change in heading per head metre `w = curvature`. For a parent pin at `x,z`, parent pivot `p`, relative yaw `α`, child front-anchor lateral offset `h` and child drawbar `L`, propagate the ratios below.
 

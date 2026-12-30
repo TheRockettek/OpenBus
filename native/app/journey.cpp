@@ -6,6 +6,7 @@
 #include "save_slots.hpp"
 #include "user_files.hpp"
 
+#include <charconv>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -13,29 +14,26 @@
 
 namespace openbus::app {
 namespace {
-constexpr std::string_view legacy = "OMSI_NATIVE_JOURNEY 1";
-constexpr std::string_view v2 = "OMSI_NATIVE_JOURNEY 2";
-constexpr std::string_view v3 = "OMSI_NATIVE_JOURNEY 3";
-constexpr std::string_view v4 = "OMSI_NATIVE_JOURNEY 4";
-constexpr std::string_view v5 = "OMSI_NATIVE_JOURNEY 5";
-constexpr std::string_view v6 = "OMSI_NATIVE_JOURNEY 6";
-constexpr std::string_view v7 = "OMSI_NATIVE_JOURNEY 7";
-constexpr std::string_view v8 = "OMSI_NATIVE_JOURNEY 8";
-constexpr std::string_view version = "OMSI_NATIVE_JOURNEY 9";
-constexpr std::string_view script_version = "OMSI_NATIVE_JOURNEY 10";
-constexpr std::string_view rate_version = "OMSI_NATIVE_JOURNEY 11";
-constexpr std::string_view traffic_version = "OMSI_NATIVE_JOURNEY 12";
-constexpr std::string_view spawn_version = "OMSI_NATIVE_JOURNEY 13";
-constexpr std::string_view light_version = "OMSI_NATIVE_JOURNEY 15";
-constexpr std::string_view assist_version = "OMSI_NATIVE_JOURNEY 14";
-bool supported(std::string_view header) {
-  return header == light_version || header == assist_version ||
-         header == spawn_version || header == traffic_version ||
-         header == rate_version || header == script_version ||
-         header == version || header == v8 || header == v7 || header == v6 ||
-         header == v5 || header == v4 || header == v3 || header == v2 ||
-         header == legacy;
+constexpr std::string_view journal_prefix = "OMSI_NATIVE_JOURNEY ";
+constexpr int latest_version = 16;
+
+// Previews, replacement guards and replay share the exact header grammar.
+int journal_version(std::string_view header) {
+  if (!header.starts_with(journal_prefix))
+    return 0;
+  header.remove_prefix(journal_prefix.size());
+  if (header.empty() || header.front() == '0')
+    return 0;
+  int number{};
+  const auto end = header.data() + header.size();
+  const auto parsed = std::from_chars(header.data(), end, number);
+  return parsed.ec == std::errc{} && parsed.ptr == end && number > 0 &&
+                 number <= latest_version
+             ? number
+             : 0;
 }
+bool supported(std::string_view header) { return journal_version(header) != 0; }
+
 constexpr int max_ticks = 20000000;
 constexpr std::size_t max_entries = 1000000, max_size = 128 * 1024 * 1024;
 
@@ -108,15 +106,8 @@ SavePreview preview_journey(const fs::path &path) {
     require(value.find('\0') == value.npos);
     return value;
   };
-  const auto header = line();
-  require(supported(header), "unsupported journal version");
-  info.version = header == light_version     ? 15
-                 : header == assist_version  ? 14
-                 : header == spawn_version   ? 13
-                 : header == traffic_version ? 12
-                 : header == rate_version    ? 11
-                 : header == script_version  ? 10
-                                             : header.back() - '0';
+  info.version = journal_version(line());
+  require(info.version != 0, "unsupported journal version");
   parse(line(), info.ticks, info.automatic);
   require(info.ticks >= 0 && info.ticks <= max_ticks);
   std::string input_date, season, parent, dep, tickets, livery, schedule;
@@ -191,23 +182,8 @@ void prepare_resume(Options &o) {
   auto state = std::make_shared<Checkpoint>();
   state->force_auto = o.autodrive;
   std::ifstream file(o.resume);
-  const auto header = record(file);
-  require(supported(header), "unrecognized native save version");
-  state->format = header == light_version     ? 15
-                  : header == assist_version  ? 14
-                  : header == spawn_version   ? 13
-                  : header == traffic_version ? 12
-                  : header == rate_version    ? 11
-                  : header == script_version  ? 10
-                  : header == version         ? 9
-                  : header == v8              ? 8
-                  : header == v7              ? 7
-                  : header == v6              ? 6
-                  : header == v5              ? 5
-                  : header == v4              ? 4
-                  : header == v3              ? 3
-                  : header == v2              ? 2
-                                              : 1;
+  state->format = journal_version(record(file));
+  require(state->format != 0, "unrecognized native save version");
   parse(record(file), state->ticks, state->automatic);
   require(state->ticks >= 0 && state->ticks <= max_ticks);
   std::string date, season;
@@ -250,7 +226,9 @@ void prepare_resume(Options &o) {
   o.seamless_traffic = false;
   o.auto_indicators = o.auto_heating = o.auto_interior_lights = o.auto_doors =
       false;
-  o.auto_lights = state->format >= 15;
+  o.auto_lights = state->format == 15;
+  o.tyre_response = o.suspension_response = o.passenger_balance = 0;
+  o.junction_grades = o.auto_clearance = false;
   if (state->format >= 14)
     parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
           o.manual_sales, o.trains, o.traffic_interval, o.player_script_hz,
@@ -282,6 +260,13 @@ void prepare_resume(Options &o) {
   else
     parse(record(file), o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
           o.manual_sales);
+  if (state->format >= 16) {
+    parse(record(file), o.auto_lights, o.tyre_response, o.suspension_response,
+          o.passenger_balance, o.junction_grades, o.auto_clearance);
+    require(o.tyre_response <= 100 && o.suspension_response <= 100 &&
+                o.passenger_balance <= 100,
+            "invalid driving response in native save");
+  }
   require(o.cars <= 500 && o.walkers <= 500 && o.buses <= 100 &&
           o.trains <= 16 && o.traffic_interval >= 1 &&
           o.traffic_interval <= 2 &&
@@ -755,14 +740,20 @@ void Journey::save(const fs::path &path) const {
   std::ostringstream out;
   const bool assists = o.auto_lights || o.auto_indicators || o.auto_heating ||
                        o.auto_interior_lights || o.auto_doors;
-  out << (o.auto_lights              ? light_version
-          : assists                  ? assist_version
-          : o.seamless_traffic       ? spawn_version
-          : o.adaptive_traffic       ? traffic_version
-          : o.player_script_hz == 60 ? rate_version
-          : o.player_script_hz == 25 ? script_version
-                                     : version)
-      << '\n'
+  // Keep writing the oldest compatible format. Version 15 implied
+  // headlights, so version 16 records that switch explicitly.
+  const bool ride = o.tyre_response || o.suspension_response ||
+                    o.passenger_balance || o.junction_grades ||
+                    o.auto_clearance;
+  const int format = ride                       ? 16
+                     : o.auto_lights            ? 15
+                     : assists                  ? 14
+                     : o.seamless_traffic       ? 13
+                     : o.adaptive_traffic       ? 12
+                     : o.player_script_hz == 60 ? 11
+                     : o.player_script_hz == 25 ? 10
+                                                : 9;
+  out << journal_prefix << format << '\n'
       << fields(sim.frame, automatic) << '\n'
       << fields(date_string(o.date), o.season) << '\n'
       << fields(quote(relative(sim.selection.map)), quote(relative(v.bus)),
@@ -778,7 +769,7 @@ void Journey::save(const fs::path &path) const {
       << '\n'
       << fields(o.seed, o.cars, o.walkers, o.buses, o.cold, o.autodrive,
                 o.manual_sales, o.trains, o.traffic_interval);
-  if (assists)
+  if (format >= 14)
     out << ' ' << o.player_script_hz << ' ' << o.adaptive_traffic << ' '
         << o.seamless_traffic << ' ' << o.auto_indicators << ' '
         << o.auto_heating << ' ' << o.auto_interior_lights << ' '
@@ -793,6 +784,10 @@ void Journey::save(const fs::path &path) const {
   else if (o.player_script_hz == 25)
     out << " 2";
   out << '\n';
+  if (ride)
+    out << fields(o.auto_lights, o.tyre_response, o.suspension_response,
+                  o.passenger_balance, o.junction_grades, o.auto_clearance)
+        << '\n';
   out << fields(o.strict_scripts, o.collisions, o.pose.has_value(),
                 o.stop ? static_cast<int>(*o.stop) : -1, quote(o.plate))
       << '\n';

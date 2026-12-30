@@ -4,18 +4,13 @@
 #include "session.hpp"
 #include "render/frame.hpp"
 #include "menu_context.hpp"
+#include "hud/editor.hpp"
 #include <utility>
 
 namespace openbus::app {
 class SettingsPanel {
     Preferences draft;
-    bool editing=false, typing=false, dragging=false;
-    std::size_t current=0, first=0;
-    bool catalogue=false;
-    float grab_x=0, grab_y=0;
-    void draw_editor(render::Frame&,const MenuContext&) const;
-    void editor_pointer(float,float,int,int,bool);
-    void select_item(std::size_t);
+    HudEditor overlay;
 
     std::optional<Preferences> next;
     SettingsTab page=SettingsTab::Graphics;
@@ -29,13 +24,17 @@ class SettingsPanel {
 public:
     enum class Key { EditOverlay,Up,Down,Left,Right,Next,Previous,Defaults,Load,Save,PrevPreset,NextPreset,Confirm,Accept,Cancel };
     bool open() const {return visible;}
-    void open_editor();
-    bool editor() const {return visible && editing;}
-    bool entering_text() const {return editor() && typing;}
-    void editor_text(std::string_view);
-    void editor_motion(float,float,int,int);
-    void editor_move(int dx,int dy);
-    void close(){visible=false; controls_requested=editing=typing=dragging=false;}
+    void open_editor(bool preview = false){overlay.open(preview);}
+    bool editor() const {return visible && overlay.active();}
+    bool entering_text() const {return editor() && overlay.entering_text();}
+    const Options* overlay_preview() const {
+        return editor() && overlay.previewing() ? &draft.values : nullptr;
+    }
+    void editor_command(HudEditor::Command command){overlay.command(draft.values,command);}
+    void editor_text(std::string_view s){overlay.text(draft.values,s);}
+    void editor_motion(float x,float y,int w,int h){overlay.motion(draft.values,x,y,w,h);}
+    void editor_move(int dx,int dy){overlay.move(draft.values,dx,dy);}
+    void close(){visible=controls_requested=false; overlay.close();}
     bool take_controls_request(){return std::exchange(controls_requested,false);}
     void show(const MenuContext&,SettingsTab tab=SettingsTab::Graphics);
     void action(const MenuContext&,Key);

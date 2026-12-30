@@ -29,7 +29,7 @@ def test_reports(run, metrics, require, out: Path, game: Path, desktop: bool):
         require(protected_output(path), "scene report permissions")
         result = json.loads(raw)
         require(result["schema"] == "omsi-native-scene/v1" and result["tick"] == tick, "report header")
-        require(len(result["tables"]) == 15, "scene inventory")
+        require(len(result["tables"]) == 16, "scene inventory")
         for name, table in result["tables"].items():
             fields = table["columns"]
             require(len(set(fields)) == len(fields) and table["omitted"] == 0 and
@@ -41,8 +41,12 @@ def test_reports(run, metrics, require, out: Path, game: Path, desktop: bool):
     full = out / "full.omsi"
     filtered = out / "filtered.omsi"
     probe = metrics(run(*opts, "--headless", "--scene-report", report, "--save", full),
-                    frame_check="passed", scene_tables=15, ticks=20, mirrors=1)
+                    frame_check="passed", scene_tables=16, ticks=20, mirrors=1)
     tables = read(report, 20)
+    wheels = tables["wheels"]["rows"]
+    require([row[0] for row in wheels] == ["0 L", "0 R", "1 L", "1 R"]
+            and all(row[1] in ("terrain", "road", "edge") and row[3] > 0 for row in wheels),
+            "ordered wheel support and positive loads")
     objects = {row[0] for row in tables["objects"]["rows"]}
     labels = tables["labels"]["rows"]
     matches = {}
@@ -69,7 +73,7 @@ def test_reports(run, metrics, require, out: Path, game: Path, desktop: bool):
     require(all(tables[k] == masked[k] for k in ("scripts", "services", "labels")),
             "filtered simulation state")
     if desktop:
-        metrics(run(*opts, "--hidden", "--scene-report", report), scene_tables=15, ticks=20, missing_textures=0)
+        metrics(run(*opts, "--hidden", "--scene-report", report), scene_tables=16, ticks=20, missing_textures=0)
         gpu = read(report, 20)
         for name in tables.keys() - {"audio", "issues"}:
             require(tables[name] == gpu[name], "CPU/GPU scene report differs in " + name)

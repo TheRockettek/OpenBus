@@ -12,7 +12,7 @@ class Presentation;
 
 enum class TableId {
     Layers, Summary, Textures, Geometry, Objects, Tiles, Paths, Stops,
-    Vehicles, Services, People, Scripts, Audio, Issues, Labels, Count
+    Vehicles, Services, People, Scripts, Audio, Issues, Labels, Wheels, Count
 };
 struct TableInfo {std::string_view key,name;};
 inline constexpr std::array<TableInfo,static_cast<std::size_t>(TableId::Count)> tables{{
@@ -20,7 +20,8 @@ inline constexpr std::array<TableInfo,static_cast<std::size_t>(TableId::Count)> 
     {"geometry","Draws"}, {"objects","Scenery"}, {"tiles","Loaded tiles"},
     {"paths","Paths"}, {"stops","Stations"}, {"vehicles","Road traffic"},
     {"services","Timetables"}, {"people","People"}, {"scripts","Script state"},
-    {"audio","Sound"}, {"issues","Diagnostics"}, {"labels","Map text"}
+    {"audio","Sound"}, {"issues","Diagnostics"}, {"labels","Map text"},
+    {"wheels","Wheel contact"}
 }};
 
 class Cell {

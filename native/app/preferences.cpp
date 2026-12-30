@@ -162,6 +162,23 @@ constexpr Preference fields[] = {
     {"auto-doors", "Automatic doors",
      "Open and close doors at stationary scheduled stops. Next journey.",
      simulation, &O::auto_doors, 0, 1, 1},
+    {"tyre-response", "Tyre grip response",
+     "Vary grip by wheel load and speed on wet or snowy roads. Next journey.",
+     simulation, &O::tyre_response, 0, 100, 5},
+    {"suspension-response", "Suspension response",
+     "Spread changes in road height over the suspension step. Next journey.",
+     simulation, &O::suspension_response, 0, 100, 5},
+    {"passenger-balance", "Passenger balance",
+     "Shift weight as riders walk or take seats, including in articulated "
+     "sections. Next journey.",
+     simulation, &O::passenger_balance, 0, 100, 5},
+    {"junction-grades", "Junction slopes",
+     "Match marked junctions to the height of connecting roads. Next journey.",
+     simulation, &O::junction_grades, 0, 1, 1},
+    {"auto-clearance", "AUTO clearance",
+     "Let rigid buses steer around tight corners near fixed obstacles. Next "
+     "journey.",
+     simulation, &O::auto_clearance, 0, 1, 1},
     {"minimap-3d", "Perspective minimap",
      "Show the road ahead towards the horizon.", display, &O::minimap_3d, 0, 1,
      1},
@@ -434,6 +451,10 @@ void Preference::change(Options &o, int direction) const {
   }
   set(o, std::clamp(next, minimum, maximum));
 }
+bool Preference::driving_response() const {
+  return name == "tyre-response" || name == "suspension-response" ||
+         name == "passenger-balance";
+}
 std::string Preference::display(const Options &o) const {
   if (name == "speed-units")
     return o.speed_units == 1 ? "mph" : o.speed_units == 2 ? "km/h" : "Auto";
@@ -469,6 +490,12 @@ std::string Preference::display(const Options &o) const {
     return o.batch_opaque_scenery ? "Batched opaque" : "Vanilla";
   if (name == "traffic-model")
     return o.adaptive_traffic ? "Adaptive (IDM)" : "Vanilla";
+  if (name == "junction-grades")
+    return o.junction_grades ? "Fitted" : "Vanilla";
+  if (name == "auto-clearance")
+    return o.auto_clearance ? "Predictive" : "Vanilla";
+  if (driving_response())
+    return get(o) == 0 ? "Vanilla" : std::to_string(int(get(o))) + " %";
   if (std::holds_alternative<bool Options::*>(member))
     return get(o) > 0 ? "On" : "Off";
   if (name == "ticket-mode") {
@@ -585,15 +612,25 @@ Preferences Preferences::current(const Options &o) {
 std::string Preferences::encode() const {
   std::ostringstream out;
   out << signature << '\n' << std::setprecision(9);
-  for (const auto &f : fields)
-    out << f.name << ' ' << f.get(values) << '\n';
+  for (const auto &f : fields) {
+    const auto value = f.get(values);
+    // Older readers reject unknown names. An absent response is Vanilla.
+    if ((f.driving_response() || f.name == "junction-grades" ||
+         f.name == "auto-clearance") &&
+        value == 0)
+      continue;
+    out << f.name << ' ' << value << '\n';
+  }
   out << "hud-layout " << values.hud.size() << '\n';
-  for (const auto &item : values.hud)
+  for (const auto &item : values.hud) {
     out << "hud-item " << item.kind << ' ' << item.anchor << ' ' << item.x
         << ' ' << item.y << ' ' << item.scale << ' ' << item.width << ' '
         << item.color << ' ' << item.background << ' ' << item.visible << ' '
-        << item.free << ' ' << std::quoted(item.pattern) << ' ' << item.height
-        << '\n';
+        << item.free << ' ' << std::quoted(item.pattern) << ' ' << item.height;
+    if (item.text_size != 17 || item.alignment != 0)
+      out << ' ' << item.text_size << ' ' << item.alignment;
+    out << '\n';
+  }
   return out.str();
 }
 void Preferences::save(const Content &content, const fs::path &path) const {
@@ -640,13 +677,24 @@ Preferences Preferences::read(const fs::path &path) {
           item.width > 720 || item.color < 0 || item.color > 5 ||
           item.background < 0 || item.background > 100 ||
           item.pattern.size() > 256 ||
-          item.pattern.find_first_of("\r\n") != std::string::npos)
+          item.pattern.find_first_of("\r\n") != std::string::npos ||
+          item.pattern.contains('\0'))
         throw std::invalid_argument("Invalid overlay element");
+      (void)from_utf8(
+          item.pattern); // Editor caret offsets require valid UTF-8.
       // Legacy records stored a placeholder width for fixed-size panels.
       if (in >> extra) {
         std::istringstream dimension(extra);
-        if (!(dimension >> item.height) || dimension >> extra || in >> extra)
+        if (!(dimension >> item.height) || dimension >> extra)
           throw std::invalid_argument("Unexpected overlay field");
+        if (in >> extra) {
+          std::istringstream size(extra);
+          if (!(size >> item.text_size) || size >> extra ||
+              !(in >> item.alignment) || in >> extra || item.text_size < 10 ||
+              item.text_size > 32 || item.alignment < 0 || item.alignment > 2 ||
+              hud_group(item.kind))
+            throw std::invalid_argument("Invalid overlay text style");
+        }
       } else {
         if (hud_group(item.kind))
           item.width = item.default_width();

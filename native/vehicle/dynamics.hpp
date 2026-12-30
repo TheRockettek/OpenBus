@@ -14,9 +14,11 @@ public:
     void place(Point3 position, float heading);
     void set_surface(SurfaceQuery);
     void set_collision_query(SweepQuery);
-    void set_passengers(unsigned count);
+    bool uses_passenger_balance() const { return passenger_balance > 0; }
+    void set_passengers(unsigned count, std::span<const PassengerLoad> sections = {});
     const Trailer* trailer() const { return tails.empty() ? nullptr : &tails.front(); }
     std::span<const Trailer> trailers() const { return tails; }
+    std::vector<WheelContact> wheel_contacts() const;
     float clearance(Point3 local) const;
     Feedback feedback(float spring_scale,float effects_scale) const;
     void update(float dt, float steering);
@@ -31,6 +33,7 @@ private:
         float x;
         std::string rotation, rpm, steer, travel, spring, brake;
         Surface ground{0,{0,1,0}};
+        float patch_x = 0, patch_z = 0, previous_height = 0;
         float load = 0, slip = 0, displacement = 0;
     };
 
@@ -39,10 +42,12 @@ private:
     LocalVariables& vars;
     SurfaceQuery surface;
     SweepQuery collision;
+    float tyre_response, suspension_response, passenger_balance;
     std::vector<Wheel> wheels;
     struct Joint {
         Point3 pin{}; // parent-local rear hitch
         float drawbar = 0, load_mass = 0, yaw_step = 0, ratio = 1, turn_ratio = 0;
+        float lateral_moment = 0; // kg m about the section origin
         std::string alpha, beta;
         // Observer state is independent of the constraint and tyre solver.
         float section_mass=0,drive=0,drag=0,last_speed=0,last_rate=0;
@@ -54,6 +59,7 @@ private:
     bool new_impact = false;
     float mass, level, height_speed = 0, pitch_speed = 0, roll_speed = 0;
     float total_mass = 0, pin_mass = 0;
+    float payload_x = 0, payload_z = 0; // kg m about the head origin
     Point3 pin{};
     double x = 0, z = 0, yaw = 0;
     double odometer_km = 0;
@@ -62,7 +68,7 @@ private:
     bool rear(const Wheel& w) const { return w.axle >= spec.axles.size(); }
     const Axle& axle(const Wheel& w) const;
     void attach(const std::filesystem::path& file);
-    void balance(float passengers_kg);
+    void balance(float passengers_kg, std::span<const PassengerLoad> sections = {});
     Projection project_trailer(std::size_t section,const Mat4& parent,const Projection& next) const;
     void align_trailer(float dt, float curvature);
     void propagate_rates(float curvature);

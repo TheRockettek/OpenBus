@@ -19,6 +19,10 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Verify generated LOD reduction, preserved material sections and valid compact indices, shared variant ownership, authored and transparent exclusion, independent mirror selection, hysteresis, preference round trips and exact restoration to Vanilla. Exercise selected geometry on both Vulkan submission paths, including frozen setting changes and retained original-section, resident and compute commands.
 - Verify interior camera transition preference persistence, Vanilla snap, smooth midpoint, shortest angular interpolation, exact endpoints, interruption from the current pose and cab-to-passenger transitions using explicit monotonic sample times.
 - Host contact regression exercises manual impact, AUTO passage through the same wall, and manual takeover with a second impact. Check surface sampling, contact counters, script triggers and retained collision preference.
+- Check the route audit against known surface steps, grouped peaks, tile coordinates, guide failures and stop visits. Compare the observed drive with its unaudited counterpart. Keep installed route checks separate from the offline fixture.
+- Exercise independent tyre, suspension and passenger responses at zero, intermediate and full strength. Check braking, spring settling, load conservation, section-local rider placement and journal compatibility through version 16.
+- Check predictive AUTO steering on both sides, blocked alternatives, changing steering demand and low or overhead obstacles in the catalog fixture. Compare direct and resumed traces during a correction in the installed Berlin run.
+- Test fitted junctions across tile boundaries in both load orders, including a dated road removal, a fixed adjoining junction, an ambiguous deck, an unreadable neighbour, unmarked content, transformed normals, contact and an already graded surface. The installed Berlin check verifies the entire fitted line 5 drive and compares each replayed tick across the Seegefelder junction.
 - Verify rotary headlight toggling across both authored detents, buyer head and hand alignment with payment and change positions, and road vehicle gloss against the same scenery material in both Vulkan paths.
 - Host checks cover speed unit preferences, explicit CLI overrides, authored metric and imperial limits, nearest-five speed-limit labels, and independent free backlight texture replacement.
 - Host driving-assist coverage verifies default-off preferences and CLI overrides, steering cancellation and hazards, heating and window hysteresis, passenger lighting across day and night, scheduled passenger door opening and completed exchange closure, and version 14 journal replay.
@@ -47,6 +51,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 - Asset regressions verify keyed O3D vertex decoding and plain-file sentinels, shared texture identity and animation history across hidden parts. The Diligent display tests check linear and color variants independently alongside material and view state transitions.
 - `assets-jpeg` exercises a synthetic JPEG decode when TurboJPEG is available, including dimensions and RGBA channels.
+- Cover unused non-finite and extreme O3D positions, reported single-material substitution, TGA and numbered DDS aliases, and valid glyphs following an oversized OFT coordinate.
 
 - Asset regressions cover signature-identified JPEGs with arbitrary extensions and missing BMP palette entries. Host and catalog tests cover playable vehicle filtering, compact HOF names, accented timetable and map filenames, legacy track terminal transfers and the batched renderer preference. Vehicle tests verify scheduled matrix board refresh without changing electrical controls. Render tests verify large-stage distance ties, optional geometry grouping order, barriers and per-draw constants against separate draws.
 
@@ -112,7 +117,10 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 ## Verification
 
+- On Windows, `platform` exercises brief and persistent reader locks, revalidation failures, temporary file cleanup and preservation of the previous file.
+
 - Exercise width and height in the overlay editor, saved layouts and legacy profiles. Compare rectangular map samples with the corresponding crop of a rotated square in both display paths. Check live road fallback beyond the baked tile in installed controls.
+- Cover overlay dragging, snapping, resizing, paging, undo and redo, UTF-8 template editing, optional style fields and draft cancellation in `hud-editor`. Exercise native pointer and keyboard dispatch in installed controls.
 
 - On basic SDL_ttf compare right-aligned `Top right` and `op right` suffix pixels across font sizes in both display paths. Pass a second PNG path after the normal display-test capture path to review the UI type samples.
 

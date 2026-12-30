@@ -355,6 +355,8 @@ Hold the left mouse button on a draggable cab control and move the pointer along
 
 Use **Shift + F2** to adjust graphics and audio settings. The **Traffic** tab stages traffic and demand choices for the next service. Read [Preferences and presets](preferences.md) for `--preset`, `--settings`, `--max-fps`, mirror resolution, particle count, traffic and scenery sound groups, ticket level and passenger factors.
 
+In **General**, adjust [tyre grip, suspension and passenger balance](preferences.md#driving-realism) independently for the next journey. All three start at Vanilla. **Ctrl + F9 → Wheel contact** shows the loads at each axle. For a record over a full service, use a [route audit](inspector.md#audit-a-route). In **Interface**, press **E** to edit the overlay and **Space** to preview it at driving size.
+
 For a full editor of the calendar, sky, air, wind and road surface, use **Shift + F6**. Open the panel at startup with `--sheet weather`. Read [Time and weather](conditions.md) for the field ranges, external presets, cloud sampling, command-line precedence and live replay.
 
 Press **Esc** to pause. The five buttons return to the drive, start a new game, open the save browser, open Options or quit. Move with Up and Down and select with Enter. With a pointer press and release on the same row. Moving off the button before releasing cancels the action. **Shift + F2** opens [Options](preferences.md) directly. **Shift + F6** opens [date and weather](conditions.md). **Left Alt** and then typing `entry` opens the list of matching [entry point commands](actions.md).

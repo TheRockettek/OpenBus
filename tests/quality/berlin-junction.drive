@@ -1,0 +1,6 @@
+# Cross from tile 2400,11280 onto the Seegefelder road junction.
+0 brake 1
+10 drive
+35 parking
+40 brake 0
+40 throttle 1

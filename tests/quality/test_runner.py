@@ -7,11 +7,198 @@ import unittest
 from unittest.mock import patch
 
 import run
+import driving_checks
+import ride_report
+import route_checks
 import mutation_runner
 from view_cases import view_cases
 
 
 class RunnerTests(unittest.TestCase):
+    def test_service_modes_check_clearance_and_protect_the_route(self):
+        case, = run.selected(argparse.Namespace(case=["^berlin-line5$"]), "routes")
+        self.assertEqual(case["calls"], 30)
+        visits = [dict(stop=i, run=0, name=f"Stop <{i}>", boarded=1, alighted=1)
+                  for i in range(case["calls"])]
+        pole = dict(kind="auto_overlap", object=78, tile=dict(index=4), peak=103)
+        before = dict(schema="openbus-route-audit/v1", map="Berlin-Spandau", schedule="5", bus="bus",
+                      body_checks=True, junction_grades=False, auto_clearance=False, tyre_response=0, passenger_balance=0,
+                      suspension_response=0, parked=True, resets=0, end_reason="parked", expected=30,
+                      served=30, boarded=30, alighted=30, onboard=0, guide_issues=[], visits=visits,
+                      ticks=2000, wheel_samples=8000, missing_surface_ticks=0, omitted_samples=0, impacts=0,
+                      max_step_m=.9, max_travel_m=1.23, max_axle_split_m=.2, distance_m=10000,
+                      events=[pole, dict(kind="step_m")])
+        after = before | dict(junction_grades=True, max_travel_m=.3, max_step_m=.15,
+                              events=[pole | dict(peak=101)])
+        predictive = after | dict(auto_clearance=True, events=[])
+        result = route_checks.compare(case, before, after, predictive)
+        self.assertEqual(result["vanilla"]["wheel_events"], 1)
+        self.assertEqual(result["fitted"]["wheel_events"], 0)
+        page = route_checks.document([case | result | dict(status="pass")])
+        self.assertIn("Stop &lt;0&gt;", page)
+        self.assertIn("Tile 4 · Object 78 · Fitted tick 101", page)
+        self.assertIn('href="berlin-line5-fitted.json"', page)
+        self.assertIn('href="berlin-line5-predictive.json"', page)
+        self.assertIn('1 → 1 → 0', page)
+        moved = [visits[0] | dict(boarded=2), visits[1] | dict(boarded=0), *visits[2:]]
+        for bad in (dict(visits=moved), dict(auto_clearance=False), dict(events=[pole]),
+                    dict(events=[dict(kind="travel_m")]), dict(max_step_m=.2)):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                route_checks.compare(case, before, after, predictive | bad)
+        for bad in (dict(bus="different"), dict(tyre_response=50), dict(junction_grades=False),
+                    dict(visits=visits[:-1]), dict(visits=[visits[0] | dict(run=2)] + visits[1:]),
+                    dict(boarded=31), dict(resets=1), dict(wheel_samples=7999), dict(omitted_samples=1),
+                    dict(max_step_m=.18), dict(max_travel_m=.35), dict(distance_m=float("nan")),
+                    dict(events=[dict(kind="travel_m")]), dict(events=[pole, pole]),
+                    dict(events=[pole | dict(object=79)]), dict(events=[pole | dict(tile=dict(index=3))])):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                route_checks.compare(case, before, after | bad, predictive)
+        self.assertNotIn("<unsafe>", route_checks.document([case | dict(status="review", error="<unsafe>")]))
+
+    def test_service_failures_retain_the_evidence_and_reject_reuse(self):
+        cases = run.selected(argparse.Namespace(case=["^berlin-depot$"]), "routes")
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "results"
+            args = argparse.Namespace(binary=Path(__file__), game_dir=Path(temp), output=output)
+            with patch("run.execute", return_value=subprocess.CompletedProcess([], 2, "", "missing trip")):
+                with self.assertRaisesRegex(RuntimeError, "Service differences"):
+                    run.run_routes(args, cases)
+            self.assertIn("missing trip", (output / "berlin-depot-vanilla.log").read_text(encoding="utf-8"))
+            self.assertIn("Review", (output / "routes.html").read_text(encoding="utf-8"))
+            with self.assertRaises(FileExistsError):
+                run.run_routes(args, cases)
+
+    def test_hud_preview_requires_matching_active_and_hidden_controls(self):
+        cases = run.selected(argparse.Namespace(case=["^ui-hud-preview$"]), "visual")
+        self.assertEqual({c["id"] for c in cases}, {"ui-hud-preview", "ui-hud-active", "ui-hud-hidden"})
+        self.assertEqual(len({c["settings_sha256"] for c in cases}), 1)
+        for case in cases:
+            self.assertIn("--capture-initial", case["args"])
+            self.assertEqual(case["frames"], 1)
+        good = dict(size=(1152, 675), bounds=(389, 315, 763, 351),
+                    pixels=13000, covered=0, visible=90000)
+        driving_checks.check_hud_delta(**good)
+        for bad in [dict(bounds=None), dict(bounds=(12, 8, 1120, 600)), dict(pixels=10),
+                    dict(covered=1), dict(visible=0)]:
+            with self.assertRaises(RuntimeError):
+                driving_checks.check_hud_delta(**(good | bad))
+
+    def test_ride_variants_share_a_replay_and_physical_controls(self):
+        cases = run.selected(argparse.Namespace(case=["^porto-108-full$"]), "ride")
+        self.assertEqual([c["variant"] for c in cases], ["vanilla", "off", "full"])
+        self.assertEqual(len({c["drive_sha256"] for c in cases}), 1)
+        self.assertEqual({c["frames"] for c in cases}, {265})
+        for case, strength in zip(cases[1:], ("0", "100"), strict=True):
+            self.assertEqual(case["args"][:-6], cases[0]["args"])
+            self.assertEqual(case["args"][-6:], ["--tyre-response", strength, "--suspension-response",
+                                                 strength, "--passenger-balance", strength])
+
+    def test_isolated_responses_use_matching_weights_and_inputs(self):
+        for name, expected in (("grundorf-snow-braking", ["100", "0", "0"]),
+                               ("grundorf-articulated", ["0", "0", "100"])):
+            vanilla, off, full = run.selected(argparse.Namespace(case=[name]), "ride")
+            self.assertEqual(vanilla["args"], full["args"][:-6])
+            self.assertEqual(off["args"][-5::2], ["0"] * 3)
+            self.assertEqual(full["args"][-5::2], expected)
+        with self.assertRaises(RuntimeError):
+            list(driving_checks.ride_cases([{"response": "invalid"}]))
+
+        case = dict(ride="test", min_speed_change_mps=.05, min_tail_load_change_N=250)
+        base = dict(load_N=[2000, 1000], speed_mps=10, onboard=20, tail_load_N=1000, tail_riders=12)
+        good = base | dict(load_N=[1500, 1500], speed_mps=10.2, tail_load_N=1500)
+        self.assertEqual(driving_checks.response_change(case, base, good)["tail_load_change_N"], 500)
+        for bad in (dict(load_N=base["load_N"]), dict(speed_mps=9.9), dict(onboard=21),
+                    dict(tail_load_N=990), dict(tail_riders=13)):
+            with self.assertRaises(RuntimeError):
+                driving_checks.response_change(case, base, good | bad)
+
+    def test_clearance_requires_a_measured_sideways_change(self):
+        original, off, on = run.selected(argparse.Namespace(case=["berlin-return-clearance"]), "ride")
+        self.assertEqual(off["args"], original["args"] + ["--no-auto-clearance"])
+        self.assertEqual(on["args"], original["args"] + ["--auto-clearance"])
+
+        def wheels(offset):
+            # A quarter turn makes left point along the positive Z axis.
+            return dict(load_N=[1100 + offset, 1200], speed_mps=3, distance_m=100, onboard=5, tail_load_N=0,
+                        patches=dict(columns=["z", "x"], rows=[[1 + offset, 1], [-1 + offset, 1]]))
+
+        baseline, shifted = wheels(0), wheels(.2)
+        result = driving_checks.response_change(on, baseline, shifted)
+        self.assertAlmostEqual(result["left_shift_m"], .2)
+        for bad in (wheels(-.2), wheels(.8), shifted | dict(speed_mps=2.6),
+                    shifted | dict(distance_m=99), shifted | dict(onboard=4)):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                driving_checks.response_change(on, baseline, bad)
+
+    def test_junction_requires_a_real_step_and_complete_fitted_support(self):
+        default, off, full = run.selected(argparse.Namespace(case=["berlin-junction"]), "ride")
+        self.assertEqual(off["args"], default["args"] + ["--no-junction-grades"])
+        self.assertEqual(full["args"], default["args"] + ["--junction-grades"])
+        self.assertEqual(default["drive_sha256"], full["drive_sha256"])
+        before = dict(load_N=[0, 0, 21000, 21000], height_span_m=.9, speed_mps=8, onboard=0,
+                      tail_load_N=0, distance_m=30)
+        after = before | dict(load_N=[24000, 24000, 27000, 27000], height_span_m=.004)
+        result = driving_checks.response_change(full, before, after)
+        for old, new in [(before | dict(height_span_m=0), after),
+                         (before, after | dict(height_span_m=.03)),
+                         (before, after | dict(load_N=[100, 10, 10, 0]))]:
+            with self.assertRaises(RuntimeError):
+                driving_checks.response_change(full, old, new)
+        page = ride_report.document([(full, dict(vanilla=before, full=after, enabled_changed_pixels=42, **result))])
+        self.assertIn("900 → 4 mm", page)
+        self.assertIn("Fitted · junction slopes", page)
+
+    def test_local_ride_page_links_existing_images_and_load_deltas(self):
+        case = dict(ride="test-bus", frames=100, response="passenger-balance",
+                    purpose="Cabin <front> & rear", min_tail_riders=2)
+        vanilla = dict(speed_mps=10, onboard=4, distance_m=18, load_N=[1120, 1220])
+        full = vanilla | dict(tail_riders=2, load_N=[1020, 1320])
+        result = dict(vanilla=vanilla, full=full, enabled_changed_pixels=111,
+                      tail_load_change_N=100)
+        page = ride_report.document([(case, result)])
+        self.assertIn("Cabin &lt;front&gt; &amp; rear", page)
+        self.assertIn("2 in rear section", page)
+        self.assertIn("100% · passenger balance", page)
+        for suffix in ("-full.png", "-vanilla.png", "-off.png", "-comparison.json", "-full.json"):
+            self.assertIn("test-bus" + suffix, page)
+        self.assertEqual(page.count('type="range"'), 1)
+        self.assertIn(">+100</td>", page)
+        self.assertIn(">-100</td>", page)
+        self.assertNotIn("https://", page)
+
+    def test_wheel_metrics_require_a_complete_ordered_survey(self):
+        case = {"frames": 265, "axles": 1, "min_riders": 5}
+        columns = ["wheel", "support", "normal_x", "normal_y", "normal_z", "travel_m",
+                   "slip_mps", "load_N", "section"]
+        rows = [[name, "road", 0, 1, 0, -.15, .02, 25000, 0] for name in ("0 L", "0 R")]
+        stats = [["speed", 4, "m/s"], ["distance", 26, "m"], ["current_load", 5, ""]]
+        scene = {"tick": 265, "tables": {"summary": {"rows": stats},
+                 "wheels": {"omitted": 0, "columns": columns, "rows": rows}}}
+        self.assertEqual(driving_checks.wheel_metrics(case, scene)["onboard"], 5)
+        scene["tables"]["scripts"] = {"rows": [["local", "streetcond", 2, "number"]]}
+        scene["tables"]["people"] = {"columns": ["role", "section"],
+                                     "rows": [["passenger", 1], ["walker", "world"]]}
+        for row in rows:
+            row[8] = 1
+        linked = case | dict(min_tail_riders=1, streetcond=2, require_road=True)
+        metrics = driving_checks.wheel_metrics(linked, scene)
+        self.assertEqual((metrics["tail_load_N"], metrics["tail_riders"]), (50000, 1))
+        for bad in (dict(min_tail_riders=2), dict(streetcond=0)):
+            with self.assertRaises(RuntimeError):
+                driving_checks.wheel_metrics(linked | bad, scene)
+        rows[0][1] = "terrain"
+        with self.assertRaises(RuntimeError):
+            driving_checks.wheel_metrics(linked, scene)
+        rows[0][1] = "road"
+        for column, bad in [(0, "0 R"), (1, "other"), (3, -1), (5, .7), (6, float("nan")), (7, -3)]:
+            old, rows[0][column] = rows[0][column], bad
+            with self.assertRaises(RuntimeError):
+                driving_checks.wheel_metrics(case, scene)
+            rows[0][column] = old
+        rows.pop()
+        with self.assertRaises(RuntimeError):
+            driving_checks.wheel_metrics(case, scene)
+
     def test_manifest_encoding_independent_of_locale(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "data.json"

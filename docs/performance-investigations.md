@@ -18,6 +18,57 @@ Times are milliseconds. Host time includes presentation. GPU work overlaps host 
 
 The primary and reflected workloads matched on every row. The strict comparison passed Kowloon, Grundorf and Berlin. It flagged Porto and London for two fewer overlay items on every frame. Those starts have no service line. The [driving header](../native/app/interface.cpp) omits the empty line badge and its placeholder text. Keep the original captures and record this difference when reviewing a new baseline. These figures describe one machine and a short route segment.
 
+## Driving overlay and wheel diagnostics
+
+The reference was OpenBus `912813c`. The comparison build included the overlay editor, wheel survey and optional driving responses. Both used the default overlay with Vanilla responses and the audit disabled. This measures normal driving overhead. The [ride captures](../tests/quality/README.md) evaluate intentional physical differences separately.
+
+Windows 11, Ryzen 9 7900X3D, GeForce RTX 3080 Ti, Clang-cl Release and Diligent Vulkan at 1280 × 720. The `driving` suite used 500 m range, 100 cars and walkers each, 60 Hz player scripts, uncapped staggered two-frame mirrors, no audio and VSync off. The first pass ran 60 warmup and 360 measured frames per build on each of `kowloon-ui`, `kowloon-travel`, `grundorf-ui` and `porto-ui`. Whole-frame p95 changes were +8.87%, −5.21%, −7.36% and −1.88% respectively. Each pair matched primary and reflected workloads.
+
+The Kowloon 8A repeats below used 150 warmup and 1,800 measured host/GPU pairs per build per row. The cab case advanced one tick per frame with live roads. Travel advanced four with the baked minimap. The candidate ran first in pair 1 and second in pair 2. Times are p50 / p95 / p99 milliseconds, including presentation on the host. GPU work can overlap the host.
+
+| Case | Host reference | Host candidate | GPU reference | GPU candidate |
+| --- | --- | --- | --- | --- |
+| Cab 1 | 0.868 / 1.221 / 1.686 | 0.882 / 1.215 / 1.648 | 0.521 / 0.619 / 0.819 | 0.522 / 0.613 / 0.815 |
+| Cab 2 | 0.883 / 1.206 / 1.661 | 0.887 / 1.215 / 1.640 | 0.521 / 0.622 / 0.850 | 0.520 / 0.621 / 0.826 |
+| Travel 1 | 1.902 / 2.766 / 5.021 | 1.894 / 2.712 / 6.714 | 0.670 / 0.908 / 1.094 | 0.674 / 0.917 / 1.158 |
+| Travel 2 | 1.900 / 2.726 / 5.379 | 1.848 / 2.646 / 5.106 | 0.627 / 0.921 / 1.114 | 0.641 / 0.923 / 1.128 |
+
+The end-frame counts matched in both pairs. Cab reported 2,092 draw calls and 496,050 primary and 551,191 reflected triangles. Travel reported 8,216 calls and 1,460,492 primary and 367,028 reflected triangles. Cab p95 changed by −0.47% and +0.75% in the repeats. The first short-run increase did not recur. The first travel p99 rose by 1.693 ms and the second fell by 0.273 ms. The variable tail warrants longer matched samples before attributing a speed change to the driving code.
+
+### Final Vanilla check
+
+All five realism controls stayed at Vanilla for this comparison with `912813c`. The machine, settings and routes are the same as in the preceding investigation. The first eight rows use 150 warmup and 1,800 synchronized samples per build. The reference ran first in pass 1 and second in pass 2. The two long cab rows use 240 warmup and 6,600 measured frames with the candidate first in pass 1. All times are p50 / p95 / p99 in milliseconds.
+
+| Case and pass | Host reference | Host candidate | GPU reference | GPU candidate |
+| --- | --- | --- | --- | --- |
+| Kowloon cab 1 | 0.858 / 1.164 / 1.630 | 0.848 / 1.228 / 1.567 | 0.525 / 0.623 / 0.823 | 0.525 / 0.621 / 0.813 |
+| Kowloon cab 2 | 0.857 / 1.180 / 1.532 | 0.884 / 1.248 / 1.615 | 0.523 / 0.616 / 0.811 | 0.523 / 0.681 / 0.822 |
+| Kowloon travel 1 | 1.877 / 2.647 / 4.643 | 1.897 / 2.640 / 4.910 | 0.632 / 0.916 / 1.065 | 0.606 / 0.899 / 1.071 |
+| Kowloon travel 2 | 1.882 / 2.648 / 4.776 | 1.892 / 2.650 / 4.901 | 0.597 / 0.885 / 1.046 | 0.612 / 0.913 / 1.077 |
+| Grundorf 1 | 0.765 / 1.009 / 1.162 | 0.767 / 1.003 / 1.168 | 0.311 / 0.360 / 0.368 | 0.314 / 0.360 / 0.367 |
+| Grundorf 2 | 0.800 / 1.085 / 1.240 | 0.778 / 1.033 / 1.221 | 0.312 / 0.335 / 0.361 | 0.315 / 0.353 / 0.361 |
+| Porto 1 | 1.132 / 1.442 / 1.664 | 1.133 / 1.463 / 1.666 | 0.585 / 0.610 / 0.869 | 0.587 / 0.604 / 0.847 |
+| Porto 2 | 1.153 / 1.477 / 1.697 | 1.134 / 1.433 / 1.616 | 0.588 / 0.605 / 0.787 | 0.588 / 0.606 / 0.785 |
+| Long cab 1 | 0.968 / 1.362 / 1.825 | 0.977 / 1.400 / 1.887 | 0.537 / 0.689 / 0.859 | 0.538 / 0.689 / 0.860 |
+| Long cab 2 | 0.995 / 1.453 / 1.975 | 0.976 / 1.444 / 1.883 | 0.538 / 0.690 / 0.840 | 0.538 / 0.691 / 0.844 |
+
+All tick and workload counters matched across 27,600 samples per build, including the primary and reflected triangles. Both shorter Kowloon cases finished with the counts reported above. Grundorf ended at 233 calls and 117,019 primary and 287,427 reflected triangles. Porto ended at 4,707 calls and 809,868 primary and 69,582 reflected triangles. The longer Kowloon cab drive reached 8,250 calls and 1,459,417 primary and 372,363 reflected triangles.
+
+The shorter Kowloon cab samples showed host p95 increases of 5.53% and 5.69%. UI p95 rose from 0.079 to 0.098 ms and from 0.077 to 0.097 ms. GPU p95 was nearly unchanged in the first pass and rose 10.47% in the reverse order. On the longer drives host p95 changed by +2.80% and −0.67%. UI p95 changed from 0.090 to 0.094 ms and from 0.115 to 0.113 ms. Throughput changed by −0.93% and +0.96%. The changes vary with the sample window and run order. Retain the shorter cab case when investigating frame-time variation. These measurements do not isolate a persistent editor or simulation cost.
+
+### Predictive AUTO clearance
+
+The same build compared Vanilla and Predictive steering on Kowloon 8A with `--collisions` in both runs. Only `--no-auto-clearance` versus `--auto-clearance` changed. The machine, camera, UI, traffic, script and mirror settings matched the shorter drives above. Each row includes 150 warmup and 1,800 synchronized samples per mode. Vanilla ran first in pass 1 and second in pass 2. Times are p50 / p95 / p99 in milliseconds.
+
+| Case and pass | Host Vanilla | Host Predictive | GPU Vanilla | GPU Predictive |
+| --- | --- | --- | --- | --- |
+| Kowloon cab 1 | 0.857 / 1.219 / 1.647 | 0.885 / 1.225 / 1.519 | 0.525 / 0.627 / 0.822 | 0.525 / 0.626 / 0.833 |
+| Kowloon travel 1 | 1.898 / 2.514 / 4.352 | 1.921 / 2.587 / 4.400 | 0.599 / 0.883 / 1.055 | 0.605 / 0.889 / 1.038 |
+| Kowloon cab 2 | 0.916 / 1.259 / 1.654 | 0.880 / 1.232 / 1.643 | 0.523 / 0.624 / 0.818 | 0.524 / 0.648 / 0.813 |
+| Kowloon travel 2 | 1.894 / 2.592 / 4.147 | 1.867 / 2.525 / 4.214 | 0.646 / 0.884 / 1.082 | 0.625 / 0.864 / 1.067 |
+
+All 7,200 samples per mode matched in tick and workload. Cab ended with the same 2,092 calls and primary and reflected counts as before. Travel ended at 8,219 calls and 1,459,780 primary and 367,868 reflected triangles. The difference from the earlier travel counts reflects enabling Solid contacts in both controls. Travel simulation p95 moved from 1.307 to 1.345 ms and from 1.316 to 1.301 ms. The [Berlin checks](../tests/quality/README.md#L126) measure actual course corrections separately, where the new vehicle pose intentionally changes the view.
+
 ## Opt-in lighting, weather and screen-space effects
 
 The Windows Clang-cl Release build used the RTX 3080 Ti at 1366 ? 768 with driving aids enabled, one 20 ms tick per frame, 500 m scenery, staggered two-frame mirrors with no FPS cap, audio and VSync disabled. Kowloon ran the automatic 8A service with the driving manifest's traffic targets. Grundorf used the starting cab. Each run recorded 48 warmup and 180 paired host/GPU samples. The pre-change and final default runs had exact per-sample agreement in ticks, visible and culled draws, primary triangles and calls, mirror triangles and overlay counts.
