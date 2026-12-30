@@ -45,6 +45,8 @@ Keep frame plans free of backend handles. Compare affected layers with fixed cam
 
 - Optional map and mirror hierarchies share conservative bounds over contiguous groups of 16 immutable draws and 16 leaves. Rebuild with the prefix. Traverse in source order, descend on uncertain coordinates and keep full collection for combined caster passes. Ordered instances may use adjacent compatible multi-part scenery and road submissions without sorting.
 
+- Rectangular overlay tiles specify the UV step across the full width. Rotate it a quarter turn and multiply by height/width for the vertical step. Square callers retain their original sampling.
+
 ## Work Guidance
 
 - Generated scenery LOD selection is opt-in and independent for each primary or reflected view. Use original transformed bounds, conservative projected size and simplifier error at native-or-higher primary resolution or mirror resolution. Keep a 15% hysteresis band per retained placement and view. Select colour variants after original visibility and ordering publication, translating contiguous merged sections into matching variant ranges without mutating cached packets or cast shadows. Preserve material identity; variant ranges cannot reuse retained original-section GPU arguments.

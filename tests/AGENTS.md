@@ -111,6 +111,10 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 ## Verification
 
+- Exercise width and height in the overlay editor, saved layouts and legacy profiles. Compare rectangular map samples with the corresponding crop of a rotated square in both display paths. Check live road fallback beyond the baked tile in installed controls.
+
+- On basic SDL_ttf compare right-aligned `Top right` and `op right` suffix pixels across font sizes in both display paths. Pass a second PNG path after the normal display-test capture path to review the UI type samples.
+
 - Test free camera speed persistence, normalized travel, boost and view restoration. Installed controls cover remapped toggles, conflicting shortcuts and the paused overlay. Check that excluded keyboard controls leave physical pedals available.
 
 - Keep the host placement check for ground paint, elevated copies, non-flat props and lighting opt-outs. Both display paths compare white scenery paint against asphalt under a baked lamp.

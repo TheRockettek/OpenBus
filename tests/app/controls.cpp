@@ -114,6 +114,18 @@ struct Tester:Rig {
         check(std::ranges::any_of(baked.ui.items,[&](const auto& item) {
             return item.text==sim.state().line && item.x>900 && item.y>450;
         }),"baked map keeps the live route number");
+        auto& map_item=sim.options.hud.at(3);
+        map_item.width=216;
+        map_item.height=144;
+        const auto wide=draw();
+        check(wide.images.at(":map/roads")==roads &&
+              std::ranges::any_of(wide.ui.items,[](const auto& item) {
+                  return item.tile_uv!=std::array<float,4>{} &&
+                         std::abs(item.w/item.h-196.f/124)<.001f;
+              }),"rectangular map retains baked roads and independent clipping bounds");
+        map_item.width=440;
+        check(!draw().images.contains(":map/roads"),"oversize map uses live roads beyond baked coverage");
+        map_item.width=map_item.height=176;
         const auto here=sim.state().position;
         auto& leg=sim.route.lines.emplace_back(65,here+Point3{-300,0,0});
         ++sim.route.line_revision;

@@ -13,7 +13,8 @@ constexpr Rect add{16, 58, 202, 35}, done{952, 581, 172, 34},
     enabled{851, 12, 273, 34};
 constexpr std::array palette{"White", "Blue", "Green", "Amber", "Red", "Lilac"};
 constexpr std::array properties{"X position", "Y position", "Scale",
-                                "Width",      "Colour",     "Background"};
+                                "Width",      "Height",     "Colour",
+                                "Background"};
 constexpr std::array tokens{"stop",  "request",     "outside", "inside",
                             "time",  "passengers",  "mph",     "kmh",
                             "delay", "route",       "line",    "fuel",
@@ -24,7 +25,7 @@ constexpr Rect row(std::size_t i) { return {16, 101 + float(i) * 34, 202, 32}; }
 constexpr Rect cell(int i) {
   return {851 + float(i % 3) * 93, 127 + float(i / 3) * 38, 87, 34};
 }
-constexpr Rect prop(int i) { return {958, 284 + float(i) * 37, 166, 33}; }
+constexpr Rect prop(int i) { return {958, 282 + float(i) * 32, 166, 30}; }
 constexpr Rect token(std::size_t i) {
   return {238 + float(i % 5) * 119, 497 + float(i / 5) * 29, 115, 25};
 }
@@ -236,7 +237,7 @@ void SettingsPanel::editor_pointer(float x, float y, int w, int h, bool down) {
       item.free = false;
       return;
     }
-  for (int i = 0; i < (custom ? 6 : 3); ++i)
+  for (int i = 0; i < (custom ? 7 : 5); ++i)
     if (hit(prop(i))) {
       const int d = x < form.left(prop(i).x + 83) ? -1 : 1;
       if (i == 0)
@@ -246,10 +247,12 @@ void SettingsPanel::editor_pointer(float x, float y, int w, int h, bool down) {
       if (i == 2)
         item.scale = std::clamp(item.scale + 5 * d, 40, 250);
       if (i == 3)
-        item.width = std::clamp(item.width + 10 * d, 60, 720);
+        item.width = std::clamp(item.width + 8 * d, item.min_width(), 720);
       if (i == 4)
-        item.color = (item.color + 6 + d) % 6;
+        item.height = std::clamp(item.height + 4 * d, item.min_height(), 720);
       if (i == 5)
+        item.color = (item.color + 6 + d) % 6;
+      if (i == 6)
         item.background = std::clamp(item.background + 5 * d, 0, 100);
     }
   if (!custom)
@@ -362,9 +365,10 @@ void SettingsPanel::draw_editor(render::Frame &f, const MenuContext &s) const {
                             std::to_string(item.y),
                             std::to_string(item.scale) + "%",
                             std::to_string(item.width),
+                            std::to_string(item.height),
                             std::string(palette[std::size_t(item.color)]),
                             std::to_string(item.background) + "%"};
-    for (int i = 0; i < (custom ? 6 : 3); ++i)
+    for (int i = 0; i < (custom ? 7 : 5); ++i)
       spinner(prop(i), properties[std::size_t(i)], values[std::size_t(i)]);
     if (custom) {
       ui.label(238, 418, "TEMPLATE", 84, theme::accent, 14);
@@ -386,7 +390,7 @@ void SettingsPanel::draw_editor(render::Frame &f, const MenuContext &s) const {
              "Use the arrow keys to move by 1 px. Hold Shift for 10 px.", 588,
              theme::muted);
     ui.label(238, 488,
-             "Scroll to select elements. Add labels to combine live values.",
+             "Width and height set the frame. Scale resizes everything inside.",
              588, theme::muted);
     ui.label(
         238, 521,

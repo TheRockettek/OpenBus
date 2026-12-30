@@ -18,7 +18,9 @@ void main(){
     vec2 p=origin+uv.x*u+uv.y*v;
     if(mode==4){
         // Rotate the source window, leaving the tile rectangle axis-aligned.
-        uv=tint.xy + mat2(tint.zw,vec2(-tint.w,tint.z))*(uv-.5);
+        // The UV basis spans the width. Preserve metres per pixel vertically.
+        vec2 delta=(uv-.5)*vec2(1.,extent.y/max(extent.x,.0001));
+        uv=tint.xy + mat2(tint.zw,vec2(-tint.w,tint.z))*delta;
         style.tint=vec4(1.);
         style.mode=1;
     }

@@ -630,6 +630,7 @@ void dense_overlay(Device& device) {
     f.images["map"]=std::make_shared<Image>(Image{2,2,
         {255,0,0,255,0,255,0,255,0,0,255,255,91,157,211,255}});
     f.ui.tile(150,30,100,"map",{.5f,.5f,0,1});
+    f.ui.tile(270,30,100,50,"map",{.5f,.5f,0,1});
     device.render(f);
     auto frame=device.capture();
     check(pixel(frame,20,10,0)>=126 && pixel(frame,20,10,0)<=129 &&
@@ -643,6 +644,9 @@ void dense_overlay(Device& device) {
     check(pixel(frame,175,55,1)>245 && pixel(frame,175,105,0)>245 &&
           pixel(frame,225,105,2)>245 && std::abs(int(pixel(frame,225,55,0))-91)<5,
           "rotated map samples all quadrants in display space inside fixed bounds");
+    for(int y=0;y<50;++y) for(int x=0;x<100;++x) for(int channel=0;channel<3;++channel)
+        check(std::abs(int(pixel(frame,270+x,30+y,channel))-pixel(frame,150+x,55+y,channel))<=1,
+              "wide minimap crops a rotated square without stretching roads");
     device.present();
     f.ui.items.clear();
     f.ui.box(0,0,480,300,rgb(0xffffff));
@@ -1942,6 +1946,57 @@ int main(int argc,char** argv) try {
     try { dev->capture(); }
     catch(const std::logic_error&) { rejected=true; }
     check(rejected,"capture before rendering is rejected");
+    {
+        Frame labels;
+        labels.width=480;
+        labels.height=300;
+        labels.environment.sky_enabled=labels.environment.shadows=false;
+        labels.ui.box(0,0,480,300,rgb(0x303a45));
+        const std::array sizes{13,16,19,22,23,24,26,30};
+        for (std::size_t i=0;i<sizes.size();++i) {
+            const float y=3.f+36.f*static_cast<float>(i);
+            const float size=static_cast<float>(sizes[i]);
+            labels.ui.text(0,y,size,"Top right",rgb(0xffffff),148,Overlay::Align::Center);
+            labels.ui.text(156,y,size,"To AV  Bottom  ffi  101.5");
+        }
+        dev->render(labels);
+        const auto sample=dev->capture();
+        if(argc>2 && !visible) write_png(argv[2],sample);
+        for(int row=0;row<static_cast<int>(sizes.size());++row) {
+            int left=148,right=-1;
+            for(int y=row*36+3;y<row*36+39;++y) for(int x=0;x<148;++x)
+                if(pixel(sample,x,y,0)>150) {
+                    left=std::min(left,x);
+                    right=std::max(right,x);
+                }
+            check(right>left && std::abs(left+right-147)<10,"centred Top right label at each UI size");
+        }
+
+        // Compare the same suffix with and without a leading T. Basic SDL_ttf
+        // must not pull the o away from the p. Use the installed font as its
+        // own reference so the test also works with custom UI typefaces.
+        int harfbuzz=0;
+        TTF_GetHarfBuzzVersion(&harfbuzz,nullptr,nullptr);
+        if(!harfbuzz) {
+            labels.ui={};
+            labels.ui.box(0,0,480,300,rgb(0));
+            for(std::size_t i=0;i<sizes.size();++i) {
+                const float y=3.f+36.f*static_cast<float>(i);
+                const float size=static_cast<float>(sizes[i]);
+                labels.ui.text(0,y,size,"Top right",rgb(0xffffff),230,Overlay::Align::Right);
+                labels.ui.text(240,y,size,"op right",rgb(0xffffff),230,Overlay::Align::Right);
+            }
+            dev->render(labels);
+            const auto pairs=dev->capture();
+            int ink=0;
+            for(int y=0;y<pairs.height;++y) for(int x=0;x<230;++x) {
+                if(pixel(pairs,x+240,y,0)<160) continue;
+                ++ink;
+                check(pixel(pairs,x,y,0)>100,"leading T must preserve the spacing of op right");
+            }
+            check(ink>200,"spacing comparison needs visible text");
+        }
+    }
     Frame f;
     f.width=480;f.height=300;
     f.camera.aspect=1.6f;

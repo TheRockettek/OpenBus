@@ -229,18 +229,19 @@ void Minimap::select_tile(Point3 position) {
 }
 
 void Minimap::draw(render::Frame &frame, const Session &sim,
-                   const Presentation &scene) {
+                   const Presentation &scene, float width, float height) {
   Canvas c(frame, true);
   if (revision != sim.landscape.revision)
     prepare(sim);
   const auto &state = sim.state();
-  const float x = c.w - 199, y = c.h - 199, m = x + 88, n = y + 88;
+  const float m = width / 2, n = height / 2;
+  const float rx = m - 10, rz = n - 10;
   const bool perspective = sim.options.minimap_3d;
   constexpr auto ground = rgb(background);
-  c.box(x, y, 176, 176, perspective ? rgb(0xb2d5ed) : ground, 12);
+  c.box(0, 0, width, height, perspective ? rgb(0xb2d5ed) : ground, 12);
   if (perspective) {
-    c.box(x, y + 47, 176, 129, ground, 12);
-    c.box(x, y + 47, 176, 20, ground);
+    c.box(0, n - 41, width, n + 41, ground, 12);
+    c.box(0, n - 41, width, 20, ground);
   }
   const auto forward = state.transform().vector({0, 0, 1});
   const auto direction = [&](Point3 v) OPENBUS_TRACE_LEAF {
@@ -257,14 +258,13 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
                   -41.f +
                       (59.f * 58.f - (p.y - state.position.y) * 85.f) / depth};
   };
-  const auto inside = [](Point3 p) OPENBUS_TRACE_LEAF {
-    return std::abs(p.x) < 67 && std::abs(p.z) < 67;
+  const auto inside = [&](Point3 p) OPENBUS_TRACE_LEAF {
+    return std::abs(p.x) < rx - 11 && std::abs(p.z) < rz - 11;
   };
-  // The top-down square has a half-diagonal of about 149 m at a
-  // horizontal unit heading. Reject paths whose actual bounds miss a
-  // slightly larger square, including paths extending outside their tile.
+  // The rotated viewport fits within its half-diagonal at every heading.
   const float extent =
-      160.f / std::max(.000001f, std::hypot(forward.x, forward.z));
+      std::hypot(rx, rz) /
+      (.74f * std::max(.000001f, std::hypot(forward.x, forward.z)));
   // Clip segments at the map border, including roads crossing the entire view.
   const auto clip_path =
       [&](std::span<const Point3> line,
@@ -298,8 +298,8 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
               hi = std::min(hi, q / p);
             return lo <= hi;
           };
-          if (clip(-d.x, a.x + 78) && clip(d.x, 78 - a.x) &&
-              clip(-d.z, a.z + 78) && clip(d.z, 78 - a.z)) {
+          if (clip(-d.x, a.x + rx) && clip(d.x, rx - a.x) &&
+              clip(-d.z, a.z + rz) && clip(d.z, rz - a.z)) {
             const auto from = a + d * lo, to = a + d * hi;
             const float scale =
                 perspective
@@ -320,16 +320,17 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
       c.line(m + segment.from.x, n + segment.from.z, m + segment.to.x,
              n + segment.to.z, color, thickness * segment.scale);
   };
-  // Near-vertical vehicle poses can require a window larger than the tile.
+  // Wide views and near-vertical poses can exceed the cached tile.
   // In that case the original clipped geometry still covers the full view.
   if (!perspective && sim.options.baked_minimap && extent <= 176.f) {
     select_tile(state.position);
     const auto offset = state.position - tile->center;
     const float factor =
-        156.f /
+        (2 * rx) /
         (tile_metres * .74f * (forward.x * forward.x + forward.z * forward.z));
     frame.images[tile_name] = tile->image;
-    c.out.tile((m - 78) * c.scale, (n - 78) * c.scale, 156 * c.scale, tile_name,
+    c.out.tile(10 * c.scale, 10 * c.scale, 2 * rx * c.scale, 2 * rz * c.scale,
+               tile_name,
                {.5f + offset.x / tile_metres, .5f - offset.z / tile_metres,
                 forward.z * factor, forward.x * factor});
   } else {
@@ -358,7 +359,7 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
         std::array<Point3, 8> corners;
         std::array<float, 8> depths;
         bool visible = true;
-        float left = 78, right = -78, top = 78, bottom = -78;
+        float left = rx, right = -rx, top = rz, bottom = -rz;
         for (unsigned i = 0; i < corners.size(); ++i) {
           const auto lo = building.minimum, hi = building.maximum;
           const auto world = building.pose.point(
@@ -371,8 +372,8 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
           top = std::min(top, corners[i].z);
           bottom = std::max(bottom, corners[i].z);
         }
-        if (!visible || left >= 78 || right <= -78 || top >= 78 ||
-            bottom <= -78)
+        if (!visible || left >= rx || right <= -rx || top >= rz ||
+            bottom <= -rz)
           continue;
         for (std::size_t i = 0; i < sides.size(); ++i) {
           Face face{{},
@@ -401,9 +402,10 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
         if (polygon.empty())
           break;
         std::vector<Point3> clipped;
+        const float edge = axis.x != 0 ? rx : rz;
         auto a = polygon.back();
         for (const auto b : polygon) {
-          const float da = dot(a, axis) - 78, db = dot(b, axis) - 78;
+          const float da = dot(a, axis) - edge, db = dot(b, axis) - edge;
           if ((da <= 0) != (db <= 0))
             clipped.push_back(a + (b - a) * (da / (da - db)));
           if (db <= 0)
@@ -482,8 +484,12 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
   marker(state.transform(), state.line, scene.player_color());
   if (perspective)
     return;
-  c.box(x + 8, y + 142, 160, 25, rgb(0xe2e8ec), 4);
-  c.text(x + 13, y + 148, 11, "100 m", rgb(0x455768));
-  c.line(x + 83, y + 156, x + 157, y + 156, rgb(0x455768), 1.5f);
+  const float bar = width < 156 ? 37.f : 74.f;
+  const float left = std::max(8.f, width - 168);
+  c.box(left, height - 34, width - left - 8, 25, ground, 4);
+  c.text(left + 5, height - 28, 11, bar == 37 ? "50 m" : "100 m",
+         rgb(0x455768));
+  c.line(width - 19 - bar, height - 20, width - 19, height - 20, rgb(0x455768),
+         1.5f);
 }
 } // namespace openbus::app

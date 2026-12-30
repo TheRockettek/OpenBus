@@ -98,6 +98,8 @@ Keep simulation ticks independent of render time. Document option defaults in he
 - Keep the map performance controls independently off by default in display preferences. Apply persistent commands, spatial culling, ordered instances, mirror hierarchy and GPU commands to live frames. Extended streaming limits ground-light refresh to changed tiles and their neighbours on installed maps. Preserve synchronous initial demand and deterministic publication.
 - Terrain cache stores only compiled ground vertices under the user state folder in terrain-v1. Match exact grid and width bytes, verify the payload, replace atomically and rebuild on a miss. Keep live layer bindings and bypass the disk cache for editor projects. Change the cache version for vertex layout or algorithm changes.
 
+- Driving overlay elements expose independent width and height in layout units before scaling. Preserve old layouts without a height, including the 176 by 176 minimap. Clip the map to both axes at a common pixels-per-metre scale and fall back to live roads when the cached tile cannot cover the view.
+
 ## Work Guidance
 
 - Toggle free flight with the active `free-camera` shortcut or camera menu. Restore the previous view and lens on return. Use presentation time for normalized movement while running or paused, with Interface speed and Shift boost. Reserve WASD and T/Y during flight ahead of bus bindings, preserve pause and camera toggles, and keep idle paused views event-driven.

@@ -52,6 +52,8 @@ Owns DiligentCore integration, device lifetime, passes, resource caches, shaders
 - OPENBUS_VULKAN_INTEGRATED=1 explicitly requires an integrated Vulkan adapter for hardware comparisons. Explicit software selection takes precedence. Verify the adapter in the log.
 - Optional persistent draws retain separate primary and reflected argument buffers. Compare exact arguments and update changed ranges. GPU draw assembly expands compact commands and tests retained scenery boxes with compute on supported indirect paths. Invalidate visibility results on prefix, projection, camera origin or mode changes. Preserve raster and descriptor runs, fall back for oversized fields, and report gpu_draws and resident_draws with Vulkan statistics.
 
+- Keep pair kerning for HarfBuzz. Use standard glyph advances on basic SDL_ttf so a pair offset cannot separate the following letter. Apply the policy once per cached UI face.
+
 ## Work Guidance
 
 - Pass per-view size coverage through the existing surface and motion constant padding. Reuse resolved direct material parameters with current coverage. Indirect partial coverage caches resolved files and parameters independently of full retained records, uploads current coverage and skips retained argument blocks. Keep direct/indirect instancing and authored blend/depth states intact; match the upward colour pixel in the top-left motion attachment.

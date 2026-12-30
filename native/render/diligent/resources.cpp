@@ -956,6 +956,13 @@ Texture &Fonts::get(std::string_view text, float size) {
               TTF_CloseFont);
     if (!font)
       throw sdl_error("TTF_OpenFont");
+    // SDL_ttf's basic shaper shifts the second glyph of a kerned pair
+    // without advancing the rest of the run. In "Top" this leaves a gap
+    // before p. Keep full pair kerning when HarfBuzz shapes the run.
+    int harfbuzz = 0;
+    TTF_GetHarfBuzzVersion(&harfbuzz, nullptr, nullptr);
+    if (!harfbuzz)
+      TTF_SetFontKerning(font.get(), false);
     it = faces.emplace(pixels, std::move(font)).first;
   }
   using Surf = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;

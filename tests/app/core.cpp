@@ -446,6 +446,15 @@ void startup_menu() {
     const auto click_editor=[&](float x,float y,bool down=true) {
         settings.pointer(context,editor.left(x),editor.top(y),1280,720,down);
     };
+    click_editor(85,213); // Minimap
+    click_editor(1105,395); // Width +
+    click_editor(967,424);  // Height -
+    render::Frame dimensions;
+    dimensions.width=1280; dimensions.height=720;
+    settings.draw(dimensions,context);
+    for (const auto* label:{"Width","Height","184","172"})
+        check(std::ranges::any_of(dimensions.ui.items,[&](const auto& i){return i.text==label;}),
+              "editor shows independent map dimensions");
     click_editor(604,28); // Empty
     click_editor(65,79); // Catalogue
     render::Frame catalogue;
@@ -458,6 +467,8 @@ void startup_menu() {
     click_editor(764,425); // Clear
     settings.editor_text("Route ");
     click_editor(275,565); // line
+    click_editor(1105,395);
+    click_editor(1105,424);
     click_editor(895,145); // Top left
     click_editor(273,91);
     settings.editor_motion(editor.left(340),editor.top(160),1280,720);
@@ -467,6 +478,7 @@ void startup_menu() {
     settings.action(context,SettingsPanel::Key::Accept);
     Options restored_hud;
     check(!resolve_preferences(content,restored_hud) && restored_hud.hud.size()==1 &&
+          restored_hud.hud[0].width==208 && restored_hud.hud[0].height==40 &&
           restored_hud.hud[0].pattern=="Route {line}" && restored_hud.hud[0].free &&
           restored_hud.hud[0].x>150 && restored_hud.hud[0].y>150,
           "custom template, token picker and drag survive a settings restart");
@@ -645,6 +657,21 @@ void setting_profiles() {
     const auto pos=hud_bounds(aids,custom,3840,1080);
     check(close(pos.x,45) && close(pos.y,77),"free placement ignores padding");
     check(hud_delay(90)=="+1:30" && hud_delay(-61)=="-1:01" && hud_delay(0)=="+0:00","signed delay");
+    auto& map_item=aids.hud.at(3);
+    map_item.width=296;
+    map_item.height=148;
+    const auto wide_map=hud_bounds(aids,map_item,3840,1080);
+    check(close(wide_map.w,2*wide_map.h) && close(wide_map.x+wide_map.w,3540) && close(wide_map.y+wide_map.h,1048),
+          "rectangular map keeps aspect and bottom-right padding");
+    const auto old_layout=w.root/"old-layout.omsp";
+    const auto legacy_map="OMSI_NATIVE_SETTINGS 1\ndriving-aids 1\nhud-layout 1\nhud-item minimap 8 0 0 100 200 0 85 1 0 \"\"";
+    std::ofstream(old_layout)<<legacy_map<<'\n';
+    check(Preferences::read(old_layout).values.hud.front()==HudItem{"minimap",8},
+          "ignore old placeholder width and keep 176 square");
+    for(const auto* bad:{" 119"," 721"," 157.5"," 130 extra"}) {
+        std::ofstream(old_layout)<<legacy_map<<bad<<'\n';
+        fails([&]{Preferences::read(old_layout);},"invalid minimap height");
+    }
     aids.hud.push_back(custom);
     Preferences::current(aids).save(content,saved);
     const auto configured=Preferences::read(saved).values;
@@ -1711,6 +1738,15 @@ void automatic_contacts() {
         check(std::ranges::count_if(bars.ui.items,[](const auto& i){
             return i.kind==render::Overlay::Kind::Box && close(i.h,9.6f);
         })>=4,"pedal and RPM tracks");
+        guidance.options.hud={{"brake",0}};
+        guidance.options.hud.front().width=280;
+        guidance.options.hud.front().height=60;
+        bars.ui={};
+        bars.width=1152; bars.height=675;
+        draw_labels(bars,guidance,{});
+        check(std::ranges::any_of(bars.ui.items,[](const auto& i){
+            return i.kind==render::Overlay::Kind::Box && close(i.w,260) && close(i.h,20);
+        }),"bar dimensions change both the length and thickness of the track");
         guidance.options.hud=saved_layout;
         const auto marker=[](const render::Frame& frame) {
             return std::ranges::find_if(frame.draws,[](const auto& draw) {

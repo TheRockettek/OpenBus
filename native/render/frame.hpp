@@ -233,7 +233,7 @@ struct Overlay {
         float rotation=0; // clockwise radians around the text centre
         Point3 third{}; // third vertex for a filled triangle
         // Normalized image centre and the full horizontal UV step. Rotate
-        // the step a quarter turn for the vertical axis of a square tile.
+        // the step a quarter turn and multiply by height/width for vertical UVs.
         std::array<float,4> tile_uv{};
     };
     std::vector<Item> items;
@@ -257,7 +257,10 @@ struct Overlay {
         items.push_back({Kind::Picture,x,y,w,h,0,tint,{},std::move(name)});
     }
     void tile(float x, float y, float size, std::filesystem::path name, std::array<float,4> uv) {
-        picture(x,y,size,size,std::move(name));
+        tile(x,y,size,size,std::move(name),uv);
+    }
+    void tile(float x, float y, float width, float height, std::filesystem::path name, std::array<float,4> uv) {
+        picture(x,y,width,height,std::move(name));
         items.back().tile_uv=uv;
     }
 };

@@ -19,5 +19,4 @@ void place_hud(render::Frame &, const Options &, std::span<const MirrorPanel>,
 void draw_labels(render::Frame &, const Session &,
                  std::span<const MirrorPanel>);
 render::Color hud_color(const HudItem &);
-bool hud_group(std::string_view kind);
 } // namespace openbus::app

@@ -592,7 +592,7 @@ std::string Preferences::encode() const {
     out << "hud-item " << item.kind << ' ' << item.anchor << ' ' << item.x
         << ' ' << item.y << ' ' << item.scale << ' ' << item.width << ' '
         << item.color << ' ' << item.background << ' ' << item.visible << ' '
-        << item.free << ' ' << std::quoted(item.pattern) << '\n';
+        << item.free << ' ' << std::quoted(item.pattern) << ' ' << item.height << '\n';
   return out.str();
 }
 void Preferences::save(const Content &content, const fs::path &path) const {
@@ -632,7 +632,7 @@ Preferences Preferences::read(const fs::path &path) {
           !(in >> item.kind >> item.anchor >> item.x >> item.y >> item.scale >>
             item.width >> item.color >> item.background >> item.visible >>
             item.free >> std::quoted(item.pattern)) ||
-          in >> extra || std::ranges::find(kinds, item.kind) == kinds.end() ||
+          std::ranges::find(kinds, item.kind) == kinds.end() ||
           item.anchor < 0 || item.anchor > 8 || item.scale < 40 ||
           item.scale > 250 || item.x < -32768 || item.x > 32768 ||
           item.y < -32768 || item.y > 32768 || item.width < 60 ||
@@ -641,6 +641,19 @@ Preferences Preferences::read(const fs::path &path) {
           item.pattern.size() > 256 ||
           item.pattern.find_first_of("\r\n") != std::string::npos)
         throw std::invalid_argument("Invalid overlay element");
+      // Legacy records stored a placeholder width for fixed-size panels.
+      if (in >> extra) {
+        std::istringstream dimension(extra);
+        if (!(dimension >> item.height) || dimension >> extra || in >> extra)
+          throw std::invalid_argument("Unexpected overlay field");
+      } else {
+        if (hud_group(item.kind))
+          item.width = item.default_width();
+        item.height = item.default_height();
+      }
+      if (item.width < item.min_width() || item.height < item.min_height() ||
+          item.height > 720)
+        throw std::invalid_argument("Invalid overlay dimensions");
       result.values.hud.push_back(std::move(item));
       continue;
     }

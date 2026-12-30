@@ -46,6 +46,7 @@ class Minimap {
 
 public:
   OPENBUS_TRACE_BOUNDARY void draw(render::Frame &, const Session &,
-                                   const Presentation &);
+                                   const Presentation &, float width = 176,
+                                   float height = 176);
 };
 } // namespace openbus::app

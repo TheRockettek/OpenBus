@@ -83,10 +83,6 @@ std::string value(std::string_view key, const Session &sim) {
 } // namespace
 
 std::span<const HudTemplate> hud_templates() { return templates; }
-bool hud_group(std::string_view kind) {
-  return kind == "route" || kind == "status" || kind == "gauges" ||
-         kind == "minimap" || kind == "hints";
-}
 std::string hud_delay(float seconds) {
   const auto n = std::lround(seconds), t = std::abs(n);
   return std::string(n < 0 ? "-" : "+") + std::to_string(t / 60) +
@@ -119,25 +115,7 @@ HudRect hud_bounds(const Options &o, const HudItem &item, int w, int h,
   const float vw = float(w), vh = float(h);
   if (width <= 0) {
     width = float(item.width);
-    height = item.kind == "label" ? 36.f : 46.f;
-    if (item.kind == "minimap")
-      width = height = 176;
-    if (item.kind == "route") {
-      width = 382;
-      height = 100;
-    }
-    if (item.kind == "status") {
-      width = 240;
-      height = 72;
-    }
-    if (item.kind == "gauges") {
-      width = 322;
-      height = 98;
-    }
-    if (item.kind == "hints") {
-      width = 422;
-      height = 42;
-    }
+    height = float(item.height);
   }
   const float scale =
       std::min({Canvas::factor(w, h, true) * float(item.scale) / 100,
@@ -195,14 +173,20 @@ void place_hud(render::Frame &f, const Options &o,
     return;
   }
   const auto factor = Canvas::factor(f.width, f.height, true);
-  const auto dst =
-      hud_bounds(o, *it, f.width, f.height, glass, original.w, original.h);
-  const auto ratio = dst.w / (original.w * factor);
+  // Keep content-dependent dimensions (e.g. extra timetable rows) until
+  // the operator explicitly sizes that axis. The map already projects to fit.
+  const auto dst = hud_bounds(
+      o, *it, f.width, f.height, glass,
+      it->width == it->default_width() ? original.w : float(it->width),
+      it->height == it->default_height() ? original.h : float(it->height));
+  const auto sx = dst.w / (original.w * factor);
+  const auto sy = dst.h / (original.h * factor);
+  const auto ratio = std::min(sx, sy);
   const auto x = [&](float v) {
-    return dst.x + (v - original.x * factor) * ratio;
+    return dst.x + (v - original.x * factor) * sx;
   };
   const auto y = [&](float v) {
-    return dst.y + (v - original.y * factor) * ratio;
+    return dst.y + (v - original.y * factor) * sy;
   };
   for (auto &p : std::span(items).subspan(first)) {
     p.x = x(p.x);
@@ -217,8 +201,12 @@ void place_hud(render::Frame &f, const Options &o,
         p.third.z = y(p.third.z);
       }
     } else {
-      p.w *= ratio;
-      p.h *= ratio;
+      p.w *= sx;
+      if (p.kind == Text) {
+        p.y += p.h * (sy - ratio) * .5f;
+        p.h *= ratio;
+      } else
+        p.h *= sy;
     }
   }
 }
@@ -239,8 +227,11 @@ void draw_labels(render::Frame &f, const Session &sim,
     bg[3] = float(item.background) / 100;
     if (item.background)
       f.ui.box(r.x, r.y, r.w, r.h, bg, 5 * z);
-    f.ui.text(r.x + 10 * z, r.y + 6 * z, 17 * z, hud_text(item.pattern, &sim),
-              color, r.w - 20 * z);
+    const float content = std::min(z, r.h / float(item.default_height()));
+    const float top =
+        item.kind == "label" ? r.y + (r.h - 36 * content) / 2 : r.y;
+    f.ui.text(r.x + 10 * z, top + 6 * content, 17 * content,
+              hud_text(item.pattern, &sim), color, r.w - 20 * z);
     if (item.kind == "label")
       continue;
     const auto amount = item.kind == "brake"      ? s.brake
@@ -249,10 +240,12 @@ void draw_labels(render::Frame &f, const Session &sim,
                         : item.kind == "fuel" ? sim.bus->maintenance().fraction
                                               : s.rpm / 2400.f;
     const auto width = r.w - 20 * z;
-    f.ui.box(r.x + 10 * z, r.y + 32 * z, width, 6 * z, theme::control, 3 * z);
+    const float track = r.h - 40 * content;
+    f.ui.box(r.x + 10 * z, top + 32 * content, width, track, theme::control,
+             3 * z);
     if (amount > 0)
-      f.ui.box(r.x + 10 * z, r.y + 32 * z, width * std::min(1.f, amount), 6 * z,
-               color, 3 * z);
+      f.ui.box(r.x + 10 * z, top + 32 * content, width * std::min(1.f, amount),
+               track, color, 3 * z);
   }
 }
 } // namespace openbus::app

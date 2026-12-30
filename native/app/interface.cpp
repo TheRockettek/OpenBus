@@ -204,6 +204,7 @@ void journey_header(render::Frame &frame, const Session &sim,
     const auto &items = sim.options.hud;
     const auto it = std::ranges::find(items, kind, &HudItem::kind);
     return it != items.end() && it->visible && !it->free &&
+           it->width == it->default_width() && it->height == it->default_height() &&
            it->anchor == anchor && it->x == 0 && it->y == 0 && it->scale == 100;
   };
   const bool paired = sim.options.hud_avoid_mirrors && unchanged("route", 0) &&
@@ -412,13 +413,13 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
   place_hud(frame, sim.options, glass, "gauges", first,
             {x, y - extra, 322, 98 + extra});
   journey_header(frame, sim, scene, equipment, automatic, center_badge);
-  if (std::ranges::any_of(sim.options.hud, [](const auto &item) {
-        return item.kind == "minimap" && item.visible;
-      })) {
+  if (const auto it = std::ranges::find(sim.options.hud, "minimap", &HudItem::kind);
+      it != sim.options.hud.end() && it->visible) {
     const auto start = frame.ui.items.size();
-    map.draw(frame, sim, scene);
+    const float width = float(it->width), height = float(it->height);
+    map.draw(frame, sim, scene, width, height);
     place_hud(frame, sim.options, glass, "minimap", start,
-              {c.w - 199, c.h - 199, 176, 176});
+              {0, 0, width, height});
   }
   draw_labels(frame, sim, glass);
   std::string hint;
