@@ -85,6 +85,8 @@ struct Landscape {
     std::set<std::string> warnings;
     Point3 observer{};
     std::size_t start{}, revision{};
+    std::map<int,std::size_t> authored_speed_limits;
+    bool imperial_speed_limits() const;
     float repair_time_min=10;
     Landscape(const Content&,const Selection&,const Options&,assets::Library&);
     ~Landscape();

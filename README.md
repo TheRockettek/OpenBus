@@ -58,6 +58,8 @@ export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 
 When built with meshoptimizer, set `OPENBUS_MESHOPT=vertex` before launch to opt into exact vertex deduplication and fetch ordering of larger rigid installed meshes. Set `OPENBUS_MESHOPT=cache` to additionally reorder triangles within the material ranges of eligible fixed opaque scenery. The default is `vanilla`. These modes preserve mesh detail and skin indices, and installed files remain read-only.
 
+The Graphics menu also offers **Scenery level of detail**, with Vanilla (default), Conservative, Balanced and Aggressive. With meshoptimizer installed, the three experimental modes generate simplified variants for eligible distant static scenery, retaining authored LODs and original collision geometry. The command-line equivalent is `--scenery-lod 0..3`.
+
 Desktop sessions attempt to connect to Steam as OMSI 2 (App ID 252530), so Steam can track play time when the client is running and the account owns OMSI 2. On Linux, OpenBus looks for the Steamworks redistributable in the system library path or `~/OpenBusTest/third_party/steamworks/redistributable_bin`. On Windows, it checks for `steam_api64.dll` beside the executable, in `third_party/steamworks/redistributable_bin/win64` in the development checkout or adjacent `OpenBusTest` checkout, and through the Windows loader search. Set `OPENBUS_STEAM_API_PATH` to select a specific 64-bit library. OpenBus continues normally if Steam is unavailable. Steam controls whether time is credited.
 
 The content directory should contain the `maps` and `Vehicles` folders. You can also specify it with `--game-dir`. OpenBus uses local game content as input.

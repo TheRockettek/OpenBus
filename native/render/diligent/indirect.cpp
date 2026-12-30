@@ -221,7 +221,7 @@ bool Indirect<Params>::retain(const Params &params, const Packet &packet) {
     const auto &part = *packet.part;
     if (compute && part.index_count &&
         packet.draw->source.layer == Layer::Scenery) {
-      const auto &mesh = *packet.draw->mesh;
+      const auto &mesh = *packet.geometry();
       Point3 lo = mesh.vertices[mesh.indices[part.first_index]].position,
              hi = lo;
       for (auto index : std::span(mesh.indices)
@@ -295,7 +295,8 @@ std::size_t Indirect<Params>::add_block(std::span<const Packet> packets,
         tables.back().used + slot_count + block.images.size() > capacity)
       return false;
     for (std::size_t i = 0; i < block.sections.size(); ++i)
-      if (packets[i].static_part != block.sections[i].slot ||
+      if (packets[i].size_fade < 1.f ||
+          packets[i].static_part != block.sections[i].slot ||
           packets[i].part->index_count != block.sections[i].indices)
         return false;
     for (auto [i, lit] : block.switches)
@@ -340,7 +341,7 @@ std::size_t Indirect<Params>::add_block(std::span<const Packet> packets,
   const auto start = commands.size();
   std::bitset<capacity> sampled;
   for (const auto &packet : packets.first(limit)) {
-    if (packet.static_part >= lookup.size() ||
+    if (packet.size_fade < 1.f || packet.static_part >= lookup.size() ||
         tables.back().used + slot_count > capacity)
       break;
     const auto &key = lookup[packet.static_part];
@@ -462,9 +463,9 @@ void Indirect<Params>::append(const Packet &packet, Uint32 id,
   }
 
   if (!range) {
-    if (last_mesh != packet.draw->mesh.get()) {
-      last_mesh = packet.draw->mesh.get();
-      last_range = meshes.resolve(packet.draw->mesh);
+    if (last_mesh != packet.geometry().get()) {
+      last_mesh = packet.geometry().get();
+      last_range = meshes.resolve(packet.geometry());
     }
     range = &last_range;
   }

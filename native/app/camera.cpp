@@ -268,8 +268,17 @@ Cameras::Cameras(const Session &s)
     }
   }
 }
-void Cameras::select(View value, const Session &s) {
+void Cameras::select(View value, const Session &s,
+                     InteriorCameraTransition::Clock::time_point now) {
+  std::optional<InteriorCameraTransition> next;
+  if (inside() && value != view &&
+      (value == View::Cab || value == View::Passenger) &&
+      s.options.camera_transition_ms > 0)
+    next = InteriorCameraTransition{
+        interior_pose(s, now), now,
+        std::chrono::milliseconds(s.options.camera_transition_ms)};
   view = value;
+  interior_transition = next;
   reference.reset();
   observed.reset();
   framed_reset.reset();
@@ -334,15 +343,59 @@ void Cameras::zoom(float steps) {
   else
     fov_offset = std::clamp(fov_offset - steps * 3, -35.f, 42.f);
 }
-void Cameras::cycle(int direction, const Session &s) {
+void Cameras::cycle(int direction, const Session &s,
+                    InteriorCameraTransition::Clock::time_point now) {
   auto &id = view == View::Cab ? driver : passenger;
   auto &cameras = view == View::Cab ? s.bus->spec().driver_cameras
                                     : s.bus->spec().passenger_cameras;
   if (inside() && !cameras.empty()) {
+    if (s.options.camera_transition_ms > 0)
+      interior_transition = InteriorCameraTransition{
+          interior_pose(s, now), now,
+          std::chrono::milliseconds(s.options.camera_transition_ms)};
+    else
+      interior_transition.reset();
     id = (id + (direction > 0 ? 1 : cameras.size() - 1)) % cameras.size();
     yaw = pitch = fov_offset = 0;
   } else
     rotate(.35f * static_cast<float>(direction), 0);
+}
+
+vehicle::Camera InteriorCameraTransition::sample(const vehicle::Camera &target,
+                                                 Clock::time_point now) const {
+  if (duration.count() <= 0 || now - start >= duration)
+    return target;
+  if (now <= start)
+    return from;
+  const float fraction = std::chrono::duration<float>(now - start).count() /
+                         std::chrono::duration<float>(duration).count();
+  const float t = fraction * fraction * (3.f - 2.f * fraction);
+  auto result = target;
+  result.position = from.position + (target.position - from.position) * t;
+  result.near_offset = std::lerp(from.near_offset, target.near_offset, t);
+  result.fov = std::lerp(from.fov, target.fov, t);
+  result.pitch = std::lerp(from.pitch, target.pitch, t);
+  result.yaw =
+      from.yaw +
+      std::remainder(target.yaw - from.yaw, 2 * std::numbers::pi_v<float>) * t;
+  return result;
+}
+
+vehicle::Camera
+Cameras::interior_pose(const Session &s,
+                       InteriorCameraTransition::Clock::time_point now) const {
+  const auto &spec = s.bus->spec();
+  const auto &list =
+      view == View::Cab ? spec.driver_cameras : spec.passenger_cameras;
+  const auto index = view == View::Cab ? driver : passenger;
+  auto target =
+      index < list.size() ? list[index] : vehicle::Camera{{-.62f, 1.85f, 4}};
+  target.yaw += yaw;
+  target.pitch = std::clamp(pitch + target.pitch, -1.53f, 1.53f);
+  target.fov = std::clamp(target.fov + fov_offset, 20.f, 112.f);
+  return interior_transition && s.options.camera_transition_ms > 0
+             ? interior_transition->sample(target, now)
+             : target;
 }
 void Cameras::fly(Point3 motion) {
   if (view != View::Free)
@@ -352,8 +405,9 @@ void Cameras::fly(Point3 motion) {
       Point3{std::cos(yaw) * motion.x, motion.y, -std::sin(yaw) * motion.x};
 }
 
-render::Camera Cameras::camera(const Session &s, float aspect,
-                               float fraction) const {
+render::Camera
+Cameras::camera(const Session &s, float aspect, float fraction,
+                InteriorCameraTransition::Clock::time_point now) const {
   const auto &state = s.state();
   const auto &vehicle = s.bus->spec();
   render::Camera c;
@@ -363,16 +417,11 @@ render::Camera Cameras::camera(const Session &s, float aspect,
   const auto transform = s.presentation_pose(fraction);
   const auto mid = transform.point(vehicle.outside_centre);
   if (inside()) {
-    const auto &list =
-        view == View::Cab ? vehicle.driver_cameras : vehicle.passenger_cameras;
-    const auto index = view == View::Cab ? driver : passenger;
-    const auto cam =
-        index < list.size() ? list[index] : vehicle::Camera{{-.62f, 1.85f, 4}};
-    c.forward = transform.vector(
-        aim(yaw + cam.yaw, std::clamp(pitch + cam.pitch, -1.53f, 1.53f)));
+    const auto cam = interior_pose(s, now);
+    c.forward = transform.vector(aim(cam.yaw, cam.pitch));
     c.up = transform.vector({0, 1, 0});
     c.position = transform.point(cam.position) - c.forward * cam.near_offset;
-    c.vertical_fov = std::clamp(cam.fov + fov_offset, 20.f, 112.f);
+    c.vertical_fov = cam.fov;
     c.near_plane = .035f;
   } else if (view == View::Exterior) {
     const auto direction = transform.vector({0, 0, 1});

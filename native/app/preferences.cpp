@@ -82,17 +82,17 @@ constexpr Preference fields[] = {
      "memory.",
      simulation, &O::range, 80, 1200, 50},
     {"min-object-size", "Minimum object size",
-     "Cull small objects by their diameter-to-distance ratio.", display,
-     &O::min_object_size, 0, .2f, .002},
+     "Fade small objects before culling at their diameter-to-distance ratio.",
+     display, &O::min_object_size, 0, .2f, .002},
     {"min-mirror-object-size", "Minimum mirror object size",
-     "Cull small reflected objects independently of the main view.", display,
-     &O::min_mirror_object_size, 0, .2f, .002},
+     "Fade and cull small reflected objects independently of the main view.",
+     display, &O::min_mirror_object_size, 0, .2f, .002},
     {"max-complexity", "Scenery complexity",
      "Show authored scenery up to this level. Level 5 shows everything.",
      display, &O::max_complexity, 0, 5, 1},
     {"mirror-min-pixels", "Mirror pixel culling",
-     "Omit reflected objects smaller than this many target pixels.", display,
-     &O::mirror_min_pixels, 0, 8, 1},
+     "Fade towards this reflected pixel diameter, then omit smaller objects.",
+     display, &O::mirror_min_pixels, 0, 8, 1},
     {"mirror-range", "Mirror distance",
      "Limit how far you can see in mirrors. Shorter distances reduce rendering "
      "work.",
@@ -142,6 +142,18 @@ constexpr Preference fields[] = {
     {"auto-start-bus", "Start new buses",
      "Prepare the engine and driver light for a new journey.", simulation,
      &O::auto_start_bus, 0, 1, 1},
+    {"auto-indicators", "Indicator cancellation",
+     "Cancel after a turn and steering return. Applies to the next journey.",
+     simulation, &O::auto_indicators, 0, 1, 1},
+    {"auto-heating", "Automatic heating",
+     "Target 17 C and open supported windows above 24 C. Next journey.",
+     simulation, &O::auto_heating, 0, 1, 1},
+    {"auto-interior-lights", "Automatic interior lights",
+     "Switch passenger lighting at dusk and dawn. Next journey.", simulation,
+     &O::auto_interior_lights, 0, 1, 1},
+    {"auto-doors", "Automatic doors",
+     "Open and close doors at stationary scheduled stops. Next journey.",
+     simulation, &O::auto_doors, 0, 1, 1},
     {"minimap-3d", "Perspective minimap",
      "Show the road ahead towards the horizon.", display, &O::minimap_3d, 0, 1,
      1},
@@ -187,6 +199,10 @@ constexpr Preference fields[] = {
      "Maximum texture anisotropy, limited by the GPU. 1 uses trilinear "
      "filtering.",
      display, &O::anisotropy, 1, 16, 1},
+    {"scenery-lod", "Scenery level of detail",
+     "Simplify eligible distant rigid scenery with meshoptimizer. Vanilla "
+     "preserves authored geometry. Requires optional meshoptimizer support.",
+     display, &O::scenery_lod, 0, 3, 1},
     {"render-scale", "World render scale",
      "Scale world resolution. Above 100% provides supersampling; UI stays "
      "native.",
@@ -290,6 +306,12 @@ constexpr Preference fields[] = {
     {"route-markers", "Route help arrows",
      "Display the map's authored route guidance arrows.", display,
      &O::route_markers, 0, 1, 1},
+    {"speed-units", "Speed units", "Auto uses authored spline speed limits.",
+     display, &O::speed_units, 0, 2, 1},
+    {"camera-transition", "Interior camera transition",
+     "Smoothly move between cab and passenger viewpoints. Vanilla snaps "
+     "instantly.",
+     display, &O::camera_transition_ms, 0, 1000, 100},
     {"ui-scale", "Interface scale",
      "Adjust menu and HUD size within the available screen area.", display,
      &O::ui_scale, 75, 150, 5},
@@ -391,6 +413,12 @@ void Preference::change(Options &o, int direction) const {
   set(o, std::clamp(next, minimum, maximum));
 }
 std::string Preference::display(const Options &o) const {
+  if (name == "speed-units")
+    return o.speed_units == 1 ? "mph" : o.speed_units == 2 ? "km/h" : "Auto";
+  if (name == "camera-transition")
+    return o.camera_transition_ms
+               ? std::to_string(o.camera_transition_ms) + " ms"
+               : "Vanilla";
   if (name == "panini")
     return o.panini == 0 ? "Vanilla"
                          : std::to_string(std::lround(o.panini * 100)) + " %";
@@ -438,6 +466,11 @@ std::string Preference::display(const Options &o) const {
     return std::to_string(std::lround(get(o))) + " %";
   if (name == "anisotropy")
     return std::to_string(o.anisotropy) + "x";
+  if (name == "scenery-lod") {
+    constexpr std::array labels{"Vanilla", "Conservative", "Balanced",
+                                "Aggressive"};
+    return labels.at(static_cast<std::size_t>(o.scenery_lod));
+  }
   if (name == "passenger-factor")
     return std::to_string(o.passenger_factor) + " %";
   if (name == "wear") {

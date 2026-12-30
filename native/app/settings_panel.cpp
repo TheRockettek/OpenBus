@@ -36,8 +36,9 @@ SettingsTab tab_for(const Preference &field) {
   if (std::ranges::find(effects, field.name) != effects.end())
     return SettingsTab::Effects;
   constexpr std::array interface_fields{
-      "ui-scale", "minimap-3d",     "minimap-buildings", "baked-minimap",
-      "panini",   "panini-squeeze", "route-markers"};
+      "ui-scale",      "minimap-3d",  "minimap-buildings",
+      "baked-minimap", "panini",      "panini-squeeze",
+      "route-markers", "speed-units", "camera-transition"};
   if (std::ranges::find(interface_fields, field.name) != interface_fields.end())
     return SettingsTab::Interface;
   if (field.name.contains("mirror"))
@@ -48,7 +49,9 @@ SettingsTab tab_for(const Preference &field) {
   if (field.page == Page::Sound)
     return SettingsTab::Sound;
   if (field.name == "collisions" || field.name == "ticket-mode" ||
-      field.name == "wear" || field.name == "auto-start-bus")
+      field.name == "wear" || field.name == "auto-start-bus" ||
+      field.name == "auto-indicators" || field.name == "auto-heating" ||
+      field.name == "auto-interior-lights" || field.name == "auto-doors")
     return SettingsTab::General;
   return SettingsTab::Traffic;
 }
@@ -64,7 +67,8 @@ Rect tab(std::size_t index) {
   return {20 + 102 * static_cast<float>(index), 2, 101, 42};
 }
 std::size_t column_rows(SettingsTab page, std::size_t count) {
-  if (page == SettingsTab::Effects || page == SettingsTab::PostEffects)
+  if (page == SettingsTab::General || page == SettingsTab::Effects ||
+      page == SettingsTab::PostEffects)
     return (count + 1) / 2;
   return std::max(per_column, (count + 1) / 2);
 }

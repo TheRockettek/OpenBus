@@ -1053,7 +1053,23 @@ void Route::start(Landscape &l, vehicle::Bus &bus, const fs::path &file) {
   bus.set_passengers(0);
   if (!bus.host().schedule)
     return;
-  prepare(*bus.host().schedule, file);
+  const auto &schedule = *bus.host().schedule;
+  prepare(schedule, file);
+  // Station markers can live in a different tile from every path reference.
+  // Resolve their authored owners once, then retain those regions as we stream.
+  try {
+    std::map<std::uint32_t, std::size_t> owners;
+    if (schedule.timetable)
+      owners = station_tiles(*schedule.timetable);
+    else if (key(file.parent_path().filename().string()) == "ttdata")
+      owners =
+          station_tiles(TimetableData::load(file.parent_path().parent_path()));
+    for (const auto &stop : schedule.stops)
+      if (const auto it = owners.find(stop.object_id); it != owners.end())
+        stop_regions.insert(it->second);
+  } catch (const std::exception &error) {
+    l.warn(std::string("Station tile lookup: ") + error.what());
+  }
   refresh(l, bus);
   if (!stands.empty()) {
     std::size_t nearest = 0;
@@ -1093,7 +1109,7 @@ void Route::refresh(Landscape &l, const vehicle::Bus &bus) {
   // Keep the authored path and platform data independently of draw range.
   if (l.options.project)
     route_regions.clear();
-  std::set<std::size_t> required;
+  auto required = stop_regions;
   for (const auto &leg : legs)
     for (const auto &ref : leg)
       required.insert(ref.tile);
@@ -1424,7 +1440,8 @@ void Route::change(std::size_t value) {
   boarding = leaving = 0;
   service_clock = dwell = layover = 0;
   distance = 0;
-  at_stop = arrived = served = complete = request = false;
+  at_stop = arrived = served = complete = request = encountered =
+      stopped_at_call = false;
 }
 
 void Route::select_service(vehicle::Bus &bus, bool at_boundary) {
@@ -1469,7 +1486,8 @@ void Route::step(float dt, Landscape &l, vehicle::Bus &bus,
   step_service(dt, l, bus, desk, cabin);
 }
 void Route::step_service(float dt, const Landscape &l, vehicle::Bus &bus,
-                         ticketing::Desk *desk, passengers::Cabin *cabin) {
+                         ticketing::Desk *desk, passengers::Cabin *cabin,
+                         bool manual) {
   const auto &state = bus.state();
   const auto *stand = current();
   if (!stand || complete)
@@ -1537,6 +1555,40 @@ void Route::step_service(float dt, const Landscape &l, vehicle::Bus &bus,
     } else
       complete = served = true;
     return;
+  }
+  // A manual driver can depart a demand-free terminal without opening the
+  // doors, or miss a passenger call entirely. Observe the directed berth
+  // before advancing, so passing a nearby opposite carriageway cannot skip it.
+  if (manual && !arrived && approaching) {
+    const float heading = stand_heading();
+    const Point3 direction{std::sin(heading), 0, std::cos(heading)};
+    const Point3 lateral{direction.z, 0, -direction.x};
+    const auto offset = entrance - stand->position;
+    const float along = dot(offset, direction);
+    const bool on_berth = dot(forward, direction) > .7f &&
+                          std::abs(dot(offset, lateral)) <= 6.f &&
+                          std::abs(offset.y) <= 3.f;
+    if (on_berth && std::abs(along) <= reach && (along <= 2.f || at_stop)) {
+      encountered = true;
+      stopped_at_call = stopped_at_call || at_stop;
+    }
+    if (encountered && on_berth && along > 5.f && state.speed > .3f &&
+        state.door_front < .1f && state.door_rear < .1f) {
+      const auto exchange = passengers::exchange(
+          demand_call(stop, demand_time, final_call()), seed, onboard, capacity,
+          passenger_factor, density);
+      select_service(bus, true);
+      // Only credit a stationary call with no passengers to exchange.
+      served = stopped_at_call && !exchange.board && !exchange.leave;
+      if (served)
+        ++served_count;
+      if (index + 1 < stands.size()) {
+        bus.command(vehicle::Action::NextStop);
+        change(bus.state().next_stop);
+      } else
+        complete = true;
+      return;
+    }
   }
   if (approaching && onboard && !request && !arrived) {
     bus.command(vehicle::Action::DoorRequest);

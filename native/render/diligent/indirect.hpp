@@ -60,8 +60,14 @@ struct SurfaceEntry {
 
 struct SurfaceLookup {
   dg::Uint32 base{}, night{};
+  // Indirect fades reuse resolved material files with per-view constants.
+  dg::Uint32 fade_base{}, fade_night{};
   bool variable{};
-  dg::Uint32 &select(bool lit) { return variable && lit ? night : base; }
+  dg::Uint32 &select(bool lit, bool fading = false) {
+    if (fading)
+      return variable && lit ? fade_night : fade_base;
+    return variable && lit ? night : base;
+  }
 };
 
 // Packets stay in the planner's order. Each command indexes one or more

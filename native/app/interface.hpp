@@ -18,6 +18,9 @@
 
 namespace openbus::app {
 
+// Conventional limit signs use five-unit increments in the selected units.
+long speed_limit_label(float display_speed);
+
 // Top-row driving aids in the same logical units as Canvas.
 struct DrivingHeader {
     static constexpr float top=18, route_width=382, status_width=240;

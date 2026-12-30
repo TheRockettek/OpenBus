@@ -307,6 +307,9 @@ public:
     Terminal terminal() const;
     Equipment equipment() const;
     Climate climate() const;
+    int indicator_direction() const; // -1 left, 1 right, 0 off or hazards
+    void passenger_lights(bool on);
+    void passenger_windows(bool open);
     void set_event_sink(EventSink);
     void set_surface(SurfaceQuery);
     void set_collision_query(SweepQuery);

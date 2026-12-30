@@ -17,6 +17,8 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 ## Work Guidance
 
 - Use the `openbus` C++ namespace for project APIs.
+- Material bindings distinguish the script-selected albedo and light map texture channels.
+- `scene.hpp` owns render-only `MeshLods` with thread-safe one-time generation and immutable shared variants. Keep the underlying mesh unchanged for simulation and authored geometry consumers.
 - Document function contracts for non-obvious work, particularly ownership, ordering, coordinate conventions and hot paths. Explain the reason for an optimization near its implementation.
 - Installed script compatibility retains reverse-linked conditional and shared-suffix behavior. Report ignored unmatched closing tags with their block name and report linked suffix entries without altering their execution.
 - Keep script execution and run boundaries visible in focused traces. Aggregate individual VM operations and stack manipulation into those scopes.

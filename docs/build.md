@@ -20,7 +20,7 @@ The compiler consumes the files under `native/` and the CMake target definitions
 | Vulkan | Linux desktop builds need X11, XCB and Wayland headers. Vulkan headers come with DiligentCore | System Vulkan loader and a working graphics driver, including for hidden rendering |
 | libpng | `libpng` for the desktop, CMake `PNG` for the optional texture decoder | Frame captures and optional PNG source textures |
 | libjpeg-turbo | Optional CMake package or `libturbojpeg` via pkg-config | Some add-on JPEG textures |
-| meshoptimizer | Optional CMake package `meshoptimizer::meshoptimizer` | Experimental imported rigid mesh preparation, disabled by default |
+| meshoptimizer | Optional CMake package `meshoptimizer::meshoptimizer` | Experimental imported rigid mesh preparation and generated scenery LODs, disabled by default |
 | Python | Python 3.10+ for the test suite | Integration tests and recovery tools |
 | Local content | A readable installation of the files selected at runtime | Maps, models, audio, timetables, scripts and fonts |
 

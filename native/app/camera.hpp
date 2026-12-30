@@ -1,6 +1,7 @@
 #pragma once
 
 #include "session.hpp"
+#include <chrono>
 
 namespace openbus::app {
 
@@ -37,23 +38,37 @@ struct MirrorScale {
     int update(int desired,int maximum);
 };
 
+// Camera poses remain in bus-local coordinates during a transition.
+struct InteriorCameraTransition {
+    using Clock = std::chrono::steady_clock;
+    vehicle::Camera from;
+    Clock::time_point start;
+    std::chrono::milliseconds duration;
+    vehicle::Camera sample(const vehicle::Camera& target, Clock::time_point now) const;
+};
+
 struct Cameras {
     View view;
     std::size_t driver=0,passenger=0;
     float yaw=0,pitch=0,fov_offset=0,distance=14.5f;
     Point3 free_position{},map_offset{};
     explicit Cameras(const Session& s);
-    void select(View value,const Session& s);
+    void select(View value,const Session& s,
+                InteriorCameraTransition::Clock::time_point now=InteriorCameraTransition::Clock::now());
     bool follow(const Session&,std::uint32_t scheduled_id);
     const ScheduledBus* followed(const Session&) const;
-    void cycle(int direction,const Session& s);
+    void cycle(int direction,const Session& s,
+               InteriorCameraTransition::Clock::time_point now=InteriorCameraTransition::Clock::now());
     void rotate(float dx,float dy);
     void zoom(float steps);
     void fly(Point3 movement);
     void prepare_exterior(const Session& s,float aspect);
-    render::Camera camera(const Session& s,float aspect,float fraction=1) const;
+    render::Camera camera(const Session& s,float aspect,float fraction=1,
+                          InteriorCameraTransition::Clock::time_point now=InteriorCameraTransition::Clock::now()) const;
     bool inside() const {return view==View::Cab || view==View::Passenger;}
 private:
+    std::optional<InteriorCameraTransition> interior_transition;
+    vehicle::Camera interior_pose(const Session&, InteriorCameraTransition::Clock::time_point) const;
     std::optional<ReferenceView> reference;
     std::optional<unsigned> framed_reset;
     std::optional<std::uint32_t> observed;

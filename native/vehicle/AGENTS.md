@@ -10,6 +10,8 @@ Owns native/vehicle/ and its unlisted descendants.
 
 Keep section-local coordinates and callback stack effects explicit. Test cold and running states.
 
+- Driving assists use the latched indicator and hazard switch state, and authored passenger light and window controls. Pulse supported switches only when the requested state differs, in deterministic order; unsupported controls remain untouched.
+
 - Initialise the Road-hog123 Powerblind input to its idle value and dispatch its authored target-selection trigger. Use the ICU400 HOF display indices independently of the advertised line.
 
 - Let automatic rear doors complete the authored closure timer and travel after release. Repeated door commands during closure must not re-latch the hold-open control.
@@ -20,6 +22,8 @@ Keep section-local coordinates and callback stack effects explicit. Test cold an
 - Resolve encoded HOF line and suffix codes for alphanumeric services, preserving legacy plain numeric route codes. Keep onboard timetable callbacks relative to each trip’s explicit first and last stops, including distinct terminal transfers.
 
 - Refresh the stock matrix's side and plug-in running boards with its authored scheduled-target trigger when it calls the board-selection macro. Preserve the player electrical master and battery values across that trigger.
+
+- Dispatch the MMC rotary headlight switch through its authored upward and downward triggers, traversing the parking-light detent for the common headlight toggle.
 
 ## Work Guidance
 

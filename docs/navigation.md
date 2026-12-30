@@ -127,6 +127,8 @@ A positive match checks only the first approach. The remaining links, width of t
 
 Use `--list-lines` on the map or restrict it to a specific schedule file. `--match-trip` chooses the directed platform pose if supplied by the catalog, otherwise the suggested authored entry. With neither available it requests an explicit start. It sets the world clock to the selected departure modulo 24 hours, accounting for any `--departure` override. An explicit `--spawn`, saved pose or `--time` takes precedence for its own field. Quoting protects filenames that include spaces or shell operators.
 
+The journey picker also matches the selected departure time when starting or restarting a service. A deliberately chosen simulation time remains available in the picker.
+
 ```sh
 build-service/omsi-native --map Berlin-Spandau --list-lines --schedule "5 & 5N.ttl"
 
@@ -256,6 +258,7 @@ A timetable row can mark route progress without permitting passenger exchange. T
 
 * `Route::waypoint(i)` distinguishes an ordered pass point. `Route::waypoint_halt(i)` marks the final waypoint or a waypoint shared by two non-passenger legs. Out-of-range indices return false.
 * `Route::served_count` includes every completed timetable row. `Route::passed_count` counts just the waypoints. Subtraction gives the passenger calls completed. The host reports the split separately, which is useful for distinguishing a missing stop from an intentional pass.
+* When manually driving with the doors closed, passing a previously observed berth in its travel direction advances the timetable cursor. A stationary call with no passenger exchange receives completion credit. A missed passenger call advances the cursor without crediting service. The route also loads station-owner tiles from the timetable even when all its road paths are in other tiles.
 * At a transfer, coalesce the station once and preserve a passenger code if either trip requires a passenger call. A deadhead arriving at a public origin must allow boarding. A public service ending before a deadhead unloads riders there and admits no new ones. The selected departure's stopping code is kept independently on `TourLeg::starts_without_boarding` so that coalescing the row cannot erase this distinction. The last passenger call before a final sequence of waypoints also empties the vehicle.
 * For a drive-through row, the bus must be near the correct stand and travelling in the permitted direction. Its front-door reference must be within 9 m horizontally of the measured guide station and no more than 1.1 m short along the vehicle's forward axis. The route advances the timetable cursor without a stop request, door cycle, ticket sale or passenger transfer. The vehicle's timetable adapter suppresses a passenger announcement when entering a non-stopping row.
 * The last depot point requires a complete halt. A shared waypoint between two non-passenger trips also waits for the scheduled departure before proceeding. The automatic controller can finish and park at a non-passenger terminus with doors closed.

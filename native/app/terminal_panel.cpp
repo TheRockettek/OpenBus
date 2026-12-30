@@ -233,7 +233,8 @@ void TerminalPanel::draw(render::Frame &frame, const Session &s) const {
          theme::muted, 266);
   c.text(x + 526, y + 24, 16, clock_string(state.time), theme::text, 86);
   c.text(x + 622, y + 24, 16,
-         std::to_string(std::lround(std::abs(state.speed_kmh))) + " km/h",
+         std::to_string(std::lround(std::abs(s.display_speed(state.speed)))) +
+             " " + s.speed_unit(),
          theme::text, 83);
   c.text(x + 714, y + 25, 14, state.parking_brake ? "PARK" : "LIVE",
          state.parking_brake ? theme::warning : theme::accent, 70);

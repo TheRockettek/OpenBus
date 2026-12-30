@@ -92,7 +92,7 @@ struct Route {
     };
     Observation prepare_step(Landscape&,vehicle::Bus&);
     void observe_road(float dt,const world::Traffic&,const Observation&);
-    void step_service(float dt,const Landscape&,vehicle::Bus&,ticketing::Desk*,passengers::Cabin*);
+    void step_service(float dt,const Landscape&,vehicle::Bus&,ticketing::Desk*,passengers::Cabin*,bool manual=true);
     void step(float dt,Landscape&,vehicle::Bus&,ticketing::Desk* desk=nullptr,passengers::Cabin* cabin=nullptr);
     const Stand* current() const;
     unsigned waiting() const;
@@ -103,13 +103,14 @@ struct Route {
 private:
     // Route-only tile data survives scenery streaming; no render meshes or collisions.
     std::map<std::size_t,Region> route_regions;
+    std::set<std::size_t> stop_regions;
     world::RoadMonitor monitor;
     std::vector<bool> pass;
     std::size_t last_call{};
     std::chrono::sys_days service_day{};
     bool final_call() const;
     void select_service(vehicle::Bus& bus,bool at_boundary);
-    bool arrived=false,request=false;
+    bool arrived=false,request=false,encountered=false,stopped_at_call=false;
     float service_clock=0;
     void change(std::size_t id);
 };

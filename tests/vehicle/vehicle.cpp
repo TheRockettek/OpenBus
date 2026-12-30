@@ -334,6 +334,33 @@ void instruments(Config config) {
     near(fresh.machine().locals.at("lights_stand"),0);
 }
 
+void rotary_headlights(Config config) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-rotary-lights-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    fs::copy_file(config.bus.parent_path()/"test.osc",root/"test.osc");
+    {
+        std::ofstream script(root/"test.osc",std::ios::app);
+        script<<R"(
+{trigger:kw_scheinwerfer_toggle}
+(L.L.mmc_dashlightswitch_rot_mode) 1 + 2 min (S.L.mmc_dashlightswitch_rot_mode)
+{end}
+{trigger:kw_standlicht_toggle}
+(L.L.mmc_dashlightswitch_rot_mode) 1 - 0 max (S.L.mmc_dashlightswitch_rot_mode)
+{end}
+)";
+    }
+    config.bus=root/"test.bus";
+    Bus bus(config);
+    check(bus.command(Action::ToggleHeadlights) &&
+          bus.machine().locals.at("mmc_dashlightswitch_rot_mode")==2,
+          "rotary headlight command reaches dipped-beam detent");
+    check(bus.command(Action::ToggleHeadlights) &&
+          bus.machine().locals.at("mmc_dashlightswitch_rot_mode")==0,
+          "rotary headlight command returns through parking-light detent");
+}
+
 void door_interlock(Config config) {
     namespace fs=std::filesystem;
     const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-door-interlock-");
@@ -1730,6 +1757,7 @@ int main(int argc, char** argv) try {
     scheduled_matrix(c);
     ignition(c);
     equipment();
+    rotary_headlights(c);
     door_interlock(c);
     automatic_rear_closure(c);
     rear_parking_interlock(c);

@@ -1,4 +1,5 @@
 #include "displays.hpp"
+#include "log.hpp"
 #include "platform/platform.hpp"
 
 #include <algorithm>
@@ -6,6 +7,11 @@
 
 namespace openbus::app {
 namespace {
+bool valid_text_size(const assets::TextTexture &spec) {
+  return spec.width >= 1 && spec.height >= 1 && spec.width <= 16384 &&
+         spec.height <= 16384 &&
+         std::int64_t(spec.width) * spec.height <= 16777216;
+}
 struct Row {
   std::vector<assets::Glyph> glyphs;
   int width = 0;
@@ -53,8 +59,7 @@ std::shared_ptr<Image> legacy_hanover(const Image &source) {
 std::shared_ptr<Image> text_image(assets::Library &lib,
                                   const assets::TextTexture &spec,
                                   const Text &text) {
-  if (spec.width < 1 || spec.height < 1 || spec.width > 8192 ||
-      spec.height > 8192 || std::int64_t(spec.width) * spec.height > 16777216)
+  if (!valid_text_size(spec))
     throw std::runtime_error("invalid text texture size");
   auto image = std::make_shared<Image>();
   image->width = spec.width;
@@ -245,12 +250,30 @@ void Displays::apply(render::Frame &f, render::Draw &draw,
         }
       }
     }
+    if (!b.light_texture_variable.empty()) {
+      const auto &file = lookup(b.light_texture_variable);
+      if (!file.empty()) {
+        const auto &path = texture(model.source, file);
+        if (!path.empty())
+          b.light_map = path;
+      }
+    }
     bind_script(b.script_alpha_index,
                 [&]() -> auto & { return b.transparency; });
     if (b.text_index >= 0 &&
         static_cast<std::size_t>(b.text_index) < model.text_textures.size()) {
       const auto &spec =
           model.text_textures[static_cast<std::size_t>(b.text_index)];
+      if (!valid_text_size(spec)) {
+        if (invalid_sizes.emplace(model.source, b.text_index).second)
+          log::write(log::Level::Warn, "display",
+                     platform::utf8(model.source) +
+                         ": invalid text texture size for " + spec.variable +
+                         " (" + std::to_string(spec.width) + " x " +
+                         std::to_string(spec.height) + ")");
+        bind_script(b.script_index, [&]() -> auto & { return edit().texture; });
+        continue;
+      }
       const auto &value = lookup(spec.variable);
       auto &m = edit();
       m.texture = ":text/" + id + "/" + std::to_string(b.text_index);

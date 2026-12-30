@@ -128,6 +128,8 @@ void apply(const MaterialRule &rule, Instance &instance, const Numbers &vars,
   }
   if (!src.transparency.empty())
     dst.transparency = src.transparency;
+  if (!src.light_texture_variable.empty())
+    dst.light_texture_variable = src.light_texture_variable;
   if (!src.texture_variable.empty())
     dst.texture_variable = src.texture_variable;
   if (src.text_index >= 0)
@@ -230,8 +232,7 @@ void ModelData::prepare(Part &part) {
     // Only an immutable, ordinary scenery part with no material rules or
     // livery can safely use an independently reordered index sequence.
     // Other users of this file retain the original triangle order.
-    if (cache->optimization == MeshOptimization::OpaqueCache &&
-        part.geometry.imported_rigid && ext == ".sco" && !info.surface &&
+    if (part.geometry.imported_rigid && ext == ".sco" && !info.surface &&
         !info.tree && !info.editor_only && !info.helper_arrow &&
         changes.empty() &&
         (info.render_stage == RenderStage::Scenery1 ||
@@ -243,8 +244,12 @@ void ModelData::prepare(Part &part) {
         part.geometry.mesh->indices.size() >= 96 &&
         std::all_of(materials.begin(), materials.end(), [](const Material &m) {
           return !m.blend && !m.alpha_test && m.diffuse[3] == 1.f;
-        }))
-      part.geometry.mesh = cache->opaque_mesh(part.geometry.mesh);
+        })) {
+      if (cache->optimization == MeshOptimization::OpaqueCache)
+        part.geometry.mesh = cache->opaque_mesh(part.geometry.mesh);
+      if (info.lod_thresholds.empty() && !info.scenery_updates)
+        part.geometry.lods = cache->mesh_lods(part.geometry.mesh);
+    }
   } catch (const std::exception &e) {
     part.geometry = {};
     ++failed;
@@ -326,6 +331,7 @@ std::vector<Instance> ModelData::sample(const Numbers &vars, float screen_ratio,
       sources->push_back(i);
     auto &instance = out.emplace_back();
     instance.mesh = p.geometry.mesh;
+    instance.lods = p.geometry.lods;
     instance.authored = true;
     if (frame >= 0 && human.linked && p.geometry.skin && !p.bones.empty()) {
       auto &cached = p.poses[frame];

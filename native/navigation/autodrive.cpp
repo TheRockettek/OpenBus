@@ -369,20 +369,22 @@ vehicle::Controls Driver::update(app::Session &session, float dt) {
     if (air.wiper_mode != wipers)
       bus.trigger(air.wiper_mode < wipers ? "vehicle_wiper_more"
                                           : "vehicle_wiper_less");
-    const bool cold = air.cabin_temperature < 19;
-    const bool hot = air.cabin_temperature > 24;
-    if (air.heater && ((cold && !air.heater_on) ||
-                       (air.cabin_temperature > 22 && air.heater_on)))
-      bus.trigger("vehicle_heater");
-    if (air.aircon && ((hot && !air.aircon_on) ||
-                       (air.cabin_temperature < 22 && air.aircon_on)))
-      bus.trigger("vehicle_aircon");
-    if (air.temperature_control && cold && air.temperature_setting < .8f)
-      bus.trigger("vehicle_temp_more");
-    if (air.temperature_control && hot && air.temperature_setting > .2f)
-      bus.trigger("vehicle_temp_less");
-    if (air.fan && (cold || hot) && air.fan_setting < .45f)
-      bus.trigger("vehicle_fan_more");
+    if (!session.options.auto_heating) {
+      const bool cold = air.cabin_temperature < 19;
+      const bool hot = air.cabin_temperature > 24;
+      if (air.heater && ((cold && !air.heater_on) ||
+                         (air.cabin_temperature > 22 && air.heater_on)))
+        bus.trigger("vehicle_heater");
+      if (air.aircon && ((hot && !air.aircon_on) ||
+                         (air.cabin_temperature < 22 && air.aircon_on)))
+        bus.trigger("vehicle_aircon");
+      if (air.temperature_control && cold && air.temperature_setting < .8f)
+        bus.trigger("vehicle_temp_more");
+      if (air.temperature_control && hot && air.temperature_setting > .2f)
+        bus.trigger("vehicle_temp_less");
+      if (air.fan && (cold || hot) && air.fan_setting < .45f)
+        bus.trigger("vehicle_fan_more");
+    }
     if (air.defrost && air.relative_humidity > .85f && !air.defrost_on)
       bus.trigger("vehicle_defrost");
     if (air.defrost && air.relative_humidity < .65f && air.defrost_on)

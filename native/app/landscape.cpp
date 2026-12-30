@@ -70,6 +70,7 @@ bool Placement::visible(Point3 camera, bool shadows,
 render::Draw draw_instance(const Mat4 &pose, assets::Instance part) {
   render::Draw out;
   out.mesh = std::move(part.mesh);
+  out.lods = std::move(part.lods);
   out.world = pose * part.transform;
   if (part.authored)
     out.model_origin = pose.point({});
@@ -462,6 +463,32 @@ Landscape::Landscape(const Content &content, const Selection &s,
       traffic(opt.seed) {
   if (options.project)
     options.project->apply(map, s.map);
+  // Read only the authored rules, including junction road paths, without
+  // loading distant geometry. Frequencies keep a few metric side roads from
+  // outweighing the prevailing imperial limits on maps such as London.
+  for (const auto &tile : map.tiles) {
+    if (!tile.available() || tile.generated)
+      continue;
+    try {
+      const auto file = content.find(s.map, platform::path(tile.filename));
+      if (file.empty())
+        continue;
+      data::Reader reader(file);
+      std::string tag;
+      while (reader.tag(tag)) {
+        if (tag != "[rule]")
+          continue;
+        reader.integer<int>();
+        if (key(reader.text()) != "speedlimit")
+          continue;
+        const auto value = reader.number();
+        if (value >= 8 && value <= 130)
+          ++authored_speed_limits[static_cast<int>(std::lround(value))];
+      }
+    } catch (const std::exception &) {
+      // An unreadable distant tile does not prevent the journey starting.
+    }
+  }
   try {
     data::Reader reader(content.require(s.map, "global.cfg"));
     std::string tag;
@@ -1061,6 +1088,19 @@ void Landscape::stream(Point3 focus, const Progress &progress,
     traffic.connect();
   }
   prefetch_next(focus, season);
+}
+
+bool Landscape::imperial_speed_limits() const {
+  std::size_t imperial = 0, metric = 0;
+  for (const auto &[limit, count] : authored_speed_limits) {
+    if (limit % 5 == 0)
+      metric += count;
+    else if (std::abs(static_cast<float>(limit) -
+                      std::round(static_cast<float>(limit) / 8.04672f) *
+                          8.04672f) <= .6f)
+      imperial += count;
+  }
+  return imperial > 0 && imperial >= metric;
 }
 
 void Landscape::anticipate(Point3 focus, assets::Season season) {

@@ -543,8 +543,13 @@ struct Config {
       } else
         bind.transparency = platform::path(name);
     } else if (tag == "[matl_freetex]") {
-      arg();
-      bind.texture_variable = key(arg());
+      const auto target = key(arg());
+      auto variable = key(arg());
+      if (!bind.light_map.empty() &&
+          target == key(platform::utf8(bind.light_map)))
+        bind.light_texture_variable = std::move(variable);
+      else
+        bind.texture_variable = std::move(variable);
     } else if (tag == "[usetexttexture]")
       bind.text_index = integer();
     else if (tag == "[usescripttexture]")

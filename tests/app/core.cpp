@@ -9,6 +9,8 @@
 #include "app/body.hpp"
 #include "assets/instruments.hpp"
 #include "app/setup.hpp"
+#include "app/journey.hpp"
+#include "app/save_slots.hpp"
 #include "app/map_audit.hpp"
 #include "app/settings_panel.hpp"
 #include "app/driver_panel.hpp"
@@ -159,6 +161,14 @@ void text_filtering() {
     const auto color=text_image(lib,spec,u"A");
     spec.full_color=false;
     const auto blank=text_image(lib,spec,u"");
+    auto scroll=spec;
+    scroll.width=8904;
+    scroll.height=97;
+    const auto scrolling=text_image(lib,scroll,u"A");
+    check(scrolling->width==8904 && scrolling->height==97 &&
+          scrolling->rgba.size()==8904u*97u*4u &&
+          scrolling->rgba[(48u*8904u+4450u)*4u+3u]==255,
+          "wide iBus scrolling display retains authored dimensions");
     for(std::size_t i=0;i<tint->rgba.size();i+=4) {
         const int alpha=i==9*4?255:i==11*4?128:0;
         check(tint->rgba[i]==210 && tint->rgba[i+1]==255 && tint->rgba[i+2]==0 &&
@@ -178,6 +188,16 @@ void text_filtering() {
     const std::array<std::shared_ptr<const Image>,1> script{blank};
     render::Frame f;
     Displays signs(lib);
+    assets::ModelInfo invalid;
+    invalid.source=w.root/"invalid.cfg";
+    invalid.text_textures={spec};
+    invalid.text_textures.front().width=0;
+    render::Draw invalid_draw;
+    invalid_draw.overrides.emplace_back().texture="authored.tga";
+    invalid_draw.bindings.emplace_back().text_index=0;
+    signs.apply(f,invalid_draw,invalid,"invalid",{{"sign",u"A"}});
+    check(invalid_draw.material(0).texture=="authored.tga" && f.images.empty(),
+          "invalid installed display retains authored material");
     render::Draw panel;
     auto glass=std::make_shared<Mesh>();
     glass->materials.emplace_back().texture="glass.tga";
@@ -211,6 +231,15 @@ void text_filtering() {
         check(free_texture.material(0).texture.filename()==expected,
               "animated free texture name and missing fallback");
     }
+    free_texture.bindings.front().texture_variable.clear();
+    free_texture.bindings.front().light_texture_variable="display";
+    free_texture.overrides.front().texture="screen-artwork";
+    signs.apply(f,free_texture,model,"backlight",{{"display",u"Color.tga"}});
+    check(free_texture.material(0).texture=="screen-artwork" &&
+          free_texture.bindings.front().light_map.filename()=="Color.tga",
+          "free backlight texture preserves screen artwork");
+    free_texture.bindings.front().light_texture_variable.clear();
+    free_texture.bindings.front().texture_variable="display";
     fs::create_directories(w.root/"Other");
     std::ofstream(w.root/"Other"/"sign.cfg")<<"fixture";
     std::ofstream(w.root/"Other"/"Color.tga")<<"fixture";
@@ -547,6 +576,27 @@ void setting_profiles() {
           configured.minimap_buildings && configured.baked_minimap && configured.batch_opaque_scenery &&
           configured.adaptive_traffic && configured.mirror_range==350 && configured.static_occlusion,
           "driving aid, scenery, mirror and traffic preferences round trip");
+    const auto assists=Options::parse(std::to_array<std::string_view>({
+        "--auto-indicators","--auto-heating","--auto-interior-lights","--auto-doors"}));
+    Preferences::current(assists).save(content,saved);
+    const auto enabled_assists=Preferences::read(saved);
+    auto disabled_assists=Options::parse(std::to_array<std::string_view>({
+        "--no-auto-indicators","--no-auto-heating","--no-auto-interior-lights","--no-auto-doors"}));
+    enabled_assists.apply(disabled_assists);
+    for(auto field:{&Options::auto_indicators,&Options::auto_heating,&Options::auto_interior_lights,&Options::auto_doors})
+        check(!(Options{}.*field) && enabled_assists.values.*field && !(disabled_assists.*field),
+              "independent default-off assists and CLI precedence");
+    auto imperial=Options::parse(std::to_array<std::string_view>({"--speed-units","mph"}));
+    Preferences::current(imperial).save(content,saved);
+    const auto speed_profile=Preferences::read(saved);
+    auto metric=Options::parse(std::to_array<std::string_view>({"--speed-units","km/h"}));
+    speed_profile.apply(metric);
+    check(Options{}.speed_units==0 && speed_profile.values.speed_units==1 && metric.speed_units==2,
+          "speed unit preference round trip and explicit override");
+    auto smooth=Options::parse(std::to_array<std::string_view>({"--camera-transition","400"}));
+    Preferences::current(smooth).save(content,saved);
+    check(Options{}.camera_transition_ms==0 && Preferences::read(saved).values.camera_transition_ms==400,
+          "interior camera transition is optional and persists");
     const auto map_options=Options::parse(std::to_array<std::string_view>({
         "--persistent-commands","--ordered-instances","--gpu-commands","--spatial-culling",
         "--mirror-hierarchy","--terrain-cache","--tile-lookahead","--traffic-bounds"}));
@@ -566,14 +616,16 @@ void setting_profiles() {
         "--hdr","--exposure","1.25","--bloom",".4","--surface-wetness",".5",
         "--scattering",".7","--height-fog",".2","--snow-effect",".8",
         "--smaa","--smaa-steps","24","--cascades","--taa",".85","--ao",".5",
-        "--screen-wetness",".6","--gi",".3","--auto-exposure",".8","--panini",".7","--panini-squeeze",".8"}));
+        "--screen-wetness",".6","--gi",".3","--auto-exposure",".8","--panini",".7","--panini-squeeze",".8","--scenery-lod","2"}));
     Preferences::current(enhanced).save(content,saved);
     check(Preferences::read(saved).values.graphics_effects()==enhanced.graphics_effects(),
           "world enhancements preference round trip");
     const auto threshold=std::ranges::find(preferences(),"smaa-threshold",&Preference::name);
     const auto bloom_strength=std::ranges::find(preferences(),"bloom",&Preference::name);
+    const auto lod_quality=std::ranges::find(preferences(),"scenery-lod",&Preference::name);
     check(threshold->display(enhanced)=="0.100" && bloom_strength->display(enhanced)=="40 %" &&
-          bloom_strength->display(Options{})=="Off","fine-grained graphics settings display");
+          bloom_strength->display(Options{})=="Off" && lod_quality->display(enhanced)=="Balanced" &&
+          lod_quality->display(Options{})=="Vanilla","fine-grained graphics settings display");
     auto cadence=Options::parse(std::array<std::string_view,8>{
         "--ai-script-interval","3","--ai-script-near","35",
         "--scenery-script-interval","4","--scenery-script-near","80"});
@@ -1179,6 +1231,24 @@ Mesh triangle() {
 }
 
 void frame_math() {
+    {
+        using namespace std::chrono_literals;
+        const auto start=InteriorCameraTransition::Clock::time_point{};
+        vehicle::Camera from, target;
+        from.position={1,2,3}; from.yaw=3.f; from.fov=50;
+        target.position={3,4,5}; target.yaw=-3.f; target.fov=70;
+        InteriorCameraTransition transition{from,start,400ms};
+        const auto first=transition.sample(target,start);
+        const auto middle=transition.sample(target,start+200ms);
+        const auto end=transition.sample(target,start+400ms);
+        check(first.position==from.position && end.position==target.position && end.yaw==target.yaw,
+              "camera transition preserves exact endpoints");
+        check(middle.position==Point3{2,3,4} && std::abs(middle.yaw-std::numbers::pi_v<float>)<.001f && middle.fov==60,
+              "camera transition interpolates position, shortest heading and field of view");
+        InteriorCameraTransition interrupted{middle,start+200ms,400ms};
+        check(interrupted.sample(from,start+200ms).position==middle.position,
+              "interrupted viewpoint transition starts at current pose");
+    }
     for(float aspect:{16.f/9,21.f/9,32.f/9}) {
         render::Camera camera;
         camera.aspect=aspect;
@@ -1471,7 +1541,18 @@ void automatic_contacts() {
     const auto vehicle_fixture=fs::path(__FILE__).parent_path().parent_path()/"vehicle";
     for(const auto name : {"test.bus","test.osc"})
         fs::copy_file(vehicle_fixture/name,vehicles/name);
-    std::ofstream(vehicles/"test.bus",std::ios::app) << "\n[model]\nmodel.cfg\n";
+    std::ofstream(vehicles/"test.osc",std::ios::app)
+        <<"\n{trigger:blinker_left_set} 1 (S.L.lights_sw_blinker) {end}\n"
+          "{trigger:blinker_right_set} 2 (S.L.lights_sw_blinker) {end}\n"
+          "{trigger:blinker_off} 0 (S.L.lights_sw_blinker) {end}\n"
+          "{trigger:blinker_warn_toggle} (L.L.lights_sw_warnblinker) ! (S.L.lights_sw_warnblinker) {end}\n"
+          "{trigger:cp_licht_unterdeck_toggle} (L.L.cp_licht_unterdeck_sw) ! (S.L.cp_licht_unterdeck_sw) {end}\n"
+          "{trigger:cp_klappfenster_UR1} (L.L.cp_klappfenster_UR1) ! (S.L.cp_klappfenster_UR1) {end}\n"
+          "{trigger:cp_heizluefter_toggle} (L.L.cp_heizluefter_sw) ! (S.L.cp_heizluefter_sw) {end}\n"
+          "{trigger:bus_doorfront0} (L.L.brake) 0.5 > {if} (L.L.door_0) ! (S.L.door_0) {endif} {end}\n";
+    std::ofstream(vehicles/"test.bus",std::ios::app) << "\n[model]\nmodel.cfg\n"
+        "[add_camera_driver]\n0.6\n3.8\n1.8\n0\n70\n-90\n0\n"
+        "[add_camera_pax]\n0.4\n-1.5\n2.1\n0\n55\n0\n0\n";
     std::ofstream(vehicles/"model.cfg") << "Headless collision fixture\n";
     std::ofstream(map/"global.cfg") << "[map]\n0\n0\ntile.map\n"
         "[entrypoints]\n1\n-1\n0\n0\n100\n1\n100\n0\n0\n0\n1\n0\nStart\n";
@@ -1560,11 +1641,91 @@ void automatic_contacts() {
         previous_progress=fraction;
         phases.emplace_back(label);
     });
+    {
+        using namespace std::chrono_literals;
+        const auto start=InteriorCameraTransition::Clock::time_point{};
+        Cameras cameras(sim);
+        cameras.select(View::Cab,sim);
+        const auto first=cameras.camera(sim,1,1,start);
+        cameras.cycle(1,sim,start);
+        const auto second=cameras.camera(sim,1,1,start);
+        check(length(first.position-second.position)>.1f,"Vanilla camera switches instantly");
+        cameras.cycle(-1,sim,start);
+        sim.options.camera_transition_ms=400;
+        cameras.cycle(1,sim,start);
+        const auto initial=cameras.camera(sim,1,1,start);
+        const auto midway=cameras.camera(sim,1,1,start+200ms);
+        check(length(initial.position-first.position)<.0001f &&
+              length(midway.position-first.position)>.01f && length(midway.position-second.position)>.01f,
+              "camera starts at previous pose and progresses smoothly");
+        check(length(cameras.camera(sim,1,1,start+400ms).position-second.position)<.0001f,
+              "camera reaches exact authored endpoint");
+        cameras.cycle(1,sim,start+200ms);
+        const auto interrupted=cameras.camera(sim,1,1,start+200ms);
+        check(length(interrupted.position-midway.position)<.0001f &&
+              length(interrupted.forward-midway.forward)<.0001f,"interrupted transition starts from current pose");
+        cameras.select(View::Passenger,sim,start+200ms);
+        check(length(cameras.camera(sim,1,1,start+200ms).position-interrupted.position)<.0001f,
+              "switching to passenger view starts from current interior position");
+        check(length(cameras.camera(sim,1,1,start+600ms).position-interrupted.position)>.1f,
+              "passenger switch reaches its own authored pose");
+        cameras.select(View::Exterior,sim);
+        cameras.select(View::Cab,sim);
+        sim.options.camera_transition_ms=0;
+    }
     check(previous_progress>.9f &&
           std::ranges::any_of(phases,[](const auto& phase){return phase.starts_with("Loading tile 1 of ");}) &&
           std::ranges::find(phases,"Preparing player vehicle")!=phases.end() &&
           std::ranges::find(phases,"Preparing road traffic and scheduled services")!=phases.end(),
           "map loading reports tile, vehicle and traffic preparation");
+    {
+        auto assisted=options;
+        assisted.auto_indicators=assisted.auto_heating=assisted.auto_interior_lights=true;
+        Session driver(assisted);
+        auto &locals=driver.bus->machine().locals;
+        driver.time(0);
+        driver.weather(0,0,5);
+        locals["cabinair_temp"]=15;
+        check(driver.action(vehicle::Action::IndicatorLeft),"left indicator available");
+        driver.step();
+        check(driver.bus->indicator_direction()==-1 && driver.bus->climate().heater_on &&
+              locals.at("cp_licht_unterdeck_sw")==1,"cold dark cabin enables heat and lights without cancelling early");
+        for(int i=0;i<60;++i) driver.step({.steer=-.7f});
+        check(driver.bus->indicator_direction()==-1,"indicator stays on through turn");
+        for(int i=0;i<60;++i) driver.step({.steer=.2f});
+        check(driver.bus->indicator_direction()==0,"indicator cancels on crossing centre");
+        check(driver.action(vehicle::Action::IndicatorRight) && driver.action(vehicle::Action::ToggleHazards),"hazards available");
+        for(int i=0;i<60;++i) driver.step({.steer=.7f});
+        for(int i=0;i<60;++i) driver.step();
+        check(locals.at("lights_sw_blinker")==2 && locals.at("lights_sw_warnblinker")==1,"hazards survive steering return");
+        driver.time(43200);
+        locals["cabinair_temp"]=25;
+        for(int i=0;i<51;++i) driver.step();
+        check(!driver.bus->climate().heater_on && locals.at("cp_klappfenster_ur1")==1 &&
+              locals.at("cp_licht_unterdeck_sw")==0,"warm daylight opens windows and disables heating and passenger lights");
+        locals["cabinair_temp"]=17;
+        for(int i=0;i<51;++i) driver.step();
+        check(locals.at("cp_klappfenster_ur1")==0,"windows close after cooling");
+        Workspace saved;
+        assisted.auto_doors=true;
+        assisted.save=saved.root/"assisted.omsi";
+        Journey recorded(assisted);
+        recorded.sim.action(vehicle::Action::IndicatorRight);
+        for(int i=0;i<60;++i) recorded.step(false,{.steer=.7f});
+        for(int i=0;i<60;++i) recorded.step(false);
+        recorded.save(assisted.save);
+        check(preview_journey(assisted.save).version==14,"assist save version");
+        Options restored;
+        restored.root=w.root;
+        restored.resume=assisted.save;
+        restored.headless=true;
+        prepare_resume(restored);
+        Journey replay(restored);
+        check(replay.sim.frame==recorded.sim.frame && replay.sim.options.auto_indicators &&
+              replay.sim.options.auto_heating && replay.sim.options.auto_interior_lights && replay.sim.options.auto_doors &&
+              replay.sim.bus->indicator_direction()==0 && recorded.sim.bus->indicator_direction()==0,
+              "assist options and indicator cancellation replay deterministically");
+    }
     {
         const auto family=vehicles/"Preview";
         fs::create_directories(family);
@@ -1586,12 +1747,13 @@ void automatic_contacts() {
         write(w.root/"Scenery/stop.sco","[onlyeditor]\n[busstop]\n");
         write(preview_map/"road.map","[version]\n14\n[terrain]\n"
               "[spline]\n0\nSplines\\road.sli\n41\n0\n0\n10\n0\n0\n0\n60\n0\n0\n0\n0\n0\n0\n0\n0\n\n"
+              "[rule]\n0\nspeedlimit\n48\n0\n"
               "[object]\n0\nScenery\\stop.sco\n42\n12\n15\n0\n0\n0\n0\n7\nWest\n2\n1\n\n25\n1\nA\n"
               "[object]\n0\nScenery\\stop.sco\n43\n12\n55\n0\n0\n0\n0\n7\nEast\n2\n1\n\n25\n1\nA\n");
         write(tt/"Busstops.cfg","[busstop]\nWest\n0\n42\n[busstop]\nEast\n0\n43\n");
         write(tt/"StnLinks.cfg","[stnlink]\n40\n42\n43\n1\n1\n15\n55\n0\n0\n[stnlink_entry]\n41\n0\n0\n60\n");
-        write(tt/"Outbound.ttp","[trip]\n\nEast\n9\n[station_typ2]\n42\n[station_typ2]\n43\n[profile]\nDay\n7\n");
-        write(tt/"9.ttl","[userallowed]\n[newtour]\nA\nTown buses\n31\n[addtrip]\nOutbound\n0\n600\n");
+        write(tt/"Outbound.ttp","[trip]\n\nEast\n9\n[station_typ2]\n42\n[station_typ2]\n43\n[profile]\nDay\n7\n[profile]\nPeak\n10\n");
+        write(tt/"9.ttl","[userallowed]\n[newtour]\nA\nTown buses\n31\n[addtrip]\nOutbound\n1\n600\n");
         setup_options.map="Preview";
         Setup chooser(sim.content,setup_options,false);
         render::Frame frame;
@@ -1609,6 +1771,10 @@ void automatic_contacts() {
         const auto whole=tile(frame);
         check(whole!=frame.ui.items.end() && whole->tile_uv[2]==1.f,"free drive fits baked map");
         const auto bitmap=frame.images.at(":menu/route-map");
+        constexpr std::array<std::uint8_t,4> map_background{161,165,159,255};
+        check(std::equal(map_background.begin(),map_background.end(),bitmap->rgba.begin()) &&
+              std::ranges::find(frame.ui.items,std::string("N"),&render::Overlay::Item::text)==frame.ui.items.end(),
+              "map background matches tiles and omits the north indicator");
         const auto x=whole->x+whole->w*.5f, y=whole->y+whole->h*.5f;
         chooser.zoom(2,x,y,frame.width,frame.height);
         frame.ui.items.clear(); chooser.draw(frame);
@@ -1633,9 +1799,98 @@ void automatic_contacts() {
         check(std::ranges::any_of(frame.ui.items,[](const auto& item){
             return item.kind==render::Overlay::Kind::Line && item.color==render::rgb(0x1665b5);
         }),"authored route guide is drawn");
+        check(std::ranges::none_of(frame.ui.items,[](const auto& item){
+            return item.text.find("a line entry already sets the time profile")!=std::string::npos;
+        }),"line preview accepts its authored nonzero profile");
+        chooser.move(7);
+        const auto accepted=chooser.accept();
+        check(accepted && Schedule::load(platform::path(accepted->schedule),accepted->selection).profile==u"Peak",
+              "journey uses the same authored line profile as its preview");
+        auto stale_clock=*accepted;
+        stale_clock.time=600*60+7*60;
+        stale_clock.explicit_time=true;
+        {
+            Setup restart(sim.content,stale_clock,true);
+            const auto selected=restart.accept();
+            check(selected && selected->time==600*60,"restarting a selected service matches its departure clock");
+        }
+        {
+            Setup explicit_clock(sim.content,stale_clock,false);
+            const auto selected=explicit_clock.accept();
+            check(selected && selected->time==stale_clock.time,"explicit standalone simulation clock remains selectable");
+        }
+        for(const bool demand:{false,true}) {
+            auto manual_options=*accepted;
+            manual_options.headless=true;
+            manual_options.auto_doors=false;
+            manual_options.map_demand=false;
+            manual_options.passenger_factor=demand?500:0;
+            Session manual_driver(manual_options);
+            const auto *first=manual_driver.route.current();
+            check(first && first->located,"manual departure fixture has first stand");
+            const auto heading=manual_driver.route.stand_heading();
+            const Point3 direction{std::sin(heading),0,std::cos(heading)};
+            manual_driver.bus->teleport(first->position-direction*8.f,heading);
+            manual_driver.step();
+            check(manual_driver.route.at_stop && (!demand || manual_driver.route.waiting()>0),
+                  "stationary manual bus observes first berth and authored demand");
+            check(manual_driver.gear(vehicle::Gear::Drive) && manual_driver.action(vehicle::Action::ToggleParkingBrake),
+                  "manual departure controls available");
+            for(int i=0;i<500 && manual_driver.route.index==0;++i)
+                manual_driver.step({.throttle=.65f});
+            check(manual_driver.route.index==1 && manual_driver.bus->host().next_stop==1 &&
+                  manual_driver.route.served_count==unsigned(!demand) && manual_driver.state().door_front<.1f,
+                  "closed-door departure advances the cursor and credits only a demand-free call");
+        }
+        auto door_options=*accepted;
+        door_options.headless=true;
+        door_options.auto_doors=true;
+        door_options.passenger_factor=0;
+        Session door_driver(door_options);
+        check(door_driver.imperial_speed(),"authored 48 km/h spline rule selects mph");
+        door_driver.landscape.authored_speed_limits={{32,50},{48,20},{64,5},{80,1},{25,2}};
+        check(door_driver.imperial_speed() && close(door_driver.display_speed(48.f/3.6f),29.8258f),
+              "imperial spline limits select mph");
+        check(speed_limit_label(door_driver.display_speed(48.f/3.6f))==30 &&
+              speed_limit_label(door_driver.display_speed(50.f/3.6f))==30 &&
+              speed_limit_label(34.f)==35 && speed_limit_label(35.f)==35 &&
+              speed_limit_label(37.5f)==40,
+              "speed-limit signs round to nearest five while speed conversion remains precise");
+        door_driver.landscape.authored_speed_limits={{30,10},{50,10},{60,5},{80,1}};
+        check(!door_driver.imperial_speed(),"metric spline limits select km/h");
+        door_driver.bus->machine().locals["elec_busbar_main"]=1;
+        const auto *stand=door_driver.route.current();
+        check(stand && stand->located,"automatic door fixture has a passenger stand");
+        door_driver.bus->teleport(stand->position,door_driver.route.stand_heading());
+        bool opened=false;
+        for(int i=0;i<400 && door_driver.route.index==0;++i) {
+            door_driver.step();
+            opened=opened || door_driver.state().door_front>.5f;
+        }
+        check(opened && door_driver.route.index==1 && door_driver.state().door_front<.1f,
+              "automatic doors open at a stopped call and close after passenger exchange");
+        chooser.move(-7);
         chooser.change(-1);
         frame.ui.items.clear(); chooser.draw(frame);
         check(tile(frame)->tile_uv[2]==1.f,"deselecting route fits whole map again");
+        // The next stand belongs to a separate tile while the complete
+        // incoming spline is owned by the initial tile, as on BRT Berlin 626.
+        write(preview_map/"global.cfg","[map]\n0\n0\nroad.map\n[map]\n0\n1\nstand.map\n[entrypoints]\n1\n"
+              "0\n9\n0\n11\n0\n2\n0\n0\n0\n1\n0\nStart\n");
+        write(preview_map/"road.map","[version]\n14\n[terrain]\n"
+              "[spline]\n0\nSplines\\road.sli\n41\n0\n0\n10\n0\n0\n0\n330\n0\n0\n0\n0\n0\n0\n0\n0\n\n"
+              "[object]\n0\nScenery\\stop.sco\n42\n12\n15\n0\n0\n0\n0\n7\nWest\n2\n1\n\n25\n1\nA\n");
+        write(preview_map/"stand.map.terrain",grid);
+        write(preview_map/"stand.map","[version]\n14\n[terrain]\n"
+              "[object]\n0\nScenery\\stop.sco\n43\n12\n15\n0\n0\n0\n0\n7\nEast\n2\n1\n\n25\n1\nA\n");
+        write(tt/"Busstops.cfg","[busstop]\nWest\n0\n42\n[busstop]\nEast\n1\n43\n");
+        write(tt/"StnLinks.cfg","[stnlink]\n300\n42\n43\n1\n1\n15\n315\n0\n0\n[stnlink_entry]\n41\n0\n0\n330\n");
+        auto owner_options=*accepted;
+        owner_options.headless=true;
+        owner_options.range=80;
+        Session owner_driver(owner_options);
+        check(!owner_driver.landscape.loaded.contains(1) && owner_driver.route.stands[1].located &&
+              owner_driver.route.stands[1].stop.id==43,"route binds an off-screen station tile with no path references");
     }
     const auto& spec=sim.bus->spec();
     const auto wall=[&](std::uint32_t id) {

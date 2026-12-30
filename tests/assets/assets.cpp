@@ -405,7 +405,7 @@ void optional_images(const Fixture& f) {
 #endif
 }
 
-Data optimization_grid(bool skin = false, bool disconnected = false) {
+Data optimization_grid(bool skin = false, bool disconnected = false, bool broad_materials = false) {
     constexpr unsigned side=11, points=side*side;
     Data b;
     b.word(0x1984); b.byte(7); b.byte(1); b.dword(0xffffffff);
@@ -425,8 +425,9 @@ Data optimization_grid(bool skin = false, bool disconnected = false) {
         for (unsigned y=0;y+1<side;++y)
             for (unsigned x=0;x+1<side;++x) {
                 const unsigned i=1+y*side+x;
-                faces.push_back({i,i+side,i+1,y%2});
-                faces.push_back({i+points+1,i+points+side,i+points+side+1,y%2});
+                const unsigned material = broad_materials ? (y >= side / 2 ? 1u : 0u) : y % 2;
+                faces.push_back({i,i+side,i+1,material});
+                faces.push_back({i+points+1,i+points+side,i+points+side+1,material});
             }
         faces.front()[0]=1+2*points;
     }
@@ -452,11 +453,16 @@ void mesh_optimization(const Fixture& f) {
     f.put("MeshOpt/Model/grid.o3d",optimization_grid());
     f.put("MeshOpt/Model/skin.o3d",optimization_grid(true));
     f.put("MeshOpt/Model/disconnected.o3d",optimization_grid(false,true));
+    f.put("MeshOpt/Model/lod.o3d",optimization_grid(false,false,true));
     f.put("MeshOpt/Texture/Grass.bmp",bmp());
     f.put("MeshOpt/Texture/Other.bmp",bmp());
     f.put("MeshOpt/Plain.sco","[mesh]\ngrid.o3d\n");
     f.put("MeshOpt/Transparent.sco","[mesh]\ngrid.o3d\n[matl]\nGrass.bmp\n0\n[matl_alpha]\n2\n");
     f.put("MeshOpt/Disconnected.sco","[mesh]\ndisconnected.o3d\n");
+    f.put("MeshOpt/Lod.sco","[mesh]\nlod.o3d\n");
+    f.put("MeshOpt/LodCopy.sco","[mesh]\nlod.o3d\n");
+    f.put("MeshOpt/LodGlass.sco","[mesh]\nlod.o3d\n[matl]\nGrass.bmp\n0\n[matl_alpha]\n2\n");
+    f.put("MeshOpt/Authored.sco","[LOD]\n0.1\n[mesh]\nlod.o3d\n");
     const Content content(f.root);
     Library vanilla(content,MeshOptimization::Vanilla);
     Library optimized(content,MeshOptimization::VertexLocality);
@@ -464,8 +470,32 @@ void mesh_optimization(const Fixture& f) {
     const auto compact=optimized.mesh("MeshOpt/Model/grid.o3d");
     if (!meshoptimizer_available()) {
         check(compact->indices==source->indices && compact->vertices.size()==source->vertices.size(),"missing meshoptimizer keeps Vanilla");
+        check(!vanilla.model("MeshOpt/Lod.sco")->instances().at(0).lods,"missing meshoptimizer keeps authored LODs");
         return;
     }
+    const auto lod = vanilla.model("MeshOpt/Lod.sco")->instances().at(0);
+    check(lod.lods && lod.lods == vanilla.model("MeshOpt/LodCopy.sco")->instances().at(0).lods,
+          "generated LOD holder shared by asset");
+    check(!vanilla.model("MeshOpt/LodGlass.sco")->instances().at(0).lods,
+          "transparent material excluded from generated LODs");
+    check(!vanilla.model("MeshOpt/Authored.sco")->instances({},1.f).at(0).lods,
+          "authored LODs take precedence");
+    const auto original_indices = lod.mesh->indices;
+    const auto& variants = lod.lods->levels();
+    std::size_t remaining = lod.mesh->indices.size();
+    for(const auto& level:variants) {
+        if(!level.mesh) continue;
+        check(level.mesh->indices.size()<remaining && level.mesh->parts.size()==2 && level.mesh->parts.size()==lod.mesh->parts.size() &&
+              level.mesh->materials==lod.mesh->materials && std::isfinite(level.error),"generated LOD reduces geometry and preserves materials");
+        for(std::size_t i=0;i<level.mesh->parts.size();++i)
+            check(level.mesh->parts[i].material==lod.mesh->parts[i].material && level.mesh->parts[i].index_count>0,
+                  "generated LOD preserves nonempty sections");
+        for(const auto index:level.mesh->indices)
+            check(index<level.mesh->vertices.size(),"generated LOD compact indices");
+        remaining=level.mesh->indices.size();
+    }
+    check(remaining<lod.mesh->indices.size(),"planar scenery produces a useful LOD");
+    check(lod.mesh->indices==original_indices,"render-only LOD retains original triangle list");
     using Bits=std::array<std::uint32_t,8>;
     using Triangle=std::array<Bits,3>;
     const auto triangles=[](const Mesh& m,const Primitive& p) {
@@ -721,10 +751,16 @@ void texture_opacity(const Fixture& f) {
 }
 
 void sign_material_base(const Fixture& f) {
+    f.put("Art/BacklitSign.sco", "[mesh]\none.o3d\n[matl]\nGrass.bmp\n0\n"
+          "[matl_lightmap]\nGrass.dds\n\n[matl_freetex]\nGrass.dds\nScreen_Backlight\n");
     f.put("Art/AiSign.sco", "[mesh]\none.o3d\n[matl_change]\nGrass.bmp\n0\nlights_stand\n"
           "[matl_freetex]\nGrass.bmp\nRollband_Tex_V\n[texcoordtransY]\nOffset\n"
           "[matl_item]\n[matl_lightmap]\nGrass.bmp\n");
     Library library{Content(f.root)};
+    const auto backlit=library.model("Art/BacklitSign.sco")->instances().at(0);
+    check(backlit.bindings[0].texture_variable.empty() &&
+          backlit.bindings[0].light_texture_variable=="screen_backlight",
+          "free texture naming the light map keeps the albedo binding");
     const auto model=library.model("Art/AiSign.sco");
     for(float night : {0.f,1.f}) {
         const auto part=model->instances({{"lights_stand",night},{"offset",.25f}}).at(0);

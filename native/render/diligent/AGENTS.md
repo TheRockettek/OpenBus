@@ -8,6 +8,8 @@ Owns DiligentCore integration, device lifetime, passes, resource caches, shaders
 
 ## Local Contracts
 
+- Set surface layer bit 32768 only for reflective road vehicle draws, including parked vehicles, to select the bounded vehicle gloss equation.
+
 - Build the pinned Vulkan provider only for the built-in desktop configuration. Keep third-party code out of native tracing. Compile and embed SPIR-V at build time using a host glslang executable; discover vcpkg's host tools directory when available.
 - On clang-cl, forward DiligentCore's GNU-style warning interface options through `/clang:` in their original order, preserving its warning exclusions. Remove its unsupported MSVC `/MP` option because Ninja schedules compile jobs. Leave fetched source untouched.
 - Treat DiligentCore interface headers as system includes when compiling the OpenBus provider. Preserve diagnostics for OpenBus sources and DiligentCore's own compilation.
@@ -51,6 +53,10 @@ Owns DiligentCore integration, device lifetime, passes, resource caches, shaders
 - Optional persistent draws retain separate primary and reflected argument buffers. Compare exact arguments and update changed ranges. GPU draw assembly expands compact commands and tests retained scenery boxes with compute on supported indirect paths. Invalidate visibility results on prefix, projection, camera origin or mode changes. Preserve raster and descriptor runs, fall back for oversized fields, and report gpu_draws and resident_draws with Vulkan statistics.
 
 ## Work Guidance
+
+- Pass per-view size coverage through the existing surface and motion constant padding. Reuse resolved direct material parameters with current coverage. Indirect partial coverage caches resolved files and parameters independently of full retained records, uploads current coverage and skips retained argument blocks. Keep direct/indirect instancing and authored blend/depth states intact; match the upward colour pixel in the top-left motion attachment.
+
+- Submit the packet's selected geometry for direct, indirect and motion/depth drawing. Generated LOD packets bypass original-section argument retention; retain the original mesh for shadow packets. Mark temporal motion history invalid for generated-LOD eligible draws while the feature is enabled, using the current variant for both streams.
 
 - For retained installed materials distinguish day and night selection. Track every referenced file, invalidate sampler views on mipmap changes and resolve the current table indices for secondary maps. Keep generated and camera-dependent inputs live. Texture lookup hits are scoped to one pass.
 

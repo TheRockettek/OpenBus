@@ -4,6 +4,8 @@
 
 #include <cmath>
 #include <memory>
+#include <functional>
+#include <mutex>
 #include <optional>
 
 namespace openbus {
@@ -93,7 +95,7 @@ struct Material {
 };
 struct MaterialBinding {
     std::filesystem::path light_map, night_map, environment, environment_mask, bump_map, transparency;
-    std::string texture_variable;
+    std::string texture_variable, light_texture_variable;
     int text_index = -1, script_index = -1, script_alpha_index = -1;
     float light = 0, reflection = 0, bump = 0;
     float u_offset = 0, v_offset = 0;
@@ -122,6 +124,24 @@ struct Mesh {
     std::vector<std::uint32_t> indices;
     std::vector<Material> materials;
     std::vector<Primitive> parts;
+};
+// Render-only variants, shared by every eligible placement of an asset.
+// Generate once even when several independent views first request them.
+struct MeshLods {
+    struct Level {
+        std::shared_ptr<const Mesh> mesh;
+        float error{}; // simplifier error in model units
+    };
+    using Levels = std::array<Level,3>;
+    explicit MeshLods(std::function<Levels()> generator) : build(std::move(generator)) {}
+    const Levels& levels() const {
+        std::call_once(once, [this] { variants = build(); build = {}; });
+        return variants;
+    }
+private:
+    mutable std::once_flag once;
+    mutable std::function<Levels()> build;
+    mutable Levels variants;
 };
 struct Image {
     int width=0,height=0;

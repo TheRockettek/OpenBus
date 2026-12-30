@@ -6,6 +6,10 @@
 #include <sstream>
 
 namespace openbus::app {
+long speed_limit_label(float display_speed) {
+  return 5 * std::lround(display_speed / 5.f);
+}
+
 DrivingHeader DrivingHeader::fit(float width, float height, float route_height,
                                  float status_height,
                                  std::span<const MirrorPanel> glass,
@@ -200,7 +204,8 @@ void gauges(render::Frame &frame, Minimap &map, const Session &sim,
   const auto &rt = sim.route;
   const float x = 22, y = c.h - 120;
   c.box(x, y, 322, 98, theme::hud);
-  const auto v = std::to_string(std::lround(std::abs(s.speed_kmh)));
+  const auto v =
+      std::to_string(std::lround(std::abs(sim.display_speed(s.speed))));
   const auto &road = rt.road();
   const auto equipment = sim.bus->equipment();
   const bool limit =
@@ -213,7 +218,8 @@ void gauges(render::Frame &frame, Minimap &map, const Session &sim,
     if (limit) {
       c.box(x + 8, y - 48, 36, 36, red, 18);
       c.box(x + 11, y - 45, 30, 30, theme::text, 15);
-      const auto sign = std::to_string(std::lround(road.speed_limit * 3.6f));
+      const auto sign = std::to_string(
+          speed_limit_label(sim.display_speed(road.speed_limit)));
       c.text(x + (sign.size() == 1   ? 21.f
                   : sign.size() == 2 ? 16.f
                                      : 13.f),
@@ -236,7 +242,7 @@ void gauges(render::Frame &frame, Minimap &map, const Session &sim,
   }
   c.text(x + 16, y + 4, 48, v, road.speeding ? theme::warning : theme::text,
          82);
-  c.text(x + 19, y + 66, 13, "km/h", theme::muted);
+  c.text(x + 19, y + 66, 13, sim.speed_unit(), theme::muted);
   c.box(x + 106, y + 18, 39, 40,
         s.parking_brake ? theme::warning : theme::accent);
   const auto gear = s.manual && s.manual_gear > 0
@@ -727,8 +733,9 @@ void draw_coupling(Canvas c, const Session &sim, std::size_t index) {
              tenths(std::abs(t.joint_pitch * deg)) + "°",
          theme::text, 124);
   c.text(x + 274, y + 42, 14,
-         std::to_string(std::lround(t.speed * 3.6f)) + " km/h", theme::text,
-         96);
+         std::to_string(std::lround(sim.display_speed(t.speed))) + " " +
+             sim.speed_unit(),
+         theme::text, 96);
   if (!load.valid) {
     c.text(x + 16, y + 112, 16, "Coupling load unavailable", theme::warning,
            348);
@@ -882,8 +889,8 @@ void Interface::draw(render::Frame &f, const Session &s,
            "Viewing   " + actor->line + "    " + actor->destination,
            theme::accent, 301);
     c.text(c.w / 2 - 151, 59, 13,
-           std::to_string(std::lround(3.6f * actor->speed)) +
-               " km/h    •    F3 returns to your bus",
+           std::to_string(std::lround(s.display_speed(actor->speed))) + " " +
+               s.speed_unit() + "    •    F3 returns to your bus",
            theme::muted, 302);
   } else if (lesson.available() && s.options.ui && !menu && !help)
     lesson.draw(f, s);

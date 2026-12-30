@@ -412,10 +412,14 @@ def run_cases(args, cases, output, benchmark=False):
     reference_flags = (driving_flags() if driving else
                        reference_render_flags(required([args.binary, "--help"], env=env).stdout))
     optimization_flags = map_optimization_flags(args.map_optimizations)
+    lod_quality = getattr(args, "scenery_lod", 0)
+    if lod_quality:
+        optimization_flags += ["--scenery-lod", str(lod_quality)]
     metadata = {"binary": str(args.binary), "sha256": digest(args.binary),
                 "game_dir": str(args.game_dir), "renderer": args.renderer,
                 "cases": cases, "reference_flags": reference_flags,
                 "map_optimization_flags": optimization_flags,
+                "scenery_lod": lod_quality,
                 "size": args.size, "samples": args.samples,
                 "warmup": args.warmup, "platform": platform.platform(), "machine": platform.machine(),
                 "processor": platform.processor(), "logical_cpus": os.cpu_count(),
@@ -686,6 +690,8 @@ def main():
             p.add_argument("--suite", choices=("benchmark", "driving"), default="benchmark")
         p.add_argument("--map-optimizations", choices=("off", "cpu", "all"), default="off",
                        help="Enable map options with CPU or GPU draw assembly")
+        p.add_argument("--scenery-lod", type=int, choices=range(4), default=0,
+                       help="Generated scenery level of detail quality (0 = Vanilla)")
         p.add_argument("--size", default="640x360")
         p.add_argument("--renderer", choices=("software", "hardware"), default="hardware" if os.name == "nt" else "software")
         p.add_argument("--timeout", type=int, default=180)

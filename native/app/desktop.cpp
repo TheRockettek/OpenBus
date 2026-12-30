@@ -1041,6 +1041,7 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
         device.reset_cache();
         return ride;
       } catch (const std::exception &ex) {
+        log::write(log::Level::Error, "journey", ex.what());
         chooser.error(ex.what());
         dirty = true;
       }
@@ -1396,6 +1397,9 @@ int desktop(Options options) {
         ride->ui.drivers.apply_next(options);
         ride->sim.report.commit(ride->sim);
         options.menu = options.start_screen = true;
+        // A finished journey's selected clock is not an explicit time for
+        // the next service opened from the standalone menu.
+        options.explicit_time = false;
         options.resume.clear();
         options.checkpoint.reset();
         menu_content.emplace(ride->sim.content);
@@ -1430,6 +1434,7 @@ int desktop(Options options) {
           ride->audio_start();
           redraw = true;
         } catch (const std::exception &ex) {
+          log::write(log::Level::Error, "journey", ex.what());
           redraw = true;
           if (ride->chooser)
             ride->chooser->error(ex.what());

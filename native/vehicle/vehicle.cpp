@@ -1315,6 +1315,20 @@ struct Bus::Impl {
     case Action::HornOff:
       return trigger("horn_off");
     case Action::ToggleHeadlights:
+      // The MMC rotary switch uses separate upward and downward triggers.
+      // The common toggle action must traverse the parking-light detent.
+      if (uses("trigger:kw_scheinwerfer_toggle",
+               "mmc_dashlightswitch_rot_mode") &&
+          uses("trigger:kw_standlicht_toggle",
+               "mmc_dashlightswitch_rot_mode")) {
+        const bool off = vm.locals["mmc_dashlightswitch_rot_mode"] >= 2;
+        const auto trigger_name =
+            off ? "kw_standlicht_toggle" : "kw_scheinwerfer_toggle";
+        const bool handled = pulse(trigger_name);
+        if (handled && vm.locals["mmc_dashlightswitch_rot_mode"] == 1)
+          pulse(trigger_name);
+        return handled;
+      }
       return pulse("kw_scheinwerfer_toggle");
     case Action::ToggleHighBeam:
       return pulse("kw_fernlicht_toggle");
@@ -2231,6 +2245,54 @@ Terminal Bus::terminal() const { return impl_->panel.snapshot(); }
 
 Equipment Bus::equipment() const { return impl_->equipment.snapshot(); }
 Climate Bus::climate() const { return impl_->climate.snapshot(); }
+
+int Bus::indicator_direction() const {
+  const auto &locals = impl_->vm.locals;
+  const auto hazard = locals.find("lights_sw_warnblinker");
+  const auto signal = locals.find("lights_sw_blinker");
+  if ((hazard != locals.end() && hazard->second != 0) || signal == locals.end())
+    return 0;
+  return signal->second == 1 ? -1 : signal->second == 2 ? 1 : 0;
+}
+
+void Bus::passenger_lights(bool on) {
+  auto &controller = edit();
+  for (const auto *deck : {"unterdeck", "oberdeck"}) {
+    const std::string base = std::string("cp_licht_") + deck;
+    const auto name = base + "_toggle";
+    const auto field = base + "_sw";
+    if (!controller.uses(("trigger:" + name).c_str(), field))
+      continue;
+    const auto value = controller.vm.locals.find(field);
+    if ((value != controller.vm.locals.end() && value->second != 0) != on)
+      controller.pulse(name);
+  }
+  controller.refresh();
+}
+
+void Bus::passenger_windows(bool open) {
+  auto &controller = edit();
+  // The standard passenger-window controls toggle a same-named switch.
+  // Inspect the authored trigger before using it and keep execution ordered.
+  constexpr std::string_view prefix = "trigger:cp_klappfenster_";
+  std::vector<std::string> windows;
+  for (const auto &[name, block] : controller.program.blocks) {
+    if (!name.starts_with(prefix))
+      continue;
+    const auto field = name.substr(8);
+    if (std::ranges::any_of(block.instructions, [&](const Instruction &op) {
+          return op.kind == Instruction::Kind::Store && op.name == field;
+        }))
+      windows.push_back(field);
+  }
+  std::ranges::sort(windows);
+  for (const auto &field : windows) {
+    const auto value = controller.vm.locals.find(field);
+    if ((value != controller.vm.locals.end() && value->second != 0) != open)
+      controller.pulse(field);
+  }
+  controller.refresh();
+}
 
 void Bus::set_event_sink(EventSink sink) { edit().vm.event = std::move(sink); }
 void Bus::set_surface(SurfaceQuery surface) {

@@ -12,6 +12,7 @@ layout(std140, binding=0) uniform Params {
     float bump; float alphaReference; int layers; bool cutout;
     bool blending; bool twoSided; bool receiveLamp; bool receiveMap;
     bool ground; bool useBorder;
+    float sizeFade; float reservedFade;
     vec4 border;
 #ifdef OPENBUS_TEXTURE_SLOTS
     mat4 objectTransform;

@@ -19,6 +19,9 @@ struct Packet {
     // Colour packets index the first original section in the immutable prefix.
     // Merging contiguous sections keeps that section's material and binding.
     std::uint32_t static_part = UINT32_MAX;
+    const std::shared_ptr<const Mesh>* lod_mesh = nullptr;
+    float size_fade = 1.f; // per-view projected size coverage
+    OPENBUS_TRACE_LEAF const std::shared_ptr<const Mesh>& geometry() const { return lod_mesh ? *lod_mesh : draw->mesh; }
     OPENBUS_TRACE_LEAF const Material& material() const {return draw->material(part->material);}
     OPENBUS_TRACE_LEAF const MaterialBinding& layers() const;
     OPENBUS_TRACE_LEAF SamplerKey sampler() const {return sampler_key(layers());}
@@ -111,6 +114,10 @@ class Planner {
     };
     struct Scratch : WorkList {
         StaticView saved;
+        std::shared_ptr<const Frame::StaticPrefix> lod_prefix;
+        std::vector<std::uint8_t> lod_history;
+        std::vector<Primitive> lod_ranges;
+        int lod_quality{};
         struct Selection {
             std::shared_ptr<const Frame::StaticPrefix> prefix;
             Camera camera;
@@ -209,6 +216,7 @@ private:
     void view(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height,Scratch&,
               std::vector<Primitive>&, const ShadowReady* = nullptr);
     OPENBUS_TRACE_BOUNDARY void order_packets(ViewPlan&,Scratch&,std::vector<Primitive>&,bool reuse);
+    OPENBUS_TRACE_BOUNDARY void select_lods(const Frame&,const Camera&,ViewPlan&,bool secondary,int view_height,Scratch&);
     void batch_scenery(ViewPlan&,Scratch&);
 };
 
@@ -221,6 +229,7 @@ class MirrorScheduler {
     std::vector<std::uint8_t> updates;
     std::uint64_t frame=0,previous=0;
     double frame_ns=0;
+    int lod_quality=0;
 public:
     std::span<const std::uint8_t> select(const Frame&,std::uint64_t now_ns);
     std::span<const std::uint8_t> select(const Frame& f) {

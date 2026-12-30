@@ -451,7 +451,7 @@ private:
                                    SET_VERTEX_BUFFERS_FLAG_RESET);
   }
   OPENBUS_TRACE_LEAF void submit(const Packet &packet, Uint32 instances) {
-    const auto &mesh = packet.draw->mesh;
+    const auto &mesh = packet.geometry();
     if (mesh.get() != active_mesh) {
       const auto [entry, fresh] = geometry.try_emplace(mesh.get(), gpu, mesh);
       const auto &buffers = entry->second;
@@ -742,16 +742,27 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
     for (std::size_t i = 0; i < packets.size(); ++i) {
       const auto &packet = packets[i];
       auto *slot = retained.slot(packet);
+      const bool fading = packet.size_fade < 1.f;
+      const bool dynamic_coverage = indirect && fading;
       const auto id =
-          slot ? slot->select(slot->variable && packet.night_enabled(e)) : 0;
+          slot ? slot->select(slot->variable && packet.night_enabled(e),
+                              dynamic_coverage)
+               : 0;
       if (id) {
         const auto &entry = retained.entries[id - 1];
         if (!entry.texture) {
           const auto &layers = retained.layered[entry.record];
           for (unsigned i = 0; i < layers.files.count; ++i)
             layers.files.data[i]->last = images.frame;
-          indirect->add(packet, layers.params, layers.textures, entry.raster,
-                        instance);
+          if (fading) {
+            auto params = layers.params;
+            params.size_fade = packet.size_fade;
+            indirect->add(packet, params, layers.textures, entry.raster,
+                          instance);
+          } else {
+            indirect->add(packet, layers.params, layers.textures, entry.raster,
+                          instance);
+          }
         } else if (indirect) {
           if (packets.size() - i >= indirect->min_block) {
             if (const auto n = indirect->add_block(
@@ -769,6 +780,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
           entry.texture->last = images.frame;
           single[Albedo] = entry.albedo;
           auto params = retained.direct[entry.record];
+          params.size_fade = packet.size_fade;
           params.world.m[12] -= camera.position.x;
           params.world.m[13] -= camera.position.y;
           params.world.m[14] -= camera.position.z;
@@ -865,6 +877,7 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
       }
       auto params = cached.params;
       auto textures = cached.textures;
+      params.size_fade = packet.size_fade;
       params.world = draw.world;
       params.diffuse[0] *= draw.tint.x;
       params.diffuse[1] *= draw.tint.y;
@@ -872,6 +885,13 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
       params.receive_lamp = draw.receives_headlights;
       params.receive_map = draw.receives_map_light;
       params.ground = draw.ground;
+      // The road vehicle environment texture should contribute a subtle gloss.
+      // Keep the authored reflection equation for scenery and other surfaces.
+      if ((params.layers & 4) && (draw.source.layer == Layer::Cars ||
+                                  draw.source.layer == Layer::Parked ||
+                                  draw.source.layer == Layer::Services ||
+                                  draw.source.layer == Layer::Player))
+        params.layers |= 32768;
       params.blending = pass.blend;
       if (const auto &map = draw.ground_light;
           map && draw.ground && draw.receives_map_light && glow > 0) {
@@ -888,15 +908,16 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
         slot->variable =
             !b.night_active && (!b.night_map.empty() ||
                                 dot(b.night_emission, b.night_emission) != 0);
-        if ((params.layers & ~2048) == 0 &&
+        if (!dynamic_coverage && (params.layers & ~2048) == 0 &&
             (!indirect || indirect->retain(params, packet))) {
           const auto record = retained.singles++;
           retained.entries.push_back(
               {cached.files.data[0], textures[Albedo], raster, record});
-          slot->select(lit) = static_cast<Uint32>(retained.entries.size());
+          slot->select(lit, dynamic_coverage) =
+              static_cast<Uint32>(retained.entries.size());
           if (indirect) {
             auto &range = retained.entries.back().geometry;
-            range = arena.resolve(packet.draw->mesh);
+            range = arena.resolve(packet.geometry());
             indirect->add_retained(packet, record, textures[Albedo], raster,
                                    instance, range);
             continue;
@@ -908,7 +929,10 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
           const auto index = static_cast<Uint32>(retained.layered.size());
           retained.layered.push_back({params, textures, cached.files});
           retained.entries.push_back({nullptr, nullptr, raster, index});
-          slot->select(lit) = static_cast<Uint32>(retained.entries.size());
+          // A fade record keeps the resolved files but supplies current
+          // coverage at every submission, independently of the full record.
+          slot->select(lit, dynamic_coverage) =
+              static_cast<Uint32>(retained.entries.size());
         }
       }
       if (indirect)
@@ -935,7 +959,9 @@ void Renderer::draw_world(const Frame &f, const Camera &camera,
         const auto &draw = *packet.draw;
         auto *slot = retained.slot(packet);
         const auto id =
-            slot ? slot->select(slot->variable && packet.night_enabled(e)) : 0;
+            slot ? slot->select(slot->variable && packet.night_enabled(e),
+                                indirect && packet.size_fade < 1.f)
+                 : 0;
         if (id && retained.entries[id - 1].texture) {
           if (!run)
             ++ranges;
@@ -1465,7 +1491,7 @@ void Renderer::render_motion(const Frame &f, const ViewPlan &view, int w,
           sample->second = motion_history.pose(draw);
         const auto &pose = sample->second;
         p.previous_world = relative(pose ? pose->world : draw.world, prior);
-        p.valid = pose.has_value() &&
+        p.valid = pose.has_value() && !(f.effects.scenery_lod && draw.lods) &&
                   !m.texture.generic_string().starts_with(":mirror/");
       }
       p.extent = {static_cast<float>(w), static_cast<float>(h)};
@@ -1479,6 +1505,7 @@ void Renderer::render_motion(const Frame &f, const ViewPlan &view, int w,
       p.slide = {b.u_offset, b.v_offset};
       p.repeat_scale = b.texture_scale;
       p.opacity = m.diffuse[3];
+      p.size_fade = packet.size_fade;
       auto *base = white, *alpha = white, *mask = white;
       if (p.cutout || pass.blend) {
         const auto mode = addressing(packet, p);
@@ -1496,9 +1523,12 @@ void Renderer::render_motion(const Frame &f, const ViewPlan &view, int w,
     }
   const Mesh *active_previous = nullptr;
   motion->draw([&](const Packet &packet, Uint32 count) {
-    const auto &mesh = packet.draw->mesh;
+    const auto &mesh = packet.geometry();
     const auto *pose = track_history ? &samples.at(packet.draw) : nullptr;
-    const auto &previous = pose && *pose ? (*pose)->mesh : mesh;
+    const auto &previous =
+        pose && *pose && !(f.effects.scenery_lod && packet.draw->lods)
+            ? (*pose)->mesh
+            : mesh;
     if (mesh.get() != active_mesh || previous.get() != active_previous) {
       const auto [current_entry, current_fresh] =
           geometry.try_emplace(mesh.get(), gpu, mesh);

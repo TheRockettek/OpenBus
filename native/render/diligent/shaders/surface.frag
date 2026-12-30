@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "surface.glsl"
 #include "addressing.glsl"
+#include "size_fade.glsl"
 #ifdef OPENBUS_TEXTURE_SLOTS
 #define albedo images[nonuniformEXT(packetIndex >> OPENBUS_PACKET_BITS)]
 layout(binding=3) uniform sampler2DShadow shadowMap;
@@ -90,6 +91,7 @@ float occlusion(float cosine){
     return mix(value/9.,1.,fade);
 }
 void main() {
+    if(!sizeFadeVisible(params.sizeFade, gl_FragCoord.xy)) discard;
     vec2 t=uv*params.repeats.x;
     vec4 texel=materialSample(albedo,t);
     float alpha=params.diffuse.a*texel.a;
@@ -183,7 +185,9 @@ void main() {
         // albedo alpha. Keep the direct light and darken reflections at night.
         float mask=(params.layers & 8)!=0 ? materialSample(reflectMask,t).r:1.;
         if(params.reflection>1.) mask*=texel.a;
-        float weight=clamp(params.reflection*mask*.23,0.,.23)*(.60+1.2*rim);
+        bool vehiclePaint=(params.layers & 32768)!=0;
+        float strength=vehiclePaint?.085:.23;
+        float weight=clamp(params.reflection*mask*strength,0.,strength)*(.60+(vehiclePaint?.8:1.2)*rim);
         vec3 environment=materialSample(reflectMap,coord).rgb*clamp(ambient*1.8,0.,1.);
         rgb=mix(rgb,environment,weight);
     }

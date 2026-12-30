@@ -6,4 +6,5 @@ layout(std140,binding=0) uniform Params {
     vec4 border;
     bool valid, transparent, blended; int reservedFlags;
     vec2 jitter;
+    float sizeFade; float reservedFade;
 } params;

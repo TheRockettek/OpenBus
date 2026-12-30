@@ -724,6 +724,112 @@ void repeated_scenery(Device& device) {
           "optional geometry grouping preserves isolated instances and per-draw tint");
 }
 
+void object_size_fade_rendering(Device& device) {
+    Frame f;
+    f.width=480; f.height=300;
+    f.environment.sky_enabled=false;
+    f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.light={};
+    f.environment.fog_density=0;
+    f.images["fade-panel"]=solid(255,0,0);
+    auto& draw=f.draws.emplace_back();
+    draw.mesh=rectangle("fade-panel");
+    draw.source.layer=Layer::Scenery;
+    draw.world=Mat4::translation({0,0,20});
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),1);
+    const auto count_red=[](const Image& image) {
+        std::size_t count=0;
+        for(std::size_t i=0;i<image.rgba.size();i+=4)
+            if(image.rgba[i]>100 && image.rgba[i+1]<60) ++count;
+        return count;
+    };
+    device.render(f);
+    const auto full=device.capture();
+    const auto count=count_red(full);
+    check(count>200,"full scenery panel visible");
+    Planner planner;
+    planner.prepare(f);
+    const auto b=planner.draw_bounds(0);
+    const float ratio=2*b.radius/(b.center.z-b.radius);
+    f.min_object_size=ratio/1.25f;
+    f.persistent_commands=f.gpu_commands=true;
+    check(device.render(f).triangles==2,"fading panel remains submitted");
+    const auto half=device.capture();
+    const auto covered=count_red(half);
+    check(covered>count*4/10 && covered<count*6/10,"midpoint renders approximately half coverage");
+    device.render(f);
+    check(device.capture().rgba==half.rgba,"stable fade does not flicker between frames");
+    f.min_object_size=ratio*1.1f;
+    check(device.render(f).triangles==0 && count_red(device.capture())==0,"farther than cutoff panel disappears");
+    f.min_object_size=0;
+    device.render(f);
+    check(device.capture().rgba==full.rgba,"restoring full coverage reuses original geometry exactly");
+    f.static_prefix.reset();
+    f.images["fade-behind"]=solid(0,0,255);
+    auto& behind=f.draws.emplace_back();
+    behind.mesh=rectangle("fade-behind");
+    behind.source={Layer::Roads,999};
+    behind.stage=RenderStage::Surface;
+    behind.world=Mat4::translation({0,0,26})*Mat4::scale({2,2,1});
+    f.min_object_size=ratio/1.25f;
+    device.render(f);
+    const auto colour=device.capture();
+    f.motion_vectors=true;
+    device.render(f);
+    device.render(f);
+    const auto motion=device.capture();
+    for(int y=144;y<156;++y) for(int x=234;x<246;++x) {
+        const bool foreground=pixel(colour,x,y,0)>100;
+        check(foreground || pixel(colour,x,y,2)>100,"fade holes show the surface behind");
+        check((pixel(motion,x,y,0)<80)==foreground,"colour and motion use identical coverage across row orientation");
+    }
+    device.reset_cache();
+}
+
+void scenery_lod_rendering(Device& device) {
+    Frame f;
+    f.width=480; f.height=300;
+    f.environment.sky_enabled=false;
+    f.environment.shadows=false;
+    f.environment.ambient={1,1,1};
+    f.environment.fog_density=0;
+    f.images["lod-panel"]=solid(255,0,0);
+    auto reduced=rectangle("lod-panel");
+    auto full=rectangle("lod-panel");
+    full->vertices.insert(full->vertices.end(),reduced->vertices.begin(),reduced->vertices.end());
+    for(std::size_t i=0;i<4;++i) full->vertices[i].position.x+=2;
+    full->indices={4,5,6,4,6,7,4,5,6,4,6,7};
+    full->parts[0].index_count=12;
+    auto& draw=f.draws.emplace_back();
+    draw.mesh=full;
+    draw.source.layer=Layer::Scenery;
+    draw.world=Mat4::translation({0,0,100});
+    draw.lods=std::make_shared<MeshLods>([reduced] {
+        MeshLods::Levels levels{};
+        levels[0]={reduced,0};
+        return levels;
+    });
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),1);
+    check(device.render_frozen(f,false).triangles==4,"Vanilla submits original LOD indices");
+    const auto vanilla=device.capture();
+    check(pixel(vanilla,240,150,0)>100,"distant scenery panel visible");
+    f.effects.scenery_lod=2;
+    check(device.render_frozen(f,true).triangles==2 && device.capture().rgba==vanilla.rgba,
+          "generated LOD uses its own geometry on frozen setting changes");
+    f.effects.scenery_lod=0;
+    check(device.render_frozen(f,true).triangles==4 && device.capture().rgba==vanilla.rgba,
+          "disabling generated LOD restores the original retained geometry");
+    f.persistent_commands=f.gpu_commands=true;
+    f.effects.scenery_lod=2;
+    check(device.render(f).triangles==2 && device.capture().rgba==vanilla.rgba,
+          "resident and compute commands accept generated geometry");
+    f.effects.scenery_lod=0;
+    check(device.render(f).triangles==4 && device.capture().rgba==vanilla.rgba,
+          "resident and compute commands restore original ranges");
+    device.reset_cache();
+}
+
 // Dashboard layers can be separated by less than a millimetre. Translating
 // the camera and both meshes together must preserve which layer is visible.
 void close_depth_at_distance(Device& device) {
@@ -1139,6 +1245,32 @@ void order_at_distance(Device& device) {
 }
 
 // Check the offscreen orientation as well as the source glass UV basis.
+void vehicle_gloss(Device& device) {
+    Frame frame;
+    frame.width=480;
+    frame.height=300;
+    frame.camera.aspect=1.6f;
+    frame.environment.ambient={1,1,1};
+    frame.environment.light={};
+    frame.environment.shadows=false;
+    frame.environment.fog_density=0;
+    frame.images["paint"]=solid(255,0,0);
+    frame.images["environment"]=solid(0,0,255);
+    auto& draw=frame.draws.emplace_back();
+    draw.mesh=rectangle("paint");
+    auto& binding=draw.bindings.emplace_back();
+    binding.environment="environment";
+    binding.reflection=2;
+    device.render(frame);
+    const auto scenery=device.capture();
+    draw.source.layer=Layer::Cars;
+    device.render(frame);
+    const auto car=device.capture();
+    check(pixel(car,240,150,0)>pixel(scenery,240,150,0) &&
+          pixel(car,240,150,2)<pixel(scenery,240,150,2),
+          "vehicle gloss favours paint over environment");
+}
+
 void reflections(Device& device) {
     Frame frame;
     frame.width=480;
@@ -2070,11 +2202,14 @@ int main(int argc,char** argv) try {
     material_lamps(*dev);
     map_priorities(*dev);
     order_at_distance(*dev);
+    vehicle_gloss(*dev);
     reflections(*dev);
     live_mipmaps(*dev,false);
     live_mipmaps(*dev,true);
     addressing(*dev);
     repeated_scenery(*dev);
+    object_size_fade_rendering(*dev);
+    scenery_lod_rendering(*dev);
     texture_tables(*dev);
     retained_materials(*dev);
     occlusion_parity(*dev);

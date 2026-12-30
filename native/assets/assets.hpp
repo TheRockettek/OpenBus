@@ -127,6 +127,7 @@ struct Instance {
     // Empty or parallel to materials. These extra channels are optional.
     std::vector<MaterialBinding> bindings;
     bool authored = false; // part of an ordered model configuration
+    std::shared_ptr<const MeshLods> lods{};
     const Material& material(std::size_t i) const {
         return materials.empty() ? mesh->materials.at(i) : materials.at(i);
     }
@@ -278,6 +279,7 @@ class Library {
 public:
     explicit Library(const Content& content);
     Library(const Content& content, MeshOptimization optimization);
+    Library(const Content& content, bool prepare_lods);
     MeshOptimizationStats mesh_optimization_stats() const;
     std::shared_ptr<const Mesh> mesh(const Path& file);
     // Decode an installed image on demand. Unused decoded pixels can be reclaimed.

@@ -144,7 +144,8 @@ Session::Session(Options o, Progress progress)
     : options(std::move(o)),
       content(options.root.empty() ? discover_game() : options.root),
       selection(select(content, options)),
-      sky(render::Sky::load(content, selection.map)), library(content),
+      sky(render::Sky::load(content, selection.map)),
+      library(content, options.scenery_lod != 0),
       landscape(content, selection, options, library) {
   validate_duty(content, options, selection, landscape);
   std::set<fs::path> outputs;
@@ -584,6 +585,11 @@ void Session::reset(std::size_t id) {
   if (desk)
     desk->reset();
   route.start(landscape, *bus, selection.vehicle.schedule);
+  assist_indicator = 0;
+  assist_turned = false;
+  assist_doors = DoorAssist::Idle;
+  assist_parking = false;
+  assist_door_retry = assist_front = assist_rear = 0;
   if (cabin) {
     cabin->reset(0);
     route.capacity = cabin->capacity();
@@ -744,11 +750,140 @@ Mat4 Session::presentation_pose(float fraction, std::size_t section) const {
   return world::interpolate_pose(previous_poses[0][section], current, fraction);
 }
 
+void Session::apply_assists(vehicle::Controls &c, bool automatic) {
+  const auto &s = state();
+  if (options.auto_indicators) {
+    const int direction = bus->indicator_direction();
+    if (direction != assist_indicator) {
+      assist_indicator = direction;
+      assist_turned = false;
+    }
+    if (direction) {
+      const float steering = s.steer * static_cast<float>(direction);
+      if (steering >= .30f)
+        assist_turned = true;
+      if (assist_turned && steering <= .08f &&
+          bus->command(Action::IndicatorsOff)) {
+        assist_turned = false;
+        assist_indicator = 0;
+      }
+    }
+  }
+  if (frame % 50 == 0) {
+    if (options.auto_heating) {
+      const auto air = bus->climate();
+      // A small deadband avoids toggling the heating at the comfort target.
+      const bool cold = air.cabin_temperature < 16.5f;
+      const bool warm = air.cabin_temperature > 17.5f;
+      const bool heat =
+          cold || (!warm && air.heater_on && air.outside_temperature < 17.f);
+      if (air.heater && air.heater_on != heat)
+        bus->trigger("vehicle_heater");
+      if (air.temperature_control && cold && air.temperature_setting < .9f)
+        bus->trigger("vehicle_temp_more");
+      if (air.temperature_control && warm && air.temperature_setting > .1f)
+        bus->trigger("vehicle_temp_less");
+      const bool cool =
+          air.outside_temperature >= 17.f && (warm || (!cold && air.aircon_on));
+      if (air.aircon && air.aircon_on != cool)
+        bus->trigger("vehicle_aircon");
+      if (air.fan && (heat || cool) && air.fan_setting < .45f)
+        bus->trigger("vehicle_fan_more");
+      else if (air.fan && !heat && !cool && air.fan_setting > 0)
+        bus->trigger("vehicle_fan_less");
+      if (air.cabin_temperature > 24.f)
+        bus->passenger_windows(true);
+      else if (air.cabin_temperature < 22.f)
+        bus->passenger_windows(false);
+    }
+    if (options.auto_interior_lights) {
+      const float altitude = sky.altitude(s.date, s.time);
+      if (altitude < 2.f)
+        bus->passenger_lights(true);
+      else if (altitude > 5.f)
+        bus->passenger_lights(false);
+    }
+  }
+  // AUTO already controls the full passenger exchange, including its brakes.
+  if (!options.auto_doors || automatic) {
+    assist_doors = DoorAssist::Idle;
+    assist_parking = false;
+    return;
+  }
+  assist_door_retry = std::max(0.f, assist_door_retry - tick);
+  const bool moving_doors = std::abs(s.door_front - assist_front) > .001f ||
+                            std::abs(s.door_rear - assist_rear) > .001f;
+  assist_front = s.door_front;
+  assist_rear = s.door_rear;
+  if (assist_doors == DoorAssist::Idle) {
+    if (assist_door_retry > 0 || route.complete || route.served ||
+        !route.at_stop || !route.current() || !route.current()->located ||
+        route.waypoint(route.index) || std::abs(s.speed) >= .15f ||
+        c.throttle > .05f)
+      return;
+    assist_doors = DoorAssist::Loading;
+    assist_stop = route.index;
+    assist_door_retry = .25f;
+  }
+  if (std::abs(s.speed) >= .15f) {
+    c.throttle = 0;
+    c.brake = std::max(c.brake, .65f);
+    return;
+  }
+  if (route.index != assist_stop || route.complete ||
+      (route.served && (!cabin || !cabin->crossing_doors())))
+    assist_doors = DoorAssist::Closing;
+  const bool front = s.door_front > .05f;
+  const bool rear = s.door_rear > .05f;
+  if (!front && !rear && !moving_doors &&
+      (assist_doors == DoorAssist::Closing ||
+       (assist_door_retry <= 0 && c.throttle > .05f))) {
+    if (assist_parking && s.parking_brake)
+      bus->command(Action::ToggleParkingBrake);
+    assist_parking = false;
+    assist_doors = DoorAssist::Idle;
+    return;
+  }
+  c.throttle = 0;
+  c.brake = std::max(c.brake, .65f);
+  if (moving_doors || assist_door_retry > 0)
+    return;
+  const bool opening = assist_doors == DoorAssist::Loading;
+  const bool need_rear = opening && cabin &&
+                         (route.leaving || cabin->rear_crossing()) &&
+                         bus->has_rear_door() && !cabin->exit_available(*bus);
+  const bool operate_front = opening ? !front : front;
+  const bool operate_rear = opening ? need_rear && !rear : rear;
+  if (!operate_front && !operate_rear)
+    return;
+  const bool use_front = operate_front;
+  if (!s.parking_brake && (use_front ? bus->front_requires_parking()
+                                     : bus->rear_requires_parking())) {
+    if (std::abs(s.speed) < .05f && bus->command(Action::ToggleParkingBrake))
+      assist_parking = true;
+    assist_door_retry = .5f;
+    return;
+  }
+  if (!bus->command(use_front ? Action::ToggleDoorFront
+                              : Action::ToggleDoorRear) &&
+      !front && !rear) {
+    // A missing or interlocked controller must not trap the manual driver.
+    if (assist_parking && s.parking_brake)
+      bus->command(Action::ToggleParkingBrake);
+    assist_parking = false;
+    assist_doors = DoorAssist::Idle;
+  }
+  assist_door_retry = opening ? 3.f : 4.f;
+}
+
 void Session::step(vehicle::Controls c, bool automatic) {
   while (cursor < commands.size() && commands[cursor].frame == frame)
     execute(commands[cursor++]);
   if (!commands.empty())
     c = scripted;
+  if (options.auto_indicators || options.auto_heating ||
+      options.auto_interior_lights || options.auto_doors)
+    apply_assists(c, automatic);
   // AUTO retains the world index for road guidance but never sweeps the
   // player body. Reinstall the configured query on manual takeover.
   if (options.collisions && collision_bypassed != automatic) {
@@ -816,7 +951,8 @@ void Session::step(vehicle::Controls c, bool automatic) {
     calling = s.next_stop;
     delay = bus->host().delay_seconds;
     observation = route.prepare_step(landscape, *bus);
-    route.step_service(tick, landscape, *bus, desk.get(), cabin.get());
+    route.step_service(tick, landscape, *bus, desk.get(), cabin.get(),
+                       !automatic);
     if (cabin) {
       const auto *stand = route.current();
       if (stand && !route.complete &&

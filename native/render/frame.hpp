@@ -171,6 +171,7 @@ struct Draw {
         std::vector<MaterialBinding> bindings;
     };
     std::shared_ptr<const Materials> shared_materials;
+    std::shared_ptr<const MeshLods> lods{};
     OPENBUS_TRACE_LEAF const std::vector<Material>& material_overrides() const {
         return shared_materials ? shared_materials->overrides : overrides;
     }

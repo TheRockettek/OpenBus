@@ -692,6 +692,21 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
   const float minimum = secondary ? std::max(f.min_mirror_object_size,
                                              f.mirror_min_pixels * pixel_ratio)
                                   : f.min_object_size;
+  constexpr float fade_end = 1.5f;
+  // Preserve the original cutoff. Smoothly reach full coverage at 150%
+  // of the minimum projected diameter, independently for each view.
+  const auto coverage = [&](float radius, float depth) {
+    const float cutoff = minimum * std::max(0.f, depth - radius);
+    if (cutoff <= 0 || 2 * radius >= fade_end * cutoff)
+      return 1.f;
+    const float t =
+        std::clamp((2 * radius - cutoff) / ((fade_end - 1) * cutoff), 0.f, 1.f);
+    // The coverage shader has 64 ordered samples. Cache the actual coverage
+    // step so motion within an indistinguishable step can retain the plan.
+    const auto step =
+        static_cast<unsigned>(t * t * (3.f - 2.f * t) * 64.f + .5f);
+    return static_cast<float>(step) / 64.f;
+  };
   const auto forward = normalized(camera.forward);
   plan.updated = true;
   plan.planning = {};
@@ -752,6 +767,11 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
       const bool visible = on_screen(frustum, forward, b, cull);
       if (visible != on_screen(prior, prior_forward, b, cull))
         return false;
+      if (visible && cull &&
+          coverage(b.radius, dot(b.center - camera.position, forward)) !=
+              coverage(b.radius,
+                       dot(b.center - saved.camera.position, prior_forward)))
+        return false;
       if (!visible || (!secondary && b.radius < primary_refine_radius))
         return true;
       const bool contained = frustum.visible(b.center, -b.radius - .05f);
@@ -764,10 +784,14 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
       const float scale = cull && prepared.mesh->local.radius > 0
                               ? b.radius / prepared.mesh->local.radius
                               : 1.f;
-      for (const auto &box : prepared.mesh->parts)
-        if (included(frustum, box, local, contained, cull, scale) !=
-            included(prior, box, before, was_contained, cull, scale))
+      for (const auto &box : prepared.mesh->parts) {
+        const bool now = included(frustum, box, local, contained, cull, scale);
+        if (now != included(prior, box, before, was_contained, cull, scale) ||
+            (now && cull &&
+             coverage(box.radius * scale, local.point(box.center).z) !=
+                 coverage(box.radius * scale, before.point(box.center).z)))
           return false;
+      }
       return true;
     };
     // Tiny rotations from cab suspension are frequent even with the parking
@@ -821,9 +845,10 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
       secondary && std::ranges::all_of(f.mirrors, [](const Mirror &m) {
         return !m.texture.empty() && m.texture.native().front() == ':';
       });
-  const auto hidden = occlusion && !reuse && (!secondary || reserved_targets)
-                          ? occlusion->test(camera, minimum, work.mask)
-                          : std::span<const std::uint8_t>{};
+  const auto hidden =
+      occlusion && !reuse && (!secondary || reserved_targets)
+          ? occlusion->test(camera, minimum * fade_end, work.mask)
+          : std::span<const std::uint8_t>{};
   const auto order_key = [](const Draw &draw, bool blend, float distance,
                             float model_distance) {
     // Authored models can deliberately alternate glass, an opaque
@@ -874,6 +899,10 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
       if (!visible && !cast)
         continue;
       const auto &draw = f.draws[i];
+      const float object_fade =
+          size_culling && visible
+              ? coverage(b.radius, dot(b.center - camera.position, forward))
+              : 1.f;
       const float model_distance =
           visible && draw.model_origin
               ? length(*draw.model_origin - camera.position)
@@ -939,6 +968,16 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
                         scale))
             continue;
         }
+        auto color = sub;
+        color.size_fade = object_fade;
+        if (size_culling && part_bounds) {
+          const auto &box = (*part_bounds)[part_index];
+          color.size_fade =
+              std::min(object_fade, coverage(box.radius * scale,
+                                             local_view.point(box.center).z));
+        }
+        // Retain the original section identity for its immutable material.
+        // The provider selects fresh coverage constants for faded packets.
         // Adjacent identical opaque parts of this draw have one order key.
         // Fold after visibility and caster decisions, before storing them.
         totals.triangles += part.index_count / 3;
@@ -947,7 +986,8 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
              draw.source.layer == Layer::Scenery)) {
           auto &previous = out.submissions.back();
           const auto first = previous.packet.part->first_index;
-          if (part.first_index >= first &&
+          if (previous.packet.size_fade == color.size_fade &&
+              part.first_index >= first &&
               part.first_index - first == previous.indices &&
               part.index_count <= 0x7fffffffu - previous.indices) {
             previous.indices += part.index_count;
@@ -959,7 +999,7 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
         adjacent = part_index + 1;
         group(out, out.submissions.size(), draw, blend, distance,
               model_distance);
-        out.submissions.push_back({sub, blend,
+        out.submissions.push_back({color, blend,
                                    use ? use->preceding : Match::Unknown, false,
                                    part.index_count});
       }
@@ -1200,6 +1240,8 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
   if (shadow_ready && *shadow_ready)
     (*shadow_ready)(result.casters);
   order_packets(plan, work, ranges, reuse && !relocate);
+  if (f.effects.scenery_lod || work.lod_quality)
+    select_lods(f, camera, plan, secondary, view_height, work);
   if (f.batch_opaque_scenery)
     batch_scenery(plan, work);
 }
@@ -1328,7 +1370,8 @@ void Planner::order_packets(ViewPlan &plan, Scratch &work,
         auto &prev = list.back();
         const auto &a = *prev.part;
         const auto &b = *next.part;
-        if (a.first_index <= b.first_index &&
+        if (prev.size_fade == next.size_fade &&
+            a.first_index <= b.first_index &&
             b.first_index - a.first_index == a.index_count &&
             sub.indices <= 0x7fffffffu - a.index_count &&
             (match == Match::Equal ||
@@ -1427,6 +1470,129 @@ void Planner::order_packets(ViewPlan &plan, Scratch &work,
   }
 }
 
+// Select colour variants after the immutable visibility and ordering caches
+// have published original ranges. Camera movement can therefore reuse them.
+void Planner::select_lods(const Frame &f, const Camera &camera, ViewPlan &plan,
+                          bool secondary, int view_height, Scratch &work) {
+  const int quality = std::clamp(f.effects.scenery_lod, 0, 3);
+  if (work.lod_prefix != prepared_prefix || work.lod_quality != quality) {
+    work.lod_prefix = quality ? prepared_prefix : nullptr;
+    work.lod_history.assign(
+        quality && prepared_prefix ? prepared_prefix->count : 0, 0);
+    work.lod_quality = quality;
+  }
+  work.lod_ranges.clear();
+  if (!quality)
+    return;
+  work.lod_ranges.reserve(plan.opaque.size());
+  const int lod_height =
+      secondary ? view_height
+                : std::max(view_height,
+                           view_height *
+                               std::min(200, f.render_scale *
+                                                 (f.supersampling ? 2 : 1)) /
+                               100);
+  const float focal_pixels =
+      static_cast<float>(lod_height) /
+      (2 * std::tan(camera.vertical_fov * std::numbers::pi_v<float> / 360.f));
+  const auto forward = normalized(camera.forward);
+  const float strength = static_cast<float>(quality);
+  const Draw *last_draw = nullptr;
+  const std::shared_ptr<const Mesh> *selected_mesh = nullptr;
+  for (auto &packet : plan.opaque) {
+    const auto &draw = *packet.draw;
+    if (!draw.lods || draw.source.layer != Layer::Scenery ||
+        !draw.material_overrides().empty() || !draw.material_bindings().empty())
+      continue;
+    if (last_draw != &draw) {
+      last_draw = &draw;
+      selected_mesh = nullptr;
+      const auto i = static_cast<std::size_t>(&draw - f.draws.data());
+      const auto &prepared = world[i];
+      const auto &b = prepared.sphere;
+      const auto relative = b.center - camera.position;
+      const float near = std::max(0.f, length(relative) - b.radius);
+      const float depth = dot(relative, forward) - b.radius;
+      // Original near bounds and projected error limit guard against early
+      // simplification at the edge of a wide-angle camera.
+      const float pixels_per_metre = focal_pixels / std::max(.01f, depth);
+      const float extent = 2 * b.radius * pixels_per_metre;
+      const float world_scale = prepared.mesh->local.radius > 0
+                                    ? b.radius / prepared.mesh->local.radius
+                                    : 1.f;
+      const std::size_t prior =
+          i < work.lod_history.size() ? work.lod_history[i] : 0;
+      std::uint8_t selected = 0;
+      if (near >= 30.f) {
+        const auto &levels = draw.lods->levels();
+        constexpr float max_extent[]{150.f, 70.f, 28.f};
+        constexpr float min_distance[]{45.f, 100.f, 200.f};
+        for (std::size_t level = 0; level < levels.size(); ++level) {
+          const auto &variant = levels[level];
+          const float hysteresis = prior >= level + 1 ? 1.15f : .85f;
+          if (variant.mesh &&
+              near * hysteresis >= min_distance[level] / strength &&
+              extent <= max_extent[level] * strength * hysteresis &&
+              variant.error * world_scale * pixels_per_metre <=
+                  .6f * strength * hysteresis) {
+            selected = static_cast<std::uint8_t>(level + 1);
+            selected_mesh = &variant.mesh;
+          }
+        }
+      }
+      if (i < work.lod_history.size())
+        work.lod_history[i] = selected;
+    }
+    if (!selected_mesh || !packet.part->index_count)
+      continue;
+    // The ordered cache owns original sections, including merged ranges.
+    // Translate the original contiguous section interval into the variant's
+    // matching interval in this view only. Cached packets stay untouched.
+    const auto &sections = draw.mesh->parts;
+    const auto &variant = (*selected_mesh)->parts;
+    if (sections.size() == 1) {
+      plan.triangles -= packet.part->index_count / 3;
+      packet.part = &variant.front();
+      plan.triangles += packet.part->index_count / 3;
+      packet.lod_mesh = selected_mesh;
+      packet.static_part = dynamic_materials;
+      continue;
+    }
+    auto first = std::ranges::lower_bound(sections, packet.part->first_index,
+                                          {}, &Primitive::first_index);
+    while (first != sections.end() && !first->index_count)
+      ++first;
+    if (first == sections.end() ||
+        first->first_index != packet.part->first_index ||
+        first->material != packet.part->material)
+      continue;
+    const auto end_index =
+        std::size_t(packet.part->first_index) + packet.part->index_count;
+    auto last = first;
+    while (last != sections.end() &&
+           std::size_t(last->first_index) + last->index_count < end_index)
+      ++last;
+    if (last == sections.end() ||
+        std::size_t(last->first_index) + last->index_count != end_index)
+      continue;
+    const auto &a = variant[static_cast<std::size_t>(first - sections.begin())];
+    const auto &b = variant[static_cast<std::size_t>(last - sections.begin())];
+    plan.triangles -= packet.part->index_count / 3;
+    if (first == last) {
+      packet.part = &a;
+    } else {
+      work.lod_ranges.push_back({a.first_index,
+                                 b.first_index + b.index_count - a.first_index,
+                                 a.material});
+      packet.part = &work.lod_ranges.back();
+    }
+    plan.triangles += packet.part->index_count / 3;
+    packet.lod_mesh = selected_mesh;
+    // Original retained arguments contain offsets into the full mesh.
+    packet.static_part = dynamic_materials;
+  }
+}
+
 // Optional grouping changes only opaque, depth-writing world runs within
 // their existing stage and pass. First occurrence sets the geometry order;
 // each instance retains its original order within its geometry batch.
@@ -1484,6 +1650,7 @@ void MirrorScheduler::reset() {
   updates.clear();
   frame = previous = 0;
   frame_ns = 0;
+  lod_quality = 0;
 }
 
 std::span<const std::uint8_t> MirrorScheduler::select(const Frame &f,
@@ -1491,6 +1658,12 @@ std::span<const std::uint8_t> MirrorScheduler::select(const Frame &f,
   if (f.mirrors.empty()) {
     reset();
     return updates;
+  }
+  // A change can occur while the world is frozen. Refresh each reflection
+  // once so a skipped mirror cannot retain the previous detail indefinitely.
+  if (lod_quality != f.effects.scenery_lod) {
+    lod_quality = f.effects.scenery_lod;
+    last.clear();
   }
   if (previous && now > previous) {
     const auto dt = static_cast<double>(now - previous);

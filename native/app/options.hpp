@@ -63,6 +63,7 @@ struct Options {
     int mirror_range=0;
     bool dynamic_mirrors=true,stagger_mirrors=true,mipmaps=true;
     int anisotropy=8, render_scale=100, ui_scale=100;
+    int camera_transition_ms=0;
     bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false;
     int temporal_upscaler=0, frame_generation=0;
     bool hdr=false;
@@ -77,11 +78,12 @@ struct Options {
     float smaa_threshold=.1f;
     int smaa_steps=16;
     float panini=0, panini_squeeze=.5f;
+    int scenery_lod=0;
     render::GraphicsEffects graphics_effects() const {
         return {hdr, exposure, bloom, bloom_threshold, bloom_radius,
                 wetness, scattering, height_fog, fog_height, snow_effect, snow_size, cascades, cascade_extent,
                 taa, ao, ao_radius, screen_wetness, reflection_range,
-                gi, gi_radius, auto_exposure, exposure_speed, smaa, smaa_threshold, smaa_steps, panini, panini_squeeze};
+                gi, gi_radius, auto_exposure, exposure_speed, smaa, smaa_threshold, smaa_steps, panini, panini_squeeze, scenery_lod};
     }
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
@@ -99,6 +101,8 @@ struct Options {
     float ai_script_near=0,scenery_script_near=0;
     unsigned player_script_hz=60; // fixed for the lifetime of a journey
     bool auto_start_bus=false, minimap_3d=false, minimap_buildings=false, baked_minimap=false;
+    int speed_units=0; // 0 auto, 1 mph, 2 km/h
+    bool auto_indicators=false, auto_heating=false, auto_interior_lights=false, auto_doors=false;
     fs::path project_file;
     std::shared_ptr<const editor::Project> project;
     fs::path timetable_project;

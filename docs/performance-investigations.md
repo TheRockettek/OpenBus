@@ -129,7 +129,32 @@ Windows Clang-cl Release, Diligent Vulkan, Ryzen 9 7900X3D and RTX 3080 Ti, with
 
 The vertex mode removed 11,268 of 421,338 candidate vertices in Kowloon and 4,660 of 105,195 in Grundorf. Cache mode additionally prepared 37 and 5 opaque scenery variants respectively, accepting triangle reordering only where the simulated vertex cache improves. All modes retained the same allocated geometry buffer capacity during the drives (96 MiB in Kowloon and 48 MiB in Grundorf). In a fixed Kowloon cab view with direct drawing, allocated geometry buffers fell from 17,343,248 to 17,171,952 bytes with either optimization. These counters measure geometry allocations only. The fixed-view comparisons of the Kowloon cab, Grundorf cab and Grundorf exterior were pixel-identical to Vanilla, as were the direct Kowloon comparisons.
 
-The timings show no consistent throughput improvement. Vanilla remains the default and simplification remains unevaluated. An earlier, shorter sweep overlapped other builds and had more variable tail timings. Retain the final commands, manifests, paired CSVs and comparison JSONs under `build/quality/meshopt-final-*`. Use `OPENBUS_MESHOPT=vanilla`, `vertex` or `cache` before each launch with the driving suite below, selecting `^(kowloon-ui|grundorf-ui)$`, 80 warmup frames and 1,200 samples.
+The timings show no consistent throughput improvement. Vanilla remains the default. An earlier, shorter sweep overlapped other builds and had more variable tail timings. Retain the final commands, manifests, paired CSVs and comparison JSONs under `build/quality/meshopt-final-*`. Use `OPENBUS_MESHOPT=vanilla`, `vertex` or `cache` before each launch with the driving suite below, selecting `^(kowloon-ui|grundorf-ui)$`, 80 warmup frames and 1,200 samples.
+
+## Generated distant scenery LODs
+
+Windows 11, Ryzen 9 7900X3D, RTX 3080 Ti, Clang-cl Release, Diligent Vulkan and meshoptimizer 1.1. Each 1366 x 768 UI-on driving case used 80 warmup and 1,200 synchronized host/GPU samples, 500 m scenery, 100 cars and walkers, one 20 ms simulation tick per frame, staggered two-frame mirrors and uncapped presentation. Audio and VSync were disabled. Vertex preparation was Vanilla. The final executable ran Aggressive, Balanced, Conservative and Vanilla in that order. All 10,800 candidate rows matched their reference on ticks, draw population, visibility, culled draws, packet calls, mirror update counts, lights, particles and overlays. Triangle reductions below use sums over all corresponding sampled frames.
+
+| Map and scenery LOD | Primary / mirror triangle reduction | Host median / p95 / p99 (ms) | GPU median / p95 / p99 (ms) |
+| --- | ---: | ---: | ---: |
+| Kowloon Vanilla | 0% / 0% | 0.707 / 1.037 / 1.765 | 0.557 / 0.720 / 0.835 |
+| Kowloon Conservative | 10.02% / 2.40% | 0.695 / 1.011 / 1.635 | 0.555 / 0.712 / 0.843 |
+| Kowloon Balanced | 11.11% / 3.30% | 0.845 / 1.206 / 1.831 | 0.556 / 0.685 / 0.890 |
+| Kowloon Aggressive | 11.41% / 3.61% | 0.786 / 1.169 / 1.782 | 0.559 / 0.780 / 0.987 |
+| Grundorf Vanilla | 0% / 0% | 0.655 / 0.816 / 0.966 | 0.323 / 0.339 / 0.348 |
+| Grundorf Conservative | 0.08% / 0.05% | 0.654 / 0.810 / 0.914 | 0.324 / 0.339 / 0.349 |
+| Grundorf Balanced | 0.13% / 0.05% | 0.751 / 0.947 / 1.183 | 0.325 / 0.341 / 0.350 |
+| Grundorf Aggressive | 0.13% / 0.05% | 0.685 / 0.888 / 1.044 | 0.325 / 0.342 / 0.355 |
+| Porto Vanilla | 0% / 0% | 0.958 / 1.244 / 1.789 | 0.591 / 0.612 / 0.685 |
+| Porto Conservative | 2.03% / 0% | 1.031 / 1.362 / 2.079 | 0.591 / 0.617 / 0.694 |
+| Porto Balanced | 2.19% / 0% | 0.969 / 1.154 / 1.562 | 0.590 / 0.611 / 0.684 |
+| Porto Aggressive | 2.22% / 0% | 1.035 / 1.327 / 1.808 | 0.597 / 0.617 / 0.685 |
+
+An earlier planner implementation invalidated static visibility on camera changes. The final implementation applies variant selection after publishing original ordered packets, and eager preparation omits meshes with no useful reduction. Conservative Kowloon host p95 was 1.001 ms against 1.010 ms in the preceding cached-planner sweep and 1.011 ms against 1.037 ms in the final sweep. Balanced reduced Kowloon GPU p95 but increased host frame time. Simulation timings varied across sweeps, and another simulator process was active during portions of the investigation. The data support a geometry reduction and a small potential GPU benefit, with no consistent overall throughput gain. Vanilla remains the default. Allocated geometry buffer capacity stayed at 96 MiB, 48 MiB and 80 MiB respectively across the three drives.
+
+The 1280 x 720 fixed Kowloon cab and elevated city captures at all three generated levels were pixel-identical to Vanilla. The elevated view reduced 620,192 triangles to 543,964 in Aggressive mode. In Grande Porto's elevated view, Conservative, Balanced and Aggressive changed 0.0036%, 0.0040% and 0.0073% of pixels respectively, with the last mode changing approximately 28 pixels by more than eight colour levels. Grundorf exterior was pixel-identical. The direct Vulkan elevated Kowloon pair was pixel-identical with allocated geometry declining from 12,429,776 to 12,109,812 bytes. These are geometry allocations only. Review continuous motion and transitions on additional models before expanding eligibility or changing defaults.
+
+Retain the commands, paired CSVs, comparison JSON, images and scene reports under `build/quality/lod-release-*` and the preceding `lod-cached-*` runs. Use the driving suite below with `--case '^(kowloon-ui|grundorf-ui|porto-ui)$'`, `--warmup 80`, `--samples 1200` and `--scenery-lod 0..3`. Elevated fixed cameras use `--look-at bus 0 32 -65 0 5 130 65` for Kowloon and `--look-at bus 0 25 -50 0 4 120 65` for Porto.
 
 ## Map performance options on integrated and discrete Vulkan
 
@@ -151,6 +176,23 @@ Porto's initial RTX run coincided with other workspace activity. Its off repeat 
 All six original and all-on three-frame PNG pairs were byte-identical on their respective adapters. Six additional four-frame RTX pairs matched using shadow and mirror removal, 75% scale with FSR 1 and SMAA requested, HDR with bloom and cascades and AO, 1 km mirrors every frame, TAA with Panini, and static occlusion with opaque batching. The scaled pair used meshoptimizer vertex mode and the HDR pair used cache mode. These checks apply at the sampled poses.
 
 Reproduce with the driving command below, selecting `--case '^(kowloon|grundorf|porto)-ui$'` and `--map-optimizations off`, `cpu` or `all`. Set `OPENBUS_VULKAN_INTEGRATED=1` for the Radeon. The local `build/map-review/` directory holds the manifest, scripts, paired CSVs, PNGs, logs and summary. The `final`, `control` and `cpu` files correspond to all, off and CPU. The `after` files cover an intermediate compute implementation.
+
+## Minimum object size fade
+
+Windows 11, Ryzen 9 7900X3D, RTX 3080 Ti, Clang-cl Release and Diligent Vulkan. Compare the preserved hard-cutoff executable with the current fade executable at 1366 x 768 using the UI-on driving suite, 80 warmup and 900 synchronized frames per case. The active cases used a main minimum ratio of .008, a reflected ratio of .01 and a mirror pixel minimum of 2. The Kowloon zero case disabled all three size filters. All paired rows matched ticks, draw population, visibility, culling, primary and reflected triangle counts, calls, mirror updates, lights, particles and overlays.
+
+The initial fade implementation incurred repeated material resolution for partial coverage. In Porto the median host rendering phase rose from .442 to .597 ms. The revised implementation retains resolved material inputs for fading sections while submitting current coverage. In a reverse-order comparison the rendering phase medians were .301/.333 ms in Kowloon, .253/.261 ms in Grundorf, .455/.495 ms in Porto, and .341/.350 ms for Kowloon with size filters disabled (hard/fade). Another simulator and a build process were active during portions of the reverse sweep; synchronized GPU tails and complete host times varied substantially. These capture sets establish matching geometry workloads and expose the CPU preparation cost, but do not support a conclusive discrete-GPU throughput comparison. Keep both sets under `build/quality/object-fade-*` and `object-fade-final-*`.
+
+The same hardware's integrated AMD Radeon Vulkan adapter provided an independent GPU-bound comparison using 600 paired samples per case with the same warmup and scene settings. All workload fields again matched on every row. GPU p95 increased by 1.4–2.4% in the three active cases and 2.8% in the zero-filter case; the full-coverage shader path still incurs the coverage test. Retain `build/quality/object-fade-integrated-*`.
+
+| Scene | Hard host median / p95 / p99 (ms) | Fade host median / p95 / p99 (ms) | Hard GPU median / p95 / p99 (ms) | Fade GPU median / p95 / p99 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Kowloon | 22.104 / 23.229 / 23.920 | 22.475 / 23.613 / 24.248 | 22.098 / 23.232 / 23.902 | 22.481 / 23.605 / 24.264 |
+| Grundorf | 11.105 / 12.253 / 12.435 | 11.276 / 12.539 / 12.706 | 11.356 / 12.233 / 12.421 | 11.537 / 12.526 / 12.703 |
+| Porto | 23.955 / 24.943 / 25.196 | 24.312 / 25.272 / 25.535 | 23.960 / 24.920 / 25.172 | 24.303 / 25.260 / 25.510 |
+| Kowloon zero filters | 22.051 / 23.262 / 23.796 | 22.804 / 23.921 / 24.276 | 22.071 / 23.252 / 23.790 | 22.796 / 23.909 / 24.269 |
+
+Fixed 1280 x 720 Kowloon cab and elevated captures were pixel-identical to the hard cutoff, including a stronger main ratio of .04 and mirror ratio of .03. With every size filter disabled, the elevated Kowloon comparison was pixel-identical. The elevated Porto capture changed nine pixels, six by more than eight colour levels. Synthetic direct and indirect Vulkan tests verify approximately half coverage at the fade midpoint, stable consecutive frames, visibility of the surface behind the rejected pixels, matching motion/depth coverage, and exact restoration to full visibility. Retain the fixed-view images, manifests and comparison JSON alongside the paired driving CSVs.
 
 ## What to measure next
 

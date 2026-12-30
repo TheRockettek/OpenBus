@@ -130,24 +130,13 @@ PreviewMap bake_preview(Content content, fs::path folder, TerrainMap map,
     if (stop.stop_requested())
       return {};
     for (int x = 0; x < raster_size; ++x)
-      fill(x, y, {197, 214, 221, 255});
+      fill(x, y, {161, 165, 159, 255});
   }
   const auto project = [&](Point3 p) {
     return Point3{(.5f + (p.x - result.center.x) / result.span) * raster_size,
                   0,
                   (.5f - (p.z - result.center.z) / result.span) * raster_size};
   };
-  for (Index i = 0; i < map.tiles.size(); ++i) {
-    if (stop.stop_requested())
-      return {};
-    if (!map.tiles[i].available())
-      continue;
-    const auto lo = project(origins[i] + Point3{0, 0, map.tiles[i].width});
-    const auto hi = project(origins[i] + Point3{map.tiles[i].width, 0, 0});
-    for (int y = static_cast<int>(lo.z); y < static_cast<int>(hi.z); ++y)
-      for (int x = static_cast<int>(lo.x); x < static_cast<int>(hi.x); ++x)
-        fill(x, y, {231, 237, 229, 255});
-  }
   for (bool border : {true, false})
     for (const auto &[id, region] : result.regions)
       for (const auto &path : region.tile.paths) {
@@ -211,6 +200,7 @@ struct Setup::Data {
   std::unique_ptr<StartScreen> start;
   bool home = false, service_loaded = false, changed_map = false;
   bool has_journey;
+  bool preserve_initial_clock;
   bool scenario_cold;
   std::optional<Daytime> daytime;
   StartScreen::Action intent = StartScreen::Action::None;
@@ -280,9 +270,10 @@ struct Setup::Data {
       return;
     try {
       const auto file = service()->file;
+      // The line entry supplies its own profile, including for joined trips.
       ScheduleSelection chosen{tour,
                                trip,
-                               run()->profile,
+                               0,
                                {},
                                settings.selection.service_date,
                                catalog->timetable};
@@ -421,8 +412,6 @@ struct Setup::Data {
       c.text(x + preview_size - 98, y + 13, 12, "Scheduled buses", theme::text,
              90);
     }
-    c.box(x + 8, y + 8, 34, 25, theme::surface, 4);
-    c.text(x + 17, y + 12, 14, "N", theme::text);
     c.box(x + 8, y + preview_size - 30, preview_size - 16, 22, theme::surface,
           3);
     c.text(x + 15, y + preview_size - 27, 13,
@@ -487,6 +476,7 @@ struct Setup::Data {
 
   Data(const Content &root, const Options &options, bool journey)
       : content(root), assets(content), settings(options), has_journey(journey),
+        preserve_initial_clock(!journey && options.explicit_time),
         scenario_cold(options.specified.contains("--cold")) {
     maps = map_names(content);
     if (maps.empty())
@@ -737,7 +727,7 @@ struct Setup::Data {
         if (auto *item = day();
             item && settings.selection.trip < item->trips.size())
           trip = settings.selection.trip;
-        match(false);
+        match(!preserve_initial_clock);
         if (settings.spawn && *settings.spawn < terrain->spawns.size())
           spawn = *settings.spawn;
       } else {
@@ -888,6 +878,7 @@ struct Setup::Data {
     if (result == Daytime::Result::Continue)
       return;
     if (result == Daytime::Result::Apply) {
+      preserve_initial_clock = true;
       start->apply_date();
       settings.date = daytime->date();
       refresh_date();

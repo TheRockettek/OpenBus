@@ -284,6 +284,36 @@ Cache::opaque_mesh(const std::shared_ptr<const Mesh> &source) {
   return entry->second;
 }
 
+std::shared_ptr<const MeshLods>
+Cache::mesh_lods(const std::shared_ptr<const Mesh> &source) {
+  if (!meshoptimizer_available() || source->indices.size() < 384)
+    return {};
+  std::shared_ptr<const MeshLods> result;
+  {
+    std::lock_guard lock(mutex);
+    auto &entry = generated_lods[source.get()];
+    if (!entry)
+      entry = std::make_shared<MeshLods>([source] {
+        try {
+          return simplify_mesh_lods(*source);
+        } catch (const std::exception &error) {
+          log::write(log::Level::Warn, "assets",
+                     std::string("generated scenery LOD failed: ") +
+                         error.what());
+          return MeshLods::Levels{};
+        }
+      });
+    result = entry;
+  }
+  // Eager preparation knows which meshes actually simplify. Keep the cached
+  // empty result, but avoid visiting those placements in every colour view.
+  if (prepare_lods &&
+      std::ranges::none_of(result->levels(),
+                           [](const auto &level) { return bool(level.mesh); }))
+    return {};
+  return result;
+}
+
 } // namespace openbus::assets::detail
 
 namespace openbus::assets {
@@ -305,6 +335,13 @@ MeshOptimization configured_mesh_optimization() {
 
 Library::Library(const Content &content)
     : Library(content, configured_mesh_optimization()) {}
+
+Library::Library(const Content &content, bool prepare_lods) : Library(content) {
+  data_->cache->prepare_lods = prepare_lods;
+  if (prepare_lods && !meshoptimizer_available())
+    log::write(log::Level::Warn, "assets",
+               "meshoptimizer unavailable; using authored scenery LODs");
+}
 
 Library::Library(const Content &content, MeshOptimization optimization) {
   if (optimization != MeshOptimization::Vanilla && !meshoptimizer_available()) {

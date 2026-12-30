@@ -57,8 +57,8 @@ struct alignas(16) SurfaceParams {
   Flag layers, cutout;
   Flag blending, two_sided, receive_lamp, receive_map;
   Flag ground, use_border;
-  // Explicit zeroes keep byte comparisons of the material prefix stable.
-  Float2 padding{};
+  // Explicit padding keeps byte comparisons of the material prefix stable.
+  float size_fade = 1.f, padding = 0.f;
   alignas(16) Color border;
   // Additional instances append matrices directly after this one.
   Mat4 world;
@@ -66,6 +66,7 @@ struct alignas(16) SurfaceParams {
 constexpr unsigned max_surface_instances = 32;
 constexpr auto surface_tail = (max_surface_instances - 1) * sizeof(Mat4);
 static_assert(offsetof(SurfaceParams, layers) == 88 &&
+              offsetof(SurfaceParams, size_fade) == 120 &&
               offsetof(SurfaceParams, world) == 144 &&
               sizeof(SurfaceParams) == 208);
 
@@ -88,8 +89,10 @@ struct alignas(16) MotionParams {
   Color border;
   Flag valid, transparent, blended, surface_flags;
   Float2 jitter;
+  float size_fade = 1.f, padding = 0.f;
 };
 static_assert(offsetof(MotionParams, border) == 304 &&
+              offsetof(MotionParams, size_fade) == 344 &&
               sizeof(MotionParams) == 352);
 
 struct alignas(16) SkyParams {

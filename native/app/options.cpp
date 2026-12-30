@@ -190,10 +190,13 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--stagger-mirrors",
         "--no-stagger-mirrors",
         "--anisotropy",
+        "--scenery-lod",
         "--render-scale",
         "--panini",
         "--panini-squeeze",
         "--ui-scale",
+        "--speed-units",
+        "--camera-transition",
         "--supersampling",
         "--no-supersampling",
         "--smaa",
@@ -628,6 +631,19 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.mirror_fps = static_cast<int>(count(500));
     else if (k == "--auto-start-bus" || k == "--no-auto-start-bus")
       o.auto_start_bus = k == "--auto-start-bus";
+    else if (k == "--auto-indicators" || k == "--no-auto-indicators")
+      o.auto_indicators = k == "--auto-indicators";
+    else if (k == "--auto-heating" || k == "--no-auto-heating")
+      o.auto_heating = k == "--auto-heating";
+    else if (k == "--auto-interior-lights" || k == "--no-auto-interior-lights")
+      o.auto_interior_lights = k == "--auto-interior-lights";
+    else if (k == "--speed-units") {
+      const auto unit = key(next());
+      if (unit != "auto" && unit != "mph" && unit != "km/h" && unit != "kmh")
+        throw std::invalid_argument("speed units must be auto, mph or km/h");
+      o.speed_units = unit == "auto" ? 0 : unit == "mph" ? 1 : 2;
+    } else if (k == "--auto-doors" || k == "--no-auto-doors")
+      o.auto_doors = k == "--auto-doors";
     else if (k == "--minimap-3d" || k == "--no-minimap-3d")
       o.minimap_3d = k == "--minimap-3d";
     else if (k == "--minimap-buildings" || k == "--no-minimap-buildings")
@@ -640,6 +656,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.stagger_mirrors = k == "--stagger-mirrors";
     else if (k == "--anisotropy")
       o.anisotropy = parse_number(k, next(), 1, 16);
+    else if (k == "--scenery-lod")
+      o.scenery_lod = parse_number(k, next(), 0, 3);
     else if (k == "--render-scale")
       o.render_scale = parse_number(k, next(), 50, 200);
     else if (k == "--panini")
@@ -648,6 +666,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.panini_squeeze = scalar();
     else if (k == "--ui-scale")
       o.ui_scale = parse_number(k, next(), 75, 150);
+    else if (k == "--camera-transition")
+      o.camera_transition_ms = parse_number(k, next(), 0, 1000);
     else if (k == "--supersampling" || k == "--no-supersampling")
       o.supersampling = k == "--supersampling";
     else if (k == "--smaa" || k == "--no-smaa")
@@ -1571,6 +1591,7 @@ Presentation
   --dynamic-mirrors / --no-dynamic-mirrors  Scale to projected glass size (default on)
   --stagger-mirrors / --no-stagger-mirrors  Alternate eligible mirror updates (default on)
   --anisotropy 1..16        Maximum texture anisotropy (default 8)
+  --scenery-lod 0..3        Generated scenery LOD quality (default 0, Vanilla)
   --render-scale 50..200    World resolution percentage (default 100)
   --panini 0..1             Panini widescreen projection strength (default 0)
   --panini-squeeze 0..1     Vertical framing preservation (default 0.5)
@@ -1603,6 +1624,7 @@ Presentation
   --motion-vectors / --no-motion-vectors  Visualize temporal pixel motion (default off)
   --fsr1 / --no-fsr1         AMD FSR 1 spatial upscale below 100% (default off)
   --ui-scale 75..150         Interface size percentage (default 100)
+  --camera-transition 0..1000 Interior viewpoint transition milliseconds (default 0)
   --mipmaps / --no-mipmaps   Generate and sample texture mipmaps (default on)
   --batch-opaque-scenery / --no-batch-opaque-scenery  Group opaque scenery geometry (default Vanilla)
   --persistent-commands / --no-persistent-commands  Reuse identical Vulkan argument ranges between frames. (default off)
@@ -1625,6 +1647,11 @@ Presentation
   --range METRES             Scenery range (80 to 1200, default 1000)
   --volume N                 Master volume in [0,1]
   --auto-start-bus            Start new menu-selected buses with driver light
+  --auto-indicators           Cancel turn indicators after steering returns
+  --auto-heating              Manage cabin temperature towards 17 C
+  --auto-interior-lights      Switch passenger lighting at dusk and dawn
+  --speed-units auto|mph|km/h  Speed display units (default auto)
+  --auto-doors                Serve scheduled stops with automatic doors
   --driving-aids             Show speed and navigation at startup (F8, off except sweeps)
   --route-markers            Show authored directional arrows in the world
   --minimap-3d --minimap-buildings  Perspective driving map and building blocks

@@ -2,6 +2,7 @@
 
 #include "assets/assets.hpp"
 #include "render/frame.hpp"
+#include <set>
 
 namespace openbus::app {
 std::shared_ptr<Image> text_image(assets::Library&,const assets::TextTexture&,const Text&);
@@ -13,6 +14,7 @@ class Displays {
         std::uint64_t generation{};
     };
     std::map<std::filesystem::path,Slot> slots;
+    std::set<std::pair<std::filesystem::path,int>> invalid_sizes;
     struct Resolved {
         std::filesystem::path path;
         std::uint64_t generation{};

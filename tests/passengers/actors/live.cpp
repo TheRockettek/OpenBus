@@ -131,7 +131,13 @@ void driver(const Content& content,assets::Library& assets,const assets::Model& 
     for (const auto& p:{layout.money->position,layout.change->position}) {
         Movement buying{Role::Buyer};
         buying.counter=pose.vector(p-feet);
+        buying.gaze={.65f,1.6f,.6f};
         const auto buyer=live.sample(actor,1,buying);
+        check(buyer->pose.degrees[6]>0 && std::abs(buyer->pose.degrees[7])<=25,
+              "buyer gaze turns toward driver within natural pitch limit");
+        buying.gaze.x=-.65f;
+        const auto opposite=live.sample(actor,1,buying);
+        check(opposite!=buyer && opposite->pose.degrees[6]<0,"buyer gaze participates in pose cache identity");
         compare(*buyer);
         const auto finger=buyer->rig->finger(buyer->palette,buying.counter.x>=-.08f);
         const auto error=length(finger+Point3{0,buyer->vertical_offset,0}-buying.counter);

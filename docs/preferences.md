@@ -28,13 +28,24 @@ To work entirely inside the desktop program, use `./omsi-linux --sheet settings`
 
 New interactive buses start cold by default. Enable **Start new buses** in General settings (or use `--auto-start-bus`) for service-ready startup with the driver light when supported. Conditions also allows choosing Cold start or Service ready for an individual journey. In Graphics settings, enable **Perspective minimap** and optionally **Minimap buildings** to see the horizon and classified buildings. The corresponding command-line options are `--minimap-3d` and `--minimap-buildings`.
 
+General also includes four independently enabled driving assists for the next journey. All start disabled.
+
+| Assist | Behavior | CLI |
+|---|---|---|
+| Indicator cancellation | Arms at 30% steering in the signalled direction and cancels when steering returns to 8% or crosses centre. Hazards are preserved. | `--auto-indicators` |
+| Automatic heating | Targets 17°C through supported heating, fan and air conditioning controls, opening supported passenger windows above 24°C and closing them below 22°C. | `--auto-heating` |
+| Automatic interior lights | Switches supported passenger compartment lights on below 2° solar altitude and off above 5°. | `--auto-interior-lights` |
+| Automatic doors | Opens doors at stationary scheduled passenger calls. Holds the service brake and closes doors after exchange and observed crossings finish. | `--auto-doors` |
+
+The assists use installed vehicle controls, so available functions depend on the vehicle. AUTO continues to manage doors as part of automatic driving. Prefix the CLI switches with `--no-` to override an enabled saved preference.
+
 ### Panel controls
 
 Options has seven tabs. The footer describes the selected control and shows when changes take effect.
 
 | Tab | Controls |
 |---|---|
-| General | Profiles, cold or service-ready starts, ticket sales, wear and collisions |
+| General | Profiles, cold or service-ready starts, ticket sales, wear, collisions and driving assists |
 | Graphics | Frame rate, VSync, world resolution, Panini widescreen projection, anti-aliasing, anisotropic filtering, interface size, main view detail, scenery rendering, lighting, particles and the navigation map |
 | Mirrors | Reflected distance, size, detail, update rate and staggering |
 | Sound | Volume, ambient sources, script rates and near ranges |
@@ -66,9 +77,11 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--max-fps N` | 0 or 5–500. Default 0 | Interactive frame cap. Zero permits the display and backend to set the pace. Vsync can impose a lower rate. Hidden captures and fixed-length CLI runs have no added wait |
 | `--vsync`, `--no-vsync` | Enabled by default | **Graphics → VSync** synchronizes presentation with the display refresh. Changes apply when accepted and are saved with the graphics preferences. Bounded runs and benchmarks remain uncapped |
 | `--mirrors`, `--no-mirrors` | Enabled by default | Live, non-recursive cab cameras where supported. Disabling removes their scheduled secondary views |
-| `--min-object-size R` | 0–0.2, default 0 | Main view minimum bound diameter-to-distance ratio |
-| `--min-mirror-object-size R` | 0–0.2, default 0 | Independent reflected object ratio |
-| `--mirror-min-pixels N` | 0–8, default 2 | Minimum projected diameter in the actual mirror attachment; 0 disables this extra threshold |
+| `--speed-units auto\|mph\|km/h` | Auto by default | **Interface → Speed units** selects the units used by native speed displays and speed-limit indicators. Auto counts authored spline and junction speed limits across the map. Values such as 32 and 48 km/h favour mph when they predominate. Speed-limit signs round to the nearest five in either unit. |
+| `--camera-transition MS` | 0–1000 ms, default 0 | **Interface → Interior camera transition** eases between cab and passenger viewpoints in vehicle-local coordinates. Zero retains instant switching |
+| `--min-object-size R` | 0–0.2, default 0 | Main view minimum bound diameter-to-distance ratio, with a gradual fade down to the cutoff |
+| `--min-mirror-object-size R` | 0–0.2, default 0 | Independent reflected object ratio and fade |
+| `--mirror-min-pixels N` | 0–8, default 2 | Minimum projected diameter and fade in the actual mirror attachment; 0 disables this extra threshold |
 | `--max-complexity N` | 0–4 or 5 (all), default 5 | Hide higher-complexity scenery visually while retaining its collision and surface data |
 | `--mirror-size N` | 64, 128, 256, 512, 1024. Default 256 | Maximum square mirror target size. Doubling the edge quadruples its pixel count |
 | `--mirror-range N` | 0 or 50–1,500 m, default 0 | **Mirrors → Mirror distance** follows the main camera at zero. Positive values cap reflected distance. A shorter view can hide distant vehicles and scenery |

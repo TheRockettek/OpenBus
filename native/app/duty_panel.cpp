@@ -11,9 +11,10 @@ namespace openbus::app {
 namespace {
 constexpr float width = 1030, height = 610, top = 134, stride = 58;
 constexpr std::size_t count = 6;
-std::string speed(float mps) {
+std::string speed(const Session &sim, float mps) {
   char out[64];
-  std::snprintf(out, sizeof out, "%.1f km/h", static_cast<double>(mps) * 3.6);
+  std::snprintf(out, sizeof out, "%.1f %s",
+                static_cast<double>(sim.display_speed(mps)), sim.speed_unit());
   return out;
 }
 fs::path live_bus(const Presentation &scene, const Duty *row) {
@@ -388,7 +389,7 @@ void DutyPanel::draw(render::Frame &frame, const Session &sim,
            focus ? theme::surface : theme::text, 315);
     c.text(x + 109, r + 29, 13, d.next_stop,
            focus ? theme::surface : theme::muted, 220);
-    c.text(x + 337, r + 29, 13, d.boarding ? "Boarding" : speed(d.speed),
+    c.text(x + 337, r + 29, 13, d.boarding ? "Boarding" : speed(sim, d.speed),
            focus ? theme::surface : theme::muted, 97);
   }
   if (rows.size() > count) {
@@ -415,7 +416,7 @@ void DutyPanel::draw(render::Frame &frame, const Session &sim,
     c.text(x + 487, y + 282, 17,
            stop          ? "At a passenger stop"
            : d->boarding ? "Now, boarding"
-                         : "Now, " + speed(d->speed),
+                         : "Now, " + speed(sim, d->speed),
            theme::text, 483);
     button(487, 321, 53, "←");
     button(921, 321, 53, "→");

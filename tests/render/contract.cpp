@@ -96,6 +96,112 @@ void retained_bounds() {
     check(planner.prepare(f).main.triangles==1,"planner reset clears retained bounds");
 }
 
+void object_size_fade() {
+    Frame f;
+    f.width=400; f.height=300;
+    f.environment.shadows=false;
+    f.mirror_min_pixels=0;
+    auto& draw=f.draws.emplace_back();
+    draw.mesh=triangle();
+    draw.source.layer=Layer::Scenery;
+    draw.world=Mat4::translation({0,0,20});
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),1);
+    f.mirrors.push_back({":mirror/fade",f.camera,128,128});
+    Planner planner;
+    check(planner.prepare(f).main.opaque.front().size_fade==1.f,"zero minimum preserves full coverage");
+    const auto b=planner.draw_bounds(0);
+    const float ratio=2*b.radius/(b.center.z-b.radius);
+    f.min_object_size=ratio/1.25f;
+    f.min_mirror_object_size=ratio/1.6f;
+    const auto& midway=planner.prepare(f);
+    check(std::abs(midway.main.opaque.front().size_fade-.5f)<.001f &&
+          midway.main.opaque.front().static_part!=UINT32_MAX,"smooth midpoint retains original material identity");
+    check(midway.mirrors[0].opaque.front().size_fade==1.f,"mirror has independent fade threshold");
+    check(std::abs(planner.prepare(f).main.opaque.front().size_fade-.5f)<.001f,"retained fade remains stable");
+    f.camera.position.z=3;
+    const auto closer=planner.prepare(f).main.opaque.front().size_fade;
+    check(closer>.5f && closer<=1.f,"approaching increases coverage");
+    f.camera.position.z=-2;
+    const auto farther=planner.prepare(f).main.opaque.front().size_fade;
+    check(farther>=0.f && farther<.5f,"receding decreases coverage");
+    f.camera.position.z=-10;
+    check(planner.prepare(f).main.opaque.empty(),"original cutoff still culls distant objects");
+    f.min_object_size=0;
+    check(planner.prepare(f).main.opaque.front().size_fade==1.f,"disabling minimum restores coverage");
+}
+
+void generated_lods() {
+    Frame f;
+    f.width=800; f.height=600;
+    f.environment.shadows=false;
+    auto full=triangle();
+    full->indices.insert(full->indices.end(),{0,1,2});
+    full->parts[0].index_count=6;
+    auto reduced=triangle();
+    unsigned builds=0;
+    auto lods=std::make_shared<MeshLods>([&] {
+        ++builds;
+        MeshLods::Levels levels{};
+        levels[0]={reduced,.01f};
+        return levels;
+    });
+    auto& draw=f.draws.emplace_back();
+    draw.mesh=full;
+    draw.lods=lods;
+    draw.source.layer=Layer::Scenery;
+    draw.world=Mat4::translation({0,0,100});
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),1);
+    f.mirrors.push_back({":mirror/lod",f.camera,128,128});
+    f.mirrors[0].camera.position.z=90;
+    Planner planner;
+    check(planner.prepare(f).main.triangles==2 && builds==0,"Vanilla never generates LODs");
+    f.effects.scenery_lod=1;
+    const auto& far=planner.prepare(f);
+    check(far.main.triangles==1 && far.main.opaque[0].geometry()==reduced &&
+          far.main.opaque[0].static_part==UINT32_MAX && far.main.planning.reused_visibility,
+          "distant scenery uses non-retained reduced geometry with cached visibility");
+    check(far.mirrors[0].triangles==2 && builds==1,"mirror independently retains near detail");
+    f.camera.position.z=60; // inside the retention band for the first level
+    check(planner.prepare(f).main.triangles==1,"LOD retained within hysteresis band");
+    f.camera.position.z=70;
+    check(planner.prepare(f).main.triangles==2,"approaching scenery restores full detail");
+    f.camera.position.z=0;
+    check(planner.prepare(f).main.triangles==1,"moving away selects simplified geometry again");
+    f.camera.position.z=45;
+    f.environment.shadows=true;
+    const auto& shadowed=planner.prepare(f);
+    check(shadowed.main.triangles==1 && shadowed.casters.size()==1 &&
+          shadowed.casters[0].geometry()==full && shadowed.casters[0].part->index_count==6,
+          "colour reduction preserves full detail shadow casters");
+    f.effects.scenery_lod=0;
+    check(planner.prepare(f).main.triangles==2 && builds==1,"disabling LOD restores retained Vanilla");
+
+    auto joined=triangle();
+    joined->indices={0,1,2,0,1,2,0,1,2,0,1,2};
+    joined->parts={{0,6,0},{6,6,0}};
+    auto compact=triangle();
+    compact->indices={0,1,2,0,1,2};
+    compact->parts={{0,3,0},{3,3,0}};
+    draw.mesh=joined;
+    draw.lods=std::make_shared<MeshLods>([compact] {
+        MeshLods::Levels levels{};
+        levels[0]={compact,0};
+        return levels;
+    });
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),1);
+    f.camera.position.z=0;
+    f.environment.shadows=false;
+    f.effects.scenery_lod=1;
+    const auto& combined=planner.prepare(f);
+    check(combined.main.triangles==2 && combined.main.opaque.size()==1 &&
+          combined.main.opaque[0].geometry()==compact && combined.main.opaque[0].part->index_count==6,
+          "merged source sections map to a contiguous LOD range");
+    f.effects.scenery_lod=0;
+    const auto& restored=planner.prepare(f);
+    check(restored.main.triangles==4 && restored.main.opaque[0].part->index_count==12,
+          "cached original merged range survives variant selection");
+}
+
 void turning_in_place() {
     Frame f;
     f.width=400; f.height=300; f.camera.aspect=1;
@@ -447,6 +553,10 @@ void mirror_schedule() {
     check(count(100)==3,"initial capped mirror update");
     check(count(130)==0 && count(133)==0 && count(134)==3,"absolute cap never refreshes early");
     check(count(167)==0 && count(168)==3,"absolute cap per mirror");
+    f.effects.scenery_lod=2;
+    check(count(169)==3 && count(170)==0,"LOD preference refreshes capped mirrors once");
+    f.effects.scenery_lod=0;
+    check(count(171)==3,"Vanilla restoration refreshes every mirror");
     scheduler.reset();
     f.mirror_settings={2,0,true};
     check(count(100)==3 && count(110)==0,"stagger initial refresh");
@@ -1175,6 +1285,8 @@ void errors() {
 
 int main() try {
     retained_bounds();
+    object_size_fade();
+    generated_lods();
     turning_in_place();
     recycled_mesh_address();
     static_ranges();

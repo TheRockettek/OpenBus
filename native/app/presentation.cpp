@@ -1268,8 +1268,10 @@ void Presentation::player(render::Frame &f, float dt, float fraction,
           auto &draw = base.draw;
           draw = draw_instance(Mat4{}, std::move(part));
           base.display = std::ranges::any_of(draw.bindings, [](const auto &b) {
-            return !b.texture_variable.empty() || b.script_alpha_index >= 0 ||
-                   b.text_index >= 0 || b.script_index >= 0;
+            return !b.texture_variable.empty() ||
+                   !b.light_texture_variable.empty() ||
+                   b.script_alpha_index >= 0 || b.text_index >= 0 ||
+                   b.script_index >= 0;
           });
           base.glass =
               base.display ||
@@ -1526,6 +1528,11 @@ void Presentation::player(render::Frame &f, float dt, float fraction,
         motion.counter = actor_local(rider.transform(),
                                      target ? target->position
                                             : layout.ticket_sale->position);
+        const auto &spec = sim.bus->spec();
+        if (!rider.section && spec.default_camera < spec.driver_cameras.size())
+          motion.gaze =
+              actor_local(rider.transform(),
+                          spec.driver_cameras[spec.default_camera].position);
       }
       if (rider.link < layout.links.size())
         motion.room = layout.links[rider.link].room_height;

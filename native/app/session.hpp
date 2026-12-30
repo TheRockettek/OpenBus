@@ -49,6 +49,11 @@ public:
     Session(Options,Progress progress={});
     Session(const Session&)=delete;
     const vehicle::State& state() const { return bus->state(); }
+    bool imperial_speed() const {
+        return options.speed_units == 1 || (options.speed_units == 0 && landscape.imperial_speed_limits());
+    }
+    float display_speed(float mps) const { return mps * (imperial_speed() ? 2.2369363f : 3.6f); }
+    const char* speed_unit() const { return imperial_speed() ? "mph" : "km/h"; }
     Mat4 presentation_pose(float fraction=1,std::size_t section=0) const;
     std::size_t expected_stops() const {
         // Only assess calls for which this driver accepted responsibility.
@@ -82,6 +87,14 @@ public:
 private:
     std::array<std::vector<Mat4>,2> previous_poses;
     bool collision_bypassed=false;
+    int assist_indicator=0;
+    bool assist_turned=false;
+    enum class DoorAssist { Idle, Loading, Closing };
+    DoorAssist assist_doors=DoorAssist::Idle;
+    std::size_t assist_stop=0;
+    float assist_door_retry=0, assist_front=0, assist_rear=0;
+    bool assist_parking=false;
+    void apply_assists(vehicle::Controls&,bool automatic);
     friend class Journey;
     bool recording=false,overflow=false;
     std::vector<Command> commands,history;
