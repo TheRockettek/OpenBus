@@ -13,6 +13,8 @@ Keep section-local coordinates and callback stack effects explicit. Test cold an
 - Initialise the Road-hog123 Powerblind input to its idle value and dispatch its authored target-selection trigger. Use the ICU400 HOF display indices independently of the advertised line.
 
 - Let automatic rear doors complete the authored closure timer and travel after release. Repeated door commands during closure must not re-latch the hold-open control.
+- Detect parking and auxiliary handbrake requirements from direct opening controls and frame-derived door permissions independently for front and rear doors. Engage and release authored station-brake and rear-door permission switches for direct door buttons that require them.
+- Preserve authored door sequences for split opening and closing buttons, kneeling controls sharing the rear-door trigger name, timed button holds, and all-door closure preceded by the warning bell.
 - New app journeys run authored player frames at 60 Hz using integer phase scheduling over the authoritative 50 Hz motion clock. Supply a 1/60 s timegap and distinct monotonic script timestamps. Preserve the legacy 50 Hz and optional 25 Hz rates, hold startup at 50 Hz, and retain passenger input until script consumption. Release script-latched controls after an executed frame. Native motion and controls remain at 50 Hz.
 
 - Resolve encoded HOF line and suffix codes for alphanumeric services, preserving legacy plain numeric route codes. Keep onboard timetable callbacks relative to each trip’s explicit first and last stops, including distinct terminal transfers.

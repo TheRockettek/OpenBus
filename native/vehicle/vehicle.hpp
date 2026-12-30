@@ -289,6 +289,7 @@ public:
     bool set_gear(Gear);
     bool shift_requires_brake() const; // delayed selector still sampling the pedal
     bool front_requires_parking() const; // front-door controller's handbrake interlock
+    bool rear_requires_parking() const; // rear-door controller's handbrake interlock
     Feedback feedback(float spring_scale=1,float effects_scale=1) const;
     bool shift(int gear);               // -1 reverse, 0 neutral, 1..6 manual forward
     bool has_rear_door() const; // false on detected single-door controllers

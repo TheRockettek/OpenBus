@@ -616,9 +616,16 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
         route.layover > 0 ? "Waiting for departure" : "Passenger exchange";
     if (session.cabin && session.bus->door_count() > 1 &&
         (route.leaving || session.cabin->rear_crossing()) &&
-        !session.cabin->exit_available(*session.bus) && state.door_rear < .1f &&
-        issue(Action::ToggleDoorRear)) {
-      retry = 3;
+        !session.cabin->exit_available(*session.bus)) {
+      if (session.bus->rear_requires_parking() && !state.parking_brake) {
+        message = "Securing brake for rear door";
+        if (std::abs(state.speed) < .05f)
+          issue(Action::ToggleParkingBrake);
+      } else {
+        message = "Opening rear door";
+        if (state.door_rear < .1f && issue(Action::ToggleDoorRear))
+          retry = 3;
+      }
       return c;
     }
     if (route.served && (!session.cabin || !session.cabin->crossing_doors())) {
@@ -635,6 +642,14 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
   }
   if (phase == Phase::closing) {
     message = "Closing doors";
+    if (!state.parking_brake &&
+        ((state.door_front > .05f && session.bus->front_requires_parking()) ||
+         (state.door_rear > .05f && session.bus->rear_requires_parking()))) {
+      message = "Securing brake for doors";
+      if (std::abs(state.speed) < .05f)
+        issue(Action::ToggleParkingBrake);
+      return c;
+    }
     if (doors_closing)
       retry = std::max(retry, .3f);
     if (state.door_front <= .05f && state.door_rear <= .05f) {

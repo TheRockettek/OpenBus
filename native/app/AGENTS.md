@@ -11,6 +11,7 @@ Owns native/app/ and its unlisted descendants.
 Keep simulation ticks independent of render time. Document option defaults in help and preserve old journey readers.
 
 - AUTO disables the configured player-body collision query at the tick boundary and clears contact state. Restore the query immediately on manual takeover when collisions are enabled. Retain the collision index, road surfaces, traffic guidance and the recorded collision preference.
+- The driving HUD distinguishes front-only and rear-only door opening from both door groups being open.
 
 - Save accepted settings and explicitly saved previews to the local preferences profile. Restore it automatically on interactive launches, respecting explicit CLI values and preference sources. Fixed workloads and resumed journeys retain their explicit settings.
 - The Effects tab owns HDR, cascade shadows, bloom, surface wetness, atmospheric scattering, height fog and enhanced snowfall preferences. Post FX owns SMAA, TAA, ambient occlusion, screen-space wetness, screen-space diffuse GI and automatic exposure. Booleans default false and effect strengths default zero. Balance the feature groups across two columns. Persist quality controls, expose matching CLI settings and propagate changes to live and frozen frames.

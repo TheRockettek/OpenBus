@@ -396,19 +396,22 @@ def test(game, build, out, desktop, berlin):
 
     # The 8P bridge link spans disconnected sets of streamed visual tiles.
     # A low drawing range must never truncate the authoritative timetable.
-    kowloon_bus = "Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus"
     kowloon_hof = "Vehicles/Dennis_Enviro500MMC/HK West Kowloon.hof"
-    if all((game / path).is_file() for path in (kowloon_bus, kowloon_hof,
-                                                  "maps/HK West Kowloon/TTData/8P.ttl")):
+    for kowloon_bus, livery in (("Vehicles/Dennis_Eniro500/ATE_MKI_voith.bus", ("--livery", "Replay")),
+                                ("Vehicles/Dennis_Enviro400/E400_KMB.bus", ()),
+                                ("Vehicles/Dennis_Enviro500MMC/E500MMCFL_KMB_128_RAS.bus", ())):
+        if not all((game / path).is_file() for path in (kowloon_bus, kowloon_hof,
+                                                       "maps/HK West Kowloon/TTData/8P.ttl")):
+            continue
         report = run("--verify-trip", "--stop-report", "--frames", 90000, "--map", "HK West Kowloon",
-                     "--bus", kowloon_bus, "--hof", kowloon_hof, "--livery", "Replay",
+                     "--bus", kowloon_bus, "--hof", kowloon_hof, *livery,
                      "--schedule", "8P.ttl", "--tour", 1, "--trip", 30,
                      "--spawn", 9, "--time", "13:30", "--range", 250,
-                     "--cars", 0, "--walkers", 0, "--buses", 0)
+                     "--cars", 0, "--walkers", 0, "--buses", 0, "--trains", 0)
         values = metrics(report, trip_verification="passed", served=5, parked=1,
                          onboard=0, missing_surface_ticks=0, moving_open=0)
         require(int(values["boarded"]) > 0 and values["boarded"] == values["alighted"],
-                "Kowloon 8P passenger balance")
+                f"Kowloon 8P passenger balance for {kowloon_bus}")
 
     # A booked duty retains its own ID across checkpoints. An older replay,
     # a repeated load and a second process must not duplicate or lose entries.

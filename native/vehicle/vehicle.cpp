@@ -32,6 +32,7 @@ enum class Doors {
   Electric,
   Lever,
   All,
+  AllClose,
   FrontOnly,
   Separate,
   EnableAft,
@@ -103,8 +104,11 @@ struct Bus::Impl {
   bool separate_starter = false, removable_key = false, serial_hybrid = false;
   bool elfa_drive = false, isam_drive = false, delayed_power = false,
        legacy_selector = false;
-  bool park_interlock = false, pedal_interlock = false, front_parking = false;
-  bool station_interlock = false;
+  bool park_interlock = false, pedal_interlock = false, front_parking = false,
+       rear_parking = false;
+  bool station_interlock = false, timed_door_buttons = false,
+       timed_middle_door = false, direct_front_stop_brake = false;
+  bool rear_release_switch = false, auto_rear_release = false;
   int parking_release = 0;
   int front_button = 0, rear_button = 0;
   std::array<float, 5> openings{};
@@ -390,7 +394,19 @@ struct Bus::Impl {
                  uses("macro:antrieb_frame", "emotor_power");
     delayed_power =
         uses("trigger:cp_batterietrennschalter_toggle", "elec_startuptimer");
-    front_parking = enabled("fdoor_handbrakerequired");
+    // Some door controllers calculate a shared permission in their frame;
+    // others gate the opening macro directly on the parking brake switch.
+    const bool safe_door_parking =
+        uses("macro:door_frame", "safe_door_opening") &&
+        uses("macro:door_frame", "bremse_feststell_sw");
+    front_parking = enabled("fdoor_handbrakerequired") ||
+                    (safe_door_parking &&
+                     uses("trigger:bus_doorfront0", "safe_door_opening"));
+    rear_parking = uses("macro:trg_bus_dooraft", "bremse_feststell_sw") ||
+                   (safe_door_parking &&
+                    uses("trigger:bus_doorfront1", "safe_door_opening")) ||
+                   (uses("macro:door_frame", "door_canopenmidrear") &&
+                    uses("macro:door_frame", "bremse_feststell"));
     station_interlock = uses("macro:door_frame", "stationbrake") &&
                         uses("macro:door_frame", "depressbrake") &&
                         uses("macro:door_frame", "is_scania") &&
@@ -487,6 +503,13 @@ struct Bus::Impl {
       }
     }
     button_front = uses("trigger:bus_doorfront0", "door_tuertaster1");
+    timed_middle_door = uses("trigger:bus_doorfront1", "startmiddooropentimer");
+    timed_door_buttons = uses("trigger:bus_doorfront0", "startdooropentimer") &&
+                         uses("macro:door_frame", "dooropentimer") &&
+                         uses("macro:door_frame", "doorclosetimer");
+    rear_parking = rear_parking ||
+                   (timed_middle_door && uses("macro:door_frame", "bremse_feststell") &&
+                    uses("macro:door_frame", "startmiddooropentimer"));
     // A script-driven 256 by 256 alpha transfer invokes the pixel
     // callback 65,536 times in a single redraw of the destination sign.
     if (program.blocks.contains("macro:rhlib_draw_transmap"))
@@ -496,6 +519,11 @@ struct Bus::Impl {
       layout = Doors::Lever;
     else if (uses("trigger:bus_dooraft", "cp_btn_doors_openall_pressed"))
       layout = Doors::All;
+    else if (!program.blocks.contains("trigger:bus_doorfront0") &&
+             uses("trigger:bus_doorfront1", "trg_bus_doorfront0open") &&
+             program.blocks.contains("trigger:bus_doorallopen") &&
+             program.blocks.contains("trigger:bus_doorallclose"))
+      layout = Doors::AllClose;
     else if (uses("trigger:bus_doorfront0", "cockpit_tuertaster1_frame") &&
              uses("trigger:bus_doorfront1", "var_doorusage"))
       layout = Doors::Vdv;
@@ -507,6 +535,20 @@ struct Bus::Impl {
     else if (uses("trigger:bus_door_all_close", "doortarget_0") &&
              uses("trigger:bus_dooraftclose", "doortarget_23"))
       layout = Doors::Separate;
+    else if ((!program.blocks.contains("trigger:bus_dooraft") ||
+              uses("trigger:bus_dooraft", "kneel_mode")) &&
+             uses("trigger:bus_doorfront0", "trg_bus_doorfront0") &&
+             uses("trigger:bus_doorfront0", "trg_bus_doorfront1") &&
+             uses("trigger:bus_doorfront1", "trg_bus_doorfront0") &&
+             uses("trigger:bus_doorfront1", "trg_bus_doorfront1"))
+      layout = Doors::Single;
+    else if (safe_door_parking &&
+             uses("trigger:bus_doorfront0", "safe_door_opening") &&
+             (!program.blocks.contains("trigger:bus_doorfront1") ||
+              program.blocks.at("trigger:bus_doorfront1").instructions.empty()) &&
+             (!program.blocks.contains("trigger:bus_dooraft") ||
+              uses("trigger:bus_dooraft", "kneel_mode")))
+      layout = Doors::FrontOnly;
     else if (rotary_key)
       layout = Doors::Rotary;
     else if (electric_key)
@@ -537,6 +579,17 @@ struct Bus::Impl {
       layout = uses("trigger:bus_doorfront1", "trg_bus_doorfront0")
                    ? Doors::Single
                    : Doors::Pair;
+    direct_front_stop_brake =
+        (layout == Doors::Pair || layout == Doors::EnableAft) &&
+        uses("trigger:bus_doorfront0", "bremse_halte_sw") &&
+        uses("trigger:bus_doorfront0", "bremse_halte") &&
+        uses("trigger:bus_doorfront0", "door_needs_stopbrake") &&
+        uses("trigger:bus_dooraft", "trg_bus_dooraft") &&
+        uses("macro:trg_bus_dooraft", "bremse_halte_sw");
+    rear_release_switch = layout == Doors::ManualAft &&
+                          uses("trigger:bus_doorfront1", "door_20h_sw") &&
+                          uses("trigger:bus_dooraft", "door_20h_sw") &&
+                          uses("macro:trg_bus_20h-switch", "door_20h_sw");
   }
 
   std::string_view starter() const {
@@ -928,6 +981,37 @@ struct Bus::Impl {
     if (!powered_doors())
       return false;
     auto &v = vm.locals;
+    if (timed_door_buttons) {
+      if (rear && !timed_middle_door)
+        return false;
+      const bool closing = rear ? state.door_rear > .05f
+                                : state.door_front > .05f;
+      const bool second = rear || (!timed_middle_door && closing);
+      auto &held = second ? rear_button : front_button;
+      // The authored button release cancels an unfinished timer. Hold
+      // through the full opening or closing threshold at the native rate.
+      if (held)
+        return true;
+      if (!trigger(second ? "bus_doorfront1" : "bus_doorfront0"))
+        return false;
+      held = closing ? 60 : 20;
+      return true;
+    }
+    // Direct front buttons on these controllers still require the stop
+    // brake relay to engage before the button can reach the door macro.
+    if (!rear && direct_front_stop_brake && v["bremse_halte_sw"] == 0 &&
+        v["bremse_halte"] == 0) {
+      if (!pulse("bus_dooraft"))
+        return false;
+      stop_switch = pending_front = true;
+      stop_wait = 25;
+      return true;
+    }
+    if (rear && rear_release_switch && v["door_20h_sw"] == 0) {
+      if (!pulse("bus_20h-switch") || v["door_20h_sw"] == 0)
+        return false;
+      auto_rear_release = true;
+    }
     switch (layout) {
     case Doors::FrontOnly:
       return !rear && pulse("bus_doorfront0");
@@ -1010,6 +1094,13 @@ struct Bus::Impl {
         shut_rear();
       return true;
     }
+    case Doors::AllClose:
+      if ((rear ? state.door_rear : state.door_front) > .05f) {
+        if (uses("macro:trg_bus_doorallclose", "door_bell") && v["door_bell"] == 0)
+          return pulse("bell");
+        return pulse("bus_doorallclose");
+      }
+      return pulse(rear ? "bus_doorallopen" : "bus_doorfront1");
     case Doors::Electric:
       return press_door(rear);
     case Doors::Master:
@@ -1103,6 +1194,8 @@ struct Bus::Impl {
   }
 
   bool has_rear_door() const {
+    if (timed_door_buttons)
+      return timed_middle_door;
     if (layout == Doors::Master)
       return enabled("mdoor_available") || enabled("bdoor_available");
     return layout != Doors::Single && layout != Doors::FrontOnly;
@@ -1146,7 +1239,9 @@ struct Bus::Impl {
     }
     if (pending_front && (v["bremse_halte"] != 0 || !stop_switch)) {
       pending_front = false;
-      if (button_front)
+      if (direct_front_stop_brake)
+        door(false);
+      else if (button_front)
         press_door(false);
       else {
         pulse("bus_doorfront0");
@@ -1162,6 +1257,14 @@ struct Bus::Impl {
       if (v["bremse_halte_sw"] != 0)
         pulse("bus_dooraft");
       stop_switch = false;
+    }
+    // Release only the door permission opened by the grouped control,
+    // after the scripted targets and actual rear leaves are closed.
+    if (auto_rear_release && v["doortarget_23"] == 0 &&
+        v["doortarget_45"] == 0 && state.door_rear < .02f) {
+      if (v["door_20h_sw"] != 0)
+        pulse("bus_20h-switch");
+      auto_rear_release = false;
     }
   }
 
@@ -2003,6 +2106,7 @@ Feedback Bus::feedback(float spring_scale, float effects_scale) const {
   return impl_->dynamics.feedback(spring_scale, effects_scale);
 }
 bool Bus::front_requires_parking() const { return impl_->front_parking; }
+bool Bus::rear_requires_parking() const { return impl_->rear_parking; }
 bool Bus::shift_requires_brake() const {
   if (state().manual || state().gear == Gear::Neutral)
     return false;

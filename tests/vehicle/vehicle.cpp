@@ -378,6 +378,7 @@ void automatic_rear_closure(Config config) {
     }
     config.bus=root/"test.bus";
     Bus bus(config);
+    check(!bus.rear_requires_parking(),"ordinary automatic rear door has no parking interlock");
     auto& vars=bus.machine().locals;
     vars["elec_busbar_main"]=1;
     vars["door_2"]=.5f;
@@ -389,6 +390,260 @@ void automatic_rear_closure(Config config) {
     bus.step(.02f,{});
     check(bus.command(Action::ToggleDoorRear) && vars.at("test_rear_holds")==1,
           "fully closed rear door permits a new opening request");
+}
+
+void rear_parking_interlock(Config config, bool auxiliary=true) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-rear-parking-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    fs::copy_file(config.bus.parent_path()/"test.osc",root/"test.osc");
+    {
+        std::ofstream script(root/"test.osc",std::ios::app);
+        script << R"(
+{trigger:bus_dooraft}
+(L.L.door_2) !
+{if} (M.L.trg_bus_dooraft) {else} (M.L.trg_bus_dooraftclose) {endif}
+{end}
+{macro:trg_bus_dooraft}
+(L.L.bremse_feststell_sw) 1 = )";
+        if (auxiliary) script<<"(L.L.bremse_small_handbrake_on) ||";
+        script<<R"(
+{if} 1 (S.L.door_2) {endif}
+{end}
+{macro:trg_bus_dooraftclose}
+(L.L.bremse_feststell_sw) 1 = (L.L.bremse_small_handbrake_on) ||
+{if} 0 (S.L.door_2) {endif}
+{end}
+)";
+    }
+    config.bus=root/"test.bus";
+    Bus bus(config);
+    check(bus.rear_requires_parking() && !bus.front_requires_parking(),
+          "rear-only parking interlock recognized from authored controls");
+    auto& vars=bus.machine().locals;
+    vars["elec_busbar_main"]=1;
+    vars["bremse_feststell_sw"]=0;
+    bus.command(Action::ToggleDoorRear);
+    bus.step(.02f,{});
+    check(bus.state().door_rear<.05f,"rear opening interlocked");
+    vars["bremse_feststell_sw"]=1;
+    check(bus.command(Action::ToggleDoorRear),"secured rear door request");
+    bus.step(.02f,{});
+    check(bus.state().door_rear>.95f,"secured rear door opens");
+    check(bus.command(Action::ToggleDoorRear),"secured rear door close request");
+    bus.step(.02f,{});
+    check(bus.state().door_rear<.05f,"secured rear door closes");
+}
+
+void timed_door_control(Config config, bool dual=false) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-timed-doors-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    auto source=read_text(config.bus.parent_path()/"test.osc");
+    source.insert(source.find("{frame}")+7,"\n(M.L.door_frame)");
+    std::ofstream(root/"test.osc")<<source<<R"(
+{trigger:bus_doorfront0}
+)"<<(dual?"(L.L.door_0) {if} 1 (S.L.StartDoorCloseTimer) {else} 1 (S.L.StartDoorOpenTimer) {endif}\n":"1 (S.L.StartDoorOpenTimer)\n")<<R"({end}
+{trigger:bus_doorfront0_off}
+(L.L.DoorOpenTimer) 0.3 < {if} 0 (S.L.StartDoorOpenTimer) {endif}
+{end}
+{trigger:bus_doorfront1}
+)"<<(dual?"(L.L.door_2) {if} 0 (S.L.door_2) {else} 1 (S.L.StartMidDoorOpenTimer) {endif}\n":"1 (S.L.StartDoorCloseTimer)\n")<<R"({end}
+{trigger:bus_doorfront1_off}
+(L.L.DoorCloseTimer) 1 < {if} 0 (S.L.StartDoorCloseTimer) {endif}
+{end}
+{macro:door_frame}
+(L.L.StartDoorOpenTimer)
+{if}
+  (L.L.DoorOpenTimer) (L.S.Timegap) + (S.L.DoorOpenTimer) 0.3 >=
+  {if} 1 (S.L.door_0) 0 (S.L.StartDoorOpenTimer) {endif}
+{endif}
+(L.L.StartDoorCloseTimer)
+{if}
+  (L.L.DoorCloseTimer) (L.S.Timegap) + (S.L.DoorCloseTimer) 1 >=
+  {if} 0 (S.L.door_0) (S.L.StartDoorCloseTimer) {endif}
+{endif}
+)"<<(dual?"(L.L.StartMidDoorOpenTimer) (L.L.bremse_feststell) && {if} 1 (S.L.door_2) 0 (S.L.StartMidDoorOpenTimer) {endif}\n":"")<<R"(
+{end}
+)";
+    config.bus=root/"test.bus";
+    for (const auto hz:{25u,50u,60u}) {
+        config.script_hz=hz;
+        Bus bus(config);
+        bus.machine().locals["elec_busbar_main"]=1;
+        check(bus.door_count()==(dual?2u:1u) && bus.command(Action::ToggleDoorFront),"timed front door opening control");
+        bus.step(.5f,{});
+        check(bus.state().door_front>.95f,"opening timer survives button release");
+        check(bus.command(Action::ToggleDoorFront),"timed single door closing control");
+        bus.step(1.4f,{});
+        check(bus.state().door_front<.05f,"closing timer survives button release");
+        if (dual) {
+            check(bus.rear_requires_parking(),"timed middle door requires handbrake");
+            check(bus.command(Action::ToggleDoorRear),"timed middle door control");
+            bus.step(.5f,{});
+            check(bus.state().door_rear>.95f && bus.state().door_front<.05f,"middle door opens independently");
+        }
+    }
+}
+
+void direct_stop_brake_door(Config config) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-direct-stop-door-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    std::ofstream(root/"test.bus",std::ios::app)<<"\n[constfile]\n1\ndoor.txt\n";
+    std::ofstream(root/"door.txt")<<"[const]\ndoor_needs_stopbrake\n1\n";
+    auto source=read_text(config.bus.parent_path()/"test.osc");
+    source.insert(source.find("{frame}")+7,"\n(L.L.bremse_halte_sw) (S.L.bremse_halte)");
+    std::ofstream(root/"test.osc")<<source<<R"(
+{trigger:bus_doorfront0}
+(L.L.bremse_halte_sw) (L.L.bremse_halte) (C.L.door_needs_stopbrake) && ||
+{if} (L.L.door_0) ! (S.L.door_0) (S.L.doortarget_0) {endif}
+{end}
+{trigger:bus_doorfront1}
+(M.L.trg_bus_doorback23)
+{end}
+{macro:trg_bus_doorback23}
+(L.L.door_2) ! (S.L.door_2) (S.L.doortarget_23)
+{end}
+{trigger:bus_dooraft}
+(M.L.trg_bus_dooraft)
+{end}
+{macro:trg_bus_dooraft}
+(L.L.bremse_halte_sw) ! (S.L.bremse_halte_sw)
+{end}
+)";
+    config.bus=root/"test.bus";
+    Bus bus(config);
+    bus.machine().locals["elec_busbar_main"]=1;
+    check(bus.command(Action::ToggleDoorFront),"direct front control secures stop brake");
+    bus.step(.5f,{});
+    check(bus.state().door_front>.95f && bus.state().door_rear<.05f,
+          "deferred front command opens only front door");
+    check(bus.command(Action::ToggleDoorFront),"direct front door closure");
+    bus.step(1,{});
+    check(bus.state().door_front<.05f && bus.machine().locals.at("bremse_halte_sw")==0,
+          "direct front closure releases automatically engaged stop brake");
+}
+
+void frame_door_parking(Config config) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-frame-door-parking-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    auto source=read_text(config.bus.parent_path()/"test.osc");
+    source.insert(source.find("{frame}")+7,"\n(M.L.door_frame)");
+    std::ofstream(root/"test.osc")<<source<<R"(
+{macro:door_frame}
+(L.L.bremse_feststell_sw) (S.L.safe_door_opening)
+(L.L.bremse_feststell) (S.L.door_canopenmidrear)
+{end}
+{trigger:bus_doorfront0}
+(L.L.safe_door_opening)
+{if} (L.L.door_0) ! (S.L.door_0) {endif}
+{end}
+{trigger:bus_doorfront1}
+(L.L.door_canopenmidrear)
+{if} (M.L.trg_bus_doorback23) {endif}
+{end}
+{macro:trg_bus_doorback23}
+(L.L.door_2) ! (S.L.door_2)
+{end}
+)";
+    config.bus=root/"test.bus";
+    Bus bus(config);
+    check(bus.front_requires_parking() && bus.rear_requires_parking(),
+          "frame-derived front and rear permissions require parking brake");
+    auto& vars=bus.machine().locals;
+    vars["elec_busbar_main"]=1;
+    vars["bremse_feststell"]=vars["bremse_feststell_sw"]=1;
+    bus.step(.02f,{});
+    check(bus.command(Action::ToggleDoorFront) && bus.command(Action::ToggleDoorRear),
+          "authored frame permissions allow both controls");
+    bus.step(.02f,{});
+    check(bus.state().door_front>.95f && bus.state().door_rear>.95f,
+          "both frame-gated doors open");
+}
+
+void all_door_warning(Config config) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-door-warning-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    fs::copy_file(config.bus.parent_path()/"test.osc",root/"test.osc");
+    std::ofstream(root/"test.osc",std::ios::app)<<R"(
+{trigger:bus_doorfront1}
+(M.L.trg_bus_doorfront0open)
+{end}
+{macro:trg_bus_doorfront0open}
+1 (S.L.door_0)
+{end}
+{trigger:bus_doorallopen}
+1 (S.L.door_0) (S.L.door_2)
+{end}
+{trigger:bell}
+1 (S.L.door_bell)
+{end}
+{trigger:bus_doorallclose}
+(M.L.trg_bus_doorallclose)
+{end}
+{macro:trg_bus_doorallclose}
+(L.L.door_bell)
+{if} 0 (S.L.door_0) (S.L.door_2) (S.L.door_bell) {endif}
+{end}
+)";
+    config.bus=root/"test.bus";
+    Bus bus(config);
+    bus.machine().locals["elec_busbar_main"]=1;
+    check(bus.command(Action::ToggleDoorFront),"dedicated front open button");
+    bus.step(.02f,{});
+    check(bus.state().door_front>.95f && bus.state().door_rear<.05f,"front opens alone");
+    check(bus.command(Action::ToggleDoorRear),"all-door open button");
+    bus.step(.02f,{});
+    check(bus.state().door_rear>.95f,"rear opens");
+    check(bus.command(Action::ToggleDoorFront),"closure warning button");
+    bus.step(.02f,{});
+    check(bus.state().door_front>.95f && bus.machine().locals.at("door_bell")==1,"warning before closing");
+    check(bus.command(Action::ToggleDoorFront),"all-door close button");
+    bus.step(.02f,{});
+    check(bus.state().door_front<.05f && bus.state().door_rear<.05f,"warned doors close");
+}
+
+void rear_release_interlock(Config config) {
+    namespace fs=std::filesystem;
+    const auto root=platform::temporary_directory(fs::temp_directory_path(),"openbus-rear-release-");
+    struct Cleanup {fs::path root; ~Cleanup(){std::error_code ec;fs::remove_all(root,ec);}} cleanup{root};
+    fs::copy_file(config.bus,root/"test.bus");
+    fs::copy_file(config.bus.parent_path()/"test.osc",root/"test.osc");
+    std::ofstream(root/"test.osc",std::ios::app)<<R"(
+{trigger:bus_doorfront1}
+(L.L.door_20h_sw) {if} (L.L.door_2) ! (S.L.door_2) {endif}
+{end}
+{trigger:bus_dooraft}
+(L.L.door_20h_sw) {if} (M.L.trg_bus_dooraft45) {endif}
+{end}
+{macro:trg_bus_dooraft45}
+(L.L.door_2) ! (S.L.door_2) (S.L.doortarget_45)
+{end}
+{trigger:bus_20h-switch}
+(M.L.trg_bus_20h-switch)
+{end}
+{macro:trg_bus_20h-switch}
+(L.L.door_20h_sw) ! (S.L.door_20h_sw)
+{end}
+)";
+    config.bus=root/"test.bus";
+    Bus bus(config);
+    auto& vars=bus.machine().locals;
+    vars["elec_busbar_main"]=1;
+    check(bus.command(Action::ToggleDoorRear),"rear command enables release switch");
+    bus.step(.02f,{});
+    check(bus.state().door_rear>.95f && vars.at("door_20h_sw")==1,"rear release permits opening");
+    check(bus.command(Action::ToggleDoorRear),"rear close command");
+    bus.step(.1f,{});
+    check(bus.state().door_rear<.05f && vars.at("door_20h_sw")==0,"automatic release disabled after closure");
 }
 
 void sign_controller(Config config) {
@@ -1477,6 +1732,14 @@ int main(int argc, char** argv) try {
     equipment();
     door_interlock(c);
     automatic_rear_closure(c);
+    rear_parking_interlock(c);
+    rear_parking_interlock(c,false);
+    timed_door_control(c);
+    timed_door_control(c,true);
+    direct_stop_brake_door(c);
+    frame_door_parking(c);
+    all_door_warning(c);
+    rear_release_interlock(c);
     forces(c);
     steering(c);
     articulation(c);
