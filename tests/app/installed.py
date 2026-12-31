@@ -184,6 +184,22 @@ def test(game, build, out, desktop, berlin):
     require("Nordspitze Bauernhof" in run("--list"), "spawn catalog")
     require("76\tyes\t" in run("--list-lines"), "timetable catalog")
     require("Bauernhof" in run("--list-lines", "--schedule", "76.ttl"), "service detail")
+    for bus in ("London Citybus 200/C200_Voith_10.8m.bus", "London Citybus 200/C200_ZF_10.8m.bus",
+                "London E200MMC/E200MMC_DD_LDN.bus"):
+        if not (game / "Vehicles" / bus).is_file():
+            continue
+        trace = out / (Path(bus).stem + "-doors.csv")
+        result = run("--headless", "--map", "Grundorf", "--bus", "Vehicles/" + bus,
+                     "--schedule", "76.ttl", "--tour", 0, "--trip", 0, "--time", "04:07",
+                     "--spawn", 0, "--cars", 0, "--walkers", 0, "--buses", 0,
+                     "--passenger-factor", 200, "--autodrive", "--frames", 18000, "--trace", trace)
+        metrics(result, served=8, onboard=0)
+        with trace.open(encoding="utf-8") as stream:
+            call = [row for row in csv.DictReader(stream) if row["stop_index"] == "3"]
+        front, rear = (next((int(r["tick"]) for r in call if float(r[door]) > .1), None)
+                       for door in ("front", "rear"))
+        require(front is not None and rear is not None and 0 <= rear - front < 100,
+                f"{bus} should open the rear exit without waiting for a front-door retry")
     require("7602\t76\t107" in run("--list-routes"), "depot return route code")
     terminal = ["--drive", ROOT / "examples/terminal.drive"]
     metrics(run("--headless", *terminal, "--frames", 200), terminal="IBIS", terminal_printer=1,

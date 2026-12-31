@@ -153,8 +153,8 @@ constexpr Preference fields[] = {
      "Fetch NOAA weather for a new journey. Choose another station in Weather.",
      simulation, &O::auto_metar, 0, 1, 1},
     {"auto-lights", "Automatic headlights",
-     "Use dipped beams in darkness and full beams when the road ahead is "
-     "clear.",
+     "Use dipped beams at dusk. At night, restore full beams after two "
+     "seconds without vehicles ahead.",
      simulation, &O::auto_lights, 0, 1, 1},
     {"auto-interior-lights", "Automatic interior lights",
      "Switch passenger lighting at dusk and dawn. Next journey.", simulation,

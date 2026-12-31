@@ -13,7 +13,7 @@ Preserve service day, direction and stop identity. Validate guide continuity and
 - Align the automatic driver with the authored passenger berth lane before its front door reaches the station. Confirm longitudinal, lateral and heading alignment before automatically opening the doors. Preserve curved approaches and obstacle clearance while braking at the authored station.
 - Constrain guide projections to the requested distance window. Test the chosen civilian lane arc and elevation for crossing forecasts. Reserve distance for service brake response and retain emergency braking when a signal or obstruction requires it.
 
-- Use authored rear-door controls when passenger departures require a rear exit. Hold the automatic service until accepted crossings finish and close both door groups before leaving.
+- Use authored rear-door controls when passenger departures require a rear exit. Clear the front request retry timer once the front door opens past 25% so it cannot delay a separate rear request. Hold the automatic service until accepted crossings finish and close both door groups before leaving.
 - Secure the parking brake before requesting front or rear door opening and closure when the authored controller requires it. Report the brake and rear-opening stages while waiting for an available exit.
 
 - When AUTO takes control with doors already open away from a passenger call, close the doors before releasing the parking brake. Wait for moving door leaves to finish before retrying a close command. Account for the front entrance when evaluating the authored stopping radius on a long vehicle. Follow authored lane speeds with sufficient braking preview at higher speeds and compensate uphill throttle for road pitch.

@@ -74,7 +74,7 @@ General also includes five independently enabled driving assists for the next jo
 |---|---|---|
 | Indicator cancellation | Arms at 30% steering in the signalled direction and cancels when steering returns to 8% or crosses centre. Hazards are preserved. | `--auto-indicators` |
 | Automatic heating | Targets 17°C through supported heating, fan and air conditioning controls, opening supported passenger windows above 24°C and closing them below 22°C. | `--auto-heating` |
-| Automatic headlights | Dipped beams below 2 degrees solar altitude, off at 5 degrees. Full beams dip for vehicles within 200 m in a narrow forward cone. | `--auto-lights` |
+| Automatic headlights | Dipped beams below 2 degrees solar altitude, off at 5 degrees. Full beams require the sun below -6 degrees. Vehicles in the widened 240 m forward cone trigger dipped beams. Full beams return after two continuous seconds clear. | `--auto-lights` |
 | Automatic interior lights | Switches supported passenger compartment lights on below 2° solar altitude and off above 5°. | `--auto-interior-lights` |
 | Automatic doors | Opens doors at stationary scheduled passenger calls. Holds the service brake and closes doors after exchange and observed crossings finish. | `--auto-doors` |
 

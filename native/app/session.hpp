@@ -91,6 +91,7 @@ private:
     std::array<std::vector<Mat4>,2> previous_poses;
     bool collision_bypassed=false;
     int auto_signal=0,signal_hold=0;
+    int beam_clear_since=-1;
     int assist_indicator=0;
     bool assist_turned=false;
     enum class DoorAssist { Idle, Loading, Closing };

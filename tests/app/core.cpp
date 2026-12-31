@@ -1941,7 +1941,8 @@ void automatic_contacts() {
         check(driver.drag("cp_fahrerfenster_opn",-250,10) && locals.at("window")==.5f,"window drag trigger");
         check(!driver.drag("missing",1,1),"unsupported drag");
         vehicle::State beam;
-        check(Session::in_beam(beam,{0,0,100}) && !Session::in_beam(beam,{0,0,-10}) &&
+        check(Session::in_beam(beam,{25,0,100}) && Session::in_beam(beam,{0,0,230}) &&
+              !Session::in_beam(beam,{0,0,-10}) &&
               !Session::in_beam(beam,{35,0,100}) && !Session::in_beam(beam,{0,0,250}),"beam cone");
         WeatherPanel panel;
         panel.show(driver);
@@ -1957,7 +1958,7 @@ void automatic_contacts() {
             Session test(assisted);
             test.time(0);
             test.bus->machine().locals["lights_sw_fern"]=0;
-            for(int i=0;i<15;++i) test.step({.steer=-.65f},true);
+            for(int i=0;i<115;++i) test.step({.steer=-.65f},true);
             check(test.state().headlights && test.bus->machine().locals.at("lights_sw_fern")==1,"full beams clear night");
             check(test.bus->indicator_direction()==-1,"AUTO signals left");
             auto &parked=test.landscape.loaded.begin()->second.parked_bodies;
@@ -1965,8 +1966,22 @@ void automatic_contacts() {
             for(int i=0;i<6;++i) test.step({},true);
             check(test.state().headlights && test.bus->machine().locals.at("lights_sw_fern")==0,"vehicle ahead dips beams");
             parked.pop_back();
-            for(int i=0;i<6;++i) test.step({},true);
-            check(test.bus->machine().locals.at("lights_sw_fern")==1,"full beams resume");
+            for(int i=0;i<80;++i) test.step({},true);
+            check(test.bus->machine().locals.at("lights_sw_fern")==0,"dip persists through short gap");
+            parked.push_back({124,test.state().transform(),{2,2,5},{24,0,100}});
+            for(int i=0;i<9;++i) test.step({},true);
+            parked.pop_back();
+            for(int i=0;i<100;++i) test.step({},true);
+            check(test.bus->machine().locals.at("lights_sw_fern")==0,"traffic restarts the full two seconds");
+            test.step({},true);
+            check(test.bus->machine().locals.at("lights_sw_fern")==1,"full beams resume after clear interval");
+
+            float twilight=0;
+            while(twilight<43200 && test.sky.altitude(test.state().date,twilight)<-3.f) twilight+=60;
+            test.time(twilight);
+            for(int i=0;i<120;++i) test.step({},true);
+            check(test.state().headlights && test.bus->machine().locals.at("lights_sw_fern")==0,
+                  "twilight uses dipped headlights only");
 
             test.time(43200);
             for(int i=0;i<50;++i) test.step({},true);
@@ -2310,6 +2325,15 @@ void streamed_regions() {
         Mesh paint {3; 0;0;0;, 1;0;0;, 0;0;1;; 1;3;0,2,1;;}
     )";
     std::ofstream(scenery/"building.sco") << "[groups]\n1\nBuildings\n[mesh]\nmarker.x\n";
+    std::ofstream(scenery/"house.sco") << "[groups]\n2\nLondon Buildings\nResidential\n[mesh]\nmarker.x\n";
+    std::ofstream(scenery/"post.sco") << "[groups]\n1\nLondon Buildings\n[mesh]\nmarker.x\n";
+    std::ofstream(scenery/"junction.sco") << "[groups]\n1\nLondon Crossings\n[surface]\n[mesh]\nfacade.x\n";
+    std::ofstream(scenery/"model/facade.x")<<R"(xof 0302txt 0032
+        Mesh facade {
+            4; 0;0;0;, 8;0;0;, 8;6;0;, 0;6;0;;
+            2;3;0,1,2;,3;0,2,3;;
+        }
+    )";
     std::ofstream(scenery/"lamp.sco")
         <<"[mesh]\nmarker.x\n[interiorlight]\nrw_flash\n2\n255\n230\n200\n1\n0\n2\n";
     {
@@ -2318,10 +2342,13 @@ void streamed_regions() {
                <<"[object]\n0\nScenery/Marker/paint.sco\n23\n10\n10\n4\n0\n0\n0\n0\n"
                <<"[object]\n0\nScenery/Marker/unlit.sco\n24\n10\n10\n0.1\n0\n0\n0\n0\n";
         objects<<"[object]\n0\nScenery/Marker/building.sco\n20\n10\n10\n10\n0\n0\n0\n0\n";
+        objects<<"[object]\n0\nScenery/Marker/house.sco\n25\n12\n10\n10\n0\n0\n0\n0\n"
+               <<"[object]\n0\nScenery/Marker/post.sco\n26\n14\n10\n10\n0\n0\n0\n0\n";
         objects<<"[object]\n0\nScenery/Marker/marker.sco\n21\n10\n12\n10\n0\n0\n0\n0\n";
     }
     {
         std::ofstream objects(folder/"tile_2.map",std::ios::app);
+        objects<<"[object]\n0\nScenery/Marker/junction.sco\n27\n10\n10\n12\n0\n0\n0\n0\n";
         for(int i=0;i<2;++i)
             objects<<"[object]\n"<<i<<"\nScenery/Marker/marker.sco\n"<<10+i
                    <<"\n"<<10+i<<"\n10\n12\n0\n0\n0\n0\n";
@@ -2350,7 +2377,7 @@ void streamed_regions() {
               "only flush, flat scenery receiving map light uses ground shading");
     }
     check(initial.tile.surfaces.size()==0,"paint never adds a physical road surface");
-    check(scene.loaded.at(0).buildings.size()==1 &&
+    check(scene.loaded.at(0).buildings.size()==2 &&
           close(scene.loaded.at(0).buildings.front().maximum-scene.loaded.at(0).buildings.front().minimum,{1,1,1}),
           "minimap bounds include building classification and exclude generic scenery");
     options.tile_lookahead=true;
@@ -2386,6 +2413,9 @@ void streamed_regions() {
     const auto adjacent=scene.sample(605,-10);
     check(adjacent && close(adjacent->elevation,13.f),"adjacent terrain uses the correct reader");
     const auto &region=scene.loaded.at(2);
+    check(region.buildings.size()==1 &&
+          close(region.buildings.front().maximum-region.buildings.front().minimum,{8,6,2}),
+          "two facade triangles on a junction form one narrow minimap wall");
     render::Frame hints;
     scene.upcoming_images(hints,assets::Season::Summer);
     check(region.animated.size()==2 && region.animated_images.size()==1 &&

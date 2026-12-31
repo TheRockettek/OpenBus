@@ -260,7 +260,7 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
   const bool perspective = sim.options.minimap_3d;
   const float shift = std::min(18.f, height * .10f);
   const float horizon = -.60f * n, player_y = .32f * n;
-  constexpr float setback = 92, focal = 96, near_plane = setback - 5;
+  constexpr float setback = 92, focal = 96, near_depth = 5, near_plane = setback - near_depth;
   constexpr auto ground = rgb(background);
   c.box(0, 0, width, height, perspective ? rgb(0xb2d5ed) : ground, 12);
   if (perspective) {
@@ -277,7 +277,7 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
     if (!perspective)
       return local * .74f + Point3{0, 0, shift};
     // Virtual camera behind the bus, pitched towards the road.
-    const float depth = std::max(5.f, setback - local.z);
+    const float depth = std::max(near_depth, setback - local.z);
     return Point3{local.x * focal / depth, 0,
                   horizon + ((player_y - horizon) * setback -
                              (p.y - state.position.y) * focal) /
@@ -354,12 +354,10 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
              n + segment.to.z, color, thickness * segment.scale);
   };
   std::vector<Point3> polygon, clipped;
-  const auto paint = [&](const std::array<Point3, 4> &quad,
-                         render::Color color) {
+  const auto fill_polygon = [&](render::Color color) {
     // Clip the projected face to the map rectangle, preserving buildings
     // that intersect the edge of the view.
     // Reuse scratch space for dense city blocks and water strips.
-    polygon.assign(quad.begin(), quad.end());
     for (const auto axis : {Point3{1, 0, 0}, Point3{-1, 0, 0}, Point3{0, 0, 1},
                             Point3{0, 0, -1}}) {
       if (polygon.empty())
@@ -381,6 +379,10 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
       point = (point + Point3{m, 0, n}) * c.scale;
     for (std::size_t i = 2; i < polygon.size(); ++i)
       c.out.triangle(polygon[0], polygon[i - 1], polygon[i], color);
+  };
+  const auto paint = [&](const std::array<Point3, 4> &quad, render::Color color) {
+    polygon.assign(quad.begin(), quad.end());
+    fill_polygon(color);
   };
   // Wide views and near-vertical poses can exceed the cached tile.
   // In that case the original clipped geometry still covers the full view.
@@ -431,62 +433,73 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
     }
   }
   if (perspective && sim.options.minimap_buildings) {
-    struct Face {
-      std::array<Point3, 4> points;
+    struct Block {
+      // Horizontal numerator, camera depth, vertical numerator.
+      std::array<Point3, 8> corners;
       float depth;
-      render::Color color;
     };
-    std::vector<Face> faces;
+    std::vector<Block> blocks;
     constexpr std::array<std::array<unsigned, 4>, 5> sides{
         {{0, 2, 6, 4}, {1, 5, 7, 3}, {0, 1, 3, 2}, {4, 6, 7, 5}, {2, 3, 7, 6}}};
     for (const auto &[id, region] : sim.landscape.loaded)
       for (const auto &building : region.buildings) {
-        std::array<Point3, 8> corners;
-        bool visible = true;
+        const auto lo = building.minimum, hi = building.maximum;
+        Block block;
+        bool in_front = false;
         float left = rx, right = -rx, top = rz, bottom = -rz;
-        for (unsigned i = 0; i < corners.size(); ++i) {
-          const auto lo = building.minimum, hi = building.maximum;
-          auto world = building.pose.point(
-              {i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z});
-          // Limit cartographic height so nearby towers retain visible roofs.
-          if (i & 2)
-            world.y -= std::max(0.f, hi.y - lo.y - 24.f);
-          corners[i] = project(world);
-          visible &= direction(world - state.position).z < near_plane;
-          left = std::min(left, corners[i].x);
-          right = std::max(right, corners[i].x);
-          top = std::min(top, corners[i].z);
-          bottom = std::max(bottom, corners[i].z);
+        for (unsigned i = 0; i < block.corners.size(); ++i) {
+          const auto world = building.pose.point(
+              {i & 1 ? hi.x : lo.x, i & 2 ? std::min(hi.y, lo.y + 24.f) : lo.y,
+               i & 4 ? hi.z : lo.z});
+          const auto local = direction(world - state.position);
+          const float depth = setback - local.z;
+          in_front |= depth >= near_depth;
+          // Test homogeneous viewport planes before dividing by depth.
+          const float x = local.x * focal;
+          const float z = (player_y - horizon) * setback -
+                          (world.y - state.position.y) * focal;
+          block.corners[i] = {x, depth, z};
+          left = std::min(left, x - rx * depth);
+          right = std::max(right, x + rx * depth);
+          top = std::min(top, z + (horizon - rz) * depth);
+          bottom = std::max(bottom, z + (horizon + rz) * depth);
         }
-        if (!visible || left >= rx || right <= -rx || top >= rz ||
-            bottom <= -rz)
+        if (!in_front || left >= 0 || right <= 0 || top >= 0 || bottom <= 0)
           continue;
-        // Give all faces a common sort key. Stable order paints the roof last.
-        const float depth =
-            direction(building.pose.point(
-                          (building.minimum + building.maximum) * .5f) -
-                      state.position)
-                .z;
-        for (std::size_t i = 0; i < sides.size(); ++i) {
-          Face face{{},
-                    depth,
-                    i == 4  ? rgb(0xc4c9ce)
-                    : i < 2 ? rgb(0x9daab4)
-                            : rgb(0xb0bbc4)};
-          for (std::size_t j = 0; j < 4; ++j) {
-            const auto index = sides[i][j];
-            face.points[j] = corners[index];
-          }
-          faces.push_back(face);
-        }
+        block.depth = (block.corners[0].y + block.corners[7].y) * .5f;
+        blocks.push_back(block);
       }
-    // Paint farther faces first, keeping route cues and bus icons above them.
-    std::stable_sort(
-        faces.begin(), faces.end(),
-        [](const auto &a, const auto &b) { return a.depth < b.depth; });
-    for (const auto &face : faces) {
-      paint(face.points, face.color);
-    }
+    std::stable_sort(blocks.begin(), blocks.end(),
+                     [](const auto &a, const auto &b) { return a.depth > b.depth; });
+    for (const auto &block : blocks)
+      for (std::size_t i = 0; i < sides.size(); ++i) {
+        // Clip before the perspective divide so a single corner crossing
+        // the camera plane cannot make the whole street disappear.
+        polygon.clear();
+        const auto emit = [&](Point3 p) {
+          polygon.push_back({p.x / p.y, 0, horizon + p.z / p.y});
+        };
+        auto a = block.corners[sides[i].back()];
+        for (auto index : sides[i]) {
+          const auto b = block.corners[index];
+          const float da = a.y - near_depth, db = b.y - near_depth;
+          if ((da < 0) != (db < 0))
+            emit(a + (b - a) * (da / (da - db)));
+          if (db >= 0)
+            emit(b);
+          a = b;
+        }
+        // The faces wind clockwise in map space when facing away. Hidden
+        // walls otherwise paint across the nearer wall at oblique angles.
+        float area = 0;
+        for (std::size_t j = 2; j < polygon.size(); ++j) {
+          const auto u = polygon[j - 1] - polygon[0], v = polygon[j] - polygon[0];
+          area += u.x * v.z - u.z * v.x;
+        }
+        if (area < 0)
+          fill_polygon(i == 4 ? rgb(0xc4c9ce)
+                              : i < 2 ? rgb(0x9daab4) : rgb(0xb0bbc4));
+      }
   }
   projected.clear();
   if (perspective) {
@@ -612,26 +625,6 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
                  ink, h * c.scale, render::Overlay::Align::Center, rotation);
     }
   };
-  // Cars use compact directional marks so route plates remain exclusive
-  // to buses. Reject behind-camera traffic before projecting the footprint.
-  if (perspective)
-    for (const auto &car : sim.landscape.traffic.agents()) {
-      if (car.kind != 0)
-        continue;
-      const auto center = car.transform.point({});
-      const float depth = setback - direction(center - state.position).z;
-      if (depth < 20 || depth > 200)
-        continue;
-      const auto p = project(center);
-      if (!inside(p) || length(p - Point3{0, 0, player_y}) < 15)
-        continue;
-      const auto at = [&](float x, float z) {
-        return project(car.transform.point({x, 1, z}));
-      };
-      paint({at(-2, -3), at(2, -3), at(2, 3), at(-2, 3)}, rgb(0x40566a));
-      paint({at(-1.6f, 1), at(1.6f, 1), at(1.6f, 2.5f), at(-1.6f, 2.5f)},
-            white);
-    }
   for (const auto &bus : sim.scheduled.buses())
     if (inside(project(bus.transform.point({}))))
       marker(bus.transform, bus.line, scene.service_color(bus.id), false);

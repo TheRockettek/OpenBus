@@ -39,6 +39,73 @@ std::vector<assets::Instance> default_sample(const assets::Model &model) {
   static const Numbers summer{{"sommerhalbjahr", 1}};
   return model.info().summer_only ? model.instances(summer) : model.instances();
 }
+
+bool map_building(const assets::ModelInfo &info) {
+  if (info.tree || info.editor_only || info.helper_arrow)
+    return false;
+  // London files posts and street furniture under the same parent as
+  // houses. Only accept its known building subgroups.
+  bool building = false, london = false, district = false;
+  for (const auto &group : info.groups) {
+    const auto name = key(group);
+    if (name == "automobile")
+      return false;
+    if (name == "london buildings")
+      london = true;
+    else if (name == "building" || name == "buildings" ||
+             name.ends_with(" buildings") || name.starts_with("gebaeude") ||
+             name.starts_with("gebäude") || name == "gebÃ¤ude")
+      building = true;
+    else if (name == "residential" || name.ends_with("garage") ||
+             name == "bus garages" || name == "waterloo" || name == "parliament")
+      district = true;
+  }
+  return building || (london && district);
+}
+
+// Some city junctions include entire streets of facades in the road model.
+// Follow the long edges of vertical walls instead of boxing the junction,
+// which would cover the carriageway and every street inside it.
+void map_facades(Region &region, const Mat4 &pose,
+                 std::span<const assets::Instance> parts) {
+  std::map<std::array<float, 4>, std::pair<float, float>> walls;
+  for (const auto &part : parts) {
+    const auto &mesh = *part.mesh;
+    const auto point = [&](std::size_t i) {
+      return part.transform.point(mesh.vertices[mesh.indices[i]].position);
+    };
+    for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+      auto a = point(i), b = point(i + 1), c = point(i + 2);
+      const float lo = std::min({a.y, b.y, c.y});
+      const float hi = std::max({a.y, b.y, c.y});
+      if (hi - lo < 4.f)
+        continue;
+      // A rectangular wall splits into two triangles sharing the same
+      // horizontal span. Ignore ramps, sloped roofs and narrow poles.
+      a.y = b.y = c.y = 0;
+      if (length(a - b) < .1f)
+        b = c;
+      else if (length(a - c) >= .1f && length(b - c) >= .1f)
+        continue;
+      if (length(a - b) < 2.f)
+        continue;
+      if (a.x > b.x || (a.x == b.x && a.z > b.z))
+        std::swap(a, b);
+      const std::array key{a.x, a.z, b.x, b.z};
+      auto &span = walls.try_emplace(key, lo, hi).first->second;
+      span.first = std::min(span.first, lo);
+      span.second = std::max(span.second, hi);
+    }
+  }
+  for (const auto &[edge, height] : walls) {
+    const auto [x, z, end_x, end_z] = edge;
+    const auto rotation = Mat4::rotation({0, 1, 0}, std::atan2(z - end_z, end_x - x));
+    const float width = std::hypot(end_x - x, end_z - z);
+    region.buildings.push_back({pose * Mat4::translation({x, 0, z}) * rotation,
+                                {0, height.first, -1}, {width, height.second, 1}});
+  }
+}
+
 // Some maps place paint as a separate flat scenery mesh. Test the placed
 // centre against the completed deck so bridges and tilted roads work too.
 bool ground_decal(const render::Draw &draw, const Region &region,
@@ -839,22 +906,13 @@ void Landscape::Assembly::place(Region &region, const world::Instance &obj,
         }
       }
       const auto &parts = fitted.empty() ? sample->second.parts : fitted;
-      // Only authored building categories enter the navigation map.
       const auto &info = model->info();
-      const bool building = !obj.surface && !info.tree && !info.editor_only &&
-                            !info.helper_arrow &&
-                            std::none_of(info.groups.begin(), info.groups.end(),
-                                         [](const auto &group) {
-                                           return key(group) == "automobile";
-                                         }) &&
-                            std::any_of(info.groups.begin(), info.groups.end(),
-                                        [](const auto &group) {
-                                          const auto name = key(group);
-                                          return name == "buildings" ||
-                                                 name == "dbc buildings" ||
-                                                 name.starts_with("gebaeude") ||
-                                                 name == "gebÃ¤ude";
-                                        });
+      if (options.scene && obj.surface &&
+          std::ranges::any_of(info.groups, [](const auto &group) {
+            return key(group) == "london crossings";
+          }))
+        map_facades(region, transform, parts);
+      const bool building = !obj.surface && map_building(info);
       if (building && !parts.empty() && !sample->second.building_bounds) {
         constexpr float high = std::numeric_limits<float>::max();
         Point3 lo{high, high, high}, hi{-high, -high, -high};

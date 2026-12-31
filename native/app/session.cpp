@@ -606,6 +606,7 @@ void Session::reset(std::size_t id) {
   stream_center = target.position;
   landscape.start = id;
   bus->teleport(target.position, target.heading);
+  beam_clear_since = -1;
   for (auto &poses : previous_poses)
     poses.clear();
   if (!state().parking_brake)
@@ -797,9 +798,9 @@ bool Session::in_beam(const vehicle::State &s, Point3 target) {
   const auto delta = target - s.position;
   const float dx = std::sin(s.heading), dz = std::cos(s.heading);
   const float ahead = delta.x * dx + delta.z * dz;
-  // Allow one vehicle width close to the cab, then widen by about 7 degrees.
-  return ahead > 0 && ahead <= 200 && std::abs(delta.y) < 4 + ahead * .08f &&
-         std::abs(delta.x * dz - delta.z * dx) < 2 + ahead * .12f;
+  // Cover adjacent lanes near the cab and bends up to about 14 degrees.
+  return ahead > 0 && ahead <= 240 && std::abs(delta.y) < 4 + ahead * .08f &&
+         std::abs(delta.x * dz - delta.z * dx) < 3 + ahead * .25f;
 }
 
 void Session::apply_assists(vehicle::Controls &c, bool automatic) {
@@ -810,8 +811,10 @@ void Session::apply_assists(vehicle::Controls &c, bool automatic) {
     const auto &locals = bus->machine().locals;
     const auto high = locals.find("lights_sw_fern");
     const bool full = high != locals.end() && high->second > .5f;
+    // Dipped lights cover twilight. Reserve high beams for the end of
+    // civil twilight and require two uninterrupted seconds after dipping.
     const bool clear =
-        dark && s.headlights &&
+        altitude < -6.f && s.headlights &&
         std::ranges::none_of(landscape.traffic.agents(),
                              [&](const auto &a) {
                                return a.kind != 1 &&
@@ -833,7 +836,13 @@ void Session::apply_assists(vehicle::Controls &c, bool automatic) {
             return in_beam(s, car.transform.point({}));
           });
         });
-    if (high != locals.end() && full != clear)
+    if (!clear)
+      beam_clear_since = -1;
+    else if (beam_clear_since < 0)
+      beam_clear_since = frame;
+    const bool use_full = clear &&
+        (full || static_cast<float>(frame - beam_clear_since) * tick >= 2.f);
+    if (high != locals.end() && full != use_full)
       bus->command(Action::ToggleHighBeam);
     if (dark != s.headlights && !full)
       bus->command(Action::ToggleHeadlights);

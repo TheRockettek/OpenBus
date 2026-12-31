@@ -622,9 +622,12 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
       return c;
     }
     message = "Opening front door";
-    if (state.door_front > 0.25f)
+    if (state.door_front > 0.25f) {
+      // An acknowledged front opening no longer needs a retry. Let the
+      // rear exit operate immediately when passengers need to get off.
+      retry = 0;
       phase = Phase::loading;
-    else if (issue(Action::ToggleDoorFront))
+    } else if (issue(Action::ToggleDoorFront))
       retry = 3;
     return c;
   }

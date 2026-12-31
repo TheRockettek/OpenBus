@@ -201,6 +201,17 @@ struct Tester:Rig {
         check(std::ranges::any_of(perspective.ui.items,[](const auto& item) {
             return item.kind==render::Overlay::Kind::Triangle && item.color==render::rgb(0xc4c9ce);
         }),"projected building includes its roof");
+        check(std::ranges::none_of(perspective.ui.items,[](const auto& item) {
+            return item.kind==render::Overlay::Kind::Triangle && item.color==render::rgb(0x40566a);
+        }),"perspective map omits civilian car markers");
+        const auto walls=[](const render::Frame& frame) {
+            return std::ranges::count_if(frame.ui.items,[](const auto& item) {
+                return item.kind==render::Overlay::Kind::Triangle && item.color==render::rgb(0x9daab4);
+            });
+        };
+        buildings.push_back({sim.state().transform(),{12,0,-100},{18,12,15}});
+        check(walls(draw())>walls(perspective),"visible wall survives a corner behind the map camera");
+        buildings.pop_back();
         const auto original_services=sim.route.services;
         const auto original_lines=sim.route.lines;
         const auto original_service=sim.route.service;
