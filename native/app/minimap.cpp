@@ -260,7 +260,8 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
   const bool perspective = sim.options.minimap_3d;
   const float shift = std::min(18.f, height * .10f);
   const float horizon = -.60f * n, player_y = .32f * n;
-  constexpr float setback = 92, focal = 96, near_depth = 5, near_plane = setback - near_depth;
+  constexpr float setback = 92, focal = 96, near_depth = 5,
+                  near_plane = setback - near_depth;
   constexpr auto ground = rgb(background);
   c.box(0, 0, width, height, perspective ? rgb(0xb2d5ed) : ground, 12);
   if (perspective) {
@@ -380,7 +381,8 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
     for (std::size_t i = 2; i < polygon.size(); ++i)
       c.out.triangle(polygon[0], polygon[i - 1], polygon[i], color);
   };
-  const auto paint = [&](const std::array<Point3, 4> &quad, render::Color color) {
+  const auto paint = [&](const std::array<Point3, 4> &quad,
+                         render::Color color) {
     polygon.assign(quad.begin(), quad.end());
     fill_polygon(color);
   };
@@ -469,8 +471,9 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
         block.depth = (block.corners[0].y + block.corners[7].y) * .5f;
         blocks.push_back(block);
       }
-    std::stable_sort(blocks.begin(), blocks.end(),
-                     [](const auto &a, const auto &b) { return a.depth > b.depth; });
+    std::stable_sort(
+        blocks.begin(), blocks.end(),
+        [](const auto &a, const auto &b) { return a.depth > b.depth; });
     for (const auto &block : blocks)
       for (std::size_t i = 0; i < sides.size(); ++i) {
         // Clip before the perspective divide so a single corner crossing
@@ -493,12 +496,14 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
         // walls otherwise paint across the nearer wall at oblique angles.
         float area = 0;
         for (std::size_t j = 2; j < polygon.size(); ++j) {
-          const auto u = polygon[j - 1] - polygon[0], v = polygon[j] - polygon[0];
+          const auto u = polygon[j - 1] - polygon[0],
+                     v = polygon[j] - polygon[0];
           area += u.x * v.z - u.z * v.x;
         }
         if (area < 0)
-          fill_polygon(i == 4 ? rgb(0xc4c9ce)
-                              : i < 2 ? rgb(0x9daab4) : rgb(0xb0bbc4));
+          fill_polygon(i == 4  ? rgb(0xc4c9ce)
+                       : i < 2 ? rgb(0x9daab4)
+                               : rgb(0xb0bbc4));
       }
   }
   projected.clear();

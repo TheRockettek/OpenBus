@@ -815,11 +815,11 @@ void Session::apply_assists(vehicle::Controls &c, bool automatic) {
     // civil twilight and require two uninterrupted seconds after dipping.
     const bool clear =
         altitude < -6.f && s.headlights &&
-        std::ranges::none_of(landscape.traffic.agents(),
-                             [&](const auto &a) {
-                               return a.kind != 1 &&
-                                      in_beam(s, a.transform.point({}));
-                             }) &&
+        std::ranges::none_of(
+            landscape.traffic.agents(),
+            [&](const auto &a) {
+              return a.kind != 1 && in_beam(s, a.transform.point({}));
+            }) &&
         std::ranges::none_of(
             scheduled.buses(),
             [&](const auto &a) { return in_beam(s, a.transform.point({})); }) &&
@@ -831,16 +831,19 @@ void Session::apply_assists(vehicle::Controls &c, bool automatic) {
                     return in_beam(s, car.world.point(car.centre));
                   });
             }) &&
-        std::ranges::none_of(scheduled.trains(), [&](const auto &train) {
-          return std::ranges::any_of(train.cars, [&](const auto &car) {
-            return in_beam(s, car.transform.point({}));
-          });
-        });
+        std::ranges::none_of(
+            scheduled.trains(),
+            [&](const auto &train) {
+              return std::ranges::any_of(train.cars, [&](const auto &car) {
+                return in_beam(s, car.transform.point({}));
+              });
+            });
     if (!clear)
       beam_clear_since = -1;
     else if (beam_clear_since < 0)
       beam_clear_since = frame;
-    const bool use_full = clear &&
+    const bool use_full =
+        clear &&
         (full || static_cast<float>(frame - beam_clear_since) * tick >= 2.f);
     if (high != locals.end() && full != use_full)
       bus->command(Action::ToggleHighBeam);

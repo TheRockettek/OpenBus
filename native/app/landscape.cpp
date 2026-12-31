@@ -57,7 +57,8 @@ bool map_building(const assets::ModelInfo &info) {
              name.starts_with("gebäude") || name == "gebÃ¤ude")
       building = true;
     else if (name == "residential" || name.ends_with("garage") ||
-             name == "bus garages" || name == "waterloo" || name == "parliament")
+             name == "bus garages" || name == "waterloo" ||
+             name == "parliament")
       district = true;
   }
   return building || (london && district);
@@ -99,10 +100,12 @@ void map_facades(Region &region, const Mat4 &pose,
   }
   for (const auto &[edge, height] : walls) {
     const auto [x, z, end_x, end_z] = edge;
-    const auto rotation = Mat4::rotation({0, 1, 0}, std::atan2(z - end_z, end_x - x));
+    const auto rotation =
+        Mat4::rotation({0, 1, 0}, std::atan2(z - end_z, end_x - x));
     const float width = std::hypot(end_x - x, end_z - z);
     region.buildings.push_back({pose * Mat4::translation({x, 0, z}) * rotation,
-                                {0, height.first, -1}, {width, height.second, 1}});
+                                {0, height.first, -1},
+                                {width, height.second, 1}});
   }
 }
 
