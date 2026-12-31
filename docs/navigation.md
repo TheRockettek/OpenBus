@@ -330,7 +330,7 @@ Choose **General → AUTO clearance → Predictive** for the next journey or pas
 
 The forecast adds 15 cm on each side and 5 cm at each end. It leaves the bottom 25 cm out of the steering decision to avoid turning away from low kerbs. If a front corner would meet fixed scenery, the driver tests successively larger offsets away from it up to 36% of the steering range. The first clear path also has to pass a sweep against the current traffic forecast. If none passes, AUTO retains its normal steering. This short view assumes constant speed and road attitude. It excludes articulated buses and cannot guarantee clearance for every protruding mirror, sign or moving object.
 
-To check the result, run the [Berlin service comparisons](../tests/quality/README.md#L126). The [route audit](inspector.md#audit-a-route) independently checks the full body along the movement that actually happened. At the depot and return stops, inspect both the body warnings and the fixed-camera ride comparisons.
+To check the result, run the [Berlin service comparisons](../tests/quality/README.md#L143). The [route audit](inspector.md#audit-a-route) independently checks the full body along the movement that actually happened. At the depot and return stops, inspect both the body warnings and the fixed-camera ride comparisons.
 
 ### Speed and braking
 

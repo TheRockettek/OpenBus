@@ -18,6 +18,77 @@ Times are milliseconds. Host time includes presentation. GPU work overlaps host 
 
 The primary and reflected workloads matched on every row. The strict comparison passed Kowloon, Grundorf and Berlin. It flagged Porto and London for two fewer overlay items on every frame. Those starts have no service line. The [driving header](../native/app/interface.cpp) omits the empty line badge and its placeholder text. Keep the original captures and record this difference when reviewing a new baseline. These figures describe one machine and a short route segment.
 
+## Traffic, live map and texture reuse
+
+The reference was OpenBus `f8083f7`. The candidate exits a traffic clearance check at the first obstruction, shares projected endpoints between adjacent top-down map segments and keeps recently retired textures in spare upload space. After the primary and mirror sweeps, the reader looks for textures that a turn could reveal. This can decode extra files. The CPU and GPU cache limits, active texture lifetime, simulation ticks, view distances and mirror schedule stayed the same.
+
+Windows 11, Ryzen 9 7900X3D, GeForce RTX 3080 Ti with driver 621.47, Clang-cl 23.1 Release, Diligent Vulkan 1.4, no tracing. Both builds ran the [driving suite](../tests/quality/README.md) with seed 17, driving aids on, VSync off, 100 cars and 100 walkers requested, 60 Hz player scripts, staggered two-frame mirrors and no mirror FPS cap. The table uses 1280 × 720 and logical CPUs 0–11. The reference ran first in pass 1 and second in pass 2. Times are median / p95 / p99 milliseconds. Host time includes presentation. GPU work overlaps the host.
+
+The three Kowloon 8A cases use 150 warmup frames and 6,800 measured frames per build per pass. Cab and the four other cities use live roads, one tick per frame and 500 m range. Travel uses baked roads and four ticks per frame to cover 27,800 ticks including warmup. The 1 km case uses baked roads, 120 Hz interpolation and SDL dummy audio. Audio is off elsewhere in this table. The other cities use 180 warmup and 3,900 measured frames each.
+
+| Case and pass | Host reference | Host candidate | GPU reference | GPU candidate |
+| --- | --- | --- | --- | --- |
+| Cab 1 | 1.027 / 1.417 / 1.926 | 1.002 / 1.383 / 1.796 | 0.537 / 0.692 / 0.724 | 0.539 / 0.687 / 0.721 |
+| Travel 1 | 1.904 / 2.668 / 5.274 | 1.839 / 2.540 / 3.728 | 0.695 / 0.878 / 1.000 | 0.690 / 0.830 / 0.958 |
+| 1 km 1 | 0.802 / 1.320 / 1.897 | 0.798 / 1.306 / 1.840 | 0.588 / 0.625 / 0.680 | 0.593 / 0.630 / 0.691 |
+| Cab 2 | 1.010 / 1.438 / 1.924 | 1.003 / 1.393 / 1.809 | 0.540 / 0.693 / 0.724 | 0.540 / 0.691 / 0.724 |
+| Travel 2 | 1.920 / 2.667 / 5.180 | 1.860 / 2.527 / 3.716 | 0.696 / 0.869 / 1.023 | 0.691 / 0.820 / 0.961 |
+| 1 km 2 | 0.793 / 1.320 / 1.879 | 0.804 / 1.315 / 1.919 | 0.599 / 0.631 / 0.689 | 0.592 / 0.631 / 0.694 |
+| Grundorf 1 | 0.807 / 1.089 / 1.272 | 0.778 / 1.040 / 1.234 | 0.327 / 0.361 / 0.369 | 0.326 / 0.359 / 0.368 |
+| Berlin 1 | 0.853 / 1.110 / 1.254 | 0.886 / 1.168 / 1.338 | 0.418 / 0.460 / 0.485 | 0.418 / 0.461 / 0.511 |
+| Porto 1 | 1.096 / 1.374 / 1.585 | 1.055 / 1.340 / 1.558 | 0.578 / 0.603 / 0.633 | 0.578 / 0.604 / 0.636 |
+| London 1 | 0.882 / 1.275 / 1.757 | 0.859 / 1.263 / 1.715 | 0.480 / 0.575 / 0.601 | 0.478 / 0.575 / 0.598 |
+| Grundorf 2 | 0.815 / 1.108 / 1.293 | 0.778 / 1.035 / 1.194 | 0.323 / 0.365 / 0.373 | 0.328 / 0.346 / 0.364 |
+| Berlin 2 | 0.878 / 1.124 / 1.266 | 0.863 / 1.094 / 1.235 | 0.417 / 0.461 / 0.490 | 0.417 / 0.463 / 0.493 |
+| Porto 2 | 1.099 / 1.412 / 1.620 | 1.054 / 1.319 / 1.535 | 0.578 / 0.603 / 0.637 | 0.578 / 0.603 / 0.638 |
+| London 2 | 0.885 / 1.262 / 1.679 | 0.857 / 1.240 / 1.683 | 0.478 / 0.575 / 0.600 | 0.479 / 0.574 / 0.598 |
+
+Kowloon travel p99 fell 29.3% and 28.3%. Throughput including the final GPU drain rose from 496.4 to 519.3 and from 493.1 to 516.1 frames/s. The 1 km results were mixed. Berlin p95 rose 5.2% in pass 1 and fell 2.6% in pass 2. In Porto, median UI time fell from 104 to 83 µs in both passes. The GPU median stayed at 0.578 ms. Porto still exceeds 1 ms for a typical complete host frame.
+
+### Long frames on the 8A drive
+
+Each row covers one Travel run above. Overruns use the unrounded frame budget of 1000 / Hz milliseconds. Parentheses give the longest consecutive run. The counts measure host time in an uncapped benchmark.
+
+| Build and pass | Over 120 Hz budget | Over 240 Hz budget | Worst host frame (ms) |
+| --- | ---: | ---: | ---: |
+| Reference 1 | 8 (1) | 106 (8) | 10.524 |
+| Candidate 1 | 4 (1) | 56 (3) | 11.069 |
+| Reference 2 | 11 (1) | 110 (10) | 12.136 |
+| Candidate 2 | 5 (1) | 58 (1) | 10.116 |
+
+At tick 3,716, host time fell from 7.73 to 2.48 ms and from 9.72 to 2.34 ms. At tick 16,700 it fell from 8.47 to 1.72 ms and from 8.34 to 1.65 ms. Tile publication still produces spikes. At tick 4,940, one pass rose from 9.20 to 11.07 ms and the other fell from 11.01 to 9.94 ms.
+
+A separate `OPENBUS_VULKAN_STATS=1` Travel pair on this machine used 150 warmup and 5,520 measured frames. The number of loads that had to decode a file on demand fell from 253 to 42. The sum of synchronous uncached decode time and waits for uncached worker results fell from 221.14 to 40.96 ms. Worker decodes are identified by a positive decoder time in microseconds. The extra work is visible too. Successful reads ahead rose from 261 to 346, including 157 in the new peripheral pass. Upcoming uploads rose from 460 to 599. Demand uploads fell from 621 to 457. These instrumented figures explain where work moved. The timing tables use separate runs with logging off.
+
+### Different workloads
+
+The display-free `kowloon-crowd` planner requested 500 cars and 500 pedestrians. With four ticks per frame, 150 warmup and 2,300 measured frames per build per pass, host median / p95 fell from 5.572 / 6.827 to 4.778 / 5.695 ms and from 5.579 / 6.849 to 4.793 / 5.711 ms. The candidate ran second and then first. This is a CPU measurement.
+
+With both mirrors every frame at 1280 × 720, host p95 rose 0.5%, 0.3% and 0.8% over three 2,300-frame passes after 150 warmup frames. A 33.12 ms candidate frame at tick 322 took 0.78 ms on the GPU. The same tick took 1.27 and 1.68 ms in the repeats, which both peaked at 5.29 ms. The first spike remains unexplained. With `OPENBUS_VULKAN_INDIRECT=0`, the separate 4,400-frame pass after 150 warmup frames changed host p95 by −1.0% in the cab, +1.1% in Travel and −10.7% in Porto.
+
+At 1920 × 1080 the same machine used the normal OpenBus thread preferences without an external affinity mask. Each of the five live cab cases, Travel and the Kowloon 120 Hz audio case used 180 warmup and 3,600 measured frames per build in each order. The audio case used 500 m range and a baked minimap. Host p95 improved both times in Travel, the audio case, Grundorf, Porto and London. The changes in the Kowloon cab and Berlin reversed sign. Travel times below are median / p95 / p99 milliseconds.
+
+| Case and pass | Host reference | Host candidate | GPU reference | GPU candidate |
+| --- | --- | --- | --- | --- |
+| Travel 1 | 1.937 / 2.552 / 4.620 | 1.865 / 2.534 / 3.933 | 0.939 / 1.047 / 1.145 | 0.946 / 1.065 / 1.172 |
+| Travel 2 | 1.946 / 2.600 / 5.115 | 1.860 / 2.450 / 3.815 | 0.937 / 1.051 / 1.153 | 0.945 / 1.061 / 1.161 |
+
+The full [driving suite](../tests/quality/scenarios.json) ran twice at 1280 × 720 with opposite build order. Beyond the cases above, each audio case used 180 warmup and 2,400 measured frames. Additional cadence, traffic and camera cases used 150 / 2,300, the occlusion, short mirror and diagnostics variants 150 / 2,100, and lighting and weather 120 / 1,440. Across the 33 cases, host median improved both times in 21. Host p95 fell in both runs for 16, changed direction for 11 and rose both times for 6. The latter were stationary, both mirrors, occlusion, enhanced lighting, enhanced snow and temporal AA. Temporal AA had the largest repeated increase at +5.1% and +1.6%. These are directions of change on one machine. Small changes are sensitive to scheduling.
+
+Including the additional mirror, direct submission and 1080p runs, the comparison covered 84 drive pairs. All 238,380 sampled frames per build agreed on the 17 non-timing CSV fields, including tick, primary and mirror triangles, calls, textures and overlay counts. There were 233,780 matched GPU timings per build and 4,600 display-free planner samples.
+
+A separate trial marked each draw visited by the main and mirror sweeps so the peripheral pass could skip it. Across two 2,300-frame comparisons with 150 warmup frames per case, dual-mirror throughput changed by −4.8% and +1.8% relative to the candidate. Temporal AA throughput fell 5.1% and 2.1%. The candidate omits these markers.
+
+### Behaviour and image checks
+
+The separate traffic benchmark ran five synthetic populations on the same machine with 25 warmup and 800 measured ticks per case. All 40 combinations of population, traffic model, update interval and serial or parallel preparation matched their reference trajectory and counters twice. Tick p95 fell in 37 of 40 serial runs and 31 of 40 runs with parallel preparation enabled.
+
+One exception was Adaptive traffic updating every other tick at a junction. With parallel preparation enabled, p95 rose from 52 to 76 µs and from 51 to 73 µs. Six more half-rate Adaptive comparisons with alternating build order and the same tick counts preserved all 60 trajectory signatures. The median of those six p95 measurements rose from 64.9 to 72.9 µs at the junction and fell from 669.9 to 627.9 µs in the crowd. The installed Kowloon Adaptive case improved host p95 in both passes.
+
+The [streaming checks](../tests/quality/README.md#L90) rendered every frame up to 16 checkpoints, including a turn in rain, both mirrors, cascaded shadows, temporal AA, snow and auto exposure. Five more checks used direct submission at 1280 × 720 and six used normal submission at 1920 × 1080. The reference for these checks alone added the same hidden capture switch to `f8083f7`. The timed drives used the original executable. The 27 final images, scenes and 106,014 ticks of simulation traces matched exactly.
+
+At 1280 × 720 another 86 standard scenes, 12 map views, six extended cases, 21 driving response captures and ten moving checkpoints also matched. Those ten checkpoints compared a further 28,237 ticks. In total, all 162 image pairs had zero changed pixels. This checks the sampled views on one Windows GPU. It does not establish frame delivery latency or parity on another driver.
+
 ## Driving overlay and wheel diagnostics
 
 The reference was OpenBus `912813c`. The comparison build included the overlay editor, wheel survey and optional driving responses. Both used the default overlay with Vanilla responses and the audit disabled. This measures normal driving overhead. The [ride captures](../tests/quality/README.md) evaluate intentional physical differences separately.
@@ -67,7 +138,7 @@ The same build compared Vanilla and Predictive steering on Kowloon 8A with `--co
 | Kowloon cab 2 | 0.916 / 1.259 / 1.654 | 0.880 / 1.232 / 1.643 | 0.523 / 0.624 / 0.818 | 0.524 / 0.648 / 0.813 |
 | Kowloon travel 2 | 1.894 / 2.592 / 4.147 | 1.867 / 2.525 / 4.214 | 0.646 / 0.884 / 1.082 | 0.625 / 0.864 / 1.067 |
 
-All 7,200 samples per mode matched in tick and workload. Cab ended with the same 2,092 calls and primary and reflected counts as before. Travel ended at 8,219 calls and 1,459,780 primary and 367,868 reflected triangles. The difference from the earlier travel counts reflects enabling Solid contacts in both controls. Travel simulation p95 moved from 1.307 to 1.345 ms and from 1.316 to 1.301 ms. The [Berlin checks](../tests/quality/README.md#L126) measure actual course corrections separately, where the new vehicle pose intentionally changes the view.
+All 7,200 samples per mode matched in tick and workload. Cab ended with the same 2,092 calls and primary and reflected counts as before. Travel ended at 8,219 calls and 1,459,780 primary and 367,868 reflected triangles. The difference from the earlier travel counts reflects enabling Solid contacts in both controls. Travel simulation p95 moved from 1.307 to 1.345 ms and from 1.316 to 1.301 ms. The [Berlin checks](../tests/quality/README.md#L143) measure actual course corrections separately, where the new vehicle pose intentionally changes the view.
 
 ## Opt-in lighting, weather and screen-space effects
 
@@ -249,7 +320,7 @@ Fixed 1280 x 720 Kowloon cab and elevated captures were pixel-identical to the h
 
 1. **Porto primary submission.** A separate 1 km diagnostic view contained about 18,000 packets, 16,845 static packets and 380 depth-state changes. The planner could retain the sorted static order, yet the main thread still rebuilt many [indirect commands](../native/render/diligent/indirect.cpp). Measure argument assembly, descriptor changes, buffer uploads and driver calls separately. Try reusing larger spans across compatible passes. Verify first-instance indices, depth writes, glass order, day/night switches and texture-table rollover against the direct Vulkan path. A separate list of weak mesh owners gave no consistent improvement across four maps.
 2. **Kowloon mirror planning.** A wide reflection can cost more than the driver's view. The [planner](../native/render/plan.cpp) now divides the visible work using previous interval costs. In two matched 1 km runs this reduced host p95 from 1.683 to 1.634 ms and from 1.665 to 1.625 ms. The longer run measured 5,370 frames with both mirrors every frame, 120 Hz interpolation, baked roads, dummy audio and CPU affinity 0–11. Trace collection, worker wait and packet ordering separately during a turn. Compare the wide and narrow synthetic views, then verify the exact sequence of stages, distance ties and shadow casters.
-3. **Travel and late frames.** Separate frames advancing the 50 Hz simulation from interpolated frames. Cross those groups with the number of mirrors updated. Inspect the slowest rows in the local Perfetto Trace Processor for traffic synchronization, vehicle scripts, approaching trains, tile publication, audio preparation and texture uploads. Repeat the same bridge, junction and tile transition warm and cold. Record p99, worst row, consecutive misses and final GPU drain. Compare input-to-present latency as well as throughput before considering another frame in flight.
+3. **Travel and late frames.** Revisit 8A ticks 4,940, 12,508, 22,464 and 23,252 with four simulation steps per frame. Time the region handover, draw validation and texture promotion separately. Separate frames advancing the 50 Hz simulation from interpolated frames. Cross those groups with the number of mirrors updated. Inspect the slowest rows in the local Perfetto Trace Processor for traffic synchronization, vehicle scripts, approaching trains, tile publication, audio preparation and texture uploads. Repeat the same bridge, junction and tile transition warm and cold. Record p99, worst row, consecutive misses and final GPU drain. Compare input-to-present latency as well as throughput before considering another frame in flight.
 4. **Navigation and HUD.** In matched 2,130-frame drives with baked roads, route bounds reduced median UI preparation from 55 to 29 µs in Berlin and 28 to 18 µs in Kowloon. Porto stayed at 22 µs. Check tile boundaries, same-map service changes, sharp turns, perspective buildings, mirror clearance and high-DPI labels. Keep route, traffic and player markers live. Compare captured pixels before accepting any change to the default roads.
 5. **Adaptive traffic.** Compare Vanilla and Adaptive with the same seeds, schedules and spawn targets. Measure queue discharge, headway distributions, hard braking, blocked junction time, pedestrian conflicts and bus punctuality alongside CPU cost. Prioritize merging, gap acceptance and yielding near stops. Run each model twice at both supported traffic cadences and compare [trajectory signatures](../tests/quality/traffic.cpp) within each configuration. Keep collision and signal decisions on completed simulation ticks.
 6. **Graphics after the CPU target.** Check sustained timings with audio, the driving UI, actual mirror cadence and a moving camera on more than one machine. The Vulkan sampler has a selectable maximum anisotropy of 1 through 16, default 8. Measure texture shimmer and bandwidth across its settings. For temporal upscaling and frame generation, first validate previous transforms for scenery, articulated buses, traffic and wheels, disocclusion, camera cuts and mirror history. Composite the HUD at output resolution. Evaluate DLSS, temporal AMD FidelityFX Super Resolution, XeSS and MetalFX against available devices and backends. Report real rendered frames, generated frames and latency separately. The temporal SDK paths now require longer visual and latency comparisons, including hardware that supports DLSS-G. XeFG and MetalFX require additional presentation providers.

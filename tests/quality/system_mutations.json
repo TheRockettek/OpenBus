@@ -402,6 +402,18 @@
     ],
     "mutations": [
       [
+        "traffic-preview-minimum-only",
+        "native/world/traffic.cpp",
+        "visit_preview(move, samples, spacing, clear) >= required",
+        "visit_preview(move, required, spacing, clear) >= required"
+      ],
+      [
+        "traffic-flatten-indicator-grade",
+        "native/world/traffic.cpp",
+        "const auto forward = agent.transform.vector({0, 0, 1});",
+        "const auto forward = bodies[actor].forward;"
+      ],
+      [
         "traffic-ignore-relative-motion",
         "native/world/traffic.cpp",
         "travel_bound += slice_motion;",

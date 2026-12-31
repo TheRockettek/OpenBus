@@ -57,7 +57,7 @@ SDL_VIDEO_DRIVER=offscreen OPENBUS_VULKAN_SOFTWARE=1 \
   --capture build/actors/seat.png
 ```
 
-This example uses the SDL desktop build and a Mesa installation with offscreen rendering. `--headless` and the CPU-only build cannot capture images. `--hidden` requires `--frames` or `--capture`. The PNG is the last rendered frame. The default capture renders one frame. A PNG path must be outside the installation and have an existing parent directory. An existing regular PNG with a single link may be replaced. Symlinks are rejected.
+This example uses the SDL desktop build and a Mesa installation with offscreen rendering. `--headless` and the CPU-only build cannot capture images. `--hidden` normally advances one tick. Use `--frames N` to change the count and `--render-every-frame` to render the entire hidden sequence. The PNG shows the final frame. A PNG path must be outside the installation and have an existing parent directory. An existing regular PNG with a single link may be replaced. Symlinks are rejected.
 
 | Option | Meaning |
 |---|---|

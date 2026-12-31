@@ -1141,6 +1141,12 @@ void parsing() {
     check(initial_capture.capture_initial && initial_capture.frames==1,"single initial capture");
     fails([&]{parse({"--capture-initial"});},"initial render needs a capture");
     fails([&]{parse({"--capture-initial","--capture","a.png","--frames","2"});},"initial capture is one frame");
+    const auto sequence=parse({"--hidden","--render-every-frame","--frames","12","--capture","warm.png"});
+    check(sequence.render_every_frame && sequence.frames==12 && !sequence.frame_chart &&
+          !parse({"--hidden","--frames","12"}).render_every_frame,"optional hidden rendering history");
+    fails([&]{parse({"--render-every-frame"});},"replay needs a hidden window");
+    fails([&]{parse({"--hidden","--render-every-frame","--headless"});},"replay needs a renderer");
+    fails([&]{parse({"--hidden","--render-every-frame","--benchmark","10"});},"separate timing and capture runs");
     for(auto option:{"--headless","--autodrive","--demo"})
         fails([&]{parse({"--mouse-drive",option});},"mouse mode needs a manual desktop");
     fails([&]{parse({"--mouse-drive","--camera","free"});},"mouse view conflict");

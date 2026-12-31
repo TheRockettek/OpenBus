@@ -178,6 +178,7 @@ struct Options {
     bool list_maps=false,list_buses=false,list_lines=false,match_trip=false;
     bool explicit_time=false,explicit_trip=false,explicit_frames=false,verify_trip=false;
     bool manual_sales=false,manual=false,inspect_frame=false,capture_initial=false;
+    bool render_every_frame=false;
     unsigned trip_count=1;
     bool needs_scene() const {return !headless || inspect_frame || benchmark.samples>0;}
     bool needs_collision_index() const {return collisions || auto_clearance;}

@@ -1291,6 +1291,53 @@ void changing_neighbours() {
     }
 }
 
+void preview_clearance() {
+    // The first three half-metre poses clear an oncoming bus. The fourth
+    // overlaps. Stopping the search after the minimum would miss the bus.
+    Tile tile;
+    tile.paths={lane(401,0,120)};
+    for(float side:{0.f,2.09f}) {
+        Traffic traffic(17);
+        traffic.add(tile,{});
+        traffic.spawn(1,0,{0,0,25},8);
+        CHECK(traffic.agents().size()==1);
+        const auto actor=traffic.agents().front();
+        const auto before=position(traffic);
+        const auto bus=Mat4::translation(before+Point3{side,0,actor.length/2+1.45f+2})*
+                       Mat4::rotation({0,1,0},3.14159265f);
+        traffic.step(.05f,bus,4,2.2f);
+        const float travel=position(traffic).z-before.z;
+        // At 2.09 m the tangent check still runs, but all preview
+        // footprints clear the bus by 9 cm.
+        if(side==0) CHECK(std::abs(travel-.15f)<.001f && traffic.agents().front().stopped);
+        else CHECK(travel>.24f && !traffic.agents().front().stopped);
+    }
+}
+
+void graded_indicators() {
+    // The same turn crosses the indicator threshold only on level ground.
+    // Projecting the current tangent onto the horizontal loses that distinction.
+    for(float rise:{0.f,12.f}) {
+        Tile tile;
+        auto approach=lane(402,0,24);
+        approach.points.back().y=rise;
+        auto turn=lane(403,0,46);
+        turn.points={{0,rise,24},{12,rise,46}};
+        tile.paths={approach,turn};
+        Traffic traffic(17);
+        traffic.add(tile,{});
+        traffic.spawn(1,0,{0,rise/2,12},3);
+        traffic.step(.02f,Mat4::translation({90,0,90}));
+        CHECK(traffic.agents().size()==1);
+        const auto& actor=traffic.agents().front();
+        CHECK(actor.object_id==402 && actor.blinker==(rise==0 ? 2 : 0));
+        std::array<Mat4,40> poses;
+        CHECK(traffic.preview(actor.id,poses,.5f)==poses.size());
+        CHECK(poses.front().m==actor.transform.m);
+        CHECK(poses.back().point({}).x>1 && poses.back().point({}).y==rise);
+    }
+}
+
 void spline_seam() {
     Tile tile;
     auto first=lane(1,0,30);
@@ -1329,7 +1376,7 @@ int main() {
         crossing_clearance();
         crossing_clearance(true); queue_beyond_crossing();
         opposing_turns(); deadlock_recovery(); external_waits_are_not_deadlocks(); pedestrian_clearance(); oblique_walks(); pedestrian_at_bumper(); scheduled_flank();
-        closed_lane(); spline_seam(); changing_neighbours();
+        closed_lane(); preview_clearance(); graded_indicators(); spline_seam(); changing_neighbours();
         retained_occupancy(); moving_neighbours(); parallel_traffic(); worker_traffic(); interpolated_traffic();
         road_observer(); merging_car(); articulated_player();
         seamless_spawning(); adaptive_response(); adaptive_queue(); clear_exit();

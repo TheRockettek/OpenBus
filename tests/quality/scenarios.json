@@ -1021,6 +1021,24 @@
       "frames": 2
     }
   ],
+  "streaming": [
+    {"id": "kowloon-turn", "drive_case": "kowloon-ui", "frames": 3716},
+    {"id": "kowloon-tile", "drive_case": "kowloon-ui", "frames": 4940},
+    {"id": "kowloon-return", "drive_case": "kowloon-ui-baked", "frames": 16700},
+    {"id": "kowloon-junction", "drive_case": "kowloon-ui", "frames": 22240},
+    {"id": "kowloon-tilted", "drive_case": "kowloon-perspective", "frames": 3630},
+    {"id": "kowloon-adaptive", "drive_case": "kowloon-adaptive", "frames": 4132},
+    {"id": "kowloon-both", "drive_case": "kowloon-both-mirrors", "frames": 942},
+    {"id": "kowloon-temporal", "drive_case": "kowloon-taa", "frames": 1100},
+    {"id": "kowloon-rain", "drive_case": "kowloon-screen-wetness", "frames": 3716},
+    {"id": "kowloon-shadows", "drive_case": "kowloon-cascades", "frames": 2512},
+    {"id": "berlin-cab", "drive_case": "berlin-ui", "frames": 900},
+    {"id": "porto-cab", "drive_case": "porto-ui", "frames": 1650},
+    {"id": "london-cab", "drive_case": "london-ui", "frames": 990},
+    {"id": "grundorf-cab", "drive_case": "grundorf-ui", "frames": 1380},
+    {"id": "grundorf-snow", "drive_case": "grundorf-snow-enhanced", "frames": 905},
+    {"id": "grundorf-meter", "drive_case": "grundorf-exposure", "frames": 715}
+  ],
   "driving": [
     {
       "id": "kowloon-ui",

@@ -138,7 +138,7 @@ cmake --preset windows-clang-desktop -B "%OUT%" -DOPENBUS_PGO=USE
 cmake --build "%OUT%" --parallel 8 --target omsi-native
 ```
 
-Use `--case` to select only installed journeys. Training collects counters and changes speed. Evaluate the final executable using fresh output directories and the [same workload](../tests/quality/README.md#L113) as an ordinary Release build. Recreate the profile after source or compiler changes. Choose a new `OPENBUS_PROFILE_DIR` for another corpus. The USE phase enables ThinLTO. Linux Clang builds use the same two phases with the desktop preset, Clang as the selected compiler and `ld.lld` available.
+Use `--case` to select only installed journeys. Training collects counters and changes speed. Evaluate the final executable using fresh output directories and the [same workload](../tests/quality/README.md#L179) as an ordinary Release build. Recreate the profile after source or compiler changes. Choose a new `OPENBUS_PROFILE_DIR` for another corpus. The USE phase enables ThinLTO. Linux Clang builds use the same two phases with the desktop preset, Clang as the selected compiler and `ld.lld` available.
 
 ## Recommended release build
 

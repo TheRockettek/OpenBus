@@ -296,10 +296,11 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
           std::vector<Segment> &segments) OPENBUS_TRACE_LEAF {
         if (line.size() < 2)
           return;
-        auto previous = line.front();
+        // Only the perspective near plane can move a shared endpoint
+        // differently for each adjoining segment.
+        auto previous = perspective ? Point3{} : project(line.front());
         for (std::size_t i = 1; i < line.size(); ++i) {
-          auto start = previous, end = line[i];
-          previous = end;
+          auto start = line[i - 1], end = line[i];
           if (perspective) {
             const float near = near_plane;
             const float da = direction(start - state.position).z;
@@ -311,7 +312,9 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
             else if (db >= near)
               end = start + (end - start) * ((near - da) / (db - da));
           }
-          const auto a = project(start), b = project(end);
+          const auto a = perspective ? project(start) : previous;
+          const auto b = project(end);
+          previous = b;
           const auto d = b - a;
           float lo = 0, hi = 1;
           const auto clip = [&](float p, float q) OPENBUS_TRACE_LEAF {
@@ -323,8 +326,12 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
               hi = std::min(hi, q / p);
             return lo <= hi;
           };
-          if (clip(-d.x, a.x + rx) && clip(d.x, rx - a.x) &&
-              clip(-d.z, a.z + rz) && clip(d.z, rz - a.z)) {
+          // Interior segments keep the original interpolation arithmetic.
+          // Skip four clipping divisions, without replacing a + d by b.
+          const bool inside_view = std::abs(a.x) <= rx && std::abs(a.z) <= rz &&
+                                   std::abs(b.x) <= rx && std::abs(b.z) <= rz;
+          if (inside_view || (clip(-d.x, a.x + rx) && clip(d.x, rx - a.x) &&
+                              clip(-d.z, a.z + rz) && clip(d.z, rz - a.z))) {
             const auto from = a + d * lo, to = a + d * hi;
             const float scale =
                 perspective

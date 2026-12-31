@@ -17,6 +17,9 @@ Follow README.md here. Read and write JSON manifests, reports and logs as explic
 - Use driving enhancement scenarios to compare HDR/bloom/atmosphere, cascaded shadows, SMAA, TAA, AO/GI, rainfall surface and screen-space wetness, exposure and snow. Pair rain and snow runs with matching-weather controls. Keep GPU and host samples and compare default cases against the pre-change baseline.
 
 - Select an explicit CMake toolchain preset for Windows mutation campaigns. Initialize the Clang-cl environment before selecting its preset.
+- Report counts and longest consecutive runs of host frames over the 60, 120 and 240 Hz budgets. Reconstruct missing summaries from verified CSVs in memory. Keep the count and p95 comparison gates independent of these diagnostics.
+- Exercise the texture priority and turn-read mutations against both Vulkan submission paths. Check clearance beyond the minimum preview and graded indicator decisions with the traffic mutations.
+- `--suite streaming` reuses driving cases, including their mirror cadence and optional effects. Render every hidden frame and save the final PNG, scene report and complete simulation CSV. Verify the driving flags, render count and contiguous zero-based ticks. Compare exact pixels, scene, workload and trace against a reference made with the same capture mode.
 
 - Use separate immutable capture references for each operating system, graphics driver and renderer.
 - Compare mesh preparation modes with the same driving and fixed-view captures, retaining the selected `OPENBUS_MESHOPT` value, loaded geometry counts and synchronized timings.

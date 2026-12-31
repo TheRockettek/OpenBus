@@ -242,7 +242,9 @@ struct Overlay {
         items.push_back({Kind::Box,x,y,w,h,radius,color,{},{}});
     }
     void line(float x, float y, float x2, float y2, Color color, float width=1) {
-        items.push_back({Kind::Line,x,y,x2,y2,width,color,{},{}});
+        // A live map can emit thousands of strokes. Construct the unused
+        // text and texture fields once in the destination.
+        items.emplace_back(Kind::Line,x,y,x2,y2,width,color);
     }
     void text(float x, float y, float size, std::string value, Color color=rgb(0xffffff),
               float max_width=0, Align align=Align::Left, float rotation=0) {

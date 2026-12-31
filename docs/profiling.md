@@ -60,6 +60,18 @@ For a longer run, warm the vehicle or reach a specific stop before measuring. Th
 
 The fixed test repeats scene construction and rendering at the same simulation tick. It can still allocate resources or update a diagnostic overlay. The moving sequence applies 136 more ticks to the saved drive. A menu or paused sheet deliberately holds simulation time. Interactive startup does not create a journey until the selected service or situation is accepted. Static interactive menus block on SDL events and redraw when needed. Finite capture and benchmark modes retain scene construction and diagnostics for repeatable comparisons. To profile idle menus, use the interactive launch (without a frame count or benchmark), hold the menu for a measured interval, and close it normally so the trace is written. Compare actual render calls, startup latency, idle process CPU time and resident memory over matching intervals. A sound callback runs on its own clock. Prefer `--no-audio` for repeatable graphics comparisons. To investigate audio costs explicitly, enable audio on both desktop runs and keep the output driver, mix format, voice settings and listener position the same.
 
+### Check the effect of a turn on texture loading
+
+A finite `--hidden` run normally advances the simulation and draws just the last frame. Add `--render-every-frame` to build up the same texture cache, mirror cadence and previous views as a displayed sequence. The run still writes one final image. It prints `rendered_frames` so you can verify the sequence length. The option works independently of the timing overlay.
+
+```sh
+./omsi-linux --hidden --no-audio --render-every-frame --frames 900 \
+  --driving-aids --camera cab --autodrive --map Grundorf \
+  --trace build/validation/turn.csv --capture build/validation/turn.png
+```
+
+Use the [streaming comparison](../tests/quality/README.md#L90) for matched checkpoints. To investigate an outlier separately, set `OPENBUS_VULKAN_STATS=1`. The `Vulkan ahead` records include decoded bytes and `side=1` during the peripheral pass. Compare these with `Vulkan upcoming` uploads, uncached `Vulkan texture` decodes and `Vulkan cold` worker waits. A texture can return from the recycling queue without another upload. Leave the extra logging off for timing runs.
+
 ### Compare with the driving display visible
 
 Use the [driving suite](../tests/quality/README.md) for the same matrix on Kowloon, Grundorf, Berlin, Porto and London. Use a new directory for each build and keep each simulator process under five minutes. For example, on Windows with the content directory in `OPENBUS_DIR`:
@@ -69,6 +81,8 @@ python tests/quality/run.py benchmark --suite driving --case 'ui$' --binary buil
 ```
 
 The UI cases advance one tick per presentation with staggered mirrors. Select `--case 'audio$'` for interpolated 120 Hz driving with cached roads and dummy audio. Keep projection, traffic counts, audio, mirror range, cadence and resolution fixed between builds. Check each frame's primary and reflected workload. For periodic traces choose a sample interval that visits both odd and even frames, such as 7 with two-frame mirrors.
+
+Check `frame_budgets` in `results.json` or the benchmark comparison for counts and runs over the 60, 120 and 240 Hz host time budgets. Inspect `slowest_frames` at the same route ticks in both runs. These uncapped measurements include presentation time. They do not measure missed monitor refreshes or input latency.
 
 For an on-screen drive, put `--benchmark-kowloon` first and use `--benchmark-sweep 60` to override the launcher's ten-minute duration. The visible benchmark runs one uncapped automatic 8A drive at the selected settings. It shows averages, P90 and P99 for FPS and scene counts until the window closes. Use sampled runs for millisecond timings and synchronized throughput.
 

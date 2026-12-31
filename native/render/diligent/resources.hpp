@@ -4,6 +4,7 @@
 #include "render/plan.hpp"
 
 #include <SDL3_ttf/SDL_ttf.h>
+#include <limits>
 #include <list>
 
 namespace openbus::render::diligent {
@@ -70,7 +71,8 @@ struct Images {
   std::size_t cold_loads = 0;
   std::uint64_t scenery_revision = 0;
   Images(const Context &, ImageLoader);
-  Images(const Context &, ImageLoader, std::size_t decode_budget);
+  Images(const Context &, ImageLoader, std::size_t decode_budget,
+         std::size_t staging_cap = std::numeric_limits<std::size_t>::max());
   ~Images();
   void set_read_ahead(ImageLoader);
   void stage_upcoming(const Frame &);
@@ -113,20 +115,22 @@ private:
   struct Reader;
   std::unique_ptr<Reader> reader;
   // Keep speculative uploads separate from both demanded texture maps.
-  // Only the device thread accesses this FIFO or adopts a texture.
+  // The device thread owns both FIFOs and promotes files on demand.
   struct Staged {
     std::filesystem::path path;
     Texture texture;
     std::size_t bytes;
-    bool linear;
+    bool linear, retired;
   };
-  std::list<Staged> staged;
+  std::list<Staged> staged, recycled;
   std::unordered_map<std::filesystem::path, std::list<Staged>::iterator> staged_index;
-  std::size_t staged_bytes = 0;
+  std::size_t staged_bytes = 0, recycled_bytes = 0;
+  const std::size_t stage_limit;
   static constexpr std::size_t max_staged = 768;
   void clear_staged();
-  std::size_t stage_limit() const;
-  void stage(const std::filesystem::path &, Texture &&, std::size_t, bool linear);
+  bool make_room(std::size_t bytes, bool retired);
+  void stage(const std::filesystem::path &, Texture &&, std::size_t,
+             bool linear, bool retired = false);
   bool adopt(const std::filesystem::path &, bool linear);
   // File pixels can outlive a GPU upload, independently of either color space.
   // Only the device thread accesses this bounded least-recently-used cache.

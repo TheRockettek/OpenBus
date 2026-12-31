@@ -674,6 +674,13 @@ def test(game, build, out, desktop, berlin):
     for field in ("rail_models", "rail_substitutes", "draw_calls", "visible", "triangles"):
         require(rail[field] == rail_render[field], f"rail frame mismatch in {field}")
     _, gpu = capture("same-cab", "--camera", "cab", "--no-audio")
+    sequence = ("--camera", "cab", "--no-audio", "--frames", 12, "--autodrive")
+    last_trace, full_trace = out / "last.csv", out / "history.csv"
+    _, last = capture("last", *sequence, "--trace", last_trace, ticks=12)
+    capture("history", *sequence, "--trace", full_trace, "--render-every-frame",
+            ticks=12, rendered_frames=12)
+    require("rendered_frames" not in last and last_trace.read_bytes() == full_trace.read_bytes(),
+            "hidden presentation changed the simulation or the default diagnostics")
     for field in ("visible", "culled", "mirrors", "triangles", "draw_calls", "mirror_triangles",
                   "service_models", "vehicle_substitute", "vehicle_body", "interactions"):
         require(cpu[field] == gpu[field], f"planner and GPU disagree on {field}")

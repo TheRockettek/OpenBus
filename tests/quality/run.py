@@ -113,13 +113,17 @@ def selected(args, key):
         cases = manifest[key]
         if key == "ride":
             cases = list(driving_checks.ride_cases(cases))
-        if key == "driving":
+        if key in ("driving", "streaming"):
             # Reuse the exact installed vehicle, livery and departure in
             # the capture manifest. Save resolved arguments in each run.
             maps = {case["id"]: case["args"] for case in manifest["maps"]}
-            for case in cases:
+            for case in manifest["driving"]:
                 if "map_case" in case:
                     case["args"] = [a for a in maps[case["map_case"]] if a != "--no-ui"] + case["args"]
+            if key == "streaming":
+                drives = {case["id"]: case["args"] for case in manifest["driving"]}
+                for case in cases:
+                    case["args"] = [*drives[case["drive_case"]], "--render-every-frame"]
     if args.case:
         names = {case["id"] for case in cases if any(re.search(pattern, case["id"]) for pattern in args.case)}
         if key == "ride":
@@ -332,6 +336,24 @@ def driving_flags():
             "--cars", "100", "--walkers", "100"]
 
 
+def frame_budgets(samples):
+    """Count host frames above each time budget and consecutive overruns."""
+    durations = [float(row["frame_ms"]) for row in samples]
+    budgets = {}
+    for hz in (60, 120, 240):
+        limit = 1000 / hz
+        count = longest = consecutive = 0
+        for duration in durations:
+            if duration > limit:
+                count += 1
+                consecutive += 1
+                longest = max(longest, consecutive)
+            else:
+                consecutive = 0
+        budgets[str(hz)] = {"over": count, "longest_run": longest}
+    return budgets
+
+
 def sample_summary(samples, driving=False, audio=False):
     """Report the GPU and its corresponding host samples without shifting late queries."""
     check(samples, "Empty benchmark")
@@ -377,6 +399,7 @@ def sample_summary(samples, driving=False, audio=False):
         consecutive = consecutive + 1 if float(row["frame_ms"]) >= 1 else 0
         longest = max(longest, consecutive)
     result["longest_run_at_least_1ms"] = longest
+    result["frame_budgets"] = frame_budgets(samples)
     stages = ("simulation_ms", "scene_ms", "audio_ms", "ui_ms", "render_ms", "present_ms")
     result["slowest_frames"] = []
     for ordinal, row in heapq.nlargest(5, enumerate(samples, 1), key=lambda item: float(item[1]["frame_ms"])):
@@ -416,11 +439,23 @@ def sample_summary(samples, driving=False, audio=False):
     return result
 
 
+def check_streaming(log, trace, frames):
+    """Ensure a final image followed the entire requested sequence."""
+    rendered = re.search(r"^rendered_frames=(\d+)$", log, re.MULTILINE)
+    check(rendered and int(rendered[1]) == frames, "Missing intermediate renders")
+    with trace.open(encoding="utf-8", newline="") as stream:
+        count = 0
+        for count, row in enumerate(csv.DictReader(stream), 1):
+            check(int(row["tick"]) == count - 1, f"Unexpected simulation tick at row {count}")
+        check(count == frames, "Wrong number of simulation ticks")
+    return {"rendered_frames": frames, "trace_sha256": digest(trace)}
+
+
 def run_cases(args, cases, output, benchmark=False):
     output.mkdir(parents=True, exist_ok=False)
     env = environment(output, args.renderer)
     driving = benchmark and args.suite == "driving"
-    reference_flags = (driving_flags() if driving else
+    reference_flags = (driving_flags() if driving or args.suite == "streaming" else
                        reference_render_flags(required([args.binary, "--help"], env=env).stdout))
     optimization_flags = map_optimization_flags(args.map_optimizations)
     lod_quality = getattr(args, "scenery_lod", 0)
@@ -454,6 +489,8 @@ def run_cases(args, cases, output, benchmark=False):
             command += ["--hidden", "--frames", case.get("frames", 2),
                         "--capture", output / (name + ".png"),
                         "--scene-report", output / (name + ".json")]
+            if args.suite == "streaming":
+                command += ["--trace", output / (name + ".csv")]
         try:
             result = execute(command, env=env, timeout=args.timeout)
             log = result.stdout + "\n" + result.stderr
@@ -480,6 +517,8 @@ def run_cases(args, cases, output, benchmark=False):
                 row.update(throughput(log))
             else:
                 row["scene_sha256"] = digest(output / (name + ".json"))
+                if args.suite == "streaming":
+                    row.update(check_streaming(log, output / (name + ".csv"), case["frames"]))
                 if "ride" in case:
                     row["wheels"] = driving_checks.wheel_metrics(case, read_json(output / (name + ".json")))
                 if "--capture-initial" in case["args"]:
@@ -529,6 +568,8 @@ def compare(args, cases):
         raise ValueError("Baseline capture size or content root differs")
     if metadata["renderer"] != args.renderer and not args.allow_device_change:
         raise ValueError("Baseline renderer differs")
+    if args.suite == "streaming":
+        check(metadata.get("reference_flags") == driving_flags(), "Driving flags differ from baseline")
     by_id = {case["id"]: case for case in metadata["cases"]}
     for case in cases:
         if by_id.get(case["id"]) != case:
@@ -548,6 +589,9 @@ def compare(args, cases):
             row["workload"] = logged["workload"]
         if "scene_sha256" in row:
             check(digest(baseline / (name + ".json")) == row["scene_sha256"], f"Baseline scene changed: {name}")
+        if args.suite == "streaming":
+            check(row.get("rendered_frames") == case["frames"], f"Baseline render count differs: {name}")
+            check(digest(baseline / (name + ".csv")) == row["trace_sha256"], f"Baseline trace changed: {name}")
     paired = any("control" in case for case in cases)
     if paired:
         check(metadata.get("content_signature") == content_signature(args.game_dir), "Installed asset inventory differs")
@@ -576,6 +620,10 @@ def compare(args, cases):
                    "scene_counts_match": previous["workload"] == current["workload"]}
         if not args.allow_device_change:
             check(details["device_match"], f"Graphics device differs: {name}")
+        if args.suite == "streaming":
+            details["trace_match"] = previous["trace_sha256"] == current["trace_sha256"]
+            details["scene_match"] = previous["scene_sha256"] == current["scene_sha256"]
+            passed = passed and details["trace_match"] and details["scene_match"]
         if paired:
             keys = ("layer_source", "layer_kept", "visible", "culled", "opaque", "transparent", "triangles")
             details["scene_counts_match"] &= all(previous[k] == current[k] for k in keys)
@@ -676,7 +724,8 @@ def benchmark_compare(args):
             if digest(directory / (name + ".csv")) != row["sha256"]:
                 raise ValueError(f"Benchmark CSV changed: {name}")
             # Reconstruct newer measures without modifying an older baseline.
-            if "after_simulation_ms" not in row or "before_present_ms" not in row:
+            if ("after_simulation_ms" not in row or "before_present_ms" not in row
+                    or "frame_budgets" not in row or "max" not in row.get("frame_ms", {})):
                 with (directory / (name + ".csv")).open(encoding="utf-8", newline="") as stream:
                     row.update(sample_summary(list(csv.DictReader(stream))))
             if "throughput_fps" not in row:
@@ -695,7 +744,7 @@ def benchmark_compare(args):
             if field not in old or field not in new:
                 continue
             timings[field] = {}
-            for statistic in ("median", "p95", "p99"):
+            for statistic in ("median", "p95", "p99", "max"):
                 if statistic not in old[field] or statistic not in new[field]:
                     continue
                 a, b = old[field][statistic], new[field][statistic]
@@ -704,7 +753,8 @@ def benchmark_compare(args):
         ratio = timings["frame_ms"]["p95"]["percent_change"]
         a, b = old["throughput_fps"], new["throughput_fps"]
         timings["throughput_fps"] = {"baseline": a, "candidate": b, "percent_change": 100 * (b-a)/a}
-        for key in ("frames_under_1ms", "after_simulation_under_1ms", "longest_run_at_least_1ms"):
+        for key in ("frames_under_1ms", "after_simulation_under_1ms",
+                    "longest_run_at_least_1ms", "frame_budgets"):
             timings[key] = {"baseline": old[key], "candidate": new[key]}
         passed = counts.returncode == 0 and ratio is not None and ratio <= args.max_regression
         comparisons.append({"id": name, "pass": passed, "counts_match": counts.returncode == 0,
@@ -754,7 +804,8 @@ def main():
         p.add_argument("--situation-dir", type=Path,
                        help="Use saved situations from this directory inside the game root")
         if mode != "benchmark":
-            p.add_argument("--suite", choices=("visual", "extended", "views", "maps", "ride"), default="visual")
+            p.add_argument("--suite", choices=("visual", "extended", "views", "maps", "ride", "streaming"),
+                           default="visual")
         else:
             p.add_argument("--suite", choices=("benchmark", "driving"), default="benchmark")
         p.add_argument("--map-optimizations", choices=("off", "cpu", "all"), default="off",
@@ -777,7 +828,7 @@ def main():
     if args.mode == "benchmark" and not 1 <= args.timeout <= 300:
         parser.error("Per-run benchmark timeout must be between 1 and 300 seconds")
     if args.mode == "compare":
-        strict = args.suite in ("views", "ride")
+        strict = args.suite in ("views", "ride", "streaming")
         for name, default in (("pixel_delta", 8), ("changed_fraction", .005), ("mean_delta", .25)):
             if getattr(args, name) is None:
                 setattr(args, name, 0 if strict else default)

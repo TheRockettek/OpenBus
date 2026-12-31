@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstring>
 #include <exception>
+#include <iomanip>
 #include <iostream>
 #include <new>
 #include <semaphore>
@@ -214,6 +215,8 @@ struct Images::Reader {
   const ImageLoader load;
   std::array<Request, 4> batch;
   std::size_t count{}, draw{}, part{}, channel{}, mirrors{};
+  std::size_t turn_budget{};
+  bool peripheral{};
   std::vector<Frustum> views;
   std::unordered_set<std::filesystem::path> seen;
   std::shared_ptr<const Frame::StaticPrefix> prefix;
@@ -268,27 +271,54 @@ void Images::set_read_ahead(ImageLoader loader) {
 void Images::clear_staged() {
   staged_index.clear();
   staged.clear();
-  staged_bytes = 0;
+  recycled.clear();
+  staged_bytes = recycled_bytes = 0;
 }
 
-std::size_t Images::stage_limit() const {
+namespace {
+std::size_t staging_budget(const Context &gpu) {
   // A host-visible device heap (including resizable BAR) is counted as
   // unified by the Vulkan provider, even on discrete adapters.
   const auto &adapter = gpu.device->GetAdapterInfo();
   const auto local = adapter.Memory.LocalMemory + adapter.Memory.UnifiedMemory;
   return staging_budget(local, adapter.Type == ADAPTER_TYPE_DISCRETE);
 }
+} // namespace
+
+// Keep upcoming uploads ahead of recycled files. A recently retired
+// texture may replace an older retiree in the same spare space.
+bool Images::make_room(std::size_t bytes, bool retired) {
+  if (bytes > stage_limit ||
+      (retired && staged_bytes - recycled_bytes > stage_limit - bytes))
+    return false;
+  while (staged_bytes > stage_limit - bytes ||
+         staged_index.size() >= max_staged) {
+    if (retired && recycled.empty())
+      return false;
+    auto &queue = recycled.empty() ? staged : recycled;
+    const auto &old = queue.front();
+    staged_index.erase(old.path);
+    staged_bytes -= old.bytes;
+    if (old.retired)
+      recycled_bytes -= old.bytes;
+    queue.pop_front();
+  }
+  return true;
+}
 
 void Images::stage(const std::filesystem::path &path, Texture &&texture,
-                   std::size_t bytes, bool linear) {
-  staged.push_back({path, std::move(texture), bytes, linear});
+                   std::size_t bytes, bool linear, bool retired) {
+  auto &queue = retired ? recycled : staged;
+  queue.push_back({path, std::move(texture), bytes, linear, retired});
   try {
-    staged_index.emplace(path, std::prev(staged.end()));
+    staged_index.emplace(path, std::prev(queue.end()));
   } catch (...) {
-    staged.pop_back();
+    queue.pop_back();
     throw;
   }
   staged_bytes += bytes;
+  if (retired)
+    recycled_bytes += bytes;
 }
 
 namespace {
@@ -308,7 +338,6 @@ std::size_t texture_bytes(unsigned width, unsigned height, bool mips) {
 void Images::stage_upcoming(const Frame &f) {
   if (!parallel_loading || !load || !stable_files(f) || f.upcoming.empty())
     return;
-  const auto limit = stage_limit();
   for (const auto &[path, pixels, linear] :
        std::span(f.upcoming)
            .first(std::min<std::size_t>(2, f.upcoming.size()))) {
@@ -320,21 +349,17 @@ void Images::stage_upcoming(const Frame &f) {
       const auto bytes =
           texture_bytes(static_cast<unsigned>(pixels->width),
                         static_cast<unsigned>(pixels->height), mipmaps);
-      if (bytes > limit)
+      if (!make_room(bytes, false))
         continue;
-      while (staged_bytes > limit - bytes || staged.size() >= max_staged) {
-        staged_index.erase(staged.front().path);
-        staged_bytes -= staged.front().bytes;
-        staged.pop_front();
-      }
       Texture texture;
       texture.upload(gpu, *pixels, linear, mipmaps);
       stage(path, std::move(texture), bytes, linear);
       static const bool report = SDL_getenv("OPENBUS_VULKAN_STATS") != nullptr;
       if (report)
         std::clog << "Vulkan upcoming frame=" << frame << " bytes=" << bytes
-                  << " staged=" << staged_bytes << " limit=" << limit
-                  << " file=" << path.filename() << '\n';
+                  << " staged=" << staged_bytes << " limit=" << stage_limit
+                  << " file=" << std::quoted(platform::utf8(path.filename()))
+                  << '\n';
     } catch (const std::exception &) {
       // Ordinary demand loading owns all diagnostics and fallback behavior.
     }
@@ -342,7 +367,7 @@ void Images::stage_upcoming(const Frame &f) {
 }
 
 bool Images::adopt(const std::filesystem::path &path, bool linear) {
-  if (staged.empty())
+  if (staged_index.empty())
     return false;
   const auto found = staged_index.find(path);
   if (found == staged_index.end() || found->second->linear != linear)
@@ -353,7 +378,9 @@ bool Images::adopt(const std::filesystem::path &path, bool linear) {
   texture.file = true;
   texture.last = frame;
   staged_bytes -= staged_file->bytes;
-  staged.erase(staged_file);
+  if (staged_file->retired)
+    recycled_bytes -= staged_file->bytes;
+  (staged_file->retired ? recycled : staged).erase(staged_file);
   staged_index.erase(found);
   if (!linear && residency)
     residency(path, true);
@@ -370,12 +397,17 @@ bool Images::read_ahead(const Frame &f, const Planner &planner) {
     for (std::size_t i = 0; i < r.count; ++i) {
       const auto &request = r.batch[i];
       if (request.pixels) {
+        const auto bytes = request.pixels->rgba.size();
+        r.turn_budget -= std::min(r.turn_budget, bytes);
         remember_decode(request.path, request.pixels);
         static const bool report =
             SDL_getenv("OPENBUS_VULKAN_STATS") != nullptr;
         if (report)
           std::clog << "Vulkan ahead frame=" << frame
-                    << " file=" << request.path.filename() << '\n';
+                    << " side=" << r.peripheral << " bytes=" << bytes
+                    << " file="
+                    << std::quoted(platform::utf8(request.path.filename()))
+                    << '\n';
       }
       r.batch[i] = {};
     }
@@ -386,14 +418,19 @@ bool Images::read_ahead(const Frame &f, const Planner &planner) {
       prefix->count > f.draws.size())
     return false;
 
-  // Finish a sweep before reacting to travel or a turn. Restarting at
-  // every movement can indefinitely starve the last tiles of a large map.
+  // Finish the primary and mirror sweep before restarting on movement.
+  // Peripheral work can always yield to a fresh view.
   const auto delta = f.camera.position - r.center;
   const auto turn = f.camera.forward - r.forward;
   if (r.prefix != prefix ||
-      (r.draw == prefix->count &&
+      ((r.peripheral || r.draw == prefix->count) &&
        (dot(delta, delta) > 24 * 24 || dot(turn, turn) > .035f ||
         r.mirrors != f.mirrors.size()))) {
+    // Charge all successful speculative reads against one allowance per
+    // prefix. Repeated turns must not continually refill a busy cache.
+    if (r.prefix != prefix)
+      r.turn_budget = (decode_budget / 4) * 3;
+    r.peripheral = false;
     r.prefix = prefix;
     r.center = f.camera.position;
     r.forward = f.camera.forward;
@@ -401,6 +438,12 @@ bool Images::read_ahead(const Frame &f, const Planner &planner) {
     r.draw = r.part = r.channel = 0;
     r.seen.clear();
   }
+  if (r.draw == prefix->count && !r.peripheral && r.turn_budget) {
+    r.peripheral = true;
+    r.draw = 0;
+  }
+  if (r.peripheral && !r.turn_budget)
+    r.draw = prefix->count;
   if (r.draw == prefix->count && f.upcoming.empty())
     return false;
   const bool reserved =
@@ -422,28 +465,41 @@ bool Images::read_ahead(const Frame &f, const Planner &planner) {
   // Reserve half the batch for the static sweep so even many moving
   // vehicles cannot starve distant scenery. The loader only borrows paths
   // copied into its own batch and never publishes a failed read.
-  const auto hints =
-      r.draw == prefix->count ? r.batch.size() : r.batch.size() / 2;
+  const auto hints = r.peripheral || r.draw == prefix->count
+                         ? r.batch.size()
+                         : r.batch.size() / 2;
   for (const auto &hint : f.upcoming) {
     if (r.count == hints)
       break;
     if (!hint.pixels)
       request(hint.file, hint.linear);
   }
-  if (r.draw < prefix->count) {
+  if (r.draw < prefix->count && !r.peripheral) {
     r.views.clear();
     r.views.emplace_back(f.camera);
     for (const auto &mirror : f.mirrors)
       r.views.emplace_back(mirror.camera);
   }
+  const auto in_range = [&](const Bounds &bound) {
+    constexpr float margin = 180.f;
+    if (r.peripheral) {
+      // Anticipate either exit at a junction. Cap the forward hemisphere
+      // independently of extended viewing distances on large maps.
+      const auto offset = bound.center - f.camera.position;
+      const float range =
+          std::min(900.f, f.camera.far_plane + margin) + bound.radius;
+      return dot(offset, offset) <= range * range &&
+             dot(offset, f.camera.forward) >= -bound.radius;
+    }
+    return std::ranges::any_of(r.views, [&](const auto &view) {
+      return view.visible(bound.center, bound.radius + margin);
+    });
+  };
   for (int budget = 256;
        budget > 0 && r.draw < prefix->count && r.count < r.batch.size();) {
     const auto &draw = f.draws[r.draw];
-    const auto bound = planner.draw_bounds(r.draw);
     --budget;
-    if (std::ranges::any_of(r.views, [&](const auto &view) {
-          return view.visible(bound.center, bound.radius + 180.f);
-        })) {
+    if (in_range(planner.draw_bounds(r.draw))) {
       const auto &parts = draw.mesh->parts;
       while (r.part < parts.size() && budget > 0 && r.count < r.batch.size()) {
         --budget;
@@ -474,14 +530,17 @@ bool Images::read_ahead(const Frame &f, const Planner &planner) {
   }
   if (r.count)
     r.start.release();
-  return r.count || r.draw < prefix->count;
+  return r.count || r.draw < prefix->count ||
+         (!r.peripheral && r.turn_budget && prefix->count);
 }
 
 Images::Images(const Context &context, ImageLoader loader)
     : Images(context, std::move(loader), image_budget(SDL_GetSystemRAM())) {}
 
-Images::Images(const Context &context, ImageLoader loader, std::size_t budget)
+Images::Images(const Context &context, ImageLoader loader, std::size_t budget,
+               std::size_t staging_cap)
     : gpu(context), samplers(gpu), load(std::move(loader)),
+      stage_limit(std::min(staging_cap, staging_budget(context))),
       decode_budget(budget) {
   white.upload(gpu, {1, 1, {255, 255, 255, 255}}, false, false);
 }
@@ -613,7 +672,8 @@ void Images::load_file(Texture &t, const std::filesystem::path &path,
                 << " upload_us="
                 << std::chrono::duration_cast<Us>(end - decoded).count()
                 << " pixels=" << img->width << 'x' << img->height
-                << " file=" << path.filename() << '\n';
+                << " file=" << std::quoted(platform::utf8(path.filename()))
+                << '\n';
     }
   } catch (const std::exception &ex) {
     if (++errors <= 12)
@@ -835,7 +895,8 @@ void Images::prefetch(const Frame &f, const Plan &plan) {
                 << " decode_us=" << slot.decode_time.count() << " upload_us="
                 << std::chrono::duration_cast<Us>(end - decoded).count()
                 << " pixels=" << slot.image->width << 'x' << slot.image->height
-                << " file=" << request.path.filename() << '\n';
+                << " file="
+                << std::quoted(platform::utf8(request.path.filename())) << '\n';
     }
     slot.image.reset();
     if (i + width < requests.size())
@@ -899,7 +960,6 @@ void Images::sweep(const Frame *f) {
   if (frame % 60 == 0) {
     for (auto &index : *files)
       index.fill({});
-    const auto limit = stage_limit();
     for (auto *textures : {&cache, &linear_cache}) {
       const auto initial = textures->size();
       for (auto it = textures->begin(); it != textures->end();) {
@@ -914,14 +974,13 @@ void Images::sweep(const Frame *f) {
             residency(path, false);
           // A turn can bring a retired image back into view. Recycle it
           // only in spare staging space, never displacing an upcoming file.
-          if (parallel_loading && residency && staged.size() < max_staged &&
-              !staged_index.contains(path)) {
+          if (parallel_loading && residency && !staged_index.contains(path)) {
             const auto &desc = texture.image->GetDesc();
             const auto bytes =
                 texture_bytes(desc.Width, desc.Height, desc.MipLevels > 1);
-            if (bytes <= limit - staged_bytes) {
+            if (make_room(bytes, true)) {
               try {
-                stage(path, std::move(texture), bytes, linear);
+                stage(path, std::move(texture), bytes, linear, true);
               } catch (const std::bad_alloc &) {
                 // Eviction can still proceed without a spare cache entry.
               }

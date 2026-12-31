@@ -166,6 +166,7 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--trace",
         "--capture",
         "--capture-initial",
+        "--render-every-frame",
         "--camera",
         "--look-at",
         "--benchmark",
@@ -958,6 +959,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.inspect_frame = o.headless = true;
     else if (k == "--hidden")
       o.hidden = true;
+    else if (k == "--render-every-frame")
+      o.render_every_frame = true;
     else if (k == "--demo")
       o.demo = true;
     else if (k == "--mouse-drive")
@@ -1250,6 +1253,9 @@ Options Options::parse(std::span<const std::string_view> args) {
         "input diagnostics are separate from a desktop session");
   if (o.headless && !o.capture.empty())
     throw std::invalid_argument("capture requires graphics, use --hidden");
+  if (o.render_every_frame && (!o.hidden || o.headless || o.benchmark.samples))
+    throw std::invalid_argument(
+        "--render-every-frame requires a non-benchmark --hidden run");
   if (o.capture_initial &&
       (o.capture.empty() || (o.explicit_frames && o.frames != 1)))
     throw std::invalid_argument(
@@ -1749,6 +1755,7 @@ Testing
   --hide LAYER[,LAYER...]    Hide geometry or effects before render planning
   --scene-report FILE.json   Write a structured report of the final frame
   --hidden                   Render with a hidden window, 1 tick by default
+  --render-every-frame       Draw every hidden frame before the final capture
   --frames N                 Exact 20 ms ticks, exit after N
   --capture OUT.png          Write last render, implies 1 tick unless --frames
   --capture-initial          Capture the loaded scene before advancing simulation

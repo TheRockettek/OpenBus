@@ -1636,9 +1636,103 @@ void addressing(Device& device) {
     check(pixel(device.capture(),240,150,1)<20,"ground-map daylight suppression");
 }
 
+void staging_pressure(const diligent::Context& gpu) {
+    for(const bool another_upload:{false,true}) {
+        // Two one-pixel slots. Disable the CPU cache so a missing GPU
+        // texture always reaches the loader.
+        int loads=0;
+        diligent::Images files(gpu,[&](const auto&) {++loads;return solid(80,40,20);},0,8);
+        files.parallel_loading=true;
+        files.residency=[](const auto&,bool){};
+        Frame f;
+        files.sweep(&f);
+        f.upcoming={{"next",solid(40,80,120)}};
+        files.stage_upcoming(f);
+        for(const auto* file:{"old","recent"}) {
+            files.get(f,file,true);
+            files.frame+=359-files.frame%360;
+            files.sweep(&f);
+            check(files.size()==0,"recycled files leave demanded residency on schedule");
+        }
+        if(another_upload) {
+            f.upcoming={{"later",solid(60,40,20)}};
+            files.stage_upcoming(f);
+            files.get(f,"later");
+        }
+        files.get(f,"next");
+        check(loads==2,"upcoming uploads have priority over both retired files");
+        files.get(f,"recent",true);
+        check(loads==(another_upload?3:2),"newest retiree uses only spare staging space");
+        files.get(f,"old",true);
+        check(loads==(another_upload?4:3),"oldest retired file yields its slot first");
+    }
+}
+
+void turn_reads(const diligent::Context& gpu) {
+    Frame f;
+    f.width=480; f.height=300;
+    const auto add=[&](const char* name,Point3 offset) {
+        auto& draw=f.draws.emplace_back();
+        draw.mesh=rectangle(name);
+        draw.world=Mat4::translation(offset);
+    };
+    add("side",{500,0,0});
+    add("behind",{600,0,-120});
+    add("distant",{1200,0,0});
+    add("ahead",{0,0,100});
+    add("rear",{0,0,-500});
+    Camera rear=f.camera;
+    rear.forward={0,0,-1};
+    f.mirrors.push_back({":mirror/rear",rear,128,128});
+    f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),f.draws.size());
+    Planner planner;
+    planner.prepare(f);
+    for(const bool small:{false,true}) {
+        std::vector<std::filesystem::path> reads;
+        int loads=0;
+        diligent::Images files(gpu,[&](const auto&) {++loads;return solid(80,40,20);},small?8:64);
+        files.set_read_ahead([&](const auto& path) {
+            reads.push_back(path);
+            return solid(10,20,30);
+        });
+        const auto sweep=[&] {
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+            while(files.read_ahead(f,planner)) {
+                check(std::chrono::steady_clock::now()<deadline,"read-ahead sweep completes");
+                std::this_thread::yield();
+            }
+        };
+        sweep();
+        std::vector<std::filesystem::path> expected{"ahead","rear"};
+        if(!small) expected.emplace_back("side");
+        check(reads==expected && files.size()==0,
+              "primary and mirror reads precede bounded side reads at a junction");
+        if(small) {
+            // Moving over 24 m triggers another sweep of the same prefix.
+            // Its two primary reads are warm and the side allowance is spent.
+            f.camera.position.x+=25;
+            planner.prepare(f);
+            sweep();
+            check(reads==expected,"moving within a prefix cannot renew the turn allowance");
+        }
+        files.get(f,"ahead");
+        files.get(f,"rear");
+        files.get(f,"side");
+        check(loads==(small?1:0),"side read yields to cache pressure and falls back on demand");
+        if(small) {
+            f.upcoming={{"approaching",{}}};
+            sweep();
+            expected.emplace_back("approaching");
+            check(reads==expected,"exhausted turn allowance still admits explicit hints");
+        }
+    }
+}
+
 void resources(SDL_Window* window) {
     diligent::Context gpu(window,false);
     texture_buffers(gpu);
+    staging_pressure(gpu);
+    turn_reads(gpu);
     {
         diligent::Images textures(gpu,[](const auto&){return solid(90,120,160);});
         Frame empty;
@@ -1778,7 +1872,7 @@ void resources(SDL_Window* window) {
         for(auto file:{"upcoming","generated",":mirror/0","upcoming","retry","far","dynamic"}) {
             auto& draw=f.draws.emplace_back();
             draw.mesh=rectangle(file);
-            draw.world=Mat4::translation({draw.material(0).texture=="far"?500.f:15.f,0,0});
+            draw.world=Mat4::translation({draw.material(0).texture=="far"?1200.f:15.f,0,0});
         }
         f.images["generated"]=solid(70,80,90);
         f.static_prefix=std::make_shared<const Frame::StaticPrefix>(&f,f.draws.data(),6);

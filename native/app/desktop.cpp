@@ -1313,6 +1313,7 @@ int desktop(Options options) {
     });
     run.report(ride->sim.content);
   } else if (options.frames > 0) {
+    int rendered = 0;
     for (int i = 0; i < options.frames; ++i) {
       [[maybe_unused]] trace::FrameScope trace_frame;
       const auto start_ns = options.frame_chart ? SDL_GetTicksNS() : 0;
@@ -1330,10 +1331,16 @@ int desktop(Options options) {
           break;
       }
       const bool final = i == options.frames - 1;
-      // Explicit interval captures need the preceding rendered frames too.
-      if (final || !options.hidden || options.frame_chart)
+      // Exercise mirror cadence, streaming and temporal history without
+      // including a live timing chart in a repeatable capture.
+      if (final || !options.hidden || options.frame_chart ||
+          options.render_every_frame) {
         ride->render_frame(*device, final, nullptr, 1, start_ns);
+        ++rendered;
+      }
     }
+    if (options.render_every_frame)
+      std::cout << "rendered_frames=" << rendered << '\n';
   } else {
     ride->render_frame(*device, false);
     std::unique_ptr<vehicle::wheel::Adapter> wheel;

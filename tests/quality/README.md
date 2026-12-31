@@ -87,6 +87,23 @@ Each capture records the final PNG, scene report, command log, graphics device, 
 
 An extended suite asserts live onboard passenger, scheduled service, train and traffic counts, and adds a water view. Capture and compare it with --suite extended and distinct output/baseline directories. The standard suite and extended suite have separate immutable manifests.
 
+### Check a drive with the rendering history intact
+
+Use `--suite streaming` to catch regressions after a turn, tile change or texture eviction. Both executables need `--render-every-frame`. Keep the same content, adapter, driver, resolution and submission path. Set `REFERENCE` and `CANDIDATE` to the two desktop executable paths.
+
+```sh
+python3 -O tests/quality/run.py baseline --suite streaming --binary "$REFERENCE" \
+  --game-dir "$OPENBUS_DIR" --renderer hardware --size 1280x720 --case '^kowloon-' \
+  --output local-baselines/streaming-1
+python3 -O tests/quality/run.py compare --suite streaming --binary "$CANDIDATE" \
+  --game-dir "$OPENBUS_DIR" --renderer hardware --size 1280x720 --case '^kowloon-' \
+  --baseline local-baselines/streaming-1 --output build/quality/streaming-1
+```
+
+Drop both case filters to include Berlin, Porto, London and Grundorf. Each checkpoint starts a fresh drive with the driving display and one tick per render. Most cases use staggered mirrors. `kowloon-both` updates both views every frame. Separate checkpoints cover temporal AA, wet glass, cascaded shadows, snow and auto exposure.
+
+The suite verifies the render count and consecutive ticks, then compares the final image, draw workload, scene report and full tick trace. Pixel tolerances default to zero. Inspect `report.html` for differences. Use the separate driving benchmark for timings.
+
 ### Overlay and driving responses
 
 Use the same desktop build, GPU and installed content for both passes. The overlay cases use the synthetic [overlay profile](overlay.omsp). The ride cases require Berlin-Spandau with the D92, Grundorf with the default bus and MAN GN92, and Grande Porto 2022 with the Caetano e.CityGold. Select `--case '^(berlin|grundorf)'` in both ride commands if Porto is unavailable.
@@ -165,7 +182,7 @@ python3 tests/quality/run.py benchmark-compare --binary build/dev-desktop/omsi-n
 python3 tests/quality/run.py benchmark --suite driving --binary build/dev-desktop/omsi-native --game-dir "$OPENBUS_DIR" --renderer hardware --size 1366x768 --warmup 48 --samples 600 --timeout 265 --output build/quality/drive-1
 ```
 
-Repeat into another directory and use `benchmark-compare` as above. The 22 cases include five cab views with driving aids (`--case 'ui$'`) and five interpolated 120 Hz drives with baked roads and SDL dummy audio (`--case 'audio$'`). The extra Kowloon cases cover both mirrors every frame, stationary rendering, four simulation ticks per frame, top-down baked roads, 120 Hz without audio, a 1 km scenery range with separate 350 m mirror and opaque wall variants, perspective buildings, ImGui diagnostics, Adaptive traffic and display-free planning with 500 cars and 500 pedestrians requested. Use `--case` to select installed maps. Each process has its own timeout up to 300 seconds. Keep the binary, driver, renderer, affinity, seed, range, mirror schedule and sample counts identifiable.
+Repeat into another directory and use `benchmark-compare` as above. The driving cases include five cab views with driving aids (`--case 'ui$'`) and five interpolated 120 Hz drives with baked roads and SDL dummy audio (`--case 'audio$'`). The extra Kowloon cases cover both mirrors every frame, stationary rendering, four simulation ticks per frame, top-down baked roads, 120 Hz without audio, a 1 km scenery range with separate 350 m mirror and opaque wall variants, perspective buildings, ImGui diagnostics, Adaptive traffic and display-free planning with 500 cars and 500 pedestrians requested. Use `--case` to select installed maps. Each process has its own timeout up to 300 seconds. Keep the binary, driver, renderer, affinity, seed, range, mirror schedule and sample counts identifiable.
 
 For map comparisons use the same cases with `--map-optimizations off`, `cpu` and `all` in separate output directories. The CPU configuration enables seven options. All adds GPU draw assembly. Use `OPENBUS_VULKAN_INTEGRATED=1` with the hardware renderer for an integrated GPU run. Compare against the same adapter with the same mesh mode and verify the reported device. Leave Vulkan statistics unset during timings.
 
@@ -178,6 +195,8 @@ The optional graphics effect cases in the driving suite select HDR/bloom/atmosph
 The normal reference advances one tick per frame with staggered mirrors every two frames, a 500 m range, 60 Hz player scripts, 100 cars and 100 pedestrians. `--benchmark-hz 120` advances the virtual clock at 120 presentations per second and interpolates between 50 Hz simulation states. It does not sleep. Travel at four ticks per frame with 1,530 samples after 20 warmup frames crosses the first major scenery changes on Kowloon.
 
 Read `frame_ms` for total host time, `graphics_ms` for GPU timing and `paired_frame_ms` for the host frames with available GPU results. `after_simulation_ms` subtracts simulation on each measured row, including scene construction, UI, audio when enabled, rendering and presentation in the remainder. Do not add overlapping GPU and CPU times. Review median, p95, p99, consecutive frames at or above 1 ms, worst frame identities and counts grouped by tick and mirror cadence in `results.json`. A sub-millisecond median alone is insufficient for sustained sub-millisecond delivery. Comparisons verify each CSV hash and reconstruct missing timing summaries for older references in memory.
+
+`frame_budgets` reports how often total host time exceeded 1000 / Hz milliseconds at 60, 120 and 240 Hz. Look at `over` for the count and `longest_run` for the longest uninterrupted stretch. For example, a ten-frame hitch in a long sequence can sit above p99. The comparison includes the maximum for each timed stage. These diagnostics leave the workload and p95 gates unchanged.
 
 When the CSV includes presentation timings, `before_present_ms` reports host time through rendering. `paired_before_present_ms` limits that distribution to the frames with GPU measurements. `scene_to_submit_ms` also removes the simulation stage, leaving scene preparation, audio, UI and rendering. These measures isolate the cost of a long present call. Other host stages can still include GPU waits. Keep the full frame and synchronized throughput for acceptance.
 

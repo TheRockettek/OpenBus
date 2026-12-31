@@ -1122,11 +1122,19 @@ struct Traffic::Data {
     publish();
   }
 
-  Index preview(const Moving &move, std::span<Mat4> poses,
-                float spacing) const {
+  // Visit in route order. A signal or the end of the route shortens the
+  // preview. A rejected pose invalidates the entire clearance test, even
+  // when several earlier samples were clear.
+  template <class Accept>
+  Index visit_preview(const Moving &move, Index count, float spacing,
+                      Accept accept) const {
+    // The current pose is already published, including any sidestep.
+    if (!count || !accept(0, move.agent.transform))
+      return 0;
     float position = move.progress;
-    Index lane = move.lane, branch = 0;
-    for (Index i = 0; i < poses.size(); ++i) {
+    Index lane = move.lane, branch = 0, segment = move.segment;
+    for (Index i = 1; i < count; ++i) {
+      position += spacing;
       while (position > graph[lane].total()) {
         if (branch >= move.route.size())
           return i;
@@ -1135,11 +1143,21 @@ struct Traffic::Data {
           return i;
         position -= graph[lane].total();
         lane = next;
+        segment = 1;
       }
-      poses[i] = graph[lane].pose(position, move.sidestep);
-      position += spacing;
+      if (!accept(i, graph[lane].pose(position, move.sidestep, &segment)))
+        return 0;
     }
-    return poses.size();
+    return count;
+  }
+
+  bool clear_preview(const Moving &move, const Body &target, Index samples,
+                     Index required, float spacing, float padding) const {
+    const auto clear = [&](Index, const Mat4 &pose) {
+      return !Body(pose, move.agent.length, move.agent.width)
+                  .overlaps(target, padding);
+    };
+    return visit_preview(move, samples, spacing, clear) >= required;
   }
 
   // Cars yielding at a crossing stop before the swept area of the
@@ -1375,13 +1393,7 @@ struct Traffic::Data {
           // At a perpendicular crossing the stationary bumper and the
           // walker's tangent can overlap without intersecting either body.
           // Let the person clear the lane if their actual path is clear.
-          std::array<Mat4, 17> poses;
-          const auto count = preview(move, poses, .25f);
-          bool clear = count >= 3;
-          for (Index i = 0; i < count && clear; ++i)
-            clear = !Body(poses[i], agent.length, agent.width)
-                         .overlaps(target, .04f);
-          if (clear)
+          if (clear_preview(move, target, 17, 3, .25f, .04f))
             return;
           // If the bumper physically obstructs the path, step back
           // along the authored walk to let the stopped car clear.
@@ -1409,13 +1421,7 @@ struct Traffic::Data {
           // Converging tangents can put each stopped centre in
           // front of the other. Let the first vehicle proceed
           // only when its chosen arc clears the stationary one.
-          std::array<Mat4, 17> poses;
-          auto count = preview(move, poses, .5f);
-          bool clear = count >= 12;
-          for (Index i = 0; i < count && clear; ++i)
-            clear = !Body(poses[i], agent.length, agent.width)
-                         .overlaps(target, .04f);
-          if (clear)
+          if (clear_preview(move, target, 17, 12, .5f, .04f))
             return;
         }
         if (car && !other && gap < 1.5f &&
@@ -1424,13 +1430,7 @@ struct Traffic::Data {
           // other's tangent even though the lanes clear both
           // bodies. Check the actual arc before holding a car
           // inside the crossing. The final SAT still applies.
-          std::array<Mat4, 25> poses;
-          auto count = preview(move, poses, .5f);
-          bool clear = count >= 3;
-          for (Index i = 0; i < count && clear; ++i)
-            clear = !Body(poses[i], agent.length, agent.width)
-                         .overlaps(target, .08f);
-          if (clear)
+          if (clear_preview(move, target, 25, 3, .5f, .08f))
             return;
         }
         // A stopped car on a curved junction can appear to overlap a
@@ -1439,13 +1439,7 @@ struct Traffic::Data {
         if (car && move.stalled > 2 && gap < 1.5f &&
             ((other && other->agent.speed < .1f) ||
              (player && std::abs(bus_speed) < .1f))) {
-          std::array<Mat4, 25> poses;
-          const auto count = preview(move, poses, .5f);
-          bool clear = count >= 6;
-          for (Index i = 0; i < count && clear; ++i)
-            clear = !Body(poses[i], agent.length, agent.width)
-                         .overlaps(target, .08f);
-          if (clear)
+          if (clear_preview(move, target, 25, 6, .5f, .08f))
             return;
         }
         if (car && scheduled_bus && move.stalled > 5 && gap < .5f &&
@@ -1518,15 +1512,14 @@ struct Traffic::Data {
         if (dot(body.forward, part.forward) > .93f && std::abs(side) > 1.5f &&
             std::abs(side) < 4 &&
             std::abs(dot(delta, part.forward)) < part.half_length + 1) {
-          std::array<Mat4, 17> poses;
           const float lookahead = std::clamp(
               1 + agent.speed * agent.speed / (2 * brake), 1.5f, 8.f);
-          const auto count = preview(
-              move, std::span(poses).first(1 + Index(2 * lookahead)), .5f);
-          for (Index j = 1; j < count; ++j) {
-            const Body next(poses[j], agent.length, agent.width);
+          const auto clear = [&](Index j, const Mat4 &pose) {
+            if (!j)
+              return true;
+            const Body next(pose, agent.length, agent.width);
             if (side * dot(next.forward, part.right) >= -.08f)
-              continue;
+              return true;
             const float travel = float(j) * .5f;
             const auto proposed = next.centre - part.centre;
             const float along =
@@ -1538,10 +1531,11 @@ struct Traffic::Data {
                     part.half_length + next.extent(part.forward) + .6f ||
                 std::abs(dot(proposed, part.right)) >
                     part.half_width + next.extent(part.right) + .22f)
-              continue;
+              return true;
             constrain(travel - .65f);
-            break;
-          }
+            return false;
+          };
+          visit_preview(move, 1 + Index(2 * lookahead), .5f, clear);
         }
         // A scheduled service already previews crossing cars
         // itself. At a transverse encounter only one actor
@@ -1739,16 +1733,20 @@ struct Traffic::Data {
       const auto &lane = graph[move.lane];
       float ahead = lane.total() - move.progress;
       agent.blinker = lane.blinker;
-      auto forward = lane.tangent(move.progress);
+      // The pose stores the same 3D tangent, including its grade. Body's
+      // horizontal direction would change the threshold on sloped lanes.
+      const auto forward = agent.transform.vector({0, 0, 1});
       for (auto next_lane : move.route) {
         if (agent.blinker || ahead > 25)
           break;
         const auto &next_path = graph[next_lane];
         agent.blinker = next_path.blinker;
+        if (agent.blinker)
+          break;
         const auto turn =
             next_path.tangent(std::min(next_path.total(), 25.f - ahead));
         const float side = forward.z * turn.x - forward.x * turn.z;
-        if (!agent.blinker && std::abs(side) > .45f)
+        if (std::abs(side) > .45f)
           agent.blinker = side < 0 ? 1 : 2;
         ahead += next_path.total();
       }
@@ -2100,7 +2098,11 @@ Index Traffic::preview(Id id, std::span<Mat4> poses, float spacing) const {
     throw std::invalid_argument("invalid preview spacing");
   for (const auto &move : data->population)
     if (move.agent.id == id)
-      return data->preview(move, poses, spacing);
+      return data->visit_preview(move, poses.size(), spacing,
+                                 [&](Index i, const Mat4 &pose) {
+                                   poses[i] = pose;
+                                   return true;
+                                 });
   return 0;
 }
 void Traffic::set_buses(const std::vector<Agent> &buses) {

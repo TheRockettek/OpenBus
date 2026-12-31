@@ -235,6 +235,73 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("--gpu-commands", cpu)
         self.assertEqual(run.map_optimization_flags("all"), cpu + ["--gpu-commands"])
 
+    def test_streaming_uses_live_driving_workloads(self):
+        args = argparse.Namespace(case=[])
+        drives = {c["id"]: c["args"] for c in run.selected(args, "driving")}
+        cases = run.selected(args, "streaming")
+        self.assertEqual(len(cases), len({c["id"] for c in cases}))
+        for case in cases:
+            self.assertEqual(case["args"], drives[case["drive_case"]] + ["--render-every-frame"])
+            self.assertGreater(case["frames"], 360)
+            self.assertNotIn("--frame-chart", case["args"])
+            self.assertFalse(any(a.startswith("--benchmark") for a in case["args"]))
+
+    def test_streaming_requires_all_renders_and_ticks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            trace = Path(folder) / "trace.csv"
+            trace.write_text("tick,time_s\n0,0.02\n1,0.04\n", encoding="utf-8")
+            result = run.check_streaming("rendered_frames=2\n", trace, 2)
+            self.assertEqual(result, {"rendered_frames": 2, "trace_sha256": run.digest(trace)})
+            for short in ("", "rendered_frames=1"):
+                with self.assertRaisesRegex(RuntimeError, "intermediate"):
+                    run.check_streaming(short, trace, 2)
+            with self.assertRaisesRegex(RuntimeError, "number"):
+                run.check_streaming("rendered_frames=3", trace, 3)
+            trace.write_text("tick\n0\n2\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected"):
+                run.check_streaming("rendered_frames=2", trace, 2)
+
+    def test_streaming_rejects_invisible_changes(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is required for image comparison checks")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            before, after = root / "before", root / "after"
+            before.mkdir()
+            after.mkdir()
+            args = argparse.Namespace(baseline=before, output=after, game_dir=root, suite="streaming",
+                                      renderer="hardware", size="2x2", allow_device_change=False,
+                                      pixel_delta=0, changed_fraction=0, mean_delta=0)
+            cases = [{"id": "turn", "frames": 2}]
+            run.write_json(before / "manifest.json", dict(cases=cases, game_dir=str(root),
+                                                          renderer=args.renderer, size=args.size,
+                                                          reference_flags=run.driving_flags()))
+            (before / "complete").touch()
+            for directory in (before, after):
+                Image.new("RGB", (2, 2), "green").save(directory / "turn.png")
+            run.write_json(before / "turn.json", {"tick": 2})
+            trace = before / "turn.csv"
+            trace.write_text("tick\n0\n1\n", encoding="utf-8")
+            row = dict(id="turn", device="test", workload={"triangles": 1}, rendered_frames=2,
+                       sha256=run.digest(before / "turn.png"), scene_sha256=run.digest(before / "turn.json"),
+                       trace_sha256=run.digest(trace))
+            run.write_json(before / "results.json", [row])
+            with patch.object(run, "run_cases"):
+                run.write_json(after / "results.json", [row])
+                run.compare(args, cases)
+                for key in ("trace_sha256", "scene_sha256", "workload"):
+                    run.write_json(after / "results.json", [dict(row, **{key: "changed"})])
+                    with self.assertRaisesRegex(RuntimeError, "Visual regressions"):
+                        run.compare(args, cases)
+                with patch.object(run, "driving_flags", return_value=["--no-ui"]):
+                    with self.assertRaisesRegex(RuntimeError, "Driving flags differ"):
+                        run.compare(args, cases)
+                trace.write_text("tick\n0\n2\n", encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "Baseline trace changed"):
+                    run.compare(args, cases)
+
     def test_driving_scenarios_include_cab_and_live_mirrors(self):
         args = argparse.Namespace(case=[])
         cases = run.selected(args, "driving")
@@ -325,6 +392,19 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             run.sample_summary([dict(rows[0], simulation_ms="2.3")])
 
+    def test_host_frame_budgets(self):
+        # Include both sides of the 120 Hz boundary at CSV precision.
+        frames = (8.333333, 8.333334, 17, 18, 4, 9, 3, 20)
+        rows = [dict(frame_ms=str(t), simulation_ms=".1", scene_ms=".2",
+                     render_ms=".3", calls="1", triangles="2") for t in frames]
+        self.assertEqual(run.sample_summary(rows)["frame_budgets"], {
+            "60": {"over": 3, "longest_run": 2},
+            "120": {"over": 5, "longest_run": 3},
+            "240": {"over": 6, "longest_run": 4},
+        })
+        self.assertEqual(run.frame_budgets([{"frame_ms": 1000 / 120}])["120"],
+                         {"over": 0, "longest_run": 0})
+
     def test_synchronized_throughput(self):
         log = "benchmark_frames=3 synchronized=1 wall_ms=30.0 final_drain_ms=5 throughput_fps=100"
         self.assertEqual(run.throughput(log)["throughput_fps"], 100)
@@ -344,6 +424,9 @@ class RunnerTests(unittest.TestCase):
                 sample.write_text("frame_ms,simulation_ms,render_ms,scene_ms,calls,triangles,present_ms\n"
                                   f"{frame},.4,.2,.1,3,4,.1\n", encoding="utf-8")
                 row = dict(id="one", sha256=run.digest(sample), throughput_fps=100)
+                if directory == before:
+                    # Older summaries can have a distribution without the peak.
+                    row["frame_ms"] = {"median": 1.2, "p95": 1.2, "p99": 1.2}
                 run.write_json(directory / "manifest.json", {"cases": [{"id": "one"}]})
                 run.write_json(directory / "results.json", [row])
                 (directory / "complete").touch()
@@ -355,6 +438,9 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(timings["before_present_ms"]["p95"]["candidate"], .7)
             self.assertEqual(timings["scene_to_submit_ms"]["median"]["baseline"], .7)
             self.assertEqual(timings["frames_under_1ms"], {"baseline": 0, "candidate": 1})
+            self.assertEqual(timings["frame_ms"]["max"]["baseline"], 1.2)
+            self.assertEqual(timings["frame_budgets"]["baseline"]["120"],
+                             {"over": 0, "longest_run": 0})
             self.assertEqual(run.digest(before / "results.json"), original)
             (before / "one.csv").write_text("modified", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "CSV changed"):

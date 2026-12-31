@@ -107,6 +107,40 @@ struct Tester:Rig {
         ++sim.landscape.revision;
         const auto crossing=draw();
         check(lines(crossing)==lines(aids)+2,"road crossing the minimap retains both clipped strokes");
+        // A joined road and its individual segments must project identically,
+        // even when one shared endpoint is behind the perspective camera.
+        const auto offset=[&](float x,float z) {
+            return origin+sim.state().transform().vector({x,0,z});
+        };
+        const std::array bend{offset(-300,20),offset(-24,12),offset(3,6),
+                              offset(20,-130),offset(42,15),offset(300,25)};
+        const auto strokes=[](const auto& frame) {
+            std::vector<render::Overlay::Item> result;
+            for(const auto& item:frame.ui.items)
+                if(item.kind==render::Overlay::Kind::Line) result.push_back(item);
+            return result;
+        };
+        for(const bool tilted:{false,true}) {
+            sim.options.minimap_3d=tilted;
+            paths.emplace_back().points.assign(bend.begin(),bend.end());
+            ++sim.landscape.revision;
+            const auto joined=strokes(draw());
+            paths.pop_back();
+            const auto original=paths.size();
+            for(std::size_t i=1;i<bend.size();++i)
+                paths.emplace_back().points={bend[i-1],bend[i]};
+            ++sim.landscape.revision;
+            const auto split=strokes(draw());
+            check((tilted || std::ssize(joined)==lines(crossing)+10) &&
+                  std::ranges::equal(joined,split,[](const auto& a,const auto& b) {
+                      return a.x==b.x && a.y==b.y && a.w==b.w && a.h==b.h &&
+                             a.weight==b.weight && a.color==b.color &&
+                             a.text.empty() && a.texture.empty();
+                  }),"joined road preserves both strokes and clipped endpoints in order");
+            paths.resize(original);
+            ++sim.landscape.revision;
+        }
+        sim.options.minimap_3d=false;
         sim.options.baked_minimap=true;
         const auto baked=draw();
         const auto& roads=baked.images.at(":map/roads");

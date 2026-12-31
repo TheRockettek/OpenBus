@@ -1,5 +1,35 @@
 [
   [
+    "turn-read-no-budget",
+    "native/render/diligent/resources.cpp",
+    "r.turn_budget = (decode_budget / 4) * 3;",
+    "r.turn_budget = 0;"
+  ],
+  [
+    "turn-read-ignore-pressure",
+    "native/render/diligent/resources.cpp",
+    "r.turn_budget -= std::min(r.turn_budget, bytes);",
+    "r.turn_budget -= 0;"
+  ],
+  [
+    "turn-read-renew-on-movement",
+    "native/render/diligent/resources.cpp",
+    "if (r.prefix != prefix)\n      r.turn_budget = (decode_budget / 4) * 3;",
+    "r.turn_budget = (decode_budget / 4) * 3;"
+  ],
+  [
+    "texture-displace-upcoming",
+    "native/render/diligent/resources.cpp",
+    "auto &queue = recycled.empty() ? staged : recycled;",
+    "auto &queue = staged.empty() ? recycled : staged;"
+  ],
+  [
+    "texture-keep-old-retiree",
+    "native/render/diligent/resources.cpp",
+    "if (retired && recycled.empty())",
+    "if (retired)"
+  ],
+  [
     "forget-cold-mirror",
     "native/render/diligent/resources.cpp",
     "if (cold_loads >= 4)\n    prefetch_frames = interval;",
