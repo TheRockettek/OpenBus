@@ -15,6 +15,7 @@ Preserve service day, direction and stop identity. Validate guide continuity and
 
 - Use authored rear-door controls when passenger departures require a rear exit. Clear the front request retry timer once the front door opens past 25% so it cannot delay a separate rear request. Hold the automatic service until accepted crossings finish and close both door groups before leaving.
 - Secure the parking brake before requesting front or rear door opening and closure when the authored controller requires it. Report the brake and rear-opening stages while waiting for an available exit.
+- Before AUTO selects Drive on any automatic gearbox, stop below 0.05 m/s on full service braking and confirm the parking brake is applied. Hold full pedal through selector engagement and parking brake release. Leave manual clutch and lever control independent.
 
 - When AUTO takes control with doors already open away from a passenger call, close the doors before releasing the parking brake. Wait for moving door leaves to finish before retrying a close command. Account for the front entrance when evaluating the authored stopping radius on a long vehicle. Follow authored lane speeds with sufficient braking preview at higher speeds and compensate uphill throttle for road pitch.
 

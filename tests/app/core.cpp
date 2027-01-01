@@ -2153,6 +2153,33 @@ void automatic_contacts() {
             const auto selected=explicit_clock.accept();
             check(selected && selected->time==stale_clock.time,"explicit standalone simulation clock remains selectable");
         }
+        for(const bool parked:{false,true}) {
+            auto departure=*accepted;
+            departure.headless=true;
+            Session bus(departure);
+            navigation::Driver automatic;
+            if(!parked)
+                check(bus.action(vehicle::Action::ToggleParkingBrake),"release for AUTO takeover");
+            check(bus.state().gear==vehicle::Gear::Neutral && bus.state().parking_brake==parked,
+                  "AUTO departure starts in neutral");
+            bool selected=false;
+            for(int i=0;i<10;++i) {
+                const auto before=bus.state();
+                const auto controls=automatic.update(bus,tick);
+                check(controls.brake==1.f && controls.throttle==0,"full service brake throughout selection");
+                if(!before.parking_brake && bus.state().parking_brake)
+                    check(before.brake==1.f && std::abs(before.speed)<.05f,"secure only after stopping");
+                if(before.gear!=vehicle::Gear::Drive && bus.state().gear==vehicle::Gear::Drive) {
+                    check(before.parking_brake && before.brake==1.f && bus.state().parking_brake,
+                          "Drive requires both brakes on the preceding tick");
+                    selected=true;
+                }
+                bus.step(controls,true);
+                if(selected && !bus.state().parking_brake) break;
+            }
+            check(selected && bus.state().gear==vehicle::Gear::Drive && !bus.state().parking_brake,
+                  "AUTO releases the parking brake after Drive engages");
+        }
         for(const bool demand:{false,true}) {
             auto manual_options=*accepted;
             manual_options.headless=true;

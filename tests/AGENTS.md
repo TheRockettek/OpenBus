@@ -11,6 +11,8 @@ Owns tests/ and its unlisted descendants.
 Keep default CTest offline with synthetic fixtures. Verify resolved symbolic links that leave and stay within a data directory when link creation is supported. Gate installation tests on explicit local content. Use temporary output directories. Construct Unicode filesystem test paths with UTF-8 literals or platform::path. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
 - Host text display coverage includes the London E200MMC's wide scrolling texture and fallback to authored materials for invalid text dimensions.
+- In `catalog`, verify opposing scheduled tours wait behind the player, then on a fresh run recover from a ten-second mutual wait one bus at a time, retain both IDs and serve both stops even when the first bus stops mid-overlap.
+- Exercise AUTO departure from Neutral with the parking brake initially set and released. Check the completed full brake input before Drive, zero throttle during selection and release only after engagement.
 
 - Test paired wall profiles beside a sloped road in the world fixture. Check the wall top, lane support and standard interpretation on incomplete matches. Use `tests/world/porto108.drive` with the optional fixed camera check in `docs/world.md`.
 - Verify accented CP1252 scenery, spline and root-relative texture references on native filesystems. Check legacy repeated open lanes, parallel object lane changes, unique stale-path and distant pedestrian outlier replacement, shared platform projection and rejection of ambiguous or vertically separated paths. Exercise installed unmatched conditional closure and shared trigger suffix execution.
@@ -61,7 +63,8 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - In `controls-verify`, compare joined and split roads in top-down and perspective maps, including both clipped strokes in order and an endpoint behind the near plane.
 - Verify hidden full-sequence rendering in the host option tests and `tests/app/installed.py`. Assert the requested render count and identical simulation traces with final-frame-only rendering. Use the streaming suite for texture and mirror history.
 
-- Traffic regressions compare serial, worker-prepared and session-worker solver outcomes at high population, including replenishment and articulated footprints at both update intervals, ten-second cyclic wait recovery with a surviving vehicle that resumes driving and separated retirements for simultaneous deadlocks, and check half-rate motion, interpolation across replenishment, reset behavior, continuous spline seams, closed branches and crossing clearance with separated segments and grazing opposing turns.
+- Traffic regressions compare serial, worker-prepared and session-worker solver outcomes at high population, including replenishment and articulated footprints at both update intervals. Check half-rate motion, interpolation across replenishment, reset behavior, continuous spline seams, closed branches and crossing clearance with separated segments and grazing opposing turns.
+- For civilian deadlocks, verify both cars pass and retain their IDs after a ten-second mutual wait in both models at both rates. Check staggered passes for independent cycles and last-resort removal only after a passing car becomes trapped in a second sustained cycle.
 
 - Host option regressions verify the single-phase Kowloon scenario, uncapped benchmark presentation, duration override and incompatible execution modes. Installed desktop controls verify that settings sweeps start with the speed gauge and minimap visible.
 

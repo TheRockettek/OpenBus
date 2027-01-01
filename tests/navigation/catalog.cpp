@@ -67,6 +67,72 @@ struct Fixture {
     ~Fixture() { std::error_code ec; fs::remove_all(root,ec); }
 };
 
+void scheduled_deadlock() {
+    Fixture f;
+    // Two independent tours use the same strip of road in opposite directions.
+    std::ofstream(f.map/"road.map",std::ios::app)
+        << "[spline]\n0\nSplines\\road.sli\n44\n0\n0\n12\n0\n70\n180\n60\n0\n0\n0\n0\n0\n0\n0\n0\n\n";
+    std::ofstream(f.tt/"StnLinks.cfg",std::ios::app)
+        << "[stnlink]\n40\n43\n42\n1\n1\n15\n55\n0\n0\n[stnlink_entry]\n44\n0\n0\n60\n";
+    write(f.tt/"Inbound.ttp","[trip]\n\nWest\n9\n[station_typ2]\n43\n[station_typ2]\n42\n[profile]\nDay\n1\n");
+    write(f.tt/"9.TTL","[userallowed]\n[newtour]\nA\nTown buses\n31\n[addtrip]\nOutbound\n0\n600\n"
+                       "[newtour]\nB\nTown buses\n31\n[addtrip]\nInbound\n0\n600\n");
+    const Content content(f.root);
+    assets::Library library(content);
+    app::Selection selection;
+    selection.map=f.map;
+    app::Options options;
+    vehicle::Config config;
+    config.bus=fs::path(__FILE__).parent_path().parent_path()/"vehicle/test.bus";
+    config.position={60,0,35};
+    config.time=36000;
+    options.date=config.date;
+    options.time=config.time;
+    vehicle::Bus player(config);
+    app::Landscape scene(content,selection,options,library);
+    scene.stream(config.position);
+    app::ScheduledTraffic traffic;
+    traffic.start(content,selection,options,scene,player);
+    auto observer=app::traffic_player(player);
+    const auto& buses=traffic.buses();
+    CHECK(buses.size()==2 && buses[0].tour==0 && buses[1].tour==1);
+    const auto first=buses[0].id,second=buses[1].id;
+    // A player between the tours must keep both waiting beyond the timeout.
+    observer.position={11,0,35};
+    observer.head.transform=Mat4::translation(observer.position);
+    for(int tick=1;tick<=1500;++tick) {
+        observer.time=config.time+float(tick)*.02f;
+        traffic.step(.02f,scene,observer);
+        CHECK(buses.size()==2 && buses[0].transform.point({}).z<30 &&
+              buses[1].transform.point({}).z>40);
+    }
+    CHECK(buses[0].stopped && buses[1].stopped);
+    observer=app::traffic_player(player);
+    traffic.step(0,scene,observer);
+    int stationary=0;
+    bool released=false;
+    for(int tick=1;tick<=3000;++tick) {
+        observer.time=config.time+float(tick)*.02f;
+        traffic.step(.02f,scene,observer);
+        CHECK(buses.size()==2 && buses[0].id==first && buses[1].id==second);
+        if(!released) {
+            if(buses[0].speed==0 && buses[1].speed==0)
+                ++stationary;
+            else {
+                if(stationary>10) {
+                    CHECK(stationary>=499 && buses[0].speed>0 && buses[1].speed==0);
+                    released=true;
+                }
+                stationary=0;
+            }
+        }
+        if(released && buses[0].boarding && buses[1].boarding &&
+           buses[0].transform.point({}).z>buses[1].transform.point({}).z+11.5f)
+            return;
+    }
+    throw std::runtime_error("opposing scheduled buses failed to reach their stops");
+}
+
 void rail_offsets() {
     Fixture f;
     const auto cars=f.root/"Vehicles/Rail";
@@ -775,7 +841,7 @@ void test() {
 int main() {
     try {
         test(); calendar(); berth_approach(); corner_clearance(); lane_change(); legacy_track(); timetable_layers(); updated_junction(); recover_stale_track();
-        common_projection(); platform_start(); short_approach(); joined_tour(); rail_offsets(); duty_search();
+        common_projection(); platform_start(); short_approach(); joined_tour(); rail_offsets(); duty_search(); scheduled_deadlock();
     }
     catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

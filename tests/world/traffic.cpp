@@ -678,39 +678,59 @@ void deadlock_recovery() {
     std::reverse(b.points.begin(),b.points.end());
     tile.paths={a,b};
     const auto observer=Mat4::translation({100,0,100});
-    bool exercised=false;
-    for(unsigned seed=1;seed<=512 && !exercised;++seed) {
-        Traffic traffic(seed);
-        traffic.add(tile,{});
-        traffic.spawn(2,0,{},38);
-        const auto& actors=traffic.agents();
-        if(actors.size()!=2 || actors[0].path==actors[1].path) continue;
-        const auto approach=[](const Agent& car) {
-            return (car.path==0?-1:1)*car.transform.point({}).x;
-        };
-        if(std::min(approach(actors[0]),approach(actors[1]))<15) continue;
-        float waiting=0;
-        for(int i=0;i<800 && actors.size()==2;++i) {
-            const bool stopped=actors[0].stopped && actors[1].stopped;
-            const auto prior=actors;
-            traffic.step(.05f,observer);
-            if(stopped) waiting+=.05f;
-            else waiting=0;
-            if(actors.size()==1 && waiting>9.5f) {
-                CHECK(waiting>=9.95f && waiting<10.5f);
-                CHECK(std::abs(prior[0].transform.point({}).x)<20 &&
-                      std::abs(prior[1].transform.point({}).x)<20);
-                const auto survivor=actors.front().id;
-                traffic.step(1,observer);
-                CHECK(actors.size()==1 && actors.front().id==survivor);
-                traffic.step(20,observer);
-                CHECK(actors.empty());
-                exercised=true;
-                break;
+    const auto approach=[](const Agent& car) {
+        return (car.path==0?-1:1)*car.transform.point({}).x;
+    };
+    for(auto model:{TrafficModel::Vanilla,TrafficModel::Adaptive}) {
+        for(unsigned interval:{1u,2u}) {
+            Traffic traffic(4);
+            traffic.set_model(model);
+            traffic.set_update_interval(interval);
+            traffic.add(tile,{});
+            traffic.spawn(2,0,{},38);
+            const auto& actors=traffic.agents();
+            CHECK(actors.size()==2 && actors[0].path!=actors[1].path);
+            const auto initial=actors;
+            int waiting=0;
+            bool released=false,overlap=false,cleared=false;
+            for(int tick=0;tick<1500 && !cleared;++tick) {
+                traffic.step(.02f,observer);
+                CHECK(actors.size()==2 && actors[0].id==initial[0].id && actors[1].id==initial[1].id);
+                if(!released) {
+                    if(actors[0].stopped && actors[1].stopped) ++waiting;
+                    else if(waiting>100) {
+                        CHECK(waiting>=495 && waiting<600);
+                        CHECK(actors[0].stopped!=actors[1].stopped);
+                        released=true;
+                    } else waiting=0;
+                }
+                overlap |= footprints_overlap(actors[0],actors[1],0);
+                cleared=std::max(approach(actors[0]),approach(actors[1])) < -8;
             }
+            CHECK(released && overlap && cleared && !actors[0].stopped && !actors[1].stopped);
         }
     }
-    CHECK(exercised);
+
+    // A second opposing car pins the passing car before its tail clears.
+    // Only a fresh sustained cycle may retire that car.
+    {
+        Traffic traffic(21);
+        traffic.add(tile,{});
+        traffic.spawn(4,0,{},55);
+        const auto& actors=traffic.agents();
+        CHECK(actors.size()==4);
+        const auto selected=actors.front().id;
+        int contact=-1,tick=0;
+        for(;tick<800 && actors.size()==4;++tick) {
+            traffic.step(.05f,observer);
+            if(actors.size()==4 && contact<0)
+                for(const auto& other:actors)
+                    if(other.id!=selected && footprints_overlap(actors.front(),other,0))
+                        contact=tick;
+        }
+        CHECK(contact>=200 && tick-contact>=200 && actors.size()==3);
+        CHECK(std::ranges::find(actors,selected,&Agent::id)==actors.end());
+    }
 
     // Two independent deadlocks can mature in the same tick. The
     // second must stay intact until the first has had time to clear.
@@ -719,43 +739,22 @@ void deadlock_recovery() {
     for(auto* path:{&c,&d})
         for(auto& point:path->points) point.z+=90;
     tile.paths={a,b,c,d};
-    exercised=false;
-    for(unsigned seed=1;seed<=2048 && !exercised;++seed) {
-        Traffic traffic(seed);
-        traffic.add(tile,{});
-        traffic.spawn(4,0,{0,0,45},100);
-        const auto& actors=traffic.agents();
-        if(actors.size()!=4) continue;
-        std::array<bool,4> present{};
-        bool approaching=true;
+    Traffic traffic(109);
+    traffic.add(tile,{});
+    traffic.spawn(4,0,{0,0,45},100);
+    const auto& actors=traffic.agents();
+    CHECK(actors.size()==4);
+    std::array<int,2> contact{-1,-1};
+    for(int tick=0;tick<900 && (contact[0]<0 || contact[1]<0);++tick) {
+        traffic.step(.05f,observer);
         for(const auto& car:actors) {
-            present[2*(car.object_id-500)+car.path]=true;
-            const auto x=car.transform.point({}).x;
-            approaching &= (car.path==0?-x:x)>15;
-        }
-        if(!approaching || !std::ranges::all_of(present,[](bool p){return p;})) continue;
-        int first=-1,second=-1;
-        for(int tick=0;tick<900 && second<0;++tick) {
-            const auto prior=actors;
-            traffic.step(.05f,observer);
-            unsigned removed=0;
-            for(const auto& car:prior) {
-                if(std::abs(car.transform.point({}).x)>20) continue;
-                if(std::ranges::none_of(actors,[&](const Agent& current){return current.id==car.id;}))
-                    ++removed;
-            }
-            CHECK(removed<=1);
-            if(removed) {
-                if(first<0) first=tick;
-                else second=tick;
-            }
-        }
-        if(second>=0) {
-            CHECK(second-first>=199);
-            exercised=true;
+            auto& start=contact.at(car.object_id-500);
+            for(const auto& other:actors)
+                if(start<0 && car.id!=other.id && footprints_overlap(car,other,0))
+                    start=tick;
         }
     }
-    CHECK(exercised);
+    CHECK(contact[0]>=0 && contact[1]>=0 && std::abs(contact[0]-contact[1])>=199);
 }
 
 void pedestrian_clearance() {

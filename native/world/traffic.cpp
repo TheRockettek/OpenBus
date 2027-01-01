@@ -326,6 +326,11 @@ struct Moving {
   Index blocker = no_actor;
   Id blocking_id{};
   float blocked_seconds{};
+  // Population indices can change between slices. Only the selected car
+  // ignores this one body, and only until the pair separates.
+  Id pass_target{}, failed_target{};
+  float pass_remaining{};
+  bool pass_contact{};
   // The short preview is scanned repeatedly. Most ticks retire no lanes.
   std::vector<Index> route;
 
@@ -1163,7 +1168,7 @@ struct Traffic::Data {
   // Cars yielding at a crossing stop before the swept area of the
   // conflicting path. Waiting until the other car is directly ahead can
   // strand two front bumpers inside each other's intended turning arcs.
-  float crossing_room(const Moving &move, Index &blocker) const {
+  float crossing_room(const Moving &move, Index &blocker, Index ignored) const {
     float room = std::numeric_limits<float>::infinity();
     const auto evaluate = [&](const Lane &lane, float offset) {
       for (const auto &crossing : lane.crossings) {
@@ -1174,7 +1179,8 @@ struct Traffic::Data {
         const auto &other_lane = graph[crossing.lane];
         for (const auto &candidate : approaches[crossing.lane]) {
           const auto &other = population[candidate.actor];
-          if (other.agent.kind != other_lane.kind || other.lane == move.lane)
+          if (other.agent.kind != other_lane.kind || other.lane == move.lane ||
+              candidate.actor == ignored)
             continue;
           const float theirs = candidate.offset + crossing.there;
           if (other_lane.kind == 1) {
@@ -1237,6 +1243,31 @@ struct Traffic::Data {
     return room;
   }
 
+  // Resolve the stable ID once per slice. Expire unused passes, but keep
+  // checking the actual footprints until an overlapping pair separates.
+  Index passing_target(Moving &move, const Body &body, float dt) const {
+    if (!move.pass_target)
+      return no_actor;
+    const auto target =
+        std::ranges::find(population, move.pass_target,
+                          [](const Moving &m) { return m.agent.id; });
+    if (target != population.end()) {
+      const auto index = static_cast<Index>(target - population.begin());
+      move.pass_remaining -= dt;
+      if (body.overlaps(bodies[index], .1f)) {
+        move.pass_contact = true;
+        return index;
+      }
+      if (!move.pass_contact) {
+        if (move.pass_remaining > 0)
+          return index;
+        move.failed_target = move.pass_target;
+      }
+    }
+    move.pass_target = 0;
+    return no_actor;
+  }
+
   bool update(Moving &move, float dt) {
     const auto actor = static_cast<Index>(&move - population.data());
     plan(move);
@@ -1248,7 +1279,8 @@ struct Traffic::Data {
     const auto &body = bodies[actor];
     float desired = lane.speed * move.factor;
     move.blocker = no_actor;
-    float room = car ? crossing_room(move, move.blocker)
+    const Index ignored = passing_target(move, body, dt);
+    float room = car ? crossing_room(move, move.blocker, ignored)
                      : std::numeric_limits<float>::infinity();
     float leader_speed = 0, stop_room = room;
     // Remember only the obstacle that actually limits forward motion.
@@ -1271,7 +1303,7 @@ struct Traffic::Data {
       for (const auto &entry : approaches[path]) {
         const auto &other = population[entry.actor];
         if (entry.actor == actor || other.lane != path || !other.agent.id ||
-            other.agent.kind != 0)
+            other.agent.kind != 0 || entry.actor == ignored)
           continue;
         const float separation = start + other.progress;
         if (separation <= 0 || separation > 65)
@@ -1579,7 +1611,8 @@ struct Traffic::Data {
       const float distance_sq = dot(delta, delta);
       if (distance_sq < horizon * horizon) {
         close |= distance_sq <= 100;
-        obstacle(bodies[i], &population[i]);
+        if (i != ignored)
+          obstacle(bodies[i], &population[i]);
       }
     }
 
@@ -1685,7 +1718,7 @@ struct Traffic::Data {
     else if (close || !short_step)
       blocked = any_candidate(next.centre, 6.f, [&](Index i) {
         const auto delta = next.centre - bodies[i].centre;
-        if (i == actor || dot(delta, delta) > 36 ||
+        if (i == actor || i == ignored || dot(delta, delta) > 36 ||
             !next.overlaps(bodies[i], 0.03f))
           return false;
         move.blocker = population[i].agent.kind == 0 ? i : no_actor;
@@ -1714,6 +1747,8 @@ struct Traffic::Data {
                                ? move.blocked_seconds + dt
                                : 0;
     move.blocking_id = blocking_id;
+    if (blocking_id != move.failed_target)
+      move.failed_target = 0;
     if (blocked)
       agent.stopped = true;
     else {
@@ -1762,7 +1797,14 @@ struct Traffic::Data {
     if (recovery_cooldown > 0)
       return;
     deadlock_marks.assign(population.size(), no_actor);
-    Index victim = no_actor;
+    Index selected = no_actor;
+    // A pass can run into a second stationary car. Only a fresh closed
+    // wait involving the attempted car qualifies for last-resort removal.
+    const auto priority = [](const Moving &car) {
+      return std::tuple{car.pass_target || car.failed_target,
+                        car.blocked_seconds,
+                        std::numeric_limits<Id>::max() - car.agent.id};
+    };
     for (Index start = 0; start < population.size(); ++start) {
       Index actor = start;
       while (actor < population.size()) {
@@ -1775,15 +1817,10 @@ struct Traffic::Data {
             // Oldest wait wins; stable IDs break simultaneous ties.
             Index member = actor;
             do {
-              const auto &candidate = population[member];
-              if (victim == no_actor ||
-                  candidate.blocked_seconds >
-                      population[victim].blocked_seconds ||
-                  (candidate.blocked_seconds ==
-                       population[victim].blocked_seconds &&
-                   candidate.agent.id < population[victim].agent.id))
-                victim = member;
-              member = candidate.blocker;
+              if (selected == no_actor ||
+                  priority(population[member]) > priority(population[selected]))
+                selected = member;
+              member = population[member].blocker;
             } while (member != actor);
           }
           break;
@@ -1792,12 +1829,20 @@ struct Traffic::Data {
         actor = move.blocker;
       }
     }
-    if (victim != no_actor) {
+    if (selected == no_actor)
+      return;
+    recovery_cooldown = deadlock_wait;
+    auto &move = population[selected];
+    if (move.pass_target || move.failed_target) {
       log::write(log::Level::Warn, "traffic",
-                 "Recovered cyclic wait by retiring car " +
-                     std::to_string(population[victim].agent.id));
-      population[victim].agent.id = 0;
-      recovery_cooldown = deadlock_wait;
+                 "Pass failed in cyclic wait, retiring car " +
+                     std::to_string(move.agent.id));
+      move.agent.id = 0;
+    } else {
+      move.pass_target = move.blocking_id;
+      move.pass_remaining = deadlock_wait;
+      move.pass_contact = false;
+      move.blocked_seconds = 0;
     }
   }
 

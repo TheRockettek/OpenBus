@@ -32,6 +32,7 @@ constexpr float vehicle_length = 11.5f, vehicle_width = 2.5f;
 constexpr float front_door = 4.3f;
 constexpr float dwell = 6, door_time = 1.1f;
 constexpr float service_brake = 1.65f;
+constexpr float deadlock_wait = 10.f, pass_timeout = 20.f;
 
 float horizontal(Point3 a, Point3 b) {
   return std::hypot(a.x - b.x, a.z - b.z);
@@ -311,6 +312,9 @@ struct Service {
   float station{}, waiting{};
   bool finished{}, holding{};
   ScheduledBus bus;
+  Id blocker{}, passing{};
+  float blocked_seconds{}, pass_remaining{};
+  bool overlapping{};
 
   const Track &path() const { return *pattern->track; }
   void seed(const Departure &run, const Pattern &schedule, Day day,
@@ -659,7 +663,8 @@ struct ScheduledTraffic::Data : TimetableRoutes {
   }
 
   bool clear(const Agent &own, const Agent &observer,
-             const world::Traffic &traffic, float padding) const {
+             const world::Traffic &traffic, float padding, Id passing = 0,
+             Id *blocker = nullptr) const {
     if (player_overlap(own, observer, traffic, padding))
       return false;
     if (traffic.overlaps_population(own, padding, tight_bounds))
@@ -668,9 +673,12 @@ struct ScheduledTraffic::Data : TimetableRoutes {
       if (world::footprints_overlap(own, train, padding))
         return false;
     for (const auto &other : active) {
-      if (other.bus.id != own.id &&
-          world::footprints_overlap(own, footprint(other.bus), padding))
+      if (other.bus.id != own.id && other.bus.id != passing &&
+          world::footprints_overlap(own, footprint(other.bus), padding)) {
+        if (blocker)
+          *blocker = other.bus.id;
         return false;
+      }
     }
     return true;
   }
@@ -809,6 +817,38 @@ struct ScheduledTraffic::Data : TimetableRoutes {
     }
   }
 
+  // Only closed chains qualify. A queue ending at a signal, boarding bus
+  // or external obstacle has no outgoing edge at its head.
+  void recover_deadlocks() {
+    if (std::ranges::none_of(active, [](const Service &actor) {
+          return actor.blocked_seconds >= deadlock_wait;
+        }))
+      return;
+    std::unordered_map<Id, Service *> waiting;
+    for (auto &actor : active)
+      if (actor.blocked_seconds >= deadlock_wait && !actor.passing)
+        waiting.emplace(actor.bus.id, &actor);
+    for (auto &start : active) {
+      if (start.blocked_seconds < deadlock_wait || start.passing)
+        continue;
+      auto *actor = &start;
+      // Only the lowest ID in a cycle can complete a walk. Bound walks
+      // from queues that enter a cycle without returning to their start.
+      for (Index hops = 0; hops < waiting.size(); ++hops) {
+        const auto next = waiting.find(actor->blocker);
+        if (next == waiting.end() || next->second->bus.id < start.bus.id)
+          break;
+        actor = next->second;
+        if (actor == &start) {
+          start.passing = start.blocker;
+          start.pass_remaining = pass_timeout;
+          start.overlapping = false;
+          break;
+        }
+      }
+    }
+  }
+
   void move(Service &actor, float dt, double clock,
             const world::Traffic &traffic, const Agent &observer) {
     auto &bus = actor.bus;
@@ -820,6 +860,8 @@ struct ScheduledTraffic::Data : TimetableRoutes {
     bus.blinker = side < -.4f ? 1 : side > .4f ? 2 : 0;
     const float elapsed = float(clock - actor.start);
     if (actor.holding) {
+      actor.blocker = actor.passing = 0;
+      actor.blocked_seconds = 0;
       bus.speed = 0;
       bus.stopped = true;
       bus.braking = false;
@@ -982,9 +1024,30 @@ struct ScheduledTraffic::Data : TimetableRoutes {
       yield(agent);
     for (const auto &car : traffic.trains())
       yield(car);
-    for (const auto &other : active)
-      if (other.bus.id != bus.id)
-        yield(footprint(other.bus));
+    Id blocker = 0;
+    actor.pass_remaining = std::max(0.f, actor.pass_remaining - dt);
+    bool passing = false;
+    for (const auto &other : active) {
+      if (other.bus.id == bus.id)
+        continue;
+      const auto target = footprint(other.bus);
+      if (other.bus.id == actor.passing) {
+        // Expire an unused pass, but never restore collision mid-overlap.
+        const bool contact =
+            world::footprints_overlap(footprint(bus), target, .15f);
+        if (contact || (!actor.overlapping && actor.pass_remaining > 0)) {
+          actor.overlapping = contact;
+          passing = true;
+          continue;
+        }
+      }
+      const bool can_move = room > 0 && desired > 0;
+      yield(target);
+      if (can_move && (room <= 0 || desired <= 0))
+        blocker = target.id;
+    }
+    if (!passing)
+      actor.passing = 0;
     room = std::max(0.f, room);
     desired = std::min(desired, decelerate(0, room));
     const float next_speed = std::clamp(
@@ -992,7 +1055,18 @@ struct ScheduledTraffic::Data : TimetableRoutes {
     const float travel = std::min(room, (next_speed + bus.speed) * .5f * dt);
     Agent next = footprint(bus);
     next.transform = path.pose(actor.station + travel);
-    const bool free = clear(next, observer, traffic, .04f);
+    Id contact = 0;
+    const bool free =
+        clear(next, observer, traffic, .04f, actor.passing, &contact);
+    if (!free)
+      blocker = contact;
+    if (actor.passing || (free && travel > 0))
+      blocker = 0;
+    if (!blocker || actor.blocker != blocker)
+      actor.blocked_seconds = 0;
+    if (blocker)
+      actor.blocked_seconds += dt;
+    actor.blocker = blocker;
     if (free) {
       actor.station += travel;
       bus.transform = next.transform;
@@ -1008,6 +1082,18 @@ struct ScheduledTraffic::Data : TimetableRoutes {
       actor.holding = bus.stopped = true;
       bus.boarding = !pattern.waypoint[bus.stop];
       actor.waiting = 0;
+      // A short approach can end before our tail clears the waiting bus.
+      // Let it finish the separation while we serve this platform.
+      if (actor.passing) {
+        for (auto &other : active)
+          if (other.bus.id == actor.passing && !other.passing &&
+              world::footprints_overlap(footprint(bus), footprint(other.bus),
+                                        .04f)) {
+            other.passing = bus.id;
+            other.overlapping = true;
+          }
+        actor.passing = 0;
+      }
     }
   }
 
@@ -1068,6 +1154,7 @@ struct ScheduledTraffic::Data : TimetableRoutes {
       published.push_back(service.bus);
       bodies.push_back(footprint(service.bus));
     }
+    recover_deadlocks();
     landscape.traffic.set_buses(bodies);
   }
 };

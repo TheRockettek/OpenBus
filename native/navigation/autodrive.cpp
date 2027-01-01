@@ -690,18 +690,35 @@ vehicle::Controls Driver::follow(app::Session &session, float dt) {
     return c;
   }
   if (!state.manual && state.gear != Gear::Drive) {
+    // Selector triggers read the previous tick's pedal. Stop on the service
+    // brake before applying the parking brake, including on AUTO takeover.
+    c.brake = 1.f;
+    if (std::abs(state.speed) >= .05f || state.brake < 1.f) {
+      message = "Braking for Drive";
+      return c;
+    }
+    if (!state.parking_brake) {
+      message = "Securing parking brake for Drive";
+      issue(Action::ToggleParkingBrake);
+      return c;
+    }
     message = "Selecting drive";
-    session.bus->set_gear(Gear::Drive);
+    if (session.bus->set_gear(Gear::Drive))
+      retry =
+          0; // The parking request succeeded. Release can follow engagement.
     return c;
   }
   if (!state.manual && session.bus->shift_requires_brake()) {
     // Some selector relays keep the transmission in neutral until
     // the service brake has stayed applied throughout engagement.
     message = "Holding brake for Drive";
+    c.brake = 1.f;
     return c;
   }
   if (state.parking_brake) {
     message = "Releasing parking brake";
+    if (!state.manual)
+      c.brake = 1.f;
     issue(Action::ToggleParkingBrake);
     return c;
   }
