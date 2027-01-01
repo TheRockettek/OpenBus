@@ -4,7 +4,7 @@ Scheduled buses are local, timetable-driven actors on the same roads as the play
 
 ## Quick checks
 
-These examples assume a normal local installation and a build made with CMake from the repository root.
+These examples assume a normal local installation and a build made with CMake from the simulator root (`game/`).
 
 ```sh
 export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"

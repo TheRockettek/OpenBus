@@ -6,7 +6,7 @@ Map files, model definitions and images stay in the user's installation. This li
 
 ## Running the checks
 
-From the repository root, this configuration builds the world library and its checks without a window system. Set `OPENBUS_DIR` to the installation containing `maps`, `Splines`, `Sceneryobjects` and `Texture`. The CTest cases create and delete their own synthetic fixtures and work without an installation.
+From the simulator root (`game/`), this configuration builds the world library and its checks without a window system. Set `OPENBUS_DIR` to the installation containing `maps`, `Splines`, `Sceneryobjects` and `Texture`. The CTest cases create and delete their own synthetic fixtures and work without an installation.
 
 ```sh
 cmake -S . -B build-world -DCMAKE_BUILD_TYPE=Release -DOPENBUS_BUILD_DESKTOP=OFF -DBUILD_TESTING=ON
@@ -250,7 +250,7 @@ Some wall splines list each physical endpoint as an X and height pair. Reading t
 
 OpenBus accepts paired endpoints only for splines without paths where two or more physical strips match the visible two-point strips exactly, in order, and include a vertical face. Other splines retain the standard field order. The correction applies when loading the map and requires no change to collision settings or installed files.
 
-For a visual regression with Grande Porto 2022 and the Caetano e.CityGold 3D installed, run this from the repository root with the desktop build. Check that the front bumper clears the cobbles and the bus continues uphill. Compare captures at the same tick from the fixed roadside camera.
+For a visual regression with Grande Porto 2022 and the Caetano e.CityGold 3D installed, run this from the simulator root (`game/`) with the desktop build. Check that the front bumper clears the cobbles and the bus continues uphill. Compare captures at the same tick from the fixed roadside camera.
 
 ```sh
 ./omsi-linux --game-dir "$OPENBUS_DIR" --map "Grande Porto 2022" \

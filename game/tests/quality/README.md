@@ -4,7 +4,7 @@ The existing CTest tests cover independent libraries and synthetic fixtures. Thi
 
 ## Running
 
-Run from the repository root. Python 3.10+, Pillow for visual tests, a built desktop executable and the local OMSI content directory are required for visual and GPU workloads. CPU tests require no installed content unless explicitly passed to the benchmark.
+Run from the simulator root (`game/`). Python 3.10+, Pillow for visual tests, a built desktop executable and the local OMSI content directory are required for visual and GPU workloads. CPU tests require no installed content unless explicitly passed to the benchmark.
 
 ```sh
 cmake --preset desktop
@@ -30,7 +30,7 @@ The headless and sanitize presets provide display-free and sanitizer builds in i
 
 On Windows use the `windows-clang-desktop` preset (or `windows-desktop` from MSYS2 UCRT64), pass the `.exe` paths and capture a separate baseline. The runner uses the system SDL video driver and defaults to hardware rendering on Windows. For software tests, install a Vulkan software adapter and pass `--renderer software`.
 
-For Clang-cl, open Command Prompt from the repository root and initialize the compiler environment. The same preset can configure isolated mutation builds.
+For Clang-cl, open Command Prompt from the simulator root (`game/`) and initialize the compiler environment. The same preset can configure isolated mutation builds.
 
 ```bat
 call windows_clang_env.bat

@@ -144,7 +144,7 @@ Use `--case` to select only installed journeys. Training collects counters and c
 
 Run `./build.sh` for the regular Release desktop build in `build/dev-desktop`, `./build-trace.sh` for its instrumented counterpart in `build/trace-desktop`, or `./build-benchmark.sh` for the traced Kowloon drive. The launchers default to four parallel jobs and accept extra CMake build arguments. Set `CMAKE_BUILD_PARALLEL_LEVEL` to override the job count.
 
-To build without launching, start in the repository root and use the desktop preset.
+To build without launching, start in the simulator root (`game/`) and use the desktop preset.
 
 ```sh
 cmake --preset desktop -DCMAKE_BUILD_TYPE=Release

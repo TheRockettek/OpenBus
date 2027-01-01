@@ -18,7 +18,9 @@ def bundle():
         data = path.read_bytes()
         if b"\x00" in data or b"\x7fELF" == data[:4] or data[:2] == b"MZ":
             raise ValueError(f"binary file refused: {name}")
-        data.decode("utf-8")
+        # The pinned SMAA shader has Latin-1 comments. Archive its original bytes.
+        if name != "native/render/diligent/shaders/smaa/SMAA.hlsl":
+            data.decode("utf-8")
         files[name] = (data, 0o755 if path.stat().st_mode & 0o111 else 0o644)
     lines = [f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, (data, _) in files.items()]
     files["SHA256SUMS"] = ("".join(lines).encode(), 0o644)

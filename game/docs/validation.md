@@ -8,7 +8,7 @@ For the fixed-camera report, original frame comparisons and the two reported scr
 
 ## Prepare the environment
 
-From the checkout root, point `OPENBUS_DIR` at the local data root. Keep all outputs in a separate build directory. Use a separate directory per compiler and configuration. The executable prints errors on standard error and a compact report on standard output.
+From the simulator root (`game/`), point `OPENBUS_DIR` at the local data root. Keep all outputs in a separate build directory. Use a separate directory per compiler and configuration. The executable prints errors on standard error and a compact report on standard output.
 
 ```sh
 export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"

@@ -4,6 +4,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+defaults:
+  run:
+    working-directory: game
+
 jobs:
   linux:
     runs-on: ubuntu-latest
@@ -14,6 +18,7 @@ jobs:
         preset: [desktop, headless, sanitize]
     steps:
       - name: Install dependencies
+        working-directory: .
         run: pacman -Syu --noconfirm --needed git gcc cmake ninja pkgconf sdl3 sdl3_ttf glslang vulkan-icd-loader vulkan-swrast libx11 libxcb wayland fontconfig libpng libjpeg-turbo python python-pillow noto-fonts
       - uses: actions/checkout@v4
       - run: cmake --preset ${{ matrix.preset }}
@@ -25,6 +30,7 @@ jobs:
     defaults:
       run:
         shell: msys2 {0}
+        working-directory: game
     steps:
       - uses: actions/checkout@v4
       - uses: msys2/setup-msys2@v2
@@ -57,4 +63,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: OpenBus-windows-x64
-          path: build/OpenBus-windows-x64.zip
+          path: game/build/OpenBus-windows-x64.zip

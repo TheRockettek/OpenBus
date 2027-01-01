@@ -6,7 +6,7 @@ A project records changes in an external `.omt` manifest and a sibling directory
 
 ## Build and open the editor
 
-From the repository root, point `OPENBUS_DIR` at the local installation containing `Maps` and `Vehicles`. Provide a normal writable directory outside the installation for the project.
+From the simulator root (`game/`), point `OPENBUS_DIR` at the local installation containing `Maps` and `Vehicles`. Provide a normal writable directory outside the installation for the project.
 
 ```sh
 export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"

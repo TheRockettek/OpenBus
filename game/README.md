@@ -38,7 +38,7 @@ See the [build guide](docs/build.md) for dependency installation and troubleshoo
 
 ### Build
 
-From the repository root, build the optimized desktop application with CMake.
+From the simulator root (`game/`), build the optimized desktop application with CMake.
 
 ```sh
 cmake --preset desktop -DCMAKE_BUILD_TYPE=Release

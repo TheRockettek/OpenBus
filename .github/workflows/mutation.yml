@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: game
+
 jobs:
   mutation:
     runs-on: ubuntu-latest
@@ -23,6 +27,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Install dependencies
+        working-directory: .
         run: pacman -Syu --noconfirm --needed git gcc cmake ninja pkgconf sdl3 sdl3_ttf glslang vulkan-icd-loader vulkan-swrast libx11 libxcb wayland fontconfig libpng libjpeg-turbo python python-pillow noto-fonts
       - uses: actions/checkout@v4
       - name: Run isolated mutation campaign
@@ -34,4 +39,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mutation-results
-          path: build/quality/mutation-ci
+          path: game/build/quality/mutation-ci

@@ -6,7 +6,7 @@ The library runs in a Linux process. It uses the C++ standard library, the share
 
 ## Reproduce the checks
 
-Configure a headless build from the repository root with a C++23 compiler, CMake 3.20 or newer and Iconv. The optional image libraries are libpng with the simplified read API and libjpeg-turbo with the TurboJPEG API. The latter is discovered through the `libturbojpeg` pkg-config module. A build without either library retains the native DDS, BMP and TGA decoders. A request for a missing codec raises a descriptive exception.
+Configure a headless build from the simulator root (`game/`) with a C++23 compiler, CMake 3.20 or newer and Iconv. The optional image libraries are libpng with the simplified read API and libjpeg-turbo with the TurboJPEG API. The latter is discovered through the `libturbojpeg` pkg-config module. A build without either library retains the native DDS, BMP and TGA decoders. A request for a missing codec raises a descriptive exception.
 
 ```sh
 cmake -S . -B build/assets-local -DOPENBUS_BUILD_DESKTOP=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -422,7 +422,7 @@ The native safety limits are 1,024 emitter records per model, 4,096 cursor entri
 
 [Presentation](../native/app/presentation.cpp) multiplies nonemissive RGB by ambient plus 32% of direct light. The output [frame](../native/render/frame.hpp) uses linear color, world metres, vertical radius, width-to-height aspect, radians and clamped opacity. [Planner::view](../native/render/plan.cpp) clips and sorts each camera's particles back to front. [The Diligent provider](../native/render/diligent/device.cpp) draws depth-tested, alpha-blended, camera-facing quads with depth writes disabled, including in mirrors. A future backend can consume the same frame without reading the emitter records.
 
-To reproduce a CPU frame check after building `omsi-native`, run the following from the repository root.
+To reproduce a CPU frame check after building `omsi-native`, run the following from the simulator root (`game/`).
 
 ```sh
 build/assets-local/omsi-native --game-dir "$GAME" --spawn 3 --frames 30 --no-traffic --inspect-frame

@@ -188,7 +188,7 @@ The profiler uses fixed-size thread-local timing buffers and batches compact rec
 
 ### Query captures locally on Windows
 
-Keep the official native [Perfetto Trace Processor](https://perfetto.dev/docs/reference/trace-processor-cli) executable at `build/perfetto/trace_processor_shell.exe`. The [official download manifest](https://get.perfetto.dev/trace_processor) lists the native Windows x64 release URL and SHA-256 checksum for verification. The following commands run from the repository root using the v60 CLI.
+Keep the official native [Perfetto Trace Processor](https://perfetto.dev/docs/reference/trace-processor-cli) executable at `build/perfetto/trace_processor_shell.exe`. The [official download manifest](https://get.perfetto.dev/trace_processor) lists the native Windows x64 release URL and SHA-256 checksum for verification. The following commands run from the simulator root (`game/`) using the v60 CLI.
 
 ```powershell
 $tp = '.\build\perfetto\trace_processor_shell.exe'

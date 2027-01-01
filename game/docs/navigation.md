@@ -4,7 +4,7 @@ The player route, timetable catalog and automatic driver are CPU-side C++23 comp
 
 ## Running a complete service
 
-A local installation supplies the vehicle, map, depot, fonts, schedule, scripts and tickets. The following commands build the simulation-only executable from the repository root. A desktop build can run the same controls in a window by enabling the desktop target and omitting `--headless`.
+A local installation supplies the vehicle, map, depot, fonts, schedule, scripts and tickets. The following commands build the simulation-only executable from the simulator root (`game/`). A desktop build can run the same controls in a window by enabling the desktop target and omitting `--headless`.
 
 ```sh
 export OPENBUS_DIR="$HOME/.local/share/Steam/steamapps/common/OMSI 2"

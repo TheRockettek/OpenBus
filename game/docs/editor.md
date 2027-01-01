@@ -6,7 +6,7 @@ The installation remains the source of the scenery, textures, roads and base ele
 
 ## Build and start
 
-The interactive editor uses the same SDL3 host boundary and graphics provider as the simulator. The command-line editor also builds with `OPENBUS_BUILD_DESKTOP=OFF`. [Build options and packages](../README.md) cover the shared dependencies. From the repository root, a desktop build can be started with the following commands.
+The interactive editor uses the same SDL3 host boundary and graphics provider as the simulator. The command-line editor also builds with `OPENBUS_BUILD_DESKTOP=OFF`. [Build options and packages](../README.md) cover the shared dependencies. From the simulator root (`game/`), a desktop build can be started with the following commands.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
