@@ -1,5 +1,6 @@
 #include "controller.hpp"
 #include "coordinates.hpp"
+#include "platform/platform.hpp"
 #include "survey.hpp"
 
 #include <algorithm>
@@ -95,7 +96,7 @@ Site Controller::selection() const {
 }
 void Controller::status(std::ostream &out) const {
   const auto &state = workspace.history();
-  out << "map=" << std::quoted(state.folder.filename().string())
+  out << "map=" << std::quoted(platform::utf8(state.folder.filename()))
       << " tile=" << tile.x << ',' << tile.z << " focus=" << focus.x << ','
       << focus.z << " undo=" << state.cursor
       << " redo=" << state.steps.size() - state.cursor
@@ -326,9 +327,12 @@ void Controller::execute(std::string_view command, std::ostream &out) {
       if (layer.texture.empty())
         out << "unavailable";
       else
-        out << layer.texture.lexically_relative(w.content().root());
+        out << std::quoted(platform::utf8(
+            layer.texture.lexically_relative(w.content().root())));
       out << " scale=" << layer.scale << " detail_scale=" << layer.detail_scale
-          << " detail=" << layer.detail.lexically_relative(w.content().root())
+          << " detail="
+          << std::quoted(platform::utf8(
+                 layer.detail.lexically_relative(w.content().root())))
           << " log2=" << layer.resolution_log2
           << " pixels=" << w.history().resolution.at(n++) << '\n';
     }
@@ -340,8 +344,8 @@ void Controller::execute(std::string_view command, std::ostream &out) {
     else if (mode != "add")
       throw std::runtime_error("expected layer add or layer set INDEX");
     detail::Ground layer;
-    layer.texture = args.text();
-    layer.detail = args.text();
+    layer.texture = platform::path(args.text());
+    layer.detail = platform::path(args.text());
     layer.scale = args.number<float>();
     layer.detail_scale = args.number<float>();
     if (args.more())
@@ -355,7 +359,7 @@ void Controller::execute(std::string_view command, std::ostream &out) {
     const auto filter = args.more() ? args.text() : std::string{};
     args.end();
     for (const auto &file : w.textures(filter))
-      out << file.generic_string() << '\n';
+      out << platform::utf8(file) << '\n';
   } else if (cmd == "paint" || cmd == "erase") {
     const int index = cmd == "paint" ? args.number<int>() : -1;
     if (cmd == "paint" && index < 0)
@@ -370,14 +374,14 @@ void Controller::execute(std::string_view command, std::ostream &out) {
     args.end();
     if (cmd == "assets") {
       for (const auto &file : w.catalogue(filter))
-        out << file.generic_string() << '\n';
+        out << platform::utf8(file) << '\n';
     } else {
       const auto region = w.load(w.index(tile));
       for (const auto &object : region.objects) {
         if (object.editor_only)
           continue;
         const auto name =
-            object.file.lexically_relative(w.content().root()).generic_string();
+            platform::utf8(object.file.lexically_relative(w.content().root()));
         if (key(name).find(filter) == std::string::npos)
           continue;
         const auto p = object.transform.point({});
@@ -426,7 +430,7 @@ void Controller::execute(std::string_view command, std::ostream &out) {
     survey(w, scope == "tile" ? std::optional{tile} : std::nullopt, mode,
            filter, out);
   } else if (cmd == "palette") {
-    const auto path = args.text();
+    const auto path = platform::path(args.text());
     args.end();
     palette = w.model_path(path).lexically_relative(w.content().root());
   } else if (cmd == "select") {
@@ -439,9 +443,10 @@ void Controller::execute(std::string_view command, std::ostream &out) {
     const auto value = w.describe(*selected);
     out << "selected=" << selected->id << " x=" << value.x << " z=" << value.z
         << " lift=" << value.lift << " yaw=" << value.yaw
-        << " hidden=" << value.hidden << " file=" << value.file << '\n';
+        << " hidden=" << value.hidden
+        << " file=" << std::quoted(platform::utf8(value.file)) << '\n';
   } else if (cmd == "add" || cmd == "move") {
-    const auto path = cmd == "add" ? args.text() : std::string{};
+    const auto path = cmd == "add" ? platform::path(args.text()) : fs::path{};
     const auto point = args.point();
     const auto old =
         cmd == "move" ? w.describe(selection()) : detail::Scenery{};

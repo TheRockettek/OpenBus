@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "detail.hpp"
 #include "geometry.hpp"
 
@@ -171,7 +172,7 @@ std::shared_ptr<const Mesh> parking_standin(const ModelInfo &info) {
   // dimensional metadata and general vehicle class influence the shape.
   if (!info.bounds)
     return {};
-  const auto name = key(info.source.stem().string());
+  const auto name = key(platform::utf8(info.source.stem()));
   const bool is_taxi = name.ends_with("_cab") || name.find("taxi") != name.npos;
   const auto span = info.bounds->maximum - info.bounds->minimum;
   if (!(span.x > 1.2f && span.x < 2.6f && span.z > 2.5f && span.z < 6))

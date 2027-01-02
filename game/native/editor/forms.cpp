@@ -1,4 +1,5 @@
 #include "interface.hpp"
+#include "platform/platform.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -77,8 +78,8 @@ void Interface::start_form(Dialog next) {
         throw std::runtime_error("Add a ground layer first");
       editing = work.ground(static_cast<std::size_t>(layer));
     }
-    fields = {{"Main image", editing.texture.generic_string()},
-              {"Detail image", editing.detail.generic_string()},
+    fields = {{"Main image", platform::utf8(editing.texture)},
+              {"Detail image", platform::utf8(editing.detail)},
               {"Main repeats", text_value(editing.scale)},
               {"Detail repeats", text_value(editing.detail_scale)},
               {"Mask pixels", std::to_string(editing.resolution)}};
@@ -152,7 +153,8 @@ void Interface::apply_form() {
     if (dialog == Dialog::Layer)
       index = static_cast<std::size_t>(layer);
     layer = static_cast<int>(
-        work.ground(index, {value(0), value(1), real(2), real(3), integer(4)}));
+        work.ground(index, {platform::path(value(0)), platform::path(value(1)),
+                            real(2), real(3), integer(4)}));
     pick_tool(Tool::Paint);
   }
   notify(work.history().steps.back().title);

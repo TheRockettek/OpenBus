@@ -67,7 +67,7 @@ void read_scenery(std::istream &row, Step &step, bool added) {
     throw std::runtime_error("invalid scenery key or hidden flag");
   k.id = static_cast<std::uint32_t>(id);
   item.hidden = hidden != 0;
-  item.file = quoted(row, 1024);
+  item.file = platform::path(quoted(row, 1024));
   if (!(row >> count) || count < 0 || count > 64)
     throw std::runtime_error("invalid label count");
   for (int i = 0; i < count; ++i) {
@@ -111,7 +111,8 @@ std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
         if (name.empty() || name == "." || name == ".." ||
             name.find_first_of("/\\:") != std::string::npos)
           throw std::runtime_error("expected an installed map directory name");
-        data = std::make_shared<Data>(content, fs::path("maps") / name);
+        data = std::make_shared<Data>(content,
+                                      fs::path("maps") / platform::path(name));
         row >> data->cursor;
       } else if (!data)
         throw std::runtime_error("missing map header");
@@ -168,10 +169,10 @@ std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
           layer.added = cmd == "layer";
           row >> layer.index;
           if (!layer.added)
-            layer.previous = quoted(row, 1024);
+            layer.previous = platform::path(quoted(row, 1024));
           auto &v = layer.value;
-          v.texture = quoted(row, 1024);
-          v.detail = quoted(row, 1024);
+          v.texture = platform::path(quoted(row, 1024));
+          v.detail = platform::path(quoted(row, 1024));
           row >> v.scale >> v.detail_scale >> v.resolution;
         } else if (cmd == "detach") {
           LinkKey k;
@@ -197,7 +198,7 @@ std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
           auto &stroke = step.paint.emplace_back();
           row >> stroke.tile.x >> stroke.tile.z >> stroke.layer >>
               stroke.radius >> stroke.strength;
-          stroke.texture = quoted(row, 1024);
+          stroke.texture = platform::path(quoted(row, 1024));
           int count{};
           if (!(row >> count) || count < 1 || count > 512)
             throw std::runtime_error("invalid paint sample count");
@@ -226,8 +227,9 @@ std::string serialize(const Data &data) {
   std::ostringstream out;
   out.imbue(std::locale::classic());
   out << std::setprecision(std::numeric_limits<float>::max_digits10);
-  out << magic << "\nmap " << std::quoted(data.folder.filename().string())
-      << ' ' << data.cursor << '\n';
+  out << magic << "\nmap "
+      << std::quoted(platform::utf8(data.folder.filename())) << ' '
+      << data.cursor << '\n';
   std::size_t edits = 0;
   for (const auto &step : data.steps) {
     out << "begin " << std::quoted(step.title) << '\n';
@@ -253,10 +255,10 @@ std::string serialize(const Data &data) {
     for (const auto &layer : step.ground) {
       out << (layer.added ? "layer " : "replace ") << layer.index << ' ';
       if (!layer.added)
-        out << std::quoted(layer.previous.generic_string()) << ' ';
+        out << std::quoted(platform::utf8(layer.previous)) << ' ';
       const auto &v = layer.value;
-      out << std::quoted(v.texture.generic_string()) << ' '
-          << std::quoted(v.detail.generic_string()) << ' ' << v.scale << ' '
+      out << std::quoted(platform::utf8(v.texture)) << ' '
+          << std::quoted(platform::utf8(v.detail)) << ' ' << v.scale << ' '
           << v.detail_scale << ' ' << v.resolution << '\n';
     }
     for (const auto &[k, v] : step.detach)
@@ -268,7 +270,7 @@ std::string serialize(const Data &data) {
     for (const auto &stroke : step.paint) {
       out << "paint " << stroke.tile.x << ' ' << stroke.tile.z << ' '
           << stroke.layer << ' ' << stroke.radius << ' ' << stroke.strength
-          << ' ' << std::quoted(stroke.texture.generic_string()) << ' '
+          << ' ' << std::quoted(platform::utf8(stroke.texture)) << ' '
           << stroke.points.size();
       for (auto p : stroke.points)
         out << ' ' << p.x << ' ' << p.z;
@@ -279,7 +281,7 @@ std::string serialize(const Data &data) {
           << k.id << ' ' << k.repetition << ' ' << v.source_x << ' '
           << v.source_z << ' ' << v.x << ' ' << v.z << ' ' << v.lift << ' '
           << v.yaw << ' ' << v.hidden << ' '
-          << std::quoted(v.file.generic_string()) << ' ' << v.labels.size();
+          << std::quoted(platform::utf8(v.file)) << ' ' << v.labels.size();
       for (const auto &[slot, text] : v.labels)
         out << ' ' << slot << ' ' << std::quoted(text);
       out << '\n';

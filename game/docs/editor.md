@@ -48,7 +48,7 @@ build-headless/omsi-editor --headless --map Grundorf --command spawns
 
 ## Using the viewport
 
-The main viewport is a perspective view of a single editable tile. The surrounding eight terrain tiles provide context when available. Select an adjacent tile to see its roads and individual objects. This keeps picking and ownership explicit. The compass points toward increasing Z and clicking it resets the view heading to north. The bottom bar shows tile coordinates or the terrain position below the pointer. The selected object’s identifier and the active tool parameters are shown on the left.
+The viewport opens 125 m from the focus point. A turquoise outline marks the editable tile. Up to eight neighbouring tiles show roads, buildings, water and other scenery. Use Ctrl + arrow keys or the tile arrows to switch the editable tile before selecting objects or changing terrain across the boundary. The compass points toward increasing Z and clicking it resets the view heading to north. The bottom bar shows tile coordinates or the terrain position below the pointer. The selected object’s identifier and the active tool parameters are shown on the left.
 
 | Control | Result |
 | --- | --- |
@@ -87,7 +87,7 @@ The main viewport is a perspective view of a single editable tile. The surroundi
 | F1 or ? button | Show the shortcut reference. |
 | Escape | Dismiss a dialog, cancel a drag, clear a selection, leave a brush or request exit, in that order. Closing a modified desktop workspace offers save, discard and cancel. |
 
-The browser lists installed SCO filenames. On selection it verifies the model’s role and that usable geometry is available. A red message explains why a road, helper or unavailable model cannot be placed. For a sign, try a spare text slot only when the source model declares a corresponding text texture. The editor preserves label slots even when the mesh has no matching display.
+The browser lists installed SCO filenames and accepts Unicode searches for filenames and folders. On selection it verifies the model’s role and that usable geometry is available. A red message explains why a road, helper or unavailable model cannot be placed. For a sign, try a spare text slot only when the source model declares a corresponding text texture. The editor preserves label slots even when the mesh has no matching display.
 
 ### Inspect a model before placing it
 
@@ -108,7 +108,7 @@ The displayed dimensions are width, height and depth in metres, measured after a
 build/omsi-editor --map Grundorf --spawn 3 --command 'preview night'
 ```
 
-The preview uses 1 June 1992, with fixed weather. It samples the model’s night schedule, switched variables, material images and eligible flare attachments. At night the editor calculates the [ground light field](assets.md#ground-lightmap-reconstruction) from the active project in memory. A change to a lamp becomes visible on release of the drag and is reversed by Undo. Ground surfaces sample the central tile’s field out to the eight neighbouring margins. Only the central tile contributes visible object meshes and at most the 20 nearest local point lights. The survey compares stored images separately. In the simulator an unmodified tile normally uses the stored raster. A modified lamp on the tile or a streamed neighbour invalidates it for the current project.
+The preview uses 1 June 1992, with fixed weather. It samples the model’s night schedule, switched variables, material images and eligible flare attachments. At night the editor calculates the [ground light field](assets.md#ground-lightmap-reconstruction) from the active project in memory. A change to a lamp becomes visible on release of the drag and is reversed by Undo. Ground surfaces sample the central tile’s field out to the eight neighbouring margins. The preview uses up to 20 of the nearest local point lights from the displayed tiles. The survey compares stored images separately. In the simulator an unmodified tile normally uses the stored raster. A modified lamp on the tile or a streamed neighbour invalidates it for the current project.
 
 ## Map properties and new terrain
 

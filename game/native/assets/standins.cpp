@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "standins.hpp"
 #include "detail.hpp"
 #include "geometry.hpp"
@@ -1316,7 +1317,7 @@ std::vector<Instance> standin_attachments(const ModelInfo &info,
                                           float seconds) {
   if (!info.clock_hands || !std::isfinite(seconds))
     return {};
-  const auto stem = key(info.source.stem().string());
+  const auto stem = key(platform::utf8(info.source.stem()));
   if (stem != "werbeuhr" && stem != "uhrenwuerfel")
     return {};
   static const auto minute = clock_hand(true), hour = clock_hand(false);
@@ -1400,7 +1401,7 @@ std::shared_ptr<const Mesh> standin(const ModelInfo &info) {
   if (info.surface || info.editor_only || info.helper_arrow || info.tree ||
       group(info, "crossings"))
     return {};
-  const auto stem = key(info.source.stem().string());
+  const auto stem = key(platform::utf8(info.source.stem()));
   if (!info.groups.empty()) {
     const auto category = key(info.groups.front());
     if (category.starts_with("dbc ") || category == "objekte" ||

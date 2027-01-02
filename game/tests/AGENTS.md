@@ -136,6 +136,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 ## Verification
 
+- Exercise Unicode scenery search, preview, selection, journal reload and texture search. Verify adjacent geometry is translated and only becomes selectable on its own tile.
 - Exercise the startup Map editor action by pointer at multiple sizes and by keyboard after changing maps in the host fixture.
 
 - Check first-use photo directory creation and reuse, camera mode exposure, shifted frusta, focus, collision, fractional wheel input, drag capture and release, scene zoom and view restoration. Exercise depth and velocity blur in both display paths. An optional third path on `controls-verify GAME TEMPORARY-SAVE CAMERA-PREVIEW.png` captures the installed camera panel and checks 1080p, 1440p and 4K readback plus preview restoration under a hidden desktop window. Check player driver detail at near and far distances, persistent visibility and the local camera override.

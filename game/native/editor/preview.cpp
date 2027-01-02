@@ -1,4 +1,5 @@
 #include "preview.hpp"
+#include "platform/platform.hpp"
 
 #include "app/landscape.hpp"
 #include "assets/geometry.hpp"
@@ -60,7 +61,7 @@ void Preview::load(Workspace &w, const fs::path &path) {
     return;
   }
   const auto source = w.history().asset_path(path);
-  title = path.stem().string();
+  title = platform::utf8(path.stem());
   // Discard the inspector after extracting this item's render data.
   // Scrolling through a library should not retain every viewed mesh.
   assets::Library inspector(w.content());
@@ -127,7 +128,7 @@ void Preview::load(Workspace &w, const fs::path &path) {
            std::clamp(source_light.radius * 3, 3.f, 55.f), true});
     }
   if (description.empty())
-    description = path.parent_path().generic_string();
+    description = platform::utf8(path.parent_path());
   std::ostringstream text;
   text << std::fixed << std::setprecision(2) << size_.x << " × " << size_.y
        << " × " << size_.z << " m"
@@ -150,7 +151,7 @@ render::Frame &Preview::frame(Workspace &w, const fs::path &path, bool night,
       load(w, path);
     } catch (const std::exception &e) {
       reset();
-      title = path.stem().string();
+      title = platform::utf8(path.stem());
       description = e.what();
       kind = "Unavailable";
     }

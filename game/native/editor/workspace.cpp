@@ -1,4 +1,5 @@
 #include "workspace.hpp"
+#include "platform/platform.hpp"
 
 #include "app/user_files.hpp"
 #include "assets/standins.hpp"
@@ -44,11 +45,11 @@ std::vector<fs::path> Workspace::catalogue(std::string_view filter,
   for (const auto &e : fs::recursive_directory_iterator(
            content_.require("Sceneryobjects"),
            fs::directory_options::skip_permission_denied)) {
-    if (e.is_symlink() || key(e.path().extension().string()) != ".sco" ||
+    if (e.is_symlink() || key(platform::utf8(e.path().extension())) != ".sco" ||
         !e.is_regular_file())
       continue;
     auto path = e.path().lexically_relative(content_.root());
-    if (key(path.generic_string()).find(needle) != std::string::npos)
+    if (key(platform::utf8(path)).find(needle) != std::string::npos)
       files.push_back(std::move(path));
   }
   std::sort(files.begin(), files.end());

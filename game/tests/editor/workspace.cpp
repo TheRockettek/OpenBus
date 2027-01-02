@@ -1,4 +1,5 @@
 #include "../platform_fixture.hpp"
+#include "platform/platform.hpp"
 #include "editor/interface.hpp"
 #include "editor/survey.hpp"
 
@@ -85,6 +86,45 @@ struct Fixture {
     }
     ~Fixture() { std::error_code ec; fs::remove_all(root,ec); }
 };
+
+void scenery_browser() {
+    Fixture f;
+    const fs::path sign = u8"Sceneryobjects/signs/\u8eca\u7ad9.sco";
+    const fs::path texture = u8"Texture/\u9053\u8def.tga";
+    write(f.game/sign,read(f.game/"Sceneryobjects/signs/Blue sign.sco"));
+    write(f.game/texture,read(f.game/"Texture/Stone.tga"));
+    const Content content(f.game);
+    Workspace work(content,f.folder);
+    Controller ctl(work);
+    DesktopOptions options;
+    Interface ui(ctl,options);
+    ui.dialog_open(Dialog::Assets);
+    ui.text(platform::utf8(sign.stem()));
+    check(ui.frame(1152,675).draws.size()==2,"Unicode scenery preview");
+    ui.accept();
+    check(ctl.palette==sign && work.textures(platform::utf8(texture.stem()))==std::vector{texture},
+          "Unicode scenery choice and texture search");
+    const auto site=work.add({-1,0},ctl.palette,{290,0,35},0);
+    work.save(f.journal);
+    Workspace reopened(content,{},f.journal);
+    check(reopened.describe(site).file==sign,"Unicode scenery survives project reload");
+    Controller current(reopened);
+    current.centre({0,0},{5,35});
+    View view(current);
+    const auto& scene=view.frame(1152,675);
+    bool found=false;
+    for (const auto& draw:scene.draws)
+        if(draw.placement==site.id) {
+            near(draw.world.point({}).x,-10,"adjacent scenery uses its tile origin");
+            found=true;
+        }
+    check(found && view.targets()==1,"adjacent scenery visible but excluded from active picks");
+    view.neighbour(-1,0);
+    view.frame(1152,675);
+    const auto pixel=view.project({290,10.6f,35});
+    const auto pick=pixel?view.pick(*pixel):std::nullopt;
+    check(pick && pick->site==site,"switching tiles makes the neighbouring sign editable");
+}
 
 void terrain(const Fixture& f) {
     const Content c(f.game);
@@ -961,6 +1001,7 @@ void safety(const Fixture& f) {
 
 int main() try {
     Fixture files;
+    scenery_browser();
     terrain(files);
     painting(files);
     additions(files);

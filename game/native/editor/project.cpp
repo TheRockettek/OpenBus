@@ -51,7 +51,7 @@ Data::Data(Content source, const fs::path &map_folder)
       !fs::is_directory(folder) ||
       !fs::is_regular_file(content.require(folder, "global.cfg")))
     throw std::runtime_error("project needs an installed map folder");
-  check_text(folder.filename().string(), 255);
+  check_text(platform::utf8(folder.filename()), 255);
   installed = world::detail::read_ground(content,
                                          content.require(folder, "global.cfg"));
   layers = installed;
@@ -68,9 +68,10 @@ std::size_t Data::index(const TerrainMap &map, TileId id) const {
 }
 
 fs::path Data::asset_path(const fs::path &relative) const {
-  const auto name = relative.generic_string();
+  const auto name = platform::utf8(relative);
   check_text(name, 1024);
-  if (relative.is_absolute() || key(relative.extension().string()) != ".sco" ||
+  if (relative.is_absolute() ||
+      key(platform::utf8(relative.extension())) != ".sco" ||
       name.find_first_of("\\:") != std::string::npos ||
       std::find(relative.begin(), relative.end(), "..") != relative.end())
     throw std::runtime_error(

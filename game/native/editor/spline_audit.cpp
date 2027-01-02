@@ -34,7 +34,7 @@ std::unordered_set<Id> calendar_splines(const Content &content,
       continue;
     for (const auto &f : fs::directory_iterator(layer)) {
       if (f.is_symlink() || !f.is_regular_file() ||
-          key(f.path().extension().string()) != ".map")
+          key(platform::utf8(f.path().extension())) != ".map")
         continue;
       if (++files > 100000)
         throw std::length_error("too many Chrono layouts in spline audit");
@@ -68,7 +68,7 @@ SplineAudit::SplineAudit(const Content &content, const fs::path &folder,
       continue;
     }
     if (!fs::is_regular_file(path) ||
-        key(path.extension().string()) != ".map" ||
+        key(platform::utf8(path.extension())) != ".map" ||
         !platform::within(folder, path))
       throw std::runtime_error("unavailable layout for spline audit " +
                                entry.filename);

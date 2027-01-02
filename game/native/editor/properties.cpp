@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "workspace.hpp"
 
 #include <algorithm>
@@ -77,7 +78,8 @@ std::size_t Workspace::ground(std::optional<std::size_t> index,
   auto image = [&](const fs::path &file) {
     const auto absolute = state_->texture_path(file);
     if (!assets.image(absolute))
-      throw std::runtime_error("cannot decode ground texture " + file.string());
+      throw std::runtime_error("cannot decode ground texture " +
+                               platform::utf8(file));
     return absolute.lexically_relative(content_.root());
   };
   layer.texture = image(layer.texture);
@@ -104,7 +106,7 @@ std::vector<fs::path> Workspace::textures(std::string_view filter,
         !e.is_regular_file())
       continue;
     auto path = e.path().lexically_relative(content_.root());
-    if (key(path.generic_string()).find(needle) != std::string::npos)
+    if (key(platform::utf8(path)).find(needle) != std::string::npos)
       files.push_back(std::move(path));
   }
   std::sort(files.begin(), files.end());

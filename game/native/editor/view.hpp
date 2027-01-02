@@ -34,11 +34,11 @@ class View {
     std::optional<WorldPatch> patch_;
     void projected_grid(const Projection&);
     void rebuild();
-    void site(world::Tile&, const world::Instance&);
+    void site(world::Tile&, const world::Instance&, Point3 origin, bool editable);
     Point3 ray(Pixel) const;
     void line(Point3 a, Point3 b, render::Color, float width);
 public:
-    float distance = 52, pitch = 43, heading = -28;
+    float distance = 125, pitch = 51, heading = -28;
     bool grid = false;
     std::optional<Point3> preview_offset;
     explicit View(Controller& state) : ctl(state), displays(state.workspace.assets) {}

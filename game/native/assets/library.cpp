@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "detail.hpp"
 #include "log.hpp"
 #include "masonry.hpp"
@@ -95,7 +96,7 @@ fs::path find_texture(const Content &content, fs::path directory,
   for (auto p = directory;
        !p.empty() && p != content.root() && p != p.parent_path();
        p = p.parent_path()) {
-    if (key(p.filename().string()) == "model") {
+    if (key(platform::utf8(p.filename())) == "model") {
       owner = p.parent_path();
       break;
     }
@@ -220,11 +221,11 @@ Geometry Cache::mesh(const fs::path &path) {
     else
       throw std::runtime_error("unsupported mesh type");
     if (imported.fallback_faces)
-      warn(path.string() + ": used sole O3D material for " +
+      warn(platform::utf8(path) + ": used sole O3D material for " +
            std::to_string(imported.fallback_faces) +
            " faces referencing missing slot 1");
     if (imported.removed_faces)
-      warn(path.string() + ": omitted " +
+      warn(platform::utf8(path) + ": omitted " +
            std::to_string(imported.removed_vertices) +
            " out-of-range O3D vertices and " +
            std::to_string(imported.removed_faces) + " faces");
@@ -280,7 +281,7 @@ Geometry Cache::mesh(const fs::path &path) {
       optimize_vertex_locality(*imported.mesh);
     }
   } catch (const std::exception &error) {
-    throw std::runtime_error(path.string() + ": " + error.what());
+    throw std::runtime_error(platform::utf8(path) + ": " + error.what());
   }
   const bool rigid = !imported.skin;
   Geometry geometry{std::move(imported.mesh), imported.origin,
@@ -393,7 +394,7 @@ std::shared_ptr<const Mesh> Library::mesh(const Path &file) {
   const auto path = data_->cache->content.require(file);
   const auto result = data_->cache->mesh(path);
   for (const auto index : result.unresolved)
-    data_->cache->warn(path.parent_path().string() + ": missing texture " +
+    data_->cache->warn(platform::utf8(path.parent_path()) + ": missing texture " +
                        result.mesh->materials[index].name);
   return result.mesh;
 }
@@ -416,7 +417,7 @@ std::shared_ptr<const Model> Library::model(const Path &file) {
 std::shared_ptr<const Image> Library::image(const Path &file) {
   if (file == detail::parking_texture)
     return detail::parking_image();
-  if (file.generic_string().starts_with(":standin/"))
+  if (platform::utf8(file).starts_with(":standin/"))
     if (auto image = detail::surface_image(file))
       return image;
   auto &cache = *data_->cache;
@@ -434,7 +435,7 @@ std::shared_ptr<const Image> Library::image(const Path &file) {
   try {
     image = std::make_shared<Image>(detail::read_image(path));
   } catch (const std::exception &error) {
-    throw std::runtime_error(path.string() + ": " + error.what());
+    throw std::runtime_error(platform::utf8(path) + ": " + error.what());
   }
   std::lock_guard lock(cache.mutex);
   auto &slot = cache.images[path];

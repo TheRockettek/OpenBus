@@ -94,13 +94,14 @@ void append(render::Frame &f, Mesh &mesh, Point3 origin, bool ground) {
 }
 } // namespace
 
-void View::site(world::Tile &tile, const world::Instance &object) {
+void View::site(world::Tile &tile, const world::Instance &object, Point3 origin,
+                bool editable) {
   if (object.editor_only || object.file.empty())
     return;
   auto &w = ctl.workspace;
   auto model = w.assets.model(object.file);
   const auto &info = model->info();
-  auto world = object.transform;
+  auto world = Mat4::translation(origin) * object.transform;
   if (!object.surface)
     world =
         world *
@@ -148,7 +149,7 @@ void View::site(world::Tile &tile, const world::Instance &object) {
   for (std::size_t i = 0;
        i < info.text_textures.size() && i < object.labels.size(); ++i)
     labels[key(info.text_textures[i].variable)] = from_utf8(object.labels[i]);
-  const Site key{ctl.tile, object.id, object.repetition};
+  const Site key{w.tile_id(tile.index), object.id, object.repetition};
   const auto record = [&](render::Draw draw, bool substitute = false) {
     draw.placement = key.id;
     draw.ground = object.surface;
@@ -156,10 +157,11 @@ void View::site(world::Tile &tile, const world::Instance &object) {
     draw.receives_map_light = info.receives_map_light;
     if (!labels.empty() || (substitute && !info.text_textures.empty()))
       displays.apply(frame_, draw, info,
-                     "editor-" + std::to_string(key.id) + "-" +
+                     "editor-" + std::to_string(tile.index) + "-" +
+                         std::to_string(key.id) + "-" +
                          std::to_string(key.repetition),
                      labels);
-    if (!object.surface) {
+    if (editable && !object.surface) {
       const auto sphere =
           render::transform(render::bounds(*draw.mesh), draw.world);
       targets_.push_back({{key, object.file, object.transform.point({})},
@@ -222,8 +224,22 @@ void View::rebuild() {
   auto surface = app::terrain(map.grid(index), tile.layers, {}, width);
   ground_ = surface.mesh;
   frame_.draws.emplace_back(std::move(surface));
-  // Neighbour terrain continues across the active boundary. Only the selected
-  // tile contributes selectable objects and editable vertex centres.
+  // Keep junction construction in tile-local space. Translate meshes and
+  // placements once, and only register pick targets on the editable tile.
+  const auto geometry = [&](world::Tile &region, Point3 origin) {
+    for (const auto &obj : region.objects) {
+      try {
+        site(region, obj, origin, region.index == index);
+      } catch (const std::exception &e) {
+        warnings_.push_back(e.what());
+        if (obj.surface)
+          region.add_junction(obj);
+      }
+    }
+    append(frame_, region.roads, origin, true);
+    append(frame_, region.water_mesh, origin, false);
+  };
+  geometry(tile, {});
   const auto origins = app::tile_origins(map, index);
   const auto &active = map.tiles[index];
   for (std::size_t i = 0; i < map.tiles.size(); ++i) {
@@ -233,32 +249,28 @@ void View::rebuild() {
       continue;
     try {
       world::Tile neighbour;
-      neighbour.index = i;
-      neighbour.layers = w.history().layers;
-      for (std::size_t j = 1; !t.generated && j < w.history().installed.size();
-           ++j)
-        neighbour.layers[j].mask =
-            w.content().find(w.history().folder / "texture/map",
-                             t.filename + "." + std::to_string(j) + ".dds");
+      try {
+        neighbour = w.load(i);
+      } catch (const std::exception &e) {
+        // A malformed layout can still have a usable terrain grid.
+        warnings_.push_back(e.what());
+        neighbour.index = i;
+        neighbour.layers = w.history().layers;
+        for (std::size_t j = 1;
+             !t.generated && j < w.history().installed.size(); ++j)
+          neighbour.layers[j].mask =
+              w.content().find(w.history().folder / "texture/map",
+                               t.filename + "." + std::to_string(j) + ".dds");
+      }
       auto extra = w.project().paint(neighbour, map);
       frame_.images.merge(extra);
       frame_.draws.emplace_back(
           app::terrain(map.grid(i), neighbour.layers, origins[i], t.width));
+      geometry(neighbour, origins[i]);
     } catch (const std::exception &e) {
       warnings_.push_back(e.what());
     }
   }
-  for (const auto &obj : tile.objects) {
-    try {
-      site(tile, obj);
-    } catch (const std::exception &e) {
-      warnings_.push_back(e.what());
-      if (obj.surface)
-        tile.add_junction(obj);
-    }
-  }
-  append(frame_, tile.roads, {}, true);
-  append(frame_, tile.water_mesh, {}, false);
   if (night_) {
     try {
       if (auto lamp_map = preview_lightmap(w, index)) {
@@ -509,19 +521,20 @@ render::Frame &View::frame(int width, int height, bool helpers) {
                                     length(b.position - cam.position);
                            });
   }
-  if (helpers && grid) {
+  if (helpers) {
     const auto &ground = *ground_;
     const auto vertex = [&](int x, int z) {
       return ground.vertices
           .at(static_cast<std::size_t>(z * TerrainGrid::stride + x))
           .position;
     };
-    for (int i = 0; i <= 60; ++i)
+    // Keep the editable boundary visible against the neighbouring scenery.
+    for (int i = 0; i <= 60; i += grid ? 1 : 60)
       for (int j = 0; j < 60; ++j) {
         const auto c = i == 0 || i == 60
-                           ? teal
+                           ? (grid ? teal : render::rgb(0x2ff0cd, .55f))
                            : render::rgb(0xffffff, i % 5 ? .13f : .33f);
-        const auto thickness = i == 0 || i == 60 ? 2.f : 1.f;
+        const auto thickness = grid && (i == 0 || i == 60) ? 2.f : 1.f;
         for (int k = 0; k < 2; ++k) {
           const auto b = k ? vertex(j, i) : vertex(i, j);
           if (!cam.visible(b, 9))

@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "survey.hpp"
 
 #include "data_reader.hpp"
@@ -140,8 +141,9 @@ TrackReport tracks(Workspace &w, std::optional<TileId> owner,
   std::set<StopPair> seen;
   auto failure = [&](const fs::path &file, const std::exception &error) {
     ++report.failed;
-    out << "failure file=" << std::quoted(clean(file.filename().string()))
-        << ' ' << clean(error.what()) << '\n';
+    out << "failure file="
+        << std::quoted(clean(platform::utf8(file.filename()))) << ' '
+        << clean(error.what()) << '\n';
   };
   for (const auto &file : table.definitions(".ttr")) {
     try {
@@ -151,8 +153,8 @@ TrackReport tracks(Workspace &w, std::optional<TileId> owner,
           track.paths.size() > max_entries - entries)
         throw std::length_error("too many timetable tracks or entries");
       entries += track.paths.size();
-      chains.push_back(
-          {clean(file.filename().string()), std::move(track.paths), false});
+      chains.push_back({clean(platform::utf8(file.filename())),
+                        std::move(track.paths), false});
     } catch (const std::runtime_error &e) {
       failure(file, e);
     }

@@ -1,4 +1,5 @@
 #include "data.hpp"
+#include "platform/platform.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,13 +28,13 @@ void check_metadata(const Changes &step) {
 }
 
 bool texture_type(const fs::path &name) {
-  const auto ext = key(name.extension().string());
+  const auto ext = key(platform::utf8(name.extension()));
   return ext == ".bmp" || ext == ".dds" || ext == ".tga" || ext == ".png" ||
          ext == ".jpg" || ext == ".jpeg";
 }
 
 fs::path Data::texture_path(const fs::path &relative) const {
-  const auto name = relative.generic_string();
+  const auto name = platform::utf8(relative);
   check_text(name, 1024);
   if (relative.is_absolute() || !texture_type(relative) ||
       name.find_first_of("\\:") != std::string::npos ||

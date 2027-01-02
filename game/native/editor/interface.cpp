@@ -1,4 +1,5 @@
 #include "interface.hpp"
+#include "platform/platform.hpp"
 
 #include "app/user_files.hpp"
 
@@ -66,12 +67,15 @@ void Interface::save() {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     const auto stamp =
         std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-    options.save_path = folder / (work.history().folder.filename().string() +
-                                  "-" + std::to_string(stamp) + ".omproject");
+    options.save_path =
+        folder /
+        platform::path(platform::utf8(work.history().folder.filename()) + "-" +
+                       std::to_string(stamp) + ".omproject");
   }
   work.save(options.save_path);
-  notify("Saved   " + options.save_path.string());
-  std::cout << "saved=" << options.save_path << '\n';
+  notify("Saved   " + platform::utf8(options.save_path));
+  std::cout << "saved=" << std::quoted(platform::utf8(options.save_path))
+            << '\n';
 }
 void Interface::cancel_drag() {
   stroke.clear();
@@ -186,7 +190,7 @@ void Interface::press(Pixel p, bool sample) {
       return;
     }
     ctl.selected = work.add(ctl.tile, ctl.palette, {hit->x, lift, hit->z}, yaw);
-    notify("Placed   " + ctl.palette.stem().string());
+    notify("Placed   " + platform::utf8(ctl.palette.stem()));
   } else if (sample && tool < Tool::Paint) {
     level = hit->y;
     pick_tool(Tool::Level);
@@ -207,7 +211,7 @@ void Interface::release(Pixel p) {
       return;
     const auto &v = moving->item;
     work.pose(moving->site, {v.x + shift->x, v.lift, v.z + shift->z}, v.yaw);
-    notify("Moved   " + v.file.stem().string());
+    notify("Moved   " + platform::utf8(v.file.stem()));
   } else if (!centres.empty() && tool >= Tool::Paint) {
     work.paint(ctl.tile, centres, radius, tool == Tool::Paint ? layer : -1,
                opacity);
@@ -288,7 +292,7 @@ void Interface::dialog_open(Dialog next) {
       names.clear();
       browsing_textures = textures;
       for (const auto &file : files)
-        names.push_back(key(file.generic_string()));
+        names.push_back(key(platform::utf8(file)));
     }
     dialog = next;
     filter();
@@ -370,7 +374,7 @@ void Interface::accept() {
   else if (dialog == Dialog::Textures) {
     if (matches.empty())
       throw std::runtime_error("No matching ground texture");
-    input = files.at(matches.at(choice)).generic_string();
+    input = platform::utf8(files.at(matches.at(choice)));
     fields.at(field).value = input;
     dialog = browser_owner;
     notify({});

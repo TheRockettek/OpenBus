@@ -1,4 +1,5 @@
 #include "interface.hpp"
+#include "platform/platform.hpp"
 #include "render/theme.hpp"
 
 #include <algorithm>
@@ -131,8 +132,9 @@ std::string report_text(const std::string &row) {
   }
   if (row.starts_with("object tile=") || row.starts_with("spline tile="))
     return "#" + field("id") + "    " +
-           fs::path(field("file")).filename().string() + "     ·     " + place +
-           "     ·     X  " + field("x") + "    Z  " + field("z");
+           platform::utf8(platform::path(field("file")).filename()) +
+           "     ·     " + place + "     ·     X  " + field("x") + "    Z  " +
+           field("z");
   if (row.starts_with("kind="))
     return field("kind") + "    × " + field("references") + "    ·    " +
            field("state") + "    ·    " + field("file");
@@ -185,7 +187,7 @@ void Interface::chrome(render::Frame &f) {
   ui.text(57, 15, 20, "Map editor", text_color, 118);
   ui.box(181, 14, 1, 26, line);
   const auto map_name = work.map().friendly_name.empty()
-                            ? work.history().folder.filename().string()
+                            ? platform::utf8(work.history().folder.filename())
                             : work.map().friendly_name;
   button(195, 11, std::max(150.f, narrow ? w - 475 : w - 682), 33,
          "Map   ·   " + map_name + (work.dirty() ? "  *" : ""),
@@ -193,7 +195,7 @@ void Interface::chrome(render::Frame &f) {
   if (!narrow) {
     const auto project = options.save_path.empty()
                              ? std::string("New project")
-                             : options.save_path.filename().string();
+                             : platform::utf8(options.save_path.filename());
     ui.text(w - 477, 19, 14, project, muted, 157);
   }
   const auto left = w - (narrow ? 267.f : 299.f);
@@ -251,7 +253,8 @@ void Interface::chrome(render::Frame &f) {
       const auto &s = *selection;
       heading("OBJECT   " + std::to_string(inspected->id) +
               (s.hidden ? "   ·   HIDDEN" : ""));
-      ui.text(x, frame_y + 32, 17, s.file.stem().string(), text_color, 203);
+      ui.text(x, frame_y + 32, 17, platform::utf8(s.file.stem()), text_color,
+              203);
       ui.text(x, frame_y + 55, 14, "X  " + num(s.x) + "    Z  " + num(s.z),
               muted, 202);
       if (frame_h >= 182) {
@@ -270,9 +273,9 @@ void Interface::chrome(render::Frame &f) {
       }
     } else if (tool == Tool::Select) {
       heading("SELECTION");
-      ui.text(x, frame_y + 33, 16, "Select an object", text_color, 204);
+      ui.text(x, frame_y + 33, 16, "Select on the active tile", text_color, 204);
       if (frame_h >= 126)
-        ui.text(x, frame_y + 60, 14, "Drag to move it on this tile.", muted,
+        ui.text(x, frame_y + 60, 14, "Ctrl + arrows   Switch tile", muted,
                 202);
       if (frame_h >= 148)
         ui.text(x, frame_y + 82, 14, "Q / E   Rotate", muted);
@@ -287,7 +290,7 @@ void Interface::chrome(render::Frame &f) {
       heading("PLACEMENT");
       ui.text(x, frame_y + 32, 16,
               ctl.palette.empty() ? "No model chosen"
-                                  : ctl.palette.stem().string(),
+                                  : platform::utf8(ctl.palette.stem()),
               text_color, 202);
       if (frame_h >= 170) {
         adjust(frame_y + 61, "Yaw   " + num(yaw, 0) + "°",
@@ -312,7 +315,7 @@ void Interface::chrome(render::Frame &f) {
           const auto &path = layers[static_cast<std::size_t>(layer)].texture;
           if (!path.empty()) {
             ui.picture(x, frame_y + 139, 50, 50, path);
-            ui.text(x + 61, frame_y + 143, 15, path.filename().string(),
+            ui.text(x + 61, frame_y + 143, 15, platform::utf8(path.filename()),
                     text_color, 143);
             ui.text(x + 61, frame_y + 168, 13, "Q / E   Cycle", muted, 143);
           } else
@@ -466,9 +469,9 @@ render::Frame &Interface::gallery(int width, int height) {
       ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile);
     if (n == choice)
       ui.box(12, by + 5, 3, 35, accent);
-    ui.text(24, by + 4, 15, file.filename().string(),
+    ui.text(24, by + 4, 15, platform::utf8(file.filename()),
             n == choice ? accent : text_color, left - 44);
-    ui.text(24, by + 24, 12, file.parent_path().generic_string(), muted,
+    ui.text(24, by + 24, 12, platform::utf8(file.parent_path()), muted,
             left - 44);
   }
   ui.text(18, h - 29, 14,
@@ -795,9 +798,9 @@ void Interface::modal(render::Frame &f) {
         ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile);
       constexpr float indent = 51.f;
       ui.picture(b.x + 7, by + 3, 35, 35, work.content().root() / path);
-      ui.text(b.x + indent, by + 2, 16, path.filename().string(),
+      ui.text(b.x + indent, by + 2, 16, platform::utf8(path.filename()),
               choice == n ? accent : text_color, b.w - indent - 12);
-      ui.text(b.x + indent, by + 21, 12, path.parent_path().generic_string(),
+      ui.text(b.x + indent, by + 21, 12, platform::utf8(path.parent_path()),
               muted, b.w - indent - 12);
     }
     if (matches.empty())
@@ -812,7 +815,7 @@ void Interface::modal(render::Frame &f) {
     ui.text(x + 23, y + 92, 14,
             options.save_path.empty()
                 ? "A new file will be created in your user folder."
-                : options.save_path.string(),
+                : platform::utf8(options.save_path),
             muted, width - 46);
     button(x + 22, y + height - 57, 92, "Discard", [this] { running = false; });
     button(x + width - 264, y + height - 57, 93, "Cancel",

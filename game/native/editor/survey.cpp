@@ -1,4 +1,5 @@
 #include "survey.hpp"
+#include "platform/platform.hpp"
 
 #include "assets/ground_light.hpp"
 
@@ -17,11 +18,11 @@ namespace {
 
 std::string name(const Workspace &w, const fs::path &path) {
   if (!path.is_absolute())
-    return path.generic_string();
+    return platform::utf8(path);
   const auto rel = path.lexically_relative(w.content().root());
   if (rel.empty() || *rel.begin() == "..")
-    return path.filename().generic_string();
-  return rel.generic_string();
+    return platform::utf8(path.filename());
+  return platform::utf8(rel);
 }
 
 std::string line(std::string text) {

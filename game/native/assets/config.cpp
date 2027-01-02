@@ -1,3 +1,4 @@
+#include "platform/platform.hpp"
 #include "model.hpp"
 
 #include <charconv>
@@ -29,7 +30,7 @@ RenderStage render_stage(std::string_view value) {
 std::shared_ptr<Mesh> tree(const fs::path &texture, float height, float ratio) {
   auto result = std::make_shared<Mesh>();
   Material material;
-  material.name = texture.filename().string();
+  material.name = platform::utf8(texture.filename());
   material.texture = texture;
   material.alpha_test = true;
   result->materials.push_back(material);
@@ -90,7 +91,7 @@ struct Config {
     for (auto dir = folder;
          dir != d.cache->content.root() && dir != dir.parent_path();
          dir = dir.parent_path()) {
-      if (key(dir.filename().string()) == "model") {
+      if (key(platform::utf8(dir.filename())) == "model") {
         folder = dir;
         break;
       }
@@ -118,7 +119,7 @@ struct Config {
     return c != std::char_traits<char>::eof() && c != '[';
   }
   void incomplete(std::string_view name) {
-    data.cache->warn(path.string() + ":" + std::to_string(line) +
+    data.cache->warn(platform::utf8(path) + ":" + std::to_string(line) +
                      ": skipped incomplete " + std::string(name));
   }
   std::string word() {
@@ -168,7 +169,7 @@ struct Config {
     part->attempted = true;
     if (texture.empty()) {
       part->missing_textures.push_back(platform::path(name));
-      data.cache->warn(path.string() + ": missing tree texture " + name);
+      data.cache->warn(platform::utf8(path) + ": missing tree texture " + name);
       ++data.failed;
       return;
     }
@@ -202,7 +203,7 @@ struct Config {
     auto &change = data.changes.emplace_back();
     change.name = arg();
     change.owner = folder;
-    if (key(change.owner.filename().string()) == "model")
+    if (key(platform::utf8(change.owner.filename())) == "model")
       change.owner = change.owner.parent_path();
     change.folder = platform::path(arg());
     change.mode = integer();
@@ -428,7 +429,7 @@ struct Config {
       data.attachments.push_back(std::move(entry));
       data.info.has_lights = true;
     } catch (const std::exception &e) {
-      data.cache->warn(path.string() + ":" + std::to_string(before) +
+      data.cache->warn(platform::utf8(path) + ":" + std::to_string(before) +
                        ": skipped " + tag + " " + e.what());
       input.clear();
       input.seekg(start);
@@ -576,7 +577,7 @@ struct Config {
       const auto name = key(arg());
       const auto found = names.find(name);
       if (found == names.end() || found->second + 1 >= data.parts.size())
-        data.cache->warn(path.string() + ": missing earlier animation parent " +
+        data.cache->warn(platform::utf8(path) + ": missing earlier animation parent " +
                          name);
       else
         part->parent = found->second;
@@ -611,7 +612,7 @@ struct Config {
     std::string raw;
     bool linked = false, attachment = false, emitter = false;
     const bool turnout =
-        ext == ".sco" && key(path.stem().string()).starts_with("ew190_");
+        ext == ".sco" && key(platform::utf8(path.stem())).starts_with("ew190_");
     if (ext == ".hum")
       data.info.stride = 1.4f;
     while (next(raw)) {
@@ -745,7 +746,7 @@ struct Config {
         try {
           nested.parse(".cfg");
         } catch (const std::exception &e) {
-          throw std::runtime_error(file.string() + ":" +
+          throw std::runtime_error(platform::utf8(file) + ":" +
                                    std::to_string(nested.line) + ": " +
                                    e.what());
         }
@@ -788,11 +789,11 @@ std::shared_ptr<ModelData> read_model(std::shared_ptr<Cache> cache,
     try {
       config.parse(ext);
     } catch (const std::exception &e) {
-      throw std::runtime_error(path.string() + ":" +
+      throw std::runtime_error(platform::utf8(path) + ":" +
                                std::to_string(config.line) + ": " + e.what());
     }
   } else
-    throw std::runtime_error(path.string() + ": unsupported model type");
+    throw std::runtime_error(platform::utf8(path) + ": unsupported model type");
   auto &info = result->info;
   info.mesh_count = result->parts.size();
   if (ext == ".sco") {
@@ -816,7 +817,7 @@ std::shared_ptr<ModelData> read_model(std::shared_ptr<Cache> cache,
       for (const auto &r : part.rules) {
         if (r.u_offset == "rolltreppe" || r.v_offset == "rolltreppe")
           info.escalator_rate =
-              key(path.stem().string()) == "u-bhf ruhleben" ? -.05f : .05f;
+              key(platform::utf8(path.stem())) == "u-bhf ruhleben" ? -.05f : .05f;
         if (!r.binding.light_map.empty() &&
             (r.light == "nightlighta" || r.selector == "nightlighta" ||
              std::ranges::any_of(r.extra_lights, [](const auto &entry) {

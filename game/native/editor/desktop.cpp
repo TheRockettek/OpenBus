@@ -1,4 +1,5 @@
 #include "interface.hpp"
+#include "platform/platform.hpp"
 
 #include "render/backend.hpp"
 #include "render/capture.hpp"
@@ -279,8 +280,9 @@ int desktop(Controller &controller, const DesktopOptions &options) {
   if (options.hidden)
     flags |= SDL_WINDOW_HIDDEN;
   using Window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
-  const auto title = controller.workspace.history().folder.filename().string() +
-                     "   ·   OpenBus map editor";
+  const auto title =
+      platform::utf8(controller.workspace.history().folder.filename()) +
+      "   ·   OpenBus map editor";
   Window window(
       SDL_CreateWindow(title.c_str(), options.width, options.height, flags),
       SDL_DestroyWindow);

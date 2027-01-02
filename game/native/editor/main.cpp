@@ -1,5 +1,6 @@
 #include "controller.hpp"
 #include "platform/platform.hpp"
+#include <iomanip>
 
 #include "app/options.hpp"
 
@@ -64,13 +65,13 @@ int run(int argc, char **argv) {
       return 0;
     }
     if (arg == "--game-dir")
-      root = value();
+      root = platform::path(value());
     else if (arg == "--map")
       map = value();
     else if (arg == "--project")
-      file = value();
+      file = platform::path(value());
     else if (arg == "--new")
-      create = value();
+      create = platform::path(value());
     else if (arg == "--headless")
       headless = true;
     else if (arg == "--save")
@@ -82,7 +83,7 @@ int run(int argc, char **argv) {
     else if (arg == "--spawn")
       actions.emplace_back(false, "spawn " + value());
     else if (arg == "--capture")
-      options.capture = value();
+      options.capture = platform::path(value());
     else if (arg == "--hidden")
       options.hidden = true;
     else if (arg == "--browse")
@@ -131,7 +132,7 @@ int run(int argc, char **argv) {
   }
   if (!options.capture.empty()) {
     app::verify_output(content, options.capture);
-    if (key(options.capture.extension().string()) != ".png")
+    if (key(platform::utf8(options.capture.extension())) != ".png")
       throw std::runtime_error("capture needs a .png extension");
     if (!options.save_path.empty() &&
         fs::weakly_canonical(fs::absolute(options.capture)) ==
@@ -156,7 +157,7 @@ int run(int argc, char **argv) {
     else if (action == "-")
       controller.batch(std::cin, std::cout);
     else {
-      std::ifstream input(action, std::ios::binary);
+      std::ifstream input(platform::path(action), std::ios::binary);
       if (!input)
         throw std::runtime_error("cannot open batch " + action);
       controller.batch(input, std::cout);
@@ -164,7 +165,8 @@ int run(int argc, char **argv) {
   }
   if (save || (headless && !create.empty())) {
     work.save(options.save_path);
-    std::cout << "saved=" << options.save_path << '\n';
+    std::cout << "saved=" << std::quoted(platform::utf8(options.save_path))
+              << '\n';
   }
   controller.status(std::cout);
   if (headless) {
