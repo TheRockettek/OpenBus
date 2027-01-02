@@ -119,7 +119,9 @@ fs::path Workspace::model_path(const fs::path &relative) {
 }
 Site Workspace::add(TileId tile, const fs::path &relative, Point3 position,
                     float yaw) {
-  const auto path = model_path(relative);
+  const auto path = state_->asset_path(relative);
+  const auto def = detail::definition(content_, path);
+  require_visible(path);
   const auto region = load(index(tile));
   std::set<std::uint32_t> used;
   for (const auto &[site, item] : state_->active.scenery)
@@ -137,6 +139,7 @@ Site Workspace::add(TileId tile, const fs::path &relative, Point3 position,
   }
   detail::Scenery value;
   value.added = true;
+  value.prop = def.prop;
   value.file = path.lexically_relative(content_.root());
   value.x = position.x;
   value.z = position.z;
@@ -165,7 +168,8 @@ detail::Scenery Workspace::describe(Site site) {
   detail::Scenery value;
   value.file = target->file.lexically_relative(content_.root());
   const auto file = state_->asset_path(value.file);
-  (void)detail::definition(content_, file);
+  if (detail::definition(content_, file).prop)
+    throw std::runtime_error("existing road object is read-only");
   require_visible(file);
   const auto p = target->transform.point({});
   value.source_x = value.x = p.x;

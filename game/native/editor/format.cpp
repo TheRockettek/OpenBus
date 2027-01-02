@@ -54,10 +54,11 @@ std::string quoted(std::istream &row, std::size_t max) {
   check_text(s, max);
   return s;
 }
-void read_scenery(std::istream &row, Step &step, bool added) {
+void read_scenery(std::istream &row, Step &step, std::string_view command) {
   Site k;
   Scenery item;
-  item.added = added;
+  item.added = command != "set";
+  item.prop = command == "prop";
   int hidden = 0, count = 0;
   std::int64_t id{};
   row >> k.tile.x >> k.tile.z >> id >> k.repetition >> item.source_x >>
@@ -205,8 +206,8 @@ std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
           stroke.points.resize(static_cast<std::size_t>(count));
           for (auto &p : stroke.points)
             row >> p.x >> p.z;
-        } else if (cmd == "add" || cmd == "set")
-          read_scenery(row, step, cmd == "add");
+        } else if (cmd == "add" || cmd == "prop" || cmd == "set")
+          read_scenery(row, step, cmd);
         else
           throw std::runtime_error("unknown journal record");
       }
@@ -277,10 +278,12 @@ std::string serialize(const Data &data) {
       out << '\n';
     }
     for (const auto &[k, v] : step.scenery) {
-      out << (v.added ? "add " : "set ") << k.tile.x << ' ' << k.tile.z << ' '
-          << k.id << ' ' << k.repetition << ' ' << v.source_x << ' '
-          << v.source_z << ' ' << v.x << ' ' << v.z << ' ' << v.lift << ' '
-          << v.yaw << ' ' << v.hidden << ' '
+      out << (v.prop    ? "prop "
+              : v.added ? "add "
+                        : "set ")
+          << k.tile.x << ' ' << k.tile.z << ' ' << k.id << ' ' << k.repetition
+          << ' ' << v.source_x << ' ' << v.source_z << ' ' << v.x << ' ' << v.z
+          << ' ' << v.lift << ' ' << v.yaw << ' ' << v.hidden << ' '
           << std::quoted(platform::utf8(v.file)) << ' ' << v.labels.size();
       for (const auto &[slot, text] : v.labels)
         out << ' ' << slot << ' ' << std::quoted(text);

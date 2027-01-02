@@ -37,6 +37,8 @@ Preserve tile-local coordinates, path indices and seeded traffic. Test seams and
 
 - Read spline height intervals in standard order. Accept paired endpoints only on pathless walls with multiple strips, a vertical face and an exact match to every two-point visual profile in order. Derive implicit cant width after normalization.
 
+- Use the same tile meridian and row widths for loaded origins and vacant editor cells. Projecting a vacant cell must leave map indices and the reference meridian unchanged.
+
 ## Work Guidance
 
 - Anticipate civilian turn indicators on the planned lane sequence without consuming additional routing randomness.

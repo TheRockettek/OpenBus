@@ -5,6 +5,12 @@
 
 namespace openbus::editor {
 struct Pixel { float x{}, y{}; };
+struct TilePick {
+    TileId id;
+    Centre focus;
+    float height;
+    bool vacant;
+};
 struct Pick {
     Site site;
     fs::path file;
@@ -24,6 +30,14 @@ class View {
     app::Displays displays;
     render::Frame frame_;
     std::shared_ptr<const Mesh> ground_;
+    struct TileSurface {
+        TileId id;
+        Point3 origin;
+        float width;
+        std::optional<std::size_t> index;
+        std::shared_ptr<const Mesh> mesh;
+    };
+    std::vector<TileSurface> neighbours_;
     std::vector<Target> targets_;
     std::optional<TileId> tile_;
     std::size_t revision_{}, scene_draws_{};
@@ -45,6 +59,7 @@ public:
     render::Frame& frame(int width, int height, bool helpers=true);
     std::optional<Pixel> project(Point3 point) const;
     std::optional<Point3> terrain(Pixel pixel) const;
+    std::optional<TilePick> tile_at(Pixel pixel) const;
     std::optional<Pick> pick(Pixel pixel);
     void circle(Centre point, float radius, render::Color color);
     void ghost(const fs::path& relative, Point3 position, float yaw);

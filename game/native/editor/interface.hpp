@@ -3,7 +3,10 @@
 #include "view.hpp"
 #include "preview.hpp"
 
+#include <atomic>
 #include <functional>
+#include <thread>
+#include <unordered_map>
 
 namespace openbus::editor {
 enum class Tool { Select, Place, Raise, Lower, Level, Smooth, Paint, Erase };
@@ -44,6 +47,37 @@ class Interface {
     std::size_t field{};
     Dialog browser_owner=Dialog::None;
     bool browsing_textures{};
+    enum class Scope { Library, Map, Tile };
+    Scope scope=Scope::Library;
+    std::string folder;
+    std::vector<std::pair<std::string,std::size_t>> folders;
+    struct Scroll {
+        std::size_t first{}, limit{};
+        float x{}, y{}, width{}, height{}, thumb{};
+        bool contains(Pixel p) const;
+        void jump(float y,float offset);
+    };
+    Scroll folder_scroll, model_scroll;
+    Scroll* scrolling{};
+    float grab{};
+    bool reveal_choice{};
+    using Counts=std::unordered_map<std::string,std::size_t>;
+    Counts tile_counts;
+    struct MapUsage {
+        Counts counts;
+        std::size_t revision{}, total{}, skipped{};
+        std::atomic_size_t done{};
+        std::atomic_bool ready{};
+        std::string error;
+        std::jthread worker; // Join before destroying the published result.
+    };
+    std::unique_ptr<MapUsage> usage;
+    bool pending{};
+    void select_scope(Scope);
+    void scan_map();
+    void filter_assets();
+    void scrollbar(render::Frame&,Scroll&,float x,float y,float width,float row,
+                   std::size_t page,std::size_t count);
     static bool form(Dialog d) {return d==Dialog::Map || d==Dialog::Tile || d==Dialog::Layer || d==Dialog::NewLayer || d==Dialog::Origin;}
     bool browsing() const {return dialog==Dialog::Assets || dialog==Dialog::Textures;}
     void start_form(Dialog);
@@ -81,12 +115,13 @@ public:
     Dialog dialog=Dialog::None;
     bool running=true;
     explicit Interface(Controller&,DesktopOptions);
-    render::Frame& frame(int width,int height);
+    render::Frame& frame(int width,int height,bool ctrl=false);
     void notify(std::string text, bool error=false);
     void pick_tool(Tool);
     void move(Pixel);
-    void press(Pixel, bool sample=false);
+    void press(Pixel, bool sample=false, bool ctrl=false);
     void release(Pixel);
+    void cancel_scroll() { scrolling=nullptr; }
     void wheel(float delta, bool brush);
     void orbit(float dx,float dy);
     void dialog_open(Dialog);

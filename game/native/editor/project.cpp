@@ -85,18 +85,26 @@ fs::path Data::asset_path(const fs::path &relative) const {
 
 Definition definition(const Content &content, const fs::path &path) {
   const auto d = world::detail::read_object(content, path);
-  if (d.surface || (d.editor_only && !d.tree) || d.stop || d.traffic_light ||
-      d.help_arrow || d.carpark_p || d.depot || d.petrolstation ||
-      !d.paths.empty() || !d.approaches.empty() || !d.signals.lights.empty())
-    throw std::runtime_error("scenery must be independent of roads, stops, "
-                             "depots, signals and helper markers");
+  if ((d.editor_only && !d.tree) || d.help_arrow)
+    throw std::runtime_error("Editor helpers are not independent scenery.");
+  if (d.stop || d.traffic_light || d.carpark_p || d.depot || d.petrolstation)
+    throw std::runtime_error(
+        "Stop, signal, parking and service markers are read-only.");
   Definition result;
+  result.prototype.file = path;
+  if (d.surface || !d.paths.empty() || !d.approaches.empty() ||
+      !d.signals.lights.empty()) {
+    // A new visual copy owns no lanes, junction surface, signals or collider.
+    result.prop = true;
+    result.prototype.no_collision = true;
+    result.prototype.fixed = true;
+    return result;
+  }
   result.absolute_height = d.absolute_height;
   const auto text = key(read_text(path));
   result.map_lamp = text.starts_with("[maplight]") ||
                     text.find("\n[maplight]") != std::string::npos;
   auto &obj = result.prototype;
-  obj.file = path;
   obj.collision = d.collision;
   obj.tree = d.tree;
   obj.box_size = d.box_size;
@@ -287,6 +295,10 @@ void Data::compile(const TerrainMap &source) {
       if (!definitions.contains(value.file))
         definitions.emplace(value.file,
                             definition(content, asset_path(value.file)));
+      if (definitions.at(value.file).prop != value.prop ||
+          (value.prop && !value.added))
+        throw std::runtime_error(
+            "road models require a new visual prop placement");
       if (n < cursor)
         active.scenery[site] = value;
     }

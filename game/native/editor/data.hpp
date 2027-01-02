@@ -46,7 +46,7 @@ struct Height {
 };
 struct Scenery {
     fs::path file;
-    bool added{}, hidden{};
+    bool added{}, hidden{}, prop{};
     float source_x{}, source_z{};
     float x{}, z{}, lift{}, yaw{};
     std::map<int, std::string> labels;
@@ -90,7 +90,7 @@ struct Step : Changes { std::string title; };
 
 struct Definition {
     world::Instance prototype;
-    bool absolute_height{}, map_lamp{};
+    bool absolute_height{}, map_lamp{}, prop{};
 };
 
 struct Data {

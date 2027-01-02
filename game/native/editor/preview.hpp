@@ -17,7 +17,7 @@ class Preview {
     void load(Workspace&,const fs::path&);
 public:
     std::string title,description,dimensions,kind;
-    bool allowed=false;
+    bool allowed=false, prop=false;
     float yaw=153,pitch=18,zoom=1;
     render::Frame& frame(Workspace&,const fs::path&,bool night,int width,int height,float left);
 };

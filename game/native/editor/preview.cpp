@@ -40,7 +40,7 @@ void Preview::reset() {
   description.clear();
   dimensions.clear();
   kind.clear();
-  allowed = false;
+  allowed = prop = false;
   span_ = 1;
   size_ = {};
   frame_ = {};
@@ -95,7 +95,11 @@ void Preview::load(Workspace &w, const fs::path &path) {
   // Preview road-linked scenery too. The placement guard remains active
   // here and is checked again at the actual brush selection.
   try {
-    (void)detail::definition(w.content(), source);
+    prop = detail::definition(w.content(), source).prop;
+    if (prop) {
+      kind = "Visual prop only";
+      description = "No driving surface, traffic paths or collision.";
+    }
     allowed = true;
   } catch (const std::exception &e) {
     description = e.what();

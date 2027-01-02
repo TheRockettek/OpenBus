@@ -1,5 +1,6 @@
 #include "interface.hpp"
 #include "platform/platform.hpp"
+#include "render/theme.hpp"
 
 #include "app/user_files.hpp"
 
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -78,6 +80,7 @@ void Interface::save() {
             << '\n';
 }
 void Interface::cancel_drag() {
+  scrolling = nullptr;
   stroke.clear();
   drag.reset();
   view.preview_offset.reset();
@@ -117,6 +120,10 @@ void Interface::adjust_strength(int n) {
 }
 void Interface::move(Pixel p) {
   pointer = p;
+  if (scrolling) {
+    scrolling->jump(p.y,grab);
+    return;
+  }
   over_ui = p.x < 0 || p.y < 0 || dialog != Dialog::None ||
             std::any_of(
                 buttons.begin(), buttons.end(),
@@ -153,7 +160,7 @@ void Interface::move(Pixel p) {
                z - original.z};
   }
 }
-void Interface::press(Pixel p, bool sample) {
+void Interface::press(Pixel p, bool sample, bool ctrl) {
   cancel_drag();
   move(p);
   for (auto it = buttons.rbegin(); it != buttons.rend(); ++it) {
@@ -166,6 +173,17 @@ void Interface::press(Pixel p, bool sample) {
   if (dialog != Dialog::None)
     return;
   notify({});
+  if (ctrl) {
+    if (const auto target = view.tile_at(p)) {
+      if (target->vacant)
+        work.create_tile(target->id, target->height);
+      ctl.centre(target->id, target->focus);
+      hit.reset();
+      if (target->vacant)
+        notify("Created tile   Ctrl + Z to undo");
+    }
+    return;
+  }
   if (tool == Tool::Select) {
     const auto found = view.pick(p);
     if (!found) {
@@ -199,6 +217,11 @@ void Interface::press(Pixel p, bool sample) {
     stroke.push_back({hit->x, hit->z});
 }
 void Interface::release(Pixel p) {
+  if (scrolling) {
+    move(p);
+    scrolling = nullptr;
+    return;
+  }
   if (!drag && stroke.empty())
     return;
   move(p);
@@ -243,6 +266,22 @@ void Interface::wheel(float delta, bool brush) {
     preview.zoom = std::clamp(preview.zoom * std::pow(1.15f, delta), .5f, 2.f);
     return;
   }
+  if (dialog == Dialog::Assets) {
+    if (delta == 0 || scrolling)
+      return;
+    reveal_choice = false;
+    if (!folder_scroll.contains(pointer) && !model_scroll.contains(pointer)) {
+      choose(delta > 0 ? -1 : 1);
+      return;
+    }
+    auto &list = folder_scroll.contains(pointer) ? folder_scroll : model_scroll;
+    const int step =
+        std::max(1, static_cast<int>(std::round(std::abs(delta) * 3)));
+    list.first = static_cast<std::size_t>(
+        std::clamp(static_cast<int>(list.first) + (delta > 0 ? -step : step), 0,
+                   static_cast<int>(list.limit)));
+    return;
+  }
   if (browsing() || form(dialog) || dialog == Dialog::Report) {
     choose(delta > 0 ? -1 : 1);
     return;
@@ -255,9 +294,108 @@ void Interface::wheel(float delta, bool brush) {
     view.distance =
         std::clamp(view.distance * std::pow(.87f, delta), 4.f, 290.f);
 }
+bool Interface::Scroll::contains(Pixel p) const {
+  return p.x >= x && p.x < x + width && p.y >= y && p.y < y + height;
+}
+void Interface::Scroll::jump(float at, float offset) {
+  if (height > thumb)
+    first = static_cast<std::size_t>(
+        std::lround(std::clamp((at - y - offset) / (height - thumb), 0.f, 1.f) *
+                    static_cast<float>(limit)));
+}
+
+void Interface::scan_map() {
+  if (usage && usage->revision == work.revision())
+    return;
+  usage = std::make_unique<MapUsage>();
+  auto *result = usage.get();
+  result->revision = work.revision();
+  result->total = work.map().tiles.size();
+  // Own a separate map and loader. The terrain cache is lazy, and the user
+  // can return to editing while this project snapshot is being counted.
+  result->worker =
+      std::jthread([result, project = work.project(),
+                    root = work.content().root()](std::stop_token stop) {
+        try {
+          Content content(root);
+          const auto &base = project.map_folder();
+          auto map = TerrainMap::load(base);
+          project.apply(map, base);
+          world::Loader loader(content, base, map);
+          for (std::size_t i = 0; i < map.tiles.size(); ++i) {
+            if (stop.stop_requested())
+              return;
+            try {
+              const auto &entry = map.tiles[i];
+              if (!entry.available())
+                ++result->skipped;
+              else if (map.find(entry.x, entry.z) == i) {
+                auto tile = loader.load(i);
+                project.apply(tile, map);
+                for (const auto &object : tile.objects)
+                  if (!object.file.empty())
+                    ++result->counts[key(
+                        platform::utf8(object.file.lexically_relative(root)))];
+              }
+            } catch (const std::exception &) {
+              ++result->skipped;
+            }
+            ++result->done;
+          }
+        } catch (const std::exception &e) {
+          result->error = e.what();
+        }
+        result->ready = true;
+      });
+}
+
+void Interface::select_scope(Scope next) {
+  if (next == Scope::Map)
+    scan_map();
+  scope = next;
+  filter();
+}
+
+void Interface::filter_assets() {
+  folders.clear();
+  folder_scroll = model_scroll = {};
+  scrolling = nullptr;
+  reveal_choice = true;
+  notify({});
+  pending = scope == Scope::Map && !usage->ready;
+  if (pending)
+    return;
+  if (scope == Scope::Map && !usage->error.empty()) {
+    notify(usage->error, true);
+    return;
+  }
+  auto query = key(input);
+  std::replace(query.begin(), query.end(), '\\', '/');
+  const auto prefix = key(folder);
+  std::map<std::string, std::size_t> children;
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    const auto &name = names[i];
+    if (!name.starts_with(prefix) || !name.contains(query) ||
+        (scope == Scope::Tile && !tile_counts.contains(name)) ||
+        (scope == Scope::Map && !usage->counts.contains(name)))
+      continue;
+    matches.push_back(i);
+    const auto start = folder.empty() ? name.find('/') + 1 : folder.size();
+    const auto slash = name.find('/', start);
+    if (slash != std::string::npos)
+      ++children[platform::utf8(files[i]).substr(0, slash + 1)];
+  }
+  folders.assign(children.begin(), children.end());
+}
+
 void Interface::filter() {
-  const auto query = key(input);
   matches.clear();
+  choice = 0;
+  if (dialog == Dialog::Assets) {
+    filter_assets();
+    return;
+  }
+  const auto query = key(input);
   if (dialog == Dialog::Report) {
     for (std::size_t i = 0; i < records.size(); ++i)
       if (query.empty() || key(records[i]).find(query) != std::string::npos)
@@ -267,7 +405,6 @@ void Interface::filter() {
       if (names[i].find(query) != std::string::npos)
         matches.push_back(i);
   }
-  choice = 0;
 }
 void Interface::dialog_open(Dialog next) {
   cancel_drag();
@@ -288,14 +425,25 @@ void Interface::dialog_open(Dialog next) {
   else if (next == Dialog::Assets || next == Dialog::Textures) {
     const bool textures = next == Dialog::Textures;
     if (files.empty() || browsing_textures != textures) {
-      files = textures ? work.textures("", 200000) : work.catalogue("", 200000);
+      files = textures
+                  ? work.textures("", 200000)
+                  : work.catalogue("", std::numeric_limits<std::size_t>::max());
       names.clear();
       browsing_textures = textures;
       for (const auto &file : files)
         names.push_back(key(platform::utf8(file)));
     }
     dialog = next;
-    filter();
+    if (!textures) {
+      folder.clear();
+      tile_counts.clear();
+      for (const auto &obj : work.load(work.index(ctl.tile)).objects)
+        if (!obj.file.empty())
+          ++tile_counts[key(platform::utf8(
+              obj.file.lexically_relative(work.content().root())))];
+      select_scope(Scope::Library);
+    } else
+      filter();
   } else if (next == Dialog::Text) {
     if (!selection)
       throw std::runtime_error("Select a sign first");
@@ -337,6 +485,7 @@ void Interface::choose(int delta) {
         std::clamp(static_cast<int>(field) + delta, 0,
                    static_cast<int>(fields.size()) - 1)));
   } else if ((browsing() || dialog == Dialog::Report) && !matches.empty()) {
+    reveal_choice=true;
     choice = static_cast<std::size_t>(
         std::clamp(static_cast<int>(choice) + delta, 0,
                    static_cast<int>(matches.size()) - 1));
@@ -397,6 +546,7 @@ void Interface::accept() {
   dialog = Dialog::None;
 }
 void Interface::escape() {
+  scrolling=nullptr;
   if (dialog == Dialog::Textures) {
     dialog = browser_owner;
     input = fields.at(field).value;
@@ -473,7 +623,7 @@ void Interface::top() {
   }
 }
 
-render::Frame &Interface::frame(int width, int height) {
+render::Frame &Interface::frame(int width, int height, bool ctrl) {
   inspect();
   if (dialog == Dialog::Assets)
     return gallery(width, height);
@@ -481,7 +631,8 @@ render::Frame &Interface::frame(int width, int height) {
   if (!options.ui)
     return f;
   move(pointer);
-  if (!over_ui && hit) {
+  const bool choosing = ctrl && !over_ui && !drag && stroke.empty();
+  if (!choosing && !over_ui && hit) {
     if (tool == Tool::Place && !ctl.palette.empty())
       view.ghost(ctl.palette, *hit + Point3{0, lift, 0}, yaw);
     if (tool >= Tool::Raise) {
@@ -499,6 +650,19 @@ render::Frame &Interface::frame(int width, int height) {
   }
   buttons.clear();
   chrome(f);
+  if (choosing) {
+    if (const auto target = view.tile_at(pointer)) {
+      const auto label = (target->vacant ? "Create tile " : "Switch to tile ") +
+                         std::to_string(target->id.x) + ", " +
+                         std::to_string(target->id.z);
+      const auto x =
+          std::min(pointer.x + 16, std::max(0.f, float(width) - 244));
+      const auto y = std::max(0.f, pointer.y - 38);
+      f.ui.box(x, y, 236, 30, theme::surface, 5);
+      f.ui.text(x + 10, y + 7, 15, label,
+                target->vacant ? theme::warning : theme::accent, 216);
+    }
+  }
   if (dialog != Dialog::None) {
     buttons.clear();
     modal(f);

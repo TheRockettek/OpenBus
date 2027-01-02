@@ -1,4 +1,5 @@
 #include "view.hpp"
+#include "world/origins.hpp"
 #include "render/sampling.hpp"
 #include "render/theme.hpp"
 #include "survey.hpp"
@@ -242,6 +243,29 @@ void View::rebuild() {
   geometry(tile, {});
   const auto origins = app::tile_origins(map, index);
   const auto &active = map.tiles[index];
+  neighbours_.clear();
+  const auto meridian = world::tile_meridian(map, active);
+  for (int dz = -1; dz <= 1; ++dz)
+    for (int dx = -1; dx <= 1; ++dx) {
+      const auto x = std::int64_t(active.x) + dx,
+                 z = std::int64_t(active.z) + dz;
+      if ((!dx && !dz) || !std::in_range<int>(x) || !std::in_range<int>(z))
+        continue;
+      const TileId id{static_cast<int>(x), static_cast<int>(z)};
+      try {
+        (void)map.find(id.x, id.z);
+      } catch (const std::out_of_range &) {
+        const float side = map.world_coordinates
+                               ? TerrainMap::world_tile_width(id.z)
+                               : active.width;
+        const MapTile cell{id.x, id.z, {}, {}, side};
+        neighbours_.push_back({id,
+                               world::tile_origin(map, active, cell, meridian),
+                               side,
+                               {},
+                               {}});
+      }
+    }
   for (std::size_t i = 0; i < map.tiles.size(); ++i) {
     const auto &t = map.tiles[i];
     if (i == index || !t.available() || std::abs(double(t.x) - active.x) > 1 ||
@@ -249,10 +273,12 @@ void View::rebuild() {
       continue;
     try {
       world::Tile neighbour;
+      bool selectable = true;
       try {
         neighbour = w.load(i);
       } catch (const std::exception &e) {
-        // A malformed layout can still have a usable terrain grid.
+        // Show fallback terrain, but opening it as an editable layout would fail.
+        selectable = false;
         warnings_.push_back(e.what());
         neighbour.index = i;
         neighbour.layers = w.history().layers;
@@ -266,6 +292,9 @@ void View::rebuild() {
       frame_.images.merge(extra);
       frame_.draws.emplace_back(
           app::terrain(map.grid(i), neighbour.layers, origins[i], t.width));
+      if (selectable)
+        neighbours_.push_back(
+            {{t.x, t.z}, origins[i], t.width, i, frame_.draws.back().mesh});
       geometry(neighbour, origins[i]);
     } catch (const std::exception &e) {
       warnings_.push_back(e.what());
@@ -330,36 +359,87 @@ std::optional<Pixel> View::project(Point3 point) const {
                .5f * static_cast<float>(frame_.height) - scale * p.y};
 }
 
-std::optional<Point3> View::terrain(Pixel p) const {
-  if (!ground_)
-    return {};
-  const auto eye = frame_.camera.position, direction = ray(p);
-  float best = frame_.camera.far_plane;
-  bool found = false;
-  const auto index = ctl.workspace.index(*tile_);
-  const auto &grid = ctl.workspace.map().grid(index);
-  for (std::size_t j = 0; j + 2 < ground_->indices.size(); j += 3) {
+static float surface_distance(Point3 eye, Point3 direction, const Mesh &mesh,
+                              const TerrainGrid &grid, float best) {
+  for (std::size_t j = 0; j + 2 < mesh.indices.size(); j += 3) {
     const auto vertex = [&](std::size_t k) {
-      const auto i = ground_->indices[j + k];
+      const auto i = mesh.indices[j + k];
       // Terrain draw positions have a small road depth bias. Sample and
       // edit the physical grid, which shares their X and Z coordinates.
-      auto pos = ground_->vertices[i].position;
+      auto pos = mesh.vertices[i].position;
       pos.y = grid.elevations[i];
       return pos;
     };
     const auto h = intersect(eye, direction, vertex(0), vertex(1), vertex(2));
-    if (h && h->distance < best) {
+    if (h && h->distance < best)
       best = h->distance;
-      found = true;
-    }
   }
-  if (!found)
+  return best;
+}
+
+std::optional<Point3> View::terrain(Pixel p) const {
+  if (!ground_ || tile_ != ctl.tile || revision_ != ctl.workspace.revision())
+    return {};
+  const auto eye = frame_.camera.position, direction = ray(p);
+  const auto index = ctl.workspace.index(*tile_);
+  const auto &map = ctl.workspace.map();
+  const float best = surface_distance(eye, direction, *ground_, map.grid(index),
+                                      frame_.camera.far_plane);
+  if (best >= frame_.camera.far_plane)
     return {};
   auto hit = eye + direction * best;
-  const auto width = ctl.workspace.map().tiles.at(index).width;
+  const auto width = map.tiles.at(index).width;
   hit.x = std::clamp(hit.x, 0.f, width);
   hit.z = std::clamp(hit.z, 0.f, width);
   return hit;
+}
+
+std::optional<TilePick> View::tile_at(Pixel p) const {
+  if (!ground_ || tile_ != ctl.tile || revision_ != ctl.workspace.revision())
+    return {};
+  const auto &map = ctl.workspace.map();
+  const auto index = ctl.workspace.index(ctl.tile);
+  const auto eye = frame_.camera.position, dir = ray(p);
+  const float limit = frame_.camera.far_plane;
+  float best = surface_distance(eye, dir, *ground_, map.grid(index), limit);
+  std::optional<TilePick> result;
+  // Prefer the closest physical terrain, including slopes across a seam.
+  for (const auto &cell : neighbours_) {
+    if (!cell.index)
+      continue;
+    const auto local = eye - cell.origin;
+    // While Ctrl is held, skip meshes outside the remaining ray segment.
+    const auto end = local + dir * best;
+    if (std::max(local.x, end.x) < 0 || std::min(local.x, end.x) > cell.width ||
+        std::max(local.z, end.z) < 0 || std::min(local.z, end.z) > cell.width)
+      continue;
+    const float t =
+        surface_distance(local, dir, *cell.mesh, map.grid(*cell.index), best);
+    if (t >= best)
+      continue;
+    best = t;
+    const auto point = local + dir * t;
+    result = TilePick{cell.id,
+                      {std::clamp(point.x, 0.f, cell.width),
+                       std::clamp(point.z, 0.f, cell.width)},
+                      point.y,
+                      false};
+  }
+  if (best < limit || dir.y >= 0)
+    return result;
+  // Empty space has no mesh. Use the same initial height as New tile.
+  const auto height = map.sample(index, ctl.focus.x, ctl.focus.z).elevation;
+  const float t = (height - eye.y) / dir.y;
+  if (!(t > 0 && t < limit))
+    return {};
+  const auto point = eye + dir * t;
+  for (const auto &cell : neighbours_) {
+    const auto local = point - cell.origin;
+    if (!cell.index && local.x >= 0 && local.x < cell.width && local.z >= 0 &&
+        local.z < cell.width)
+      return TilePick{cell.id, {local.x, local.z}, height, true};
+  }
+  return {};
 }
 
 std::optional<Pick> View::pick(Pixel pixel) {
@@ -484,7 +564,7 @@ void View::projected_grid(const Projection &projection) {
   auto text =
       "World  " + std::to_string(target.x) + ", " + std::to_string(target.z);
   if (span >= 321)
-    text += "    ·    " + std::to_string(patch.covered.count()) + " / " +
+    text += "    Â·    " + std::to_string(patch.covered.count()) + " / " +
             std::to_string(patch.covered.size()) + " samples";
   frame_.ui.box(260, 69, span, 31, theme::hud);
   frame_.ui.text(271, 76, 14, text, gold, span - 21);

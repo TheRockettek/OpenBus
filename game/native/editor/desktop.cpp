@@ -205,6 +205,7 @@ public:
       ui.request_exit();
       break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
+      ui.cancel_scroll();
       orbit = false;
       pan = false;
       break;
@@ -217,7 +218,8 @@ public:
       break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
       if (e.button.button == SDL_BUTTON_LEFT)
-        ui.press(point(e.button.x, e.button.y), shift);
+        ui.press(point(e.button.x, e.button.y), shift,
+                 SDL_GetModState() & SDL_KMOD_CTRL);
       if ((ui.dialog == Dialog::None || ui.dialog == Dialog::Assets) &&
           e.button.button == SDL_BUTTON_RIGHT)
         orbit = true;
@@ -321,7 +323,8 @@ int desktop(Controller &controller, const DesktopOptions &options) {
     const auto now = SDL_GetTicks();
     input.step(std::min(.10f, static_cast<float>(now - previous) / 1000));
     previous = now;
-    stats = device->render(ui.frame(width, height));
+    stats = device->render(
+        ui.frame(width, height, SDL_GetModState() & SDL_KMOD_CTRL));
     ++frames;
     const bool last = options.frames > 0 && frames >= options.frames;
     if (last && !options.capture.empty())

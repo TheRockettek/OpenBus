@@ -48,7 +48,7 @@ build-headless/omsi-editor --headless --map Grundorf --command spawns
 
 ## Using the viewport
 
-The viewport opens 125 m from the focus point. A turquoise outline marks the editable tile. Up to eight neighbouring tiles show roads, buildings, water and other scenery. Use Ctrl + arrow keys or the tile arrows to switch the editable tile before selecting objects or changing terrain across the boundary. The compass points toward increasing Z and clicking it resets the view heading to north. The bottom bar shows tile coordinates or the terrain position below the pointer. The selected object’s identifier and the active tool parameters are shown on the left.
+The viewport opens 125 m from the focus point. A turquoise outline marks the editable tile. Up to eight neighbouring tiles show roads, buildings, water and other scenery. Hold **Ctrl** and point at any of the eight neighbouring tiles. The tooltip shows the coordinates and whether a left-click will switch to an existing tile or create a new one. Clicking focuses the chosen point and keeps the current camera angles and zoom. A new tile starts at the elevation of your previous focus and inherits shared edges. Press **Ctrl + Z** to undo creation. The compass points toward increasing Z and clicking it resets the view heading to north. The bottom bar shows tile coordinates or the terrain position below the pointer. The selected object’s identifier and the active tool parameters are shown on the left.
 
 | Control | Result |
 | --- | --- |
@@ -56,6 +56,7 @@ The viewport opens 125 m from the focus point. A turquoise outline marks the edi
 | Middle drag | Pan in the ground plane. |
 | Right drag | Orbit around the point of interest. Pitch is limited to 9 through 89.9 degrees. |
 | Wheel | Adjust eye distance between 4 and 290 metres. |
+| Ctrl + left-click | Switch to a neighbouring tile or create it in the project. This works with any editing tool selected. |
 | Ctrl + arrow keys, or tile arrows | Change to a directly adjacent tile. The focus is projected to its nearest point on the new tile. |
 | M | Open the map display name and description editor. |
 | N | Create and centre a terrain tile. |
@@ -74,7 +75,7 @@ The viewport opens 125 m from the focus point. A turquoise outline marks the edi
 | 7 | Paint a map ground texture. Q and E cycle resolved layers. |
 | 8 | Erase project paint to reveal the original ground. |
 | Shift + wheel | Change the brush radius in one-metre increments. |
-| B | Browse scenery. Click a row to preview it. Up and Down, Page Up and Page Down or the wheel change rows. Confirm with **Use model** or Enter. |
+| B | Browse scenery. Click a row to preview it. Up and Down or Page Up and Page Down change the selection. Use the wheel or drag either scrollbar to browse. Confirm with the placement button or Enter. |
 | Shift-click in Select or Ctrl + D | Reuse the selected model as a placement brush. |
 | Q and E | Rotate selected or new scenery by 15 degrees, or 1 degree with Shift. |
 | Page Up and Page Down | Raise or lower the placement by 0.25 metres, or 0.05 with Shift. |
@@ -87,7 +88,19 @@ The viewport opens 125 m from the focus point. A turquoise outline marks the edi
 | F1 or ? button | Show the shortcut reference. |
 | Escape | Dismiss a dialog, cancel a drag, clear a selection, leave a brush or request exit, in that order. Closing a modified desktop workspace offers save, discard and cancel. |
 
-The browser lists installed SCO filenames and accepts Unicode searches for filenames and folders. On selection it verifies the model’s role and that usable geometry is available. A red message explains why a road, helper or unavailable model cannot be placed. For a sign, try a spare text slot only when the source model declares a corresponding text texture. The editor preserves label slots even when the mesh has no matching display.
+### Browse scenery by folder or usage
+
+Press **B** to open the scenery library. Choose a folder to see its SCO files and all models in its subfolders. The number next to a folder counts matching models below it. **Up** moves to its parent and **Root** returns to Sceneryobjects. Type to filter paths or filenames, including Unicode names. Clear the search with the small **x** or Ctrl + Backspace. The wheel scrolls the list beneath the pointer without changing the selected preview. Drag a scrollbar or click its track to jump through long lists.
+
+| Filter | What appears |
+| --- | --- |
+| Library | Installed scenery in the selected folder tree. Tile badges show how many copies are already on the active tile. |
+| Used on map | Models placed anywhere in the current project. Map badges count placements across the map. |
+| Used on tile | Models on the active tile, with placement counts. |
+
+Narrow windows use **Map** and **Tile** for the usage filters. Changing filters keeps the folder and search. The first map request scans the current project in the background. Progress and skipped tiles appear at the bottom. Editing the project invalidates the counts. The scan uses the editor's base layout with project changes, including placed and hidden models. It counts resolved SCO placements, including repeated objects, and excludes spline definitions and unavailable files.
+
+On selection the editor verifies the model's role and that usable geometry is available. For a sign, try a spare text slot only when the source model declares a corresponding text texture. The editor preserves label slots even when the mesh has no matching display.
 
 ### Inspect a model before placing it
 
@@ -100,7 +113,7 @@ The [preview stage](../native/editor/preview.cpp) isolates the highlighted model
 
 The displayed dimensions are width, height and depth in metres, measured after applying the source transforms. The triangle count excludes the stage. The camera projects the eight corners of this bounding box against the remaining screen area beside the browser. It keeps a near and far plane proportional to model size. The floor is a scale-dependent aid, with the visible model’s minimum Y on the floor. Actual placement uses the source origin, which can differ from this visual base.
 
-**Installed model** uses the visible parts of the supplied mesh. **Partial source model** means at least one requested part failed. **Native substitute** uses original procedural geometry where a supported category has no visible parts. **View only** can appear on a valid road, stop, service site or marker whose topology cannot be reproduced by a free scenery brush. Choosing a model checks its eligibility again. The browser releases geometry from the previous preview when the selection changes. The placement brush then shows a tinted copy in the map before a click.
+**Installed model** uses the visible parts of the supplied mesh. **Partial source model** means at least one requested part failed. **Native substitute** uses original procedural geometry where a supported category has no visible parts. **Use as prop** places a visual copy of a road or path-bearing SCO. It has no driving surface, collision, lane connections or traffic logic. You can move, rotate, hide and undo the copy. This does not edit any existing road or create a spline. **View only** covers protected helpers, stops, parking or service markers, signal heads and models without usable geometry. Choosing a model checks its eligibility again. The browser releases geometry from the previous preview when the selection changes. The placement brush then shows a tinted copy in the map before a click.
 
 ### Night lighting
 
@@ -483,7 +496,7 @@ A custom renderer should observe these conventions.
 
 ### Placement rules
 
-[Scenery replay](../native/editor/project.cpp) accepts installed `Sceneryobjects/.../*.sco` references only. Canonical references stay inside that directory. The editor checks the visible model or a supported [native substitute](assets.md) when selecting an object. Roads, path-bearing models, stop and traffic helpers, signal heads, depot and petrol triggers, parking markers and linked attachment relationships are outside this editing scope. The independent placement retains the loader’s original collision flags and model box. Trees retain deterministic per-placement variation.
+[Scenery replay](../native/editor/project.cpp) accepts installed `Sceneryobjects/.../*.sco` references only. Canonical references stay inside that directory. The editor checks the visible model or a supported [native substitute](assets.md) when selecting an object. Existing roads, path-bearing models, stop and traffic helpers, signal heads, depot and petrol triggers, parking markers and linked attachments remain protected. New visual props use a separate record. The independent placement retains the loader’s original collision flags and model box. Trees retain deterministic per-placement variation.
 
 A newly added object uses terrain elevation at its local X and Z plus its lift. Its yaw starts at zero. A moved existing object preserves the original lift above the edited source ground and adds the user's vertical offset at the new location. An absolute-height original preserves its world Y before the offset. Existing pitch, bank and orientation are kept, with the yaw adjustment premultiplied around the vertical axis. In the “Select” panel the displayed lift and yaw are these offsets. A placement remains on its owning tile. To move across a boundary, hide the old placement, choose the destination tile and add a reference there.
 
@@ -515,9 +528,12 @@ vertex TX TZ COLUMN ROW ORIGINAL HEIGHT
 detach TX TZ SPLINE_ID previous|next EXPECTED_TARGET
 paint TX TZ LAYER RADIUS OPACITY "TEXTURE" COUNT X0 Z0 ... Xn Zn
 add TX TZ ID REP SOURCE_X SOURCE_Z X Z LIFT YAW HIDDEN "MODEL" COUNT <slot and text pairs>
+prop TX TZ ID REP SOURCE_X SOURCE_Z X Z LIFT YAW HIDDEN "MODEL" COUNT <slot and text pairs>
 set TX TZ ID REP SOURCE_X SOURCE_Z X Z LIFT YAW HIDDEN "MODEL" COUNT <slot and text pairs>
 finish GROUP_COUNT RECORD_COUNT
 ```
+
+A `prop` uses the fields of `add` and requires an eligible road or path model. An older build cannot open projects containing this record. A changed model that now requires a different placement type fails validation.
 
 The metadata, coordinate reference, tile and layer records are optional extensions of version 1. The origin uses 17 significant digits for a double-precision round trip. Each step can specify one origin or one `clear-origin`. A world-grid map rejects either. The conversion only affects coordinate queries and display. Existing projects without these edits retain the original grammar. A group can contain at most one change of each metadata field, one new tile and one layer change. A tile declaration stores the requested interior height. The other samples are derived during replay. A new layer must be appended at the next index. A layer replacement guards its previous main path. The size is the exact mask side in pixels. The corresponding in-memory `resolution_log2` is computed from that size. Every referenced tile and layer must exist at that point in the journal. Checks include the redo branch.
 

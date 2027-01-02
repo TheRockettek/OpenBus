@@ -276,7 +276,7 @@ void Interface::chrome(render::Frame &f) {
       ui.text(x, frame_y + 33, 16, "Select on the active tile", text_color,
               204);
       if (frame_h >= 126)
-        ui.text(x, frame_y + 60, 14, "Ctrl + arrows   Switch tile", muted, 202);
+        ui.text(x, frame_y + 60, 14, "Ctrl + click   Switch or create", muted, 202);
       if (frame_h >= 148)
         ui.text(x, frame_y + 82, 14, "Q / E   Rotate", muted);
       if (frame_h >= 169)
@@ -419,15 +419,50 @@ void Interface::chrome(render::Frame &f) {
   else
     ui.text(264, h - 26, 14,
             "WASD   Pan      Right drag   Orbit      Wheel   Zoom      Ctrl + "
-            "S   Save",
+            "click   Switch or create tile",
             muted, w - 470);
   button(w - 137, h - 30, 121, 26, "Command  /",
          [this] { dialog_open(Dialog::Command); });
 }
 
+void Interface::scrollbar(render::Frame &f, Scroll &list, float x, float y,
+                          float width, float row, std::size_t page,
+                          std::size_t count) {
+  list.x = x;
+  list.y = y;
+  list.width = width;
+  list.height = row * static_cast<float>(page);
+  list.limit = count > page ? count - page : 0;
+  list.first = std::min(list.first, list.limit);
+  if (!list.limit)
+    return;
+  list.thumb = std::max(20.f, list.height * static_cast<float>(page) /
+                                  static_cast<float>(count));
+  const auto top = y + (list.height - list.thumb) *
+                           static_cast<float>(list.first) /
+                           static_cast<float>(list.limit);
+  auto &track = buttons.emplace_back(
+      Button{x + width - 17, y, 17, list.height, [this, &list, top] {
+               scrolling = &list;
+               reveal_choice = false;
+               grab = pointer.y >= top && pointer.y < top + list.thumb
+                          ? pointer.y - top
+                          : list.thumb * .5f;
+               list.jump(pointer.y, grab);
+             }});
+  f.ui.box(track.x + 4, y, 9, list.height, bg, 4);
+  f.ui.box(track.x + 4, top, 9, list.thumb,
+           scrolling == &list || track.contains(pointer) ? accent : muted, 4);
+}
+
 render::Frame &Interface::gallery(int width, int height) {
   const float w = static_cast<float>(width), h = static_cast<float>(height);
-  const float left = options.ui ? std::clamp(w * .365f, 265.f, 470.f) : 0.f;
+  if (pending && usage->ready)
+    filter();
+  const bool split = w >= 1024;
+  const float left = options.ui ? (split ? std::clamp(w * .51f, 540.f, 840.f)
+                                         : std::clamp(w * .42f, 280.f, 420.f))
+                                : 0.f;
   const auto path = matches.empty() ? fs::path{} : files.at(matches.at(choice));
   auto &f = preview.frame(work, path, ctl.night, width, height, left);
   if (!options.ui)
@@ -449,55 +484,161 @@ render::Frame &Interface::gallery(int width, int height) {
   };
   ui.box(0, 0, left, h, panel);
   ui.box(left - 1, 0, 1, h, line);
-  ui.text(18, 15, 20, "Scenery library", text_color, left - 92);
-  ui.box(15, 53, left - 30, 38, bg);
-  ui.text(27, 62, 15, input.empty() ? "Search a name or folder" : input + "|",
-          input.empty() ? muted : text_color, left - 48);
-  ui.box(15, 90, left - 30, 2, accent);
-  const auto rows = static_cast<std::size_t>(std::max(1.f, (h - 146) / 48));
-  const auto first = choice < rows ? 0 : choice - rows + 1;
-  for (std::size_t i = 0; i < rows && i + first < matches.size(); ++i) {
-    const auto n = i + first;
-    const auto &file = files.at(matches[n]);
-    const float by = 103 + 48 * static_cast<float>(i);
+  ui.text(14, 10, 18, "Scenery library", text_color, left - 28);
+  ui.box(12, 40, left - 24, 32, bg, 4);
+  ui.text(22, 47, 15, input.empty() ? "Search a name or folder" : input + "|",
+          input.empty() ? muted : text_color, left - 62);
+  if (!input.empty())
+    button(left - 46, 40, 34, "x", [this] { backspace(true); });
+  const auto tab = (left - 32) / 3;
+  button(
+      12, 80, tab, "Library", [this] { select_scope(Scope::Library); },
+      scope == Scope::Library);
+  button(
+      16 + tab, 80, tab, left < 350 ? "Map" : "Used on map",
+      [this] { select_scope(Scope::Map); }, scope == Scope::Map);
+  button(
+      20 + tab * 2, 80, tab, left < 350 ? "Tile" : "Used on tile",
+      [this] { select_scope(Scope::Tile); }, scope == Scope::Tile);
+  const auto navigate = [this](std::string path) {
+    folder = std::move(path);
+    filter();
+  };
+  button(12, 120, 60, "Root", [navigate] { navigate({}); });
+  button(76, 120, 46, "Up", [this, navigate] {
+    if (folder.empty())
+      return;
+    auto parent = platform::path(folder).parent_path().parent_path();
+    navigate(parent.has_parent_path() ? platform::utf8(parent) + "/" : "");
+  });
+  const auto location =
+      folder.empty()
+          ? "Sceneryobjects"
+          : folder.substr(0, folder.size() - 1).substr(folder.find('/') + 1);
+  ui.text(132, 128, 14, location, accent, left - 145);
+  const auto folder_width = split ? left * .39f : left;
+  const auto folder_rows =
+      static_cast<std::size_t>(std::max(1.f, (h - 215) / 28));
+  const auto shown =
+      split
+          ? folder_rows
+          : std::min({folder_rows, folders.size(),
+                      static_cast<std::size_t>(std::max(2.f, (h - 230) / 85))});
+  if (split || shown) {
+    ui.text(15, 161, 12, "FOLDERS", muted);
+    scrollbar(f, folder_scroll, 10, 182, folder_width - 18, 28, shown,
+              folders.size());
+    for (std::size_t i = 0;
+         i < shown && i + folder_scroll.first < folders.size(); ++i) {
+      const auto &[child, count] = folders[i + folder_scroll.first];
+      const float y = 182 + 28 * static_cast<float>(i);
+      const auto &b =
+          buttons.emplace_back(Button{10, y, folder_width - 36, 27,
+                                      [navigate, child] { navigate(child); }});
+      if (b.contains(pointer))
+        ui.box(b.x, b.y, b.w, b.h, hover, 4);
+      ui.text(16, y + 4, 15, ">", accent);
+      ui.text(34, y + 4, 14,
+              platform::utf8(platform::path(child).parent_path().filename()),
+              text_color, folder_width - 114);
+      ui.text(folder_width - 78, y + 5, 12, std::to_string(count), muted, 48,
+              render::Overlay::Align::Right);
+    }
+    if (folders.empty() && !pending)
+      ui.text(16, 186, 13, "No subfolders", muted, folder_width - 24);
+  }
+  const float mx = split ? folder_width + 5 : 10;
+  const float my = split || !shown ? 182 : 208 + 28 * static_cast<float>(shown);
+  if (split)
+    ui.box(folder_width, 160, 1, h - 194, line);
+  ui.text(mx + 5, my - 21, 12, "MODELS   " + std::to_string(matches.size()),
+          muted);
+  const auto rows = static_cast<std::size_t>(std::max(1.f, (h - my - 32) / 44));
+  if (reveal_choice) {
+    if (choice < model_scroll.first)
+      model_scroll.first = choice;
+    if (choice >= model_scroll.first + rows)
+      model_scroll.first = choice - rows + 1;
+    reveal_choice = false;
+  }
+  scrollbar(f, model_scroll, mx, my, left - mx - 8, 44, rows, matches.size());
+  for (std::size_t i = 0; i < rows && i + model_scroll.first < matches.size();
+       ++i) {
+    const auto n = i + model_scroll.first, index = matches[n];
+    const auto &file = files[index];
+    const float by = my + 44 * static_cast<float>(i);
     const auto &b =
-        buttons.emplace_back(Button{12, by, left - 24, 45, [this, n] {
+        buttons.emplace_back(Button{mx, by, left - mx - 26, 42, [this, n] {
                                       choice = n;
                                       notify({});
                                     }});
     if (n == choice || b.contains(pointer))
-      ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile);
+      ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile, 4);
     if (n == choice)
-      ui.box(12, by + 5, 3, 35, accent);
-    ui.text(24, by + 4, 15, platform::utf8(file.filename()),
-            n == choice ? accent : text_color, left - 44);
-    ui.text(24, by + 24, 12, platform::utf8(file.parent_path()), muted,
-            left - 44);
+      ui.box(mx, by + 4, 3, 34, accent);
+    const auto &counts = scope == Scope::Map ? usage->counts : tile_counts;
+    const auto found = counts.find(names[index]);
+    const bool used = found != counts.end();
+    ui.text(mx + 10, by + 3, 15, platform::utf8(file.filename()),
+            n == choice ? accent : text_color, b.w - (used ? 84 : 16));
+    if (used)
+      ui.text(mx + b.w - 76, by + 5, 12,
+              (scope == Scope::Map ? "Map " : "Tile ") +
+                  std::to_string(found->second),
+              accent, 68, render::Overlay::Align::Right);
+    const auto parent = platform::utf8(file.parent_path());
+    ui.text(mx + 10, by + 23, 12, parent.substr(parent.find('/') + 1), muted,
+            b.w - 16);
   }
-  ui.text(18, h - 29, 14,
-          std::to_string(matches.size()) + " files   ·   Arrows to browse",
-          muted, left - 30);
+  if (matches.empty())
+    ui.text(mx + 6, my + 9, 14,
+            pending ? "Scanning the map..." : "No matching scenery", muted,
+            left - mx - 14);
+  std::string status = "Includes subfolders";
+  if (pending)
+    status = "Scanning tiles   " + std::to_string(usage->done.load()) + " / " +
+             std::to_string(usage->total);
+  else if (scope == Scope::Map && usage->skipped)
+    status = std::to_string(usage->skipped) + " tiles skipped";
+  else if (scope == Scope::Tile)
+    status = "Active tile   " + std::to_string(ctl.tile.x) + ", " +
+             std::to_string(ctl.tile.z);
+  ui.text(15, h - 25, 13, status, muted, left - 24);
   ui.box(left, 0, w - left, 80, bg);
   ui.text(left + 18, 13, 19, preview.title, text_color, w - left - 90);
   ui.text(left + 18, 42, 14,
-          preview.kind + (preview.allowed ? "" : "   ·   View only"),
+          pending ? "Reading project placements"
+                  : preview.kind + (preview.allowed ? "" : "   ·   View only"),
           preview.allowed ? accent : warn, w - left - 90);
   button(w - 52, 17, 35, "×", [this] { escape(); });
   ui.box(left, h - 112, w - left, 112, bg);
   ui.text(left + 17, h - 101, 14, preview.dimensions, text_color,
           w - left - 35);
-  ui.text(left + 17, h - 79, 13, failure ? message : preview.description,
+  ui.text(left + 17, h - 79, 13,
+          failure   ? message
+          : pending ? ""
+                    : preview.description,
           failure || !preview.allowed ? warn : muted, w - left - 35);
-  button(left + 15, h - 49, 37, "↶", [this] { orbit(-30, 0); });
-  button(left + 58, h - 49, 37, "↷", [this] { orbit(30, 0); });
+  // Draw the turn controls directly so the buttons work with basic UI fonts.
+  for (const float direction : {-1.f, 1.f}) {
+    const float cx = left + 55 + direction * 21.5f, cy = h - 32;
+    button(cx - 18.5f, h - 49, 37, "",
+           [this, direction] { orbit(30 * direction, 0); });
+    ui.line(cx - 6 * direction, cy + 5, cx - 6 * direction, cy, text_color, 2);
+    ui.line(cx - 6 * direction, cy, cx + 4 * direction, cy, text_color, 2);
+    ui.triangle({cx + 8 * direction, 0, cy}, {cx + 1 * direction, 0, cy - 5},
+                {cx + 1 * direction, 0, cy + 5}, text_color);
+  }
   button(left + 101, h - 49, 68, ctl.night ? "Day" : "Night",
          [this] { ctl.night = !ctl.night; });
-  if (w - left >= 634)
+  if (w - left >= 510)
     ui.text(left + 185, h - 42, 13,
-            "Right drag   Orbit      Shift + wheel   Zoom", muted,
+            "Right drag to orbit   /   Shift + wheel to zoom", muted,
             w - left - 339);
   if (preview.allowed)
-    button(w - 147, h - 49, 129, "Use model   ↵", [this] { accept(); }, true);
+    button(
+        w - 147, h - 49, 129, preview.prop ? "Use as prop" : "Use model",
+        [this] { accept(); }, true);
   else
     button(w - 147, h - 49, 129, "Use model", {});
   return f;
@@ -827,7 +968,7 @@ void Interface::modal(render::Frame &f) {
     const std::array<std::pair<std::string_view, std::string_view>, 15> help{
         {{"WASD or middle drag", "Pan across the active tile"},
          {"Right drag / wheel", "Orbit the terrain / adjust distance"},
-         {"Ctrl + arrows", "Change the active tile"},
+         {"Ctrl + click", "Switch to a neighbour or create a missing tile"},
          {"M / N / O", "Map properties / new tile / world conversion"},
          {"V / Shift + V", "Check the map / inspect dependencies"},
          {"Ctrl + F", "Find a path, sign label or numeric #ID"},

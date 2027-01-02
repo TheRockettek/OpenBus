@@ -3,6 +3,7 @@
 #include "editor/interface.hpp"
 #include "editor/survey.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -86,6 +87,102 @@ struct Fixture {
     }
     ~Fixture() { std::error_code ec; fs::remove_all(root,ec); }
 };
+
+void gallery_controls() {
+    Fixture f;
+    const fs::path group="Sceneryobjects/Parks";
+    const auto model=read(f.game/"Sceneryobjects/signs/Blue sign.sco");
+    write(f.game/group/"Shelter.sco",model);
+    write(f.game/group/"model/plate.x",read(f.game/"Sceneryobjects/signs/model/plate.x"));
+    write(f.game/group/"Trees/model/plate.x",read(f.game/group/"model/plate.x"));
+    for (int i=0;i<32;++i)
+        write(f.game/group/"Trees"/("Tree "+std::to_string(i)+".sco"),model);
+    write(f.game/"Sceneryobjects/signs/Street.sco",
+          "[surface]\n[path]\n0\n-5\n0\n0\n0\n10\n0\n0\n0\n3\n0\n0\n[mesh]\nplate.x\n");
+    for (int i=0;i<23;++i)
+        write(f.game/("Sceneryobjects/Zoo"+std::to_string(i))/"Model.sco",model);
+    const Content content(f.game);
+    Workspace work(content,f.folder);
+    Controller ctl(work);
+    ctl.centre({0,0},{50,50});
+    Interface ui(ctl,{});
+    const auto draw=[&]() -> const auto& {return ui.frame(1200,700).ui.items;};
+    const auto has=[&](const std::string& label) {
+        const auto& items=draw();
+        return std::ranges::any_of(items,[&](const auto& item){return item.text==label;});
+    };
+    const auto click=[&](const std::string& label) {
+        const auto& items=draw();
+        const auto row=std::ranges::find(items,label,&render::Overlay::Item::text);
+        check(row!=items.end(),"gallery control "+label);
+        const Pixel point{row->x+3,row->y+3};
+        ui.press(point);
+        ui.release(point);
+    };
+    ui.dialog_open(Dialog::Assets);
+    check(has("Parks"),"root folder list");
+    ui.move({60,215});
+    ui.wheel(-12,false);
+    check(has("Zoo9") && has("Shelter.sco"),"folder wheel independent of model selection");
+    ui.press({220,645});
+    ui.move({220,184});
+    ui.release({220,184});
+    click("Parks");
+    check(has("MODELS   33") && has("Trees") && !has("Blue sign.sco"),"recursive folder contents");
+    click("Used on tile");
+    check(has("MODELS   0"),"usage filter stays in current folder");
+    click("Library");
+    click("Trees");
+    check(has("MODELS   32") && !has("Shelter.sco"),"child folder");
+    ui.press({595,190});
+    ui.move({595,670});
+    ui.release({595,670});
+    check(has("Tree 9.sco") && !has("Tree 0.sco"),"drag model scrollbar to end");
+    ui.choose(1);
+    check(has("Tree 1.sco"),"arrows reveal selected model");
+    click("Up");
+    check(has("MODELS   33"),"parent folder");
+    click("Root");
+    click("Used on tile");
+    check(has("MODELS   2") && has("Blue sign.sco") && has("Tile 1"),"active tile usage");
+    ui.escape();
+    const auto extra=work.add({-1,0},group/"Shelter.sco",{40,0,20},0);
+    const auto map_scope=[&] {
+        ui.dialog_open(Dialog::Assets);
+        click("Used on map");
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while (has("Scanning the map...") && std::chrono::steady_clock::now()<until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    };
+    map_scope();
+    check(has("MODELS   3") && has("Shelter.sco") && has("Map 1"),"map scope includes project placements");
+    ui.escape();
+    work.hidden(extra,true);
+    map_scope();
+    check(has("MODELS   2") && !has("Shelter.sco"),"map usage excludes hidden scenery");
+    click("Library");
+    ui.text("Street.sco");
+    check(has("Use as prop"),"road geometry offers explicit visual placement");
+    click("Use as prop");
+    check(ui.tool==Tool::Place,"choose visual placement");
+    const auto prop=work.add({0,0},ctl.palette,{50,0,35},90);
+    work.pose(prop,{60,1,45},45);
+    work.save(f.journal);
+    Workspace restored(content,{},f.journal);
+    const auto tile=restored.load(0);
+    const auto& obj=tile.objects.back();
+    check(obj.id==prop.id && !obj.surface && obj.no_collision && tile.paths.empty() &&
+          restored.describe(prop).prop && restored.project().serialize().contains("\nprop "),
+          "visual road prop survives reload without paths or collision");
+    rejected([&]{restored.describe({{0,0},45,0});},"road object");
+    auto unsafe=restored.project().serialize();
+    unsafe.replace(unsafe.find("\nprop ")+1,4,"add");
+    rejected([&]{detail::parse(content,unsafe);},"visual prop");
+    restored.hidden(prop,true);
+    check(restored.load(0).objects.size()==2,"hide visual copy without removing a road");
+    restored.undo();
+    check(restored.load(0).objects.size()==3,"undo restores the visual copy");
+}
 
 void scenery_browser() {
     Fixture f;
@@ -811,6 +908,55 @@ void surveys() {
     check(!preview_lightmap(w,0),"undo restores dark ground");
 }
 
+void tile_clicks(const Fixture& f) {
+    const Content content(f.game);
+    Workspace work(content,f.folder);
+    Controller ctl(work);
+    ctl.centre({0,0},{10,10});
+    Interface ui(ctl,{});
+    ui.pick_tool(Tool::Raise);
+    ui.view.heading=0;
+    ui.view.pitch=85;
+    const auto click=[&](Point3 p,std::string label) {
+        ui.frame(1170,700);
+        const auto pixel=ui.view.project(p);
+        check(pixel.has_value(),"tile target projects");
+        ui.move(*pixel);
+        const auto& frame=ui.frame(1170,700,true);
+        if (!label.empty())
+            check(std::ranges::any_of(frame.ui.items,[&](const auto& item){return item.text==label;}),
+                  "tile hover label "+label);
+        ui.press(*pixel,false,true);
+        ui.release(*pixel);
+    };
+    ui.frame(1170,700);
+    const auto adjacent=ui.view.project({-12,10,-12});
+    check(adjacent.has_value(),"neighbour in view");
+    ui.dialog_open(Dialog::Help);
+    ui.press(*adjacent,false,true);
+    ui.release(*adjacent);
+    check(ctl.tile==TileId{0,0} && !work.dirty(),"Ctrl-click stays inside modal");
+    ui.escape();
+    click({12,10,12},"");
+    check(!work.dirty() && ctl.tile==TileId{0,0},"Ctrl on active tile ignores brush");
+    click({-12,10,-12},"Switch to tile -1, -1");
+    check(!work.dirty() && ctl.tile==TileId{-1,-1} && std::abs(ctl.focus.x-288)<.01f,
+          "diagonal negative tile switch focuses clicked terrain");
+    click({312,10,312},"Switch to tile 0, 0");
+    ctl.centre({0,0},{290,290});
+    click({312,10,312},"Create tile 1, 1");
+    check(ctl.tile==TileId{1,1} && work.history().cursor==1 && work.map().tiles.size()==5,
+          "Ctrl creates a single tile without painting");
+    near(work.map().grid(work.index({1,1})).vertex(30,30),10,"new tile inherits focus height");
+    click({-12,10,-12},"Switch to tile 0, 0");
+    click({312,10,312},"Switch to tile 1, 1");
+    check(work.history().cursor==1,"generated tile can be selected without another edit");
+    ui.execute("undo");
+    check(work.map().tiles.size()==4 && ctl.tile!=TileId{1,1},"undo leaves a valid active tile");
+    ui.execute("redo");
+    check(work.map().tiles.size()==5,"redo restores the clicked tile");
+}
+
 void interface(const Fixture& f) {
     const Content content(f.game);
     Workspace work(content,f.folder);
@@ -1002,6 +1148,7 @@ void safety(const Fixture& f) {
 int main() try {
     Fixture files;
     scenery_browser();
+    gallery_controls();
     terrain(files);
     painting(files);
     additions(files);
@@ -1013,6 +1160,7 @@ int main() try {
     spline_links();
     track_checks();
     surveys();
+    tile_clicks(files);
     interface(files);
     safety(files);
     std::cout << "editor workspace tests passed\n";
