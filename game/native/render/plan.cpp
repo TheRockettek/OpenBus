@@ -26,7 +26,8 @@ constexpr auto dynamic_materials = std::numeric_limits<std::uint32_t>::max();
 // Use the actual view matrices, including translation, to cover roll and
 // nearly vertical views. Other projections retain the full comparison.
 bool same_projection(const Camera &a, const Camera &b) {
-  return a.vertical_fov == b.vertical_fov && a.aspect == b.aspect &&
+  return a.shift_x == 0 && a.shift_y == 0 && b.shift_x == 0 && b.shift_y == 0 &&
+         a.vertical_fov == b.vertical_fov && a.aspect == b.aspect &&
          a.near_plane == b.near_plane && a.far_plane == b.far_plane &&
          a.vertical_fov <= 150 && a.aspect <= 4;
 }
@@ -1097,6 +1098,7 @@ OPENBUS_TRACE_LEAF void Planner::view(const Frame &f, const Camera &camera,
       draw_count = selected.size();
       plan.culled += prefix_count - draw_count;
     } else if (!shadows && same_prefix && prefix_count >= 1200 &&
+               camera.shift_x == 0 && camera.shift_y == 0 &&
                saved.visible < prefix_count / 6 && camera.vertical_fov <= 150 &&
                camera.aspect <= 4 && bounded_sphere({camera.position, 0})) {
       auto &set = work.candidates;

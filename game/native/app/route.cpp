@@ -1057,7 +1057,8 @@ void Route::prepare(const Schedule &schedule, const fs::path &file,
   guides.assign(legs.size(), {});
 }
 
-void Route::load_stands(Landscape &l, const Schedule &schedule, const fs::path &file) {
+void Route::load_stands(Landscape &l, const Schedule &schedule,
+                        const fs::path &file) {
   prepare(schedule, file);
   // Station markers can live in a different tile from every path reference.
   // Resolve their authored owners once, then retain those regions as we stream.

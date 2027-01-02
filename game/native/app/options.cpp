@@ -210,6 +210,8 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--speed-units",
         "--camera-transition",
         "--free-camera-speed",
+        "--player-driver",
+        "--no-player-driver",
         "--supersampling",
         "--no-supersampling",
         "--smaa",
@@ -707,6 +709,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.panini_squeeze = scalar();
     else if (k == "--ui-scale")
       o.ui_scale = parse_number(k, next(), 75, 150);
+    else if (k == "--player-driver" || k == "--no-player-driver")
+      o.player_driver = k == "--player-driver";
     else if (k == "--free-camera-speed")
       o.free_camera_speed = parse_number(k, next(), 1, 50);
     else if (k == "--camera-transition")
@@ -1755,6 +1759,7 @@ Presentation
   --motion-vectors / --no-motion-vectors  Visualize temporal pixel motion (default off)
   --fsr1 / --no-fsr1         AMD FSR 1 spatial upscale below 100% (default off)
   --ui-scale 75..150         Interface size percentage (default 100)
+  --player-driver / --no-player-driver   Show the player driver outside the cab
   --free-camera-speed 1..50   Free camera speed in metres per second (default 9)
   --camera-transition 0..1000 Interior viewpoint transition milliseconds (default 0)
   --mipmaps / --no-mipmaps   Generate and sample texture mipmaps (default on)

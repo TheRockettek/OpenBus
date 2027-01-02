@@ -235,7 +235,13 @@ onUnmounted(()=>{generation++;clearInterval(poll);clearTimeout(retry);socket?.cl
           </svg>
           <button v-for="p in players" :key="p.id" class="marker" :style="markerStyle(p)"
             :aria-pressed="selected===p.id" :aria-label="p.name+', '+p.vehicle" :title="p.name+' · '+p.vehicle" @click="pick(p)">
-            <i></i>{{ p.line || '•' }}<em v-if="p.horn">Horn</em>
+            <svg viewBox="-22 -22 44 44" aria-hidden="true">
+              <rect x="-8.5" y="-14" width="17" height="28" :fill="p.horn ? '#ffbd32' : '#009b86'" stroke="#132e31" stroke-width="1.5"/>
+              <polygon points="0,-21 7,-12 -7,-12" fill="white" stroke="#132e31" stroke-width="1.5"/>
+              <text transform="rotate(-90)" text-anchor="middle" dy=".35em"
+                :textLength="p.line?.length > 3 ? 24 : undefined" lengthAdjust="spacingAndGlyphs">{{ p.line }}</text>
+            </svg>
+            <em v-if="p.horn">Horn</em>
           </button>
           <span class="caption">{{ status }} · {{ Math.round(view.width) }} m across</span>
           <div class="zoom"><button aria-label="Zoom in" @click="zoom(.65)">+</button><button aria-label="Zoom out" @click="zoom(1.5)">−</button><button @click="fit()">Fit</button></div>

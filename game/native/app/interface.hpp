@@ -53,6 +53,7 @@ struct Interface {
     FrameHistory timings;
     mutable Minimap minimap;
     input::MouseDrive mouse;
+    bool camera_mode=false;
     bool remove_bus=false,continue_trip=false;
     bool menu=false,setup=false,help=false,stats=false,paused=false,quit=false,autodrive=false;
     bool configuring=false,equipment_help=false,new_game=false,aids=false;
@@ -77,7 +78,7 @@ struct Interface {
     bool live_panel() const {return climate.open() || terminal.open();}
     void close_panels() {climate.close();terminal.close();}
     bool modal() const {return commands.open() || menu || help || setup || configuring || inspector.open() || duties.open() || drivers.open() || saves.open() || settings.open() || maintenance.open() || atmosphere.open() || lesson.open() || sheet.open();}
-    bool frozen() const {return paused || modal();}
+    bool frozen() const {return camera_mode || paused || modal();}
     void activate_menu(Session&);
     void menu_release(Session&,float x,float y,int width,int height);
     void move(int offset);

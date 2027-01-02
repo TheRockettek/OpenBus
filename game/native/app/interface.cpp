@@ -807,6 +807,9 @@ void Interface::activate_menu(Session &s) {
   case 3:
     settings.show(s);
     break;
+  case PauseForm::photo:
+    camera_mode = true;
+    break;
   case PauseForm::quit:
     quit = true;
     break;
@@ -999,6 +1002,10 @@ void draw_sale(Canvas c, const Session &s, const Interface &ui) {
 void Interface::draw(render::Frame &f, const Session &s,
                      const Presentation &scene, bool external_debug) const {
   minimap.hits.clear();
+  if (camera_mode) {
+    scene.photo.draw(f, s);
+    return;
+  }
   Canvas c(f);
   if (commands.open()) {
     commands.draw(f, s, *this);

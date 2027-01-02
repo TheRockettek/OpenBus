@@ -58,13 +58,23 @@ test('select a live driver and inspect a route without drivers', async t => {
   const send = () => socket.onmessage({ data: JSON.stringify({ mapId: 'town', players: [{ ...driver, id: 'a', name: 'Jo' }, driver] }) })
   send()
   await delay(0)
-  all('.marker')[1].click()
+  const marker = all('.marker')[1]
+  assert.equal(marker.style.getPropertyValue('--angle'), '30deg')
+  assert.equal(marker.querySelector('rect').getAttribute('fill'), '#ffbd32')
+  assert.equal(marker.querySelector('polygon').getAttribute('fill'), 'white')
+  assert.equal(marker.querySelector('text').textContent, '76')
+  marker.click()
   await delay(0)
   assert.match(text('article'), /Theo.*Horn.*MAN SD202.*36 km\/h.*23 pax.*2 \/ 7.*East/s)
+  driver.horn = false
+  driver.heading = 180
   driver.pax = 27
   driver.completed = 3
   send()
   await delay(0)
+  assert.equal(marker.getAttribute('aria-pressed'), 'true')
+  assert.equal(marker.style.getPropertyValue('--angle'), '180deg')
+  assert.equal(marker.querySelector('rect').getAttribute('fill'), '#009b86')
   assert.match(text('article'), /Theo.*27 pax.*3 \/ 7/s)
   all('.tabs button')[1].click()
   await delay(0)

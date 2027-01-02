@@ -1,6 +1,9 @@
 #include "platform/platform.hpp"
 #include "rig.hpp"
+#include "render/backend.hpp"
+#include "render/capture.hpp"
 #include "app/setup.hpp"
+#include "app/user_files.hpp"
 #include "app/hud/editor_layout.hpp"
 #include "tutorial/course.hpp"
 
@@ -47,6 +50,22 @@ struct Tester:Rig {
         scene.cameras.yaw=yaw;
         key(SDL_SCANCODE_F3);
         check(scene.cameras.view==View::Exterior,"exterior");
+        const auto driver_indices=[](const render::Frame& frame) {
+            std::size_t indices=0;
+            for (const auto& part:frame.draws)
+                if(part.source.layer==render::Layer::Drivers && part.source.parent==render::Layer::Player)
+                    indices+=part.mesh->indices.size();
+            return indices;
+        };
+        const auto original_distance=scene.cameras.distance;
+        scene.cameras.distance=4;
+        const auto close_driver=driver_indices(draw());
+        scene.cameras.distance=65;
+        check(close_driver && driver_indices(draw())==close_driver,"player driver keeps near geometry at distance");
+        sim.options.player_driver=false;
+        check(!driver_indices(draw()),"exterior player driver hidden");
+        sim.options.player_driver=true;
+        scene.cameras.distance=original_distance;
         key(SDL_SCANCODE_TAB);
         check(scene.cameras.view==View::Cab,"tab");
         key(SDL_SCANCODE_F4);
@@ -86,6 +105,14 @@ struct Tester:Rig {
             return item.text==sim.state().line && item.x>900 && item.y>450 &&
                    std::abs(item.rotation)>1.f;
         }),"minimap shows rotated player bus line inside marker");
+        const auto filled_arrow=[](const render::Frame& frame) {
+            return std::ranges::any_of(frame.ui.items,[](const auto& item) {
+                return item.kind==render::Overlay::Kind::Triangle && item.color==render::rgb(0xffffff) &&
+                       item.x>900 && item.y>450 && item.y<item.h && item.y<item.third.z &&
+                       item.w>item.x && item.third.x<item.x;
+            });
+        };
+        check(filled_arrow(aids),"top-down bus nose uses a solid white triangle");
         check(std::any_of(aids.ui.items.begin(),aids.ui.items.end(),[](const auto& item) {
             return item.text=="Next stop arrival";
         }),"HUD shows scheduled arrival difference");
@@ -185,6 +212,7 @@ struct Tester:Rig {
         ++sim.landscape.revision;
         check(roads!=draw().images.at(":map/roads"),"published roads invalidate cached tile");
         sim.options.minimap_3d=true;
+        check(filled_arrow(draw()),"perspective bus nose uses a solid white triangle");
         sim.options.minimap_buildings=true;
         auto& buildings=sim.landscape.loaded.begin()->second.buildings;
         buildings.push_back({sim.state().transform()*Mat4::translation({15,0,45}),
@@ -314,29 +342,82 @@ struct Tester:Rig {
         key(SDL_SCANCODE_ESCAPE);
         check(!ui.frozen(),"close inspector");
         key(SDL_SCANCODE_ESCAPE);
-        check(ui.menu && ui.selected<0 && draw().ui.items.size()==19,"pause form with time controls");
-        click(610,207);
+        check(ui.menu && ui.selected<0 && draw().ui.items.size()==21,"pause form with time controls");
+        click(610,177);
         check(ui.menu && !ui.setup,"gap between rows");
-        ui.pointer(sim,576,540,1152,675,true);
-        check(ui.menu && ui.menu_pressed==6 && !ui.quit,"quit waits for release");
-        ui.menu_release(sim,575,352,1152,675);
+        ui.pointer(sim,576,570,1152,675,true);
+        check(ui.menu && ui.menu_pressed==7 && !ui.quit,"quit waits for release");
+        ui.menu_release(sim,575,322,1152,675);
         check(!ui.quit && ui.menu && !ui.settings.open(),"drag across rows cancels");
+        const auto old_camera=scene.cameras.camera(sim,1.5f);
+        click(576,510);
+        advance(10);
+        check(ui.camera_mode && ui.frozen() && sim.frame==0 && scene.cameras.view==View::Free &&
+              draw().effects.photo.enabled,"camera mode enters frozen free flight");
+        key(SDL_SCANCODE_TAB);
+        key(SDL_SCANCODE_8);
+        key(SDL_SCANCODE_5);
+        key(SDL_SCANCODE_RETURN);
+        check(scene.photo.focal==85,"camera numeric lens entry");
+        scene.photo.move(-2,0);
+        scene.photo.row=6;
+        scene.photo.adjust(sim,1);
+        check(!driver_indices(draw()) && sim.options.player_driver,"photo hides driver only for this shot");
+        scene.photo.move(2,0);
+        SDL_Event wheel{};
+        wheel.type=SDL_EVENT_MOUSE_WHEEL;
+        wheel.wheel.mouse_x=240;
+        wheel.wheel.mouse_y=254;
+        wheel.wheel.y=.5f;
+        input.event(wheel);
+        input.event(wheel);
+        check(scene.photo.row==1 && scene.photo.shift_x==.1f && scene.photo.focal==85,
+              "camera wheel targets hovered row and accumulates trackpad movement");
+        SDL_Event press{};
+        press.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
+        press.button.button=SDL_BUTTON_LEFT;
+        press.button.x=240;
+        press.button.y=218;
+        input.event(press);
+        SDL_Event motion{};
+        motion.type=SDL_EVENT_MOUSE_MOTION;
+        motion.motion.state=SDL_BUTTON_LMASK;
+        motion.motion.x=265;
+        motion.motion.y=254;
+        input.event(motion);
+        check(scene.photo.focal==90 && scene.photo.shift_x==.1f,"camera drag stays on original row");
+        press.type=SDL_EVENT_MOUSE_BUTTON_UP;
+        input.event(press);
+        motion.motion.x=300;
+        input.event(motion);
+        check(scene.photo.focal==90,"release ends camera drag");
+        wheel.wheel.mouse_x=500;
+        input.event(wheel);
+        check(scene.photo.focal>90,"wheel over scene still zooms");
+        key(SDL_SCANCODE_H);
+        check(draw().ui.items.empty(),"camera hides HUD");
+        key(SDL_SCANCODE_H);
+        key(SDL_SCANCODE_F12);
+        check(scene.photo.capture && draw().ui.items.empty(),"clean camera capture");
+        key(SDL_SCANCODE_ESCAPE);
+        check(ui.menu && !ui.camera_mode && scene.cameras.camera(sim,1.5f)==old_camera,
+              "camera restores exact driving view");
         const auto before_skip=sim.state().time;
-        click(576,412);
+        click(576,382);
         check(ui.menu && sim.state().time==before_skip+60 && sim.frame==0,"minute jump stays paused");
-        click(576,352);
+        click(576,322);
         check(ui.settings.open() && !ui.menu,"options via pause");
         key(SDL_SCANCODE_ESCAPE);
         key(SDL_SCANCODE_ESCAPE);
-        click(576,290);
+        click(576,260);
         check(ui.saves.open() && !ui.menu,"save via pause");
         key(SDL_SCANCODE_ESCAPE);
         key(SDL_SCANCODE_ESCAPE);
         key(SDL_SCANCODE_UP);
-        check(ui.selected==6,"pause wraps to quit");
+        check(ui.selected==7,"pause wraps to quit");
         key(SDL_SCANCODE_DOWN);
         check(ui.selected==0,"pause wraps to continue");
-        click(620,178);
+        click(620,148);
         check(!ui.frozen(),"continue");
         sim.time(45000);
         check(sim.state().time==45000,"clock control");
@@ -738,7 +819,7 @@ struct Tester:Rig {
         check(start.requested()==StartScreen::Action::Quit && start.requested()==StartScreen::Action::None,
               "close request consumed once");
         key(SDL_SCANCODE_ESCAPE);
-        Rig::click(576,236);
+        Rig::click(576,206);
         check(ui.new_game && ui.setup && !ui.menu,"pause to start form");
         ui.new_game=ui.setup=false;
     }
@@ -967,6 +1048,12 @@ void verify_saves(Options o,SDL_Window* window) {
     } cleanup{location,backup};
     platform::set_environment("XDG_STATE_HOME",location);
     Tester test(o,window);
+    const auto photos=photo_folder(test.sim.content);
+    const auto png=photos/"first.png";
+    verify_output(test.sim.content,png);
+    render::write_png(png,Image{1,1,{255,255,255,255}});
+    check(fs::file_size(png)>0 && photo_folder(test.sim.content)==photos,
+          "first photo creates a reusable output folder");
     auto& panel=test.ui.saves;
     auto shortcut=[&](SDL_Scancode key) {
         SDL_Event e{};
@@ -1626,7 +1713,7 @@ void verify_presentation_interpolation(Options options,SDL_Window* window) {
 }
 
 int main(int argc,char** argv) try {
-    if(argc!=3) throw std::invalid_argument("usage: controls-verify GAME TEMPORARY-SAVE");
+    if(argc!=3 && argc!=4) throw std::invalid_argument("usage: controls-verify GAME TEMPORARY-SAVE [CAMERA-PREVIEW.png]");
     Options o;
     o.root=argv[1];
     // This test drives a hidden window, so SDL never grants it keyboard focus.
@@ -1634,9 +1721,36 @@ int main(int argc,char** argv) try {
     if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD)) throw std::runtime_error(SDL_GetError());
     struct Quit {~Quit(){SDL_Quit();}} quit;
     std::unique_ptr<SDL_Window,decltype(&SDL_DestroyWindow)> window(
-        SDL_CreateWindow("Native input test",1152,675,SDL_WINDOW_HIDDEN),SDL_DestroyWindow);
+        SDL_CreateWindow("Native input test",1152,675,SDL_WINDOW_HIDDEN | (argc==4?render::desktop_backend().window_flags:0)),SDL_DestroyWindow);
     if(!window) throw std::runtime_error(SDL_GetError());
     o.controls="none";
+    if(argc==4) {
+        Tester rig(o,window.get());
+        rig.key(SDL_SCANCODE_ESCAPE);
+        rig.click(576,510);
+        check(rig.ui.camera_mode,"camera preview");
+        auto device=render::desktop_backend().open(window.get(),[&](const auto& file){
+            return rig.sim.landscape.image(file,rig.sim.season);
+        },false);
+        device->render(rig.draw());
+        verify_output(rig.sim.content,argv[3]);
+        render::write_png(argv[3],device->capture());
+        device->present();
+        rig.sim.options.render_scale=50;
+        rig.scene.photo.row=8;
+        for(int height : {1080,1440,2160}) {
+            rig.scene.photo.adjust(rig.sim,1);
+            const auto image=rig.scene.capture_photo(*device);
+            check(image.width==height/9*16 && image.height==height,"fixed camera dimensions");
+            int w=0,h=0;
+            check(SDL_GetWindowSizeInPixels(window.get(),&w,&h) && w==1152 && h==675,
+                  "fixed capture leaves window alone");
+            device->render(rig.draw());
+            const auto preview=device->capture();
+            check(preview.width==w && preview.height==h,"window preview restored after fixed photo");
+            device->present();
+        }
+    }
     {
         auto remap=o;
         remap.controls=fs::path(argv[2]).concat(".controls");

@@ -180,7 +180,8 @@ constexpr Preference fields[] = {
      "journey.",
      simulation, &O::auto_clearance, 0, 1, 1},
     {"remote-buses", "Show online buses in 3D",
-     "Turn off to keep only the minimap markers.", display, &O::remote_buses, 0, 1, 1},
+     "Turn off to keep only the minimap markers.", display, &O::remote_buses, 0,
+     1, 1},
     {"minimap-3d", "Perspective minimap",
      "Show the road ahead towards the horizon.", display, &O::minimap_3d, 0, 1,
      1},
@@ -356,6 +357,9 @@ constexpr Preference fields[] = {
     {"ui-scale", "Interface scale",
      "Adjust menu and HUD size within the available screen area.", display,
      &O::ui_scale, 75, 150, 5},
+    {"player-driver", "Show player driver",
+     "Show the driver of your bus outside the cab.", display,
+     &O::player_driver, 0, 1, 1},
 };
 const Preference &field(std::string_view name) {
   for (const auto &f : fields)

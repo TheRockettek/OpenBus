@@ -29,12 +29,14 @@ nav [aria-pressed=true] b { color: #d4e5e0 }
 nav [aria-pressed=true] .occupied::before { background: #baf778 }
 section { display: grid; grid-template-columns: minmax(0,1fr) 310px; background: white; border-radius: 16px; overflow: hidden; border: 1px solid #d6dfdc }
 .plot { position: relative; background: radial-gradient(#afc8bb 1px,transparent 1px) 0 0/22px 22px,#dfeae2; aspect-ratio: 100/68; overflow: hidden; touch-action: none; cursor: grab }
-.plot svg { display: block; height: 100%; width: 100% }
+.plot > svg { display: block; height: 100%; width: 100% }
 .caption { position: absolute; bottom: 8px; left: 12px; font-size: 12px; background: #ffffffdf; padding: 3px 7px; border-radius: 5px }
-.marker { position: absolute; transform: translate(-50%,-50%); border: 2px solid white; border-radius: 50%; background: #132e31; color: white; width: 44px; height: 44px; padding: 0; font-size: 15px; box-shadow: 0 2px 6px #132e3140 }
-.marker i { transform: rotate(var(--angle)); position: absolute; inset: -11px; pointer-events: none }
-.marker i::before { content: ''; position: absolute; top: -2px; left: calc(50% - 6px); border: 6px solid transparent; border-top: 0; border-bottom: 9px solid #132e31 }
-.marker[aria-pressed=true] { outline: 4px solid #137860; background: #baf778; color: #132e31; z-index: 1 }
+.marker { position: absolute; transform: translate(-50%,-50%); border: none; background: transparent; width: 44px; height: 44px; padding: 0 }
+.marker svg { display: block; width: 100%; height: 100%; overflow: visible; transform: rotate(var(--angle)); pointer-events: none }
+.marker text { font-size: 12px; font-weight: 800; fill: #132e31; stroke: white; stroke-width: 2px; paint-order: stroke }
+.marker[aria-pressed=true], .marker:hover, .marker:focus-visible { z-index: 1 }
+.marker:hover svg, .marker[aria-pressed=true] svg { filter: drop-shadow(0 0 2px #137860) }
+.marker[aria-pressed=true] rect { stroke: #baf778; stroke-width: 3px }
 em { background: #ffdf92; border-radius: 6px; color: #653e00; padding: 3px 7px; font: 600 12px system-ui; margin-left: auto }
 .marker em { position: absolute; top: -12px; left: 85% }
 aside { padding: 20px; min-width: 0; overflow-wrap: anywhere }
@@ -55,7 +57,6 @@ progress { width: 100%; accent-color: #117363; height: 12px }
 input { width: 100%; font: inherit; font-size: 14px; border: 1px solid #bdcdc7; padding: 9px; border-radius: 8px; margin: 14px 0 }
 .list { overflow-y: auto; max-height: 222px }
 .routes { max-height: 410px }
-.marker { white-space: nowrap; max-width: 90px; width: auto; min-width: 42px; padding: 0 4px }
 .row span { min-width: 0 }
 h2 { margin: 0 0 18px; letter-spacing: -.7px }
 .row { display: flex; width: 100%; align-items: center; text-align: left; gap: 12px; margin-bottom: 6px; border-color: transparent; padding: 9px }
@@ -88,7 +89,6 @@ aside p { font-size: 13px; margin-top: 22px }
 }
 @media (max-width: 540px) {
   header span { display: none }
-  .marker { min-width: 32px; height: 32px; font-size: 12px }
   .caption { font-size: 10px; bottom: 2px; left: 2px }
   nav button { font-size: 14px; padding: 8px }
   nav { gap: 5px; grid-template-columns: repeat(2,minmax(0,1fr)) }

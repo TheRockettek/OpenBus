@@ -14,6 +14,7 @@
 #include "render/capture.hpp"
 #include "scene_report.hpp"
 #include "setup.hpp"
+#include "user_files.hpp"
 #include "vehicle/feedback/wheel.hpp"
 
 #include <atomic>
@@ -420,7 +421,12 @@ struct Ride {
 #endif
   std::string sweep_phase, sweep_metrics_text;
 
+  double simulation_rate() const {
+    return ui.camera_mode ? scene.photo.speed : ui.frozen() ? 0. : 1.;
+  }
   bool static_menu() const {
+    if (ui.camera_mode)
+      return false;
     if (ui.paused && !chooser && length(input.flight_direction()) > 0)
       return false;
     return ui.frozen() && !ui.configuring && !ui.inspector.open() &&
@@ -529,7 +535,7 @@ struct Ride {
   }
   void event(const SDL_Event &e) {
     set_interface_scale(sim.options.ui_scale);
-    if (!chooser && !ui.configuring && !ui.commands.open() &&
+    if (!chooser && !ui.camera_mode && !ui.configuring && !ui.commands.open() &&
         !ui.settings.open() && !ui.saves.open() && !ui.drivers.open() &&
         !ui.duties.open() && !ui.inspector.open() &&
         e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
@@ -640,9 +646,10 @@ struct Ride {
     }
   }
   void step(bool interactive) {
-    if (ui.frozen())
+    if (simulation_rate() == 0)
       return;
-    auto controls = interactive ? input.controls(tick) : vehicle::Controls{};
+    auto controls = interactive && !ui.camera_mode ? input.controls(tick)
+                                                   : vehicle::Controls{};
     journey.step(ui.autodrive, controls);
     if (interactive && sim.options.share_drive() && !sim.scripted_drive()) {
       if (!multiplayer)
@@ -650,6 +657,29 @@ struct Ride {
       multiplayer->update(sim);
     }
     ui.driver_status = ui.autodrive ? journey.driver.status() : "";
+  }
+  void save_photo(render::Device &device, float fraction) {
+    auto &photo = scene.photo;
+    photo.capture = false;
+    try {
+      const auto folder = photo_folder(sim.content);
+      const auto stamp =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::system_clock::now().time_since_epoch())
+              .count();
+      const auto file = folder / ("OpenBus-" + std::to_string(stamp) + ".png");
+      FolderLock lock(file);
+      verify_output(sim.content, file);
+      if (fs::exists(file) || fs::is_symlink(file))
+        throw std::runtime_error("Photo name in use. Try again.");
+      render::write_png(file, scene.capture_photo(device, fraction));
+      photo.status = "Saved " + platform::utf8(file.filename());
+      log::write(log::Level::Info, "camera", platform::utf8(file));
+    } catch (const std::exception &ex) {
+      photo.hidden = false;
+      photo.status = ex.what();
+      log::write(log::Level::Warn, "camera", ex.what());
+    }
   }
   void render_frame(render::Device &device, bool final,
                     Benchmark *bench = nullptr, float fraction = 1,
@@ -676,6 +706,11 @@ struct Ride {
         return library.image(file, season);
       });
       loaded_season = sim.season;
+    }
+    if (ui.camera_mode && scene.photo.capture && scene.photo.output_height()) {
+      // Leave the last preview on screen until the next normal frame.
+      save_photo(device, fraction);
+      return;
     }
     const bool cache = static_menu() && !final && !bench && !sim.options.frames;
     const bool reuse =
@@ -715,11 +750,16 @@ struct Ride {
     frame.render_scale = sim.options.render_scale;
     frame.supersampling = sim.options.supersampling;
     frame.edge_aa = sim.options.edge_aa;
-    frame.effects = sim.options.graphics_effects();
+    if (!ui.camera_mode)
+      frame.effects = sim.options.graphics_effects();
     frame.fsr1 = sim.options.fsr1;
     frame.motion_vectors = sim.options.motion_vectors;
     frame.temporal_upscaler = sim.options.temporal_upscaler;
     frame.frame_generation = sim.options.frame_generation;
+    if (ui.camera_mode) {
+      frame.motion_vectors = false;
+      frame.temporal_upscaler = frame.frame_generation = 0;
+    }
     frame.ui.mesh.reset();
     if (reuse)
       frame.ui.items.clear();
@@ -840,8 +880,9 @@ struct Ride {
       }
       bool external = false;
 #ifdef OPENBUS_IMGUI
-      external = (ui.stats || ui.timings.visible) && !ui.modal() &&
-                 !ui.live_panel() && !ui.coupling && !ui.manual_sale(sim);
+      external = !ui.camera_mode && (ui.stats || ui.timings.visible) &&
+                 !ui.modal() && !ui.live_panel() && !ui.coupling &&
+                 !ui.manual_sale(sim);
 #endif
       ui.draw(frame, sim, scene, external);
 #ifdef OPENBUS_IMGUI
@@ -881,6 +922,8 @@ struct Ride {
 #endif
     if (bench)
       bench->rendered(ui.last);
+    if (ui.camera_mode && scene.photo.capture)
+      save_photo(device, fraction);
     if (final && !sim.options.capture.empty()) {
       verify_output(sim.content, sim.options.capture);
       render::write_png(sim.options.capture, device.capture());
@@ -1534,8 +1577,8 @@ int desktop(Options options) {
       }
       if (!ride->chooser)
         ride->input.flight(static_cast<float>(seconds));
-      if (!ride->ui.frozen()) {
-        accumulator += seconds;
+      if (const auto rate = ride->simulation_rate(); rate > 0) {
+        accumulator += seconds * rate;
         while (accumulator >= .02) {
           ride->step(true);
           accumulator -= .02;
@@ -1561,7 +1604,7 @@ int desktop(Options options) {
       if (drawable && (redraw || !ride->static_menu()))
         ride->render_frame(
             *device, false, nullptr,
-            ride->ui.frozen()
+            ride->simulation_rate() == 0
                 ? 1.f
                 : std::clamp(static_cast<float>(accumulator / .02), 0.f,
                              .999999f),

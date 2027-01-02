@@ -8,6 +8,10 @@ Owns native/render/ and its unlisted descendants.
 
 ## Local Contracts
 
+- Device::capture_offscreen renders and reads back one frame at its requested extent without presenting. Render a normal frame before the next presentation. Providers without this capability report an error.
+
+- Keep camera shifts consistent across projection, rays and conservative visibility. PhotoFilter carries opt-in world effects. Default frames preserve the driving resolve.
+
 Keep frame plans free of backend handles. Compare affected layers with fixed cameras and review timing alongside draw counts. For busy frames, prepare up to two due mirror plans on persistent workers alongside the primary view, with isolated per-view scratch and immutable input. Keep original sequence as the tie-breaker when sorting equal stage and distance runs.
 
 - Bucket packet groups by the fixed render-stage domain before sorting each stage. Use stable byte passes for large nonnegative float distance groups, preserving Vanilla order and authored ties. Skip uniform bytes, normalize both zero signs and use comparison sorting outside the 32-bit histogram range. The optional Batched opaque scenery implementation groups identical primitive identities in first-occurrence order only within opaque, depth-testing and depth-writing road or scenery runs. Retain all packets and preserve blend, stage and depth-write barriers.

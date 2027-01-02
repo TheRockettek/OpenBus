@@ -72,6 +72,8 @@ public:
          dot(normalized(frame.camera.forward),
              normalized(prior_camera.forward)) < .8f ||
          dot(normalized(frame.camera.up), normalized(prior_camera.up)) < .8f ||
+         frame.camera.shift_x != prior_camera.shift_x ||
+         frame.camera.shift_y != prior_camera.shift_y ||
          frame.camera.vertical_fov != prior_camera.vertical_fov ||
          frame.camera.aspect != prior_camera.aspect ||
          frame.camera.near_plane != prior_camera.near_plane ||

@@ -785,8 +785,13 @@ void setting_profiles() {
     speed_profile.apply(metric);
     check(Options{}.speed_units==0 && speed_profile.values.speed_units==1 && metric.speed_units==2,
           "speed unit preference round trip and explicit override");
-    auto smooth=Options::parse(std::to_array<std::string_view>({"--camera-transition","400","--free-camera-speed","16"}));
+    auto smooth=Options::parse(std::to_array<std::string_view>({"--camera-transition","400","--free-camera-speed","16","--no-player-driver"}));
     Preferences::current(smooth).save(content,saved);
+    auto visible_driver=Options::parse(std::to_array<std::string_view>({"--player-driver"}));
+    const auto driver_profile=Preferences::read(saved);
+    driver_profile.apply(visible_driver);
+    check(Options{}.player_driver && !driver_profile.values.player_driver && visible_driver.player_driver,
+          "player driver defaults, persistence and explicit override");
     check(Options{}.free_camera_speed==9 && Preferences::read(saved).values.free_camera_speed==16,
           "free camera speed defaults and persistence");
     check(Options{}.camera_transition_ms==0 && Preferences::read(saved).values.camera_transition_ms==400,
@@ -2063,6 +2068,70 @@ void automatic_contacts() {
         using namespace std::chrono_literals;
         const auto start=InteriorCameraTransition::Clock::time_point{};
         Cameras cameras(sim);
+        {
+            PhotoMode mode;
+            const auto prior=cameras.camera(sim,1);
+            mode.open(sim,cameras);
+            render::Frame f;
+            f.camera=cameras.camera(sim,1);
+            mode.apply(f);
+            check(mode.output_height()==0,"camera uses the window size by default");
+            mode.row=8;
+            for(int height : {1080,1440,2160,0}) {
+                mode.adjust(sim,1);
+                check(mode.output_height()==height,"camera output preset");
+            }
+            mode.resolution=1;
+            for (float aspect : {1.f,2.4f}) {
+                render::Frame preview,shot;
+                preview.camera.aspect=aspect;
+                shot.camera.aspect=16.f/9;
+                mode.apply(preview);
+                mode.apply(shot);
+                const float ratio=aspect/shot.camera.aspect;
+                check(length(preview.camera.ray(std::min(1.f,1/ratio),std::min(1.f,ratio))-
+                             shot.camera.ray(1,1))<.0001f,"capture corner matches camera guides");
+            }
+            mode.resolution=0;
+            mode.row=0;
+            const float fill=f.camera.vertical_fov;
+            check(mode.sensor==6 && std::abs(f.effects.photo.gain-1)<.0001f,"neutral ALEXA camera");
+            mode.gate=3;
+            mode.iso*=2;
+            mode.shift_x=100;
+            mode.roll=30;
+            mode.apply(f);
+            check(f.camera.vertical_fov>fill && std::abs(f.effects.photo.gain-2)<.0001f,
+                  "overscan covers full sensor and ISO doubles light");
+            check(f.camera.visible(f.camera.position+f.camera.ray(0,0)*20,.1f) &&
+                  length(f.camera.ray(f.camera.shift_x,0)-f.camera.forward)<.001f,
+                  "shifted lens rays agree with visibility");
+            mode.page=1;
+            mode.entry="0";
+            mode.commit(sim);
+            mode.apply(f);
+            check(mode.focal==.112f && f.camera.vertical_fov<179,"extreme wide focal length remains projectable");
+            mode.page=3;
+            mode.row=2;
+            mode.entry="100";
+            mode.commit(sim);
+            check(mode.filter.near_end>mode.filter.near_start,"ordered blur bounds");
+            mode.focus_bus(sim,cameras);
+            check(mode.filter.focus==1 && mode.filter.distance>0,"focus on player bus");
+            check(!sim.landscape.loaded.empty(),"loaded camera collision fixture");
+            auto& buildings=sim.landscape.loaded.begin()->second.buildings;
+            cameras.free_position={0,100,0};
+            cameras.yaw=cameras.pitch=0;
+            buildings.push_back({Mat4::translation({0,100,1}),{-1,-1,-.1f},{1,1,.1f}});
+            mode.fly(cameras,sim,{0,0,1},2,false);
+            check(cameras.free_position.z>=0 && cameras.free_position.z<1,"camera cannot cross building");
+            mode.collision=0;
+            mode.fly(cameras,sim,{0,0,1},2,false);
+            check(cameras.free_position.z>1,"camera collision toggle");
+            buildings.pop_back();
+            mode.close(cameras);
+            check(cameras.camera(sim,1)==prior,"photo mode restores prior view");
+        }
         cameras.select(View::Cab,sim);
         const auto first=cameras.camera(sim,1,1,start);
         cameras.cycle(1,sim,start);

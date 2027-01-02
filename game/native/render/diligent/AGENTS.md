@@ -8,12 +8,14 @@ Owns DiligentCore integration, device lifetime, passes, resource caches, shaders
 
 ## Local Contracts
 
+- Photo mode resolves world depth and optional motion before native UI. Track motion history for velocity blur, invalidate it on shifted lenses and keep the depth-only path available without blur.
+
 - Set surface layer bit 32768 only for reflective road vehicle draws, including parked vehicles, to select the bounded vehicle gloss equation.
 
 - Build the pinned Vulkan provider only for the built-in desktop configuration. Keep third-party code out of native tracing. Compile and embed SPIR-V at build time using a host glslang executable; discover vcpkg's host tools directory when available.
 - On clang-cl, forward DiligentCore's GNU-style warning interface options through `/clang:` in their original order, preserving its warning exclusions. Remove its unsupported MSVC `/MP` option because Ninja schedules compile jobs. Leave fetched source untouched.
 - Treat DiligentCore interface headers as system includes when compiling the OpenBus provider. Preserve diagnostics for OpenBus sources and DiligentCore's own compilation.
-- Both visible and offscreen rendering use the same device and passes. Render offscreen without a window surface for hidden captures. Return top-left RGBA8, respecting staging pitch and color format.
+- Both visible and offscreen rendering use the same device and passes. Render offscreen without a window surface for hidden captures. Return top-left RGBA8, respecting staging pitch and color format. Fixed-size photos use temporary color and depth targets even with a live swap chain. Release them on return to the drawable without resizing the window for the shot.
 - Apply VSync changes through Diligent's presentation interval, including generated-frame presentation pairs. Reset the presentation pacing timestamp when the interval changes.
 - Cache pipeline states by compatible pass and raster state. Keep each submitted binding valid until the GPU retires it. Upload mesh and shadow constants in packet order to growable buffers. Respect device offset alignment in both stages and invalidate bindings on resize. Reserve discard maps for per-view data, instances, effects and UI. Cache resolved material texture views by immutable path identity within a single world pass; invalidate before each new view or attachment change.
 - Vanilla instances adjacent opaque single-part scenery with identical geometry, stage, raster state, texture views and resolved surface constants except the transform. Keep the full transform array in descriptor range even at the last offset. Use OPENBUS_VULKAN_STATS to compare planned packets with indexed draws per view.

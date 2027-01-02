@@ -555,6 +555,18 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
           size);
     c.box(m + p.x - 2, n + p.z - 2, 4, 4, white, 2);
   }
+  // Fill the entire arrowhead, including its base, in both projections.
+  const auto arrow = [&](Point3 nose, Point3 aim) {
+    const Point3 wing{-aim.z, 0, aim.x};
+    const auto triangle = [&](float tip, float back, float span,
+                              render::Color fill) {
+      const auto base = nose - aim * back;
+      polygon = {nose + aim * tip, base + wing * span, base - wing * span};
+      fill_polygon(fill);
+    };
+    triangle(7, 2, 6, ink);
+    triangle(5, 1, 4, rgb(0xffffff));
+  };
   std::vector<Point3> labels;
   const auto marker = [&](const Mat4 &pose, const std::string &line,
                           render::Color color, bool player) {
@@ -562,14 +574,14 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
     if ((perspective &&
          direction(pose.point({}) - state.position).z >= near_plane) ||
         !inside(p))
-      return;
+      return false;
     if (perspective) {
       // Project a small bus in world space. Keep the route plate upright,
       // regardless of heading, and reserve the foreground for our bus.
       const float depth =
           setback - direction(pose.point({}) - state.position).z;
       if (!player && (depth > 360 || length(p - Point3{0, 0, player_y}) < 19))
-        return;
+        return false;
       const float size = player ? 1.f : .78f;
       const auto corner = [&](float x, float y, float z) {
         return project(pose.point(Point3{x, y, z} * size));
@@ -592,17 +604,9 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
             color);
       const auto nose = (d + e) * .5f + lift;
       const auto aim = normalized(nose - (p + lift), {0, 0, -1});
-      const Point3 wing{-aim.z, 0, aim.x};
-      const auto arrow = [&](float span, render::Color fill) {
-        const auto base = nose - aim * span;
-        paint({nose + aim * span, base + wing * span, nose - aim * (span * .4f),
-               base - wing * span},
-              fill);
-      };
-      arrow(4.5f, ink);
-      arrow(3.f, white);
+      arrow(nose, aim);
       if (line.empty())
-        return;
+        return true;
       const float px = std::clamp(m + p.x, 18.f, width - 18);
       const float py =
           std::clamp(n + p.z + (player ? 17.f : -22.f), 10.f, height - 10);
@@ -610,29 +614,22 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
                         return std::abs(px - l.x) < 32 &&
                                std::abs(py - l.z) < 15;
                       })))
-        return;
+        return true;
       labels.push_back({px, 0, py});
       c.box(px - 15, py - 7, 30, 14, player ? rgb(0x1354a2) : ink, 4);
       c.text(px - 13, py - 6, 10, line, white, 26,
              render::Overlay::Align::Center);
-      return;
+      return true;
     }
     const auto forward_point = project(pose.point({0, 0, 5}));
     const auto facing = normalized(forward_point - p, {0, 0, -1});
     const float w = 14, h = 24;
     const float px = m + p.x, py = n + p.z;
     const auto end = facing * (h * .5f);
-    const auto side = Point3{-facing.z, 0, facing.x} * 3;
     c.line(px - end.x, py - end.z, px + end.x, py + end.z, ink, w);
     c.line(px - end.x + facing.x, py - end.z + facing.z, px + end.x - facing.x,
            py + end.z - facing.z, color, w - 2);
-    const auto tip = end + facing * 5;
-    for (float sign : {-1.f, 1.f}) {
-      c.line(px + end.x + sign * side.x, py + end.z + sign * side.z, px + tip.x,
-             py + tip.z, ink, 3);
-      c.line(px + end.x + sign * side.x, py + end.z + sign * side.z, px + tip.x,
-             py + tip.z, white, 1.8f);
-    }
+    arrow(p + end, facing);
     if (!line.empty()) {
       const float rotation = std::atan2(facing.z, facing.x);
       for (auto shift : {Point3{-1, 0, 0}, Point3{1, 0, 0}, Point3{0, 0, -1},
@@ -643,21 +640,17 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
       c.out.text((px - h / 2) * c.scale, (py - 6) * c.scale, 10 * c.scale, line,
                  ink, h * c.scale, render::Overlay::Align::Center, rotation);
     }
+    return true;
   };
   for (const auto &bus : sim.scheduled.buses())
     if (inside(project(bus.transform.point({}))))
       marker(bus.transform, bus.line, scene.service_color(bus.id), false);
   for (const auto &peer : sim.peers) {
-    const auto p = project(peer.position);
-    if (!inside(p) ||
-        (perspective &&
-         direction(peer.position - state.position).z >= near_plane))
-      continue;
     const auto color = peer.horn ? rgb(0xffbd32) : rgb(0x009b86);
-    marker(peer.pose(), peer.line, color, false);
+    if (!marker(peer.pose(), peer.line, color, false))
+      continue;
+    const auto p = project(peer.position);
     const float x = m + p.x, y = n + p.z;
-    c.box(x - 5, y - 5, 10, 10, ink, 5);
-    c.box(x - 4, y - 4, 8, 8, color, 4);
     hits.push_back({x / width, y / height, peer.id});
   }
   marker(state.transform(), state.line, scene.player_color(), true);

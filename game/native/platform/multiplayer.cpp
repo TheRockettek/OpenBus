@@ -49,8 +49,8 @@ std::string exchange_presence(const std::string &origin,
       parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
   DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER, status{},
         size = sizeof(status);
-  const auto headers =
-      type + "\r\n" + timing + "\r\n" + session + "\r\n" + (leave ? closing + "\r\n" : "");
+  const auto headers = type + "\r\n" + timing + "\r\n" + session + "\r\n" +
+                       (leave ? closing + "\r\n" : "");
   const std::wstring wide(headers.begin(), headers.end());
   const auto bytes = static_cast<DWORD>(pose.size());
   if (!WinHttpSetOption(req.get(), WINHTTP_OPTION_REDIRECT_POLICY, &policy,

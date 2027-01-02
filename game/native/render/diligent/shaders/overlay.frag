@@ -76,9 +76,12 @@ vec2 worldPosition() {
         float q=ndc.x*style.panini.z*style.panini.y/(1.+d);
         float q2=q*q;
         float cosine=(sqrt(1.+(1.-d*d)*q2)-d*q2)/(1.+q2);
+        // Uncropped photo lenses may expose areas beyond the source.
+        if(style.mode==10 && cosine<=0.) return vec2(-1.);
         float scale=style.panini.z*(d+cosine)/((1.+d)*cosine);
         vec2 inverseScale=vec2(scale,scale/mix(1.,scale,style.panini.w));
-        position=clamp(ndc*inverseScale*.5+.5,vec2(0.),vec2(1.));
+        position=ndc*inverseScale*.5+.5;
+        if(style.mode!=10) position=clamp(position,vec2(0.),vec2(1.));
     }
     return position;
 }
@@ -103,6 +106,10 @@ void main(){
 #ifdef OPENBUS_ENHANCED
     if(mode==9 || mode==10) {
         vec2 position=worldPosition();
+        if(mode==10 && any(greaterThan(abs(position-.5),vec2(.50001)))) {
+            outputColor=vec4(0.,0.,0.,1.);
+            return;
+        }
         if(mode==9) position.y=1.-position.y;
         outputColor=style.tint.x==0. && style.tint.w==0. ?
             vec4(texture(image,position).rgb,1.):resolveEffects(position);

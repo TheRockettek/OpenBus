@@ -1,6 +1,6 @@
 #pragma once
 
-#include "camera.hpp"
+#include "photo.hpp"
 #include "body.hpp"
 #include "fleet.hpp"
 #include "displays.hpp"
@@ -62,7 +62,7 @@ class Presentation {
     bool posed_actor(render::Frame&,const assets::Model&,float,const Mat4&,
                      const actors::Movement&,std::uint64_t,RenderStage);
     std::optional<actors::Wheel> player_wheel;
-    void actor(render::Frame&,std::uint64_t id,const Mat4&,const actors::Movement&);
+    void actor(render::Frame&,std::uint64_t id,const Mat4&,const actors::Movement&,bool full_detail=false);
     const assets::Model* road_model(std::uint32_t id,bool person) const;
     std::vector<Clickable> clickable;
     struct RailPartView {
@@ -150,8 +150,10 @@ class Presentation {
     render::Frame build_frame(int w,int h,float fraction,bool reuse);
 public:
     Cameras cameras;
+    PhotoMode photo;
     explicit Presentation(Session&);
     ~Presentation();
+    Image capture_photo(render::Device&,float fraction=1);
     render::Frame build(int w,int h,float fraction=1);
     // Borrowed until the next reused build. Consumers may append UI, but the
     // draw prefix must remain intact for reuse. build() returns an owned frame.

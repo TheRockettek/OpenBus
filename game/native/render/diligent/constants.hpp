@@ -116,7 +116,7 @@ struct alignas(16) SkyParams {
   Point3 cloud_origin;
   Flag has_clouds;
   Flag solid_cloud;
-  float scattering;
+  float scattering, cloud_opacity, cloud_scale;
 };
 static_assert(sizeof(SkyParams) == 224);
 

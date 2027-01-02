@@ -35,15 +35,16 @@ Mat4 Camera::projection(bool zero_to_one) const {
   const float depth = far_plane - near_plane;
   const float a = (far_plane + (zero_to_one ? 0 : near_plane)) / depth;
   const float b = -(zero_to_one ? 1.0f : 2.0f) * far_plane * near_plane / depth;
-  return {{fy / aspect, 0, 0, 0, 0, fy, 0, 0, 0, 0, a, 1, 0, 0, b, 0}};
+  return {
+      {fy / aspect, 0, 0, 0, 0, fy, 0, 0, shift_x, shift_y, a, 1, 0, 0, b, 0}};
 }
 
 Point3 Camera::ray(float x, float y) const {
   const auto z = normalized(forward, {0, 0, 1});
   const auto right = normalized(cross(up, z), {1, 0, 0});
   const float scale = std::tan(vertical_fov * pi / 360);
-  return normalized(z + right * (scale * aspect * x) +
-                    cross(z, right) * (scale * y));
+  return normalized(z + right * (scale * aspect * (x - shift_x)) +
+                    cross(z, right) * (scale * (y - shift_y)));
 }
 
 PaniniProjection::PaniniProjection(const Camera &camera, float strength,
@@ -85,8 +86,13 @@ std::array<float, 2> PaniniProjection::inverse(float x, float y) const {
 
 Frustum::Frustum(const Camera &camera)
     : view_(camera.view()), near_(camera.near_plane), far_(camera.far_plane),
-      ty_(std::tan(camera.vertical_fov * pi / 360)), tx_(ty_ * camera.aspect),
-      nx_(std::sqrt(1 + tx_ * tx_)), ny_(std::sqrt(1 + ty_ * ty_)) {}
+      ty_(std::tan(camera.vertical_fov * pi / 360)), tx_(ty_ * camera.aspect) {
+  // Enclose both off-axis edges so shifted subjects survive early culling.
+  tx_ *= 1 + std::abs(camera.shift_x);
+  ty_ *= 1 + std::abs(camera.shift_y);
+  nx_ = std::sqrt(1 + tx_ * tx_);
+  ny_ = std::sqrt(1 + ty_ * ty_);
+}
 
 OPENBUS_TRACE_LEAF bool Camera::visible(Point3 center, float radius) const {
   return Frustum(*this).visible(center, radius);

@@ -315,7 +315,7 @@ class Renderer final : public Device {
   bool hdr_world = false, native_post = false, native_taa = false,
        smaa_active = false, depth_only = false;
   std::unique_ptr<Smaa> smaa;
-  std::unique_ptr<Technique<std::array<Color, 5>, 4>> post;
+  std::unique_ptr<Technique<std::array<Color, 15>, 4>> post;
   std::unique_ptr<Technique<Color, 2>> meter;
   std::array<TextureHandle, 2> post_images, meter_images;
   unsigned post_index = 0, meter_index = 0;
@@ -350,6 +350,12 @@ public:
     return bytes;
   }
   Stats render_frozen(const Frame &, bool reuse) override;
+  Image capture_offscreen(const Frame &f) override {
+    render_scene(f, false, true);
+    auto image = gpu.capture();
+    gpu.commands->FinishFrame();
+    return image;
+  }
   Image capture() const override {
     if (!width || !height)
       throw std::logic_error("render a frame before capturing");
@@ -424,7 +430,7 @@ private:
   OPENBUS_TRACE_BOUNDARY void render_mirrors(const Frame &,
                                              std::span<const ViewPlan>);
   OPENBUS_TRACE_BOUNDARY void render_primary(const Frame &, const ViewPlan &);
-  Stats render_scene(const Frame &, bool cache);
+  Stats render_scene(const Frame &, bool cache, bool offscreen = false);
 
   OPENBUS_TRACE_LEAF ITextureView *
   material_view(const Frame &f, const std::filesystem::path &path,
@@ -618,6 +624,10 @@ void Renderer::background(const Frame &f, const Camera &camera, int w, int h) {
   params.forward = z;
   params.right = x * (scale * camera.aspect);
   params.up = cross(z, x) * scale;
+  params.forward =
+      z - params.right * camera.shift_x - params.up * camera.shift_y;
+  params.cloud_opacity = e.cloud_opacity;
+  params.cloud_scale = e.cloud_scale;
   params.zenith = e.zenith;
   params.horizon = e.horizon;
   params.sunlight = e.light;
@@ -1257,7 +1267,8 @@ void Renderer::interface(const Frame &f, ITextureView *target,
     const auto &world = gpu.world_view()->GetTexture()->GetDesc();
     const bool native = world.Width == static_cast<Uint32>(width) &&
                         world.Height == static_cast<Uint32>(height);
-    params.panini = {panini.distance, panini.horizontal, panini.fit,
+    params.panini = {panini.distance, panini.horizontal,
+                     std::lerp(1.f, panini.fit, f.effects.photo.crop),
                      panini.squeeze};
     params.mode = f.edge_aa ? 6 : native ? 3 : 5;
     if (params.mode == 3 && panini.distance > 0)
@@ -1427,7 +1438,8 @@ void Renderer::render_motion(const Frame &f, const ViewPlan &view, int w,
                              int h) {
   // A wet reflection needs depth and ground eligibility only. Avoid creating
   // or matching previous actor poses for the non-temporal screen-space pass.
-  const bool track_history = !native_post || native_taa;
+  const bool track_history =
+      !native_post || native_taa || f.effects.photo.motion > 0;
   if (track_history)
     motion_history.begin(f, w, h);
   else
@@ -1625,7 +1637,7 @@ void Renderer::resolve_temporal(int w, int h, const Camera &camera) {
 
 void Renderer::resolve_post(const Frame &f, int w, int h) {
   if (!post)
-    post = std::make_unique<Technique<std::array<Color, 5>, 4>>(
+    post = std::make_unique<Technique<std::array<Color, 15>, 4>>(
         gpu, Pass::Post,
         std::array<const char *, 4>{"worldImage", "motionImage",
                                     "beforeEffects", "previousImage"});
@@ -1654,6 +1666,7 @@ void Renderer::resolve_post(const Frame &f, int w, int h) {
       std::tan(camera.vertical_fov * std::numbers::pi_v<float> / 360);
   const auto view = camera.view();
   const auto &e = f.effects;
+  const auto &p = e.photo;
   post->sweep();
   post->apply(
       {Color{tangent * camera.aspect, tangent, camera.near_plane,
@@ -1668,7 +1681,17 @@ void Renderer::resolve_post(const Frame &f, int w, int h) {
              : post_valid && !temporal_reset ? 1.f
                                              : 0.f},
        Color{previous_jitter[0] - jitter[0], previous_jitter[1] - jitter[1],
-             jitter[0], jitter[1]}},
+             jitter[0], jitter[1]},
+       Color{p.enabled ? p.gain : -1.f, p.contrast, p.saturation, p.brightness},
+       Color{p.warmth, p.tint, p.shadows, p.highlights},
+       Color{p.focus, p.distance, p.coc * static_cast<float>(h), p.blades},
+       Color{p.near_start, p.near_end, p.far_start, p.far_end},
+       Color{p.near_blur, p.far_blur, p.roundness, p.clipping},
+       Color{p.motion, p.minimum, p.maximum, p.tolerance},
+       Color{p.vignette, p.smoothness, p.shape, p.anamorphism},
+       Color{p.red, p.green, p.blue, p.grain},
+       Color{p.center_x, p.center_y, p.response, p.grain_type},
+       Color{camera.shift_x, camera.shift_y, 0, 0}},
       {gpu.world_view(),
        depth_only ? gpu.world_depth_view()
                   : motion_field->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE),
@@ -1751,10 +1774,11 @@ void Renderer::render_primary(const Frame &f, const ViewPlan &view) {
       f.effects.screen_wetness > 0 &&
       std::max(f.environment.rain, f.environment.ground_wetness) > 0;
   native_post = (f.effects.taa > 0 || f.effects.ao > 0 || f.effects.gi > 0 ||
-                 wet_screen) &&
+                 wet_screen || f.effects.photo.enabled) &&
                 float_target && !f.motion_vectors;
   native_taa = native_post && f.effects.taa > 0;
-  depth_only = native_post && !native_taa && !wet_screen;
+  depth_only =
+      native_post && !native_taa && !wet_screen && f.effects.photo.motion == 0;
   smaa_active = f.effects.smaa && float_target && !f.motion_vectors;
   hdr_world =
       (f.effects.hdr || f.effects.bloom > 0 || f.effects.auto_exposure > 0) &&
@@ -1955,7 +1979,7 @@ void Renderer::generate_frame(const Frame &f) {
               generation_output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
 }
 
-Stats Renderer::render_scene(const Frame &f, bool cache) {
+Stats Renderer::render_scene(const Frame &f, bool cache, bool offscreen) {
   frozen_valid = false;
   generation_pending = false;
   const Plan *ready = nullptr;
@@ -1966,7 +1990,7 @@ Stats Renderer::render_scene(const Frame &f, bool cache) {
     Planner::validate_images(f);
   } else
     ready = &planner.prepare(f, mirrors.select(f));
-  gpu.begin(f.width, f.height);
+  gpu.begin(f.width, f.height, offscreen);
   width = f.width;
   height = f.height;
   surface.sweep();
@@ -2066,7 +2090,7 @@ Stats Renderer::render_scene(const Frame &f, bool cache) {
     render_primary(f, plan.main);
   }
   images.finish_world();
-  if (!cache)
+  if (!cache && !offscreen)
     generate_frame(f);
   else {
     frame_generator.reset();

@@ -78,6 +78,7 @@ struct Options {
     bool hud_avoid_mirrors=true, hud_editor=false, hud_preview=false;
     int anisotropy=8, render_scale=100, ui_scale=100;
     int camera_transition_ms=0, free_camera_speed=9;
+    bool player_driver=true;
     bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false;
     int temporal_upscaler=0, frame_generation=0;
     bool hdr=false;

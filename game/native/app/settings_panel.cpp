@@ -45,7 +45,7 @@ SettingsTab tab_for(const Preference &field) {
       "hud-avoid-mirrors", "ui-scale",         "minimap-3d",
       "minimap-buildings", "baked-minimap",    "panini",
       "panini-squeeze",    "route-markers",    "speed-units",
-      "camera-transition", "free-camera-speed"};
+      "camera-transition", "free-camera-speed", "player-driver"};
   if (std::ranges::find(interface_fields, field.name) != interface_fields.end())
     return SettingsTab::Interface;
   if (field.name.contains("mirror"))
@@ -470,7 +470,9 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     const auto &field = *rows[i];
     auto row = row_bounds(i, rows_per_column, page);
     const auto r = value_bounds(row);
-    const bool active = static_cast<int>(i) + (page == SettingsTab::Network ? 2 : 0) == selected;
+    const bool active =
+        static_cast<int>(i) + (page == SettingsTab::Network ? 2 : 0) ==
+        selected;
     const bool changed = field.get(s.options) != field.get(draft.values);
     if (!columns)
       row.w = 920;
@@ -522,7 +524,10 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   if (!status.empty())
     form.label(32, 481, status, 893);
   else if (page == SettingsTab::Network && selected == 2)
-    form.label(32, 481, "Nearby online buses are visible to you and cannot collide with local traffic.", 893, theme::muted);
+    form.label(32, 481,
+               "Nearby online buses are visible to you and cannot collide with "
+               "local traffic.",
+               893, theme::muted);
   else if (page == SettingsTab::Network)
     form.label(32, 481,
                editing_name() ? "Type to replace your name. Ctrl + A selects "

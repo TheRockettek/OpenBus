@@ -298,7 +298,7 @@ add_library(omsi_presentation
     native/app/rail_models.cpp
     native/app/minimap.cpp
     native/app/start_screen.cpp native/app/map_audit.cpp native/app/daytime.cpp native/app/menu_icons.cpp native/app/quick_commands.cpp
-    native/app/command_menu.cpp native/app/benchmark.cpp native/app/scene_report.cpp native/app/inspector_panel.cpp native/app/duty_panel.cpp native/app/driver_panel.cpp native/app/save_panel.cpp native/app/body.cpp native/app/camera.cpp native/app/displays.cpp native/app/fleet.cpp native/app/presentation.cpp
+    native/app/command_menu.cpp native/app/benchmark.cpp native/app/scene_report.cpp native/app/inspector_panel.cpp native/app/duty_panel.cpp native/app/driver_panel.cpp native/app/save_panel.cpp native/app/body.cpp native/app/camera.cpp native/app/photo.cpp native/app/displays.cpp native/app/fleet.cpp native/app/presentation.cpp
     native/app/hud/hud.cpp native/app/hud/editor.cpp native/app/hud/editor_view.cpp
     native/app/settings_panel.cpp native/app/maintenance_panel.cpp native/app/weather_panel.cpp native/app/lesson_panel.cpp native/app/interface.cpp native/app/service_sheet.cpp native/app/climate_panel.cpp native/app/terminal_panel.cpp native/app/setup.cpp)
 target_link_libraries(omsi_presentation PUBLIC omsi_session omsi_actors PRIVATE omsi_journey)

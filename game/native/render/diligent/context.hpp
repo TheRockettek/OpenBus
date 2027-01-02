@@ -40,7 +40,7 @@ public:
   TextureHandle attachment(const char *name, int width, int height,
                            dg::TEXTURE_FORMAT, dg::BIND_FLAGS) const;
   void copy(dg::ITexture *from, dg::ITexture *to) const;
-  void begin(int width, int height);
+  void begin(int width, int height, bool offscreen = false);
   void bind_and_clear(dg::ITextureView *color, dg::ITextureView *depth) const;
   void bind_primary(bool clear = false) const;
   void bind_output_image(dg::ITextureView *) const;

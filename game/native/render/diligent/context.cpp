@@ -270,28 +270,33 @@ void Context::copy(ITexture *from, ITexture *to) const {
   commands->CopyTexture({from, transition, to, transition});
 }
 
-void Context::begin(int width, int height) {
+void Context::begin(int width, int height, bool offscreen) {
   const auto w = static_cast<Uint32>(width), h = static_cast<Uint32>(height);
-  if (swap) {
+  if (swap && !offscreen) {
+    // Release temporary photo targets when returning to the drawable.
+    color.Release();
+    depth.Release();
     if (swap->GetDesc().Width != w || swap->GetDesc().Height != h)
       swap->Resize(w, h);
   } else if (!color || color->GetDesc().Width != w ||
              color->GetDesc().Height != h) {
-    color = attachment("Offscreen color", width, height, color_format,
-                       BIND_RENDER_TARGET);
-    depth = attachment("Offscreen depth", width, height, depth_format,
-                       BIND_DEPTH_STENCIL);
+    auto next_color = attachment("Offscreen color", width, height, color_format,
+                                 BIND_RENDER_TARGET);
+    auto next_depth = attachment("Offscreen depth", width, height, depth_format,
+                                 BIND_DEPTH_STENCIL);
+    color = std::move(next_color);
+    depth = std::move(next_depth);
   }
 }
 
 ITextureView *Context::current_color() const {
-  return swap ? swap->GetCurrentBackBufferRTV()
-              : color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  return color ? color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET)
+               : swap->GetCurrentBackBufferRTV();
 }
 
 ITextureView *Context::current_depth() const {
-  return swap ? swap->GetDepthBufferDSV()
-              : depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+  return depth ? depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL)
+               : swap->GetDepthBufferDSV();
 }
 
 void Context::bind_and_clear(ITextureView *view, ITextureView *z) const {

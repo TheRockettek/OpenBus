@@ -9,6 +9,7 @@
 #include <functional>
 #include <numbers>
 #include <span>
+#include <stdexcept>
 
 namespace openbus::render {
 
@@ -27,6 +28,7 @@ struct Camera {
     float vertical_fov=60; // degrees
     float near_plane=0.07f, far_plane=900;
     float aspect=16.0f/9;
+    float shift_x=0, shift_y=0; // projection centre offset in NDC
     bool operator==(const Camera&) const = default;
     Mat4 view() const;
     Mat4 projection(bool zero_to_one=false) const;
@@ -107,6 +109,7 @@ struct Environment {
     // Optional tiled layer. Period and base altitude above local ground
     // in metres. Scattered textures carry coverage in their alpha channel.
     std::filesystem::path cloud_texture,precipitation_texture;
+    float cloud_opacity=1, cloud_scale=1;
     float cloud_period=2000,cloud_height=300;
     bool overcast_texture=false;
     float sun_altitude=0,daylight_hours=0; // degrees, additional hours beyond the base time zone
@@ -400,6 +403,11 @@ public:
     // Providers without a background cache can render it normally.
     virtual Stats render_frozen(const Frame& frame, bool) {return render(frame);}
     virtual Image capture() const = 0;
+    // Render one independent frame without resizing or presenting the window.
+    // Follow with a normal render before the next present.
+    virtual Image capture_offscreen(const Frame&) {
+        throw std::runtime_error("This renderer cannot capture fixed-size photos");
+    }
     virtual void present() = 0;
     // Apply the current display preference before presentation. Providers
     // without live swap control can retain their creation-time setting.

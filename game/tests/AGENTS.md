@@ -85,7 +85,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Installed desktop controls verify scenery-before-player draw order and retained player geometry across subsequent frame construction. Planner checks cover cached primitive radii under changing world scale.
 - The host streaming fixture compares reused static draw prefixes against independent frames across unchanged frames, camera region selection, complexity changes, dynamic suffix removal and streaming revisions. The planner fixture checks retained world bounds across camera and dynamic motion, newly enabled mirror and shadow work, copied frames, replacement stamps, layer filtering and planner reset.
 
-- Verify cold-start and minimap preference defaults and serialization, new and legacy dimensions, rotated top-down markers, upright perspective badges, roof and route ordering, active trip changes in both views, speed sign fallback, arrival timing labels, and removal requests in the host and desktop control fixtures.
+- Verify cold-start and minimap preference defaults and serialization, new and legacy dimensions, rotated top-down markers, solid white arrows in both views, upright perspective badges, roof and route ordering, active trip changes in both views, speed sign fallback, arrival timing labels, and removal requests in the host and desktop control fixtures.
 - Verify top-down minimap rejection of distant paths and retention of both strokes for paths crossing the entire map viewport. Check route rebinding on the same landscape, crossings at stretch boundaries and removal without replacing the road tile.
 - Cover baked road invalidation and live markers, overlay order and rotated tile sampling, direct and indirect Vulkan dispatch, texture table rollover, decoded image read-ahead and failures, and cached view order across prefix and mirror changes. Verify planning counters, merged index ranges, retained order and split distance ties against a fresh plan after a camera shift.
 - Verify advanced graphics defaults and preference round trips. Compare HDR, bloom, cascades, weather, SMAA, TAA and screen-space captures with Vanilla, including native UI pixels, frozen settings invalidation and exact restoration after disabling. Check near-cascade caster coverage and wet material response. Run both submission paths.
@@ -133,6 +133,8 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Run native Linux and Windows presets. Include the Linux headless sanitizer preset in CI, with sanitizer errors treated as test failures. Skip only unavailable platform-specific fixtures and record the missing capability.
 
 ## Verification
+
+- Check first-use photo directory creation and reuse, camera mode exposure, shifted frusta, focus, collision, fractional wheel input, drag capture and release, scene zoom and view restoration. Exercise depth and velocity blur in both display paths. An optional third path on `controls-verify GAME TEMPORARY-SAVE CAMERA-PREVIEW.png` captures the installed camera panel and checks 1080p, 1440p and 4K readback plus preview restoration under a hidden desktop window. Check player driver detail at near and far distances, persistent visibility and the local camera override.
 
 - On Windows, `platform` exercises brief and persistent reader locks, revalidation failures, temporary file cleanup and preservation of the previous file.
 

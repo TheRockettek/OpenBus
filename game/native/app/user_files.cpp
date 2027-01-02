@@ -34,6 +34,14 @@ fs::path user_folder(const Content &content, bool config, bool create) {
   return folder;
 }
 
+fs::path photo_folder(const Content &content) {
+  const auto folder = user_folder(content, false, true) / "photos";
+  if (fs::is_symlink(folder))
+    throw std::runtime_error("The photos folder cannot be a symbolic link");
+  fs::create_directory(folder);
+  return folder;
+}
+
 void write_user_file(const Content &content, const fs::path &destination,
                      std::string_view bytes,
                      bool (*accept_header)(std::string_view)) {

@@ -11,7 +11,7 @@ layout(std140, binding=0) uniform Params {
     vec3 moon; bool hasSun;
     vec3 cloudOrigin; bool hasClouds;
     bool solidCloud;
-    float scattering;
+    float scattering, cloudOpacity, cloudScale;
 };
 layout(binding=2) uniform sampler2D skyBase;
 layout(binding=3) uniform sampler2D skyOverlay;
@@ -104,12 +104,12 @@ void main() {
             opacity=solidCloud?(.84+.16*c):sheet.a;
             opacity*=smoothstep(0.,.22,overcast);
         } else {
-            vec2 p=v.xz/(.06+h)*2.2;
+            vec2 p=v.xz/(.06+h)*2.2/cloudScale;
             p+=vec2(seconds*.0037,seconds*.001);
             c=clouds(p);
             opacity=smoothstep(.77-overcast*.57,.97-overcast*.6,c);
         }
-        opacity*=smoothstep(.018,.16,h);
+        opacity*=smoothstep(.018,.16,h)*cloudOpacity;
         vec3 vapor=(horizon*(.8+c*.18)+sunlight*(.21+.45*pow(d,8.)))*tint;
         sky=mix(sky,vapor,opacity);
         transmission*=1.-opacity;

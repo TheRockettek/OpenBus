@@ -15,6 +15,7 @@ Own the frontend, Vite proxy, dependency lock and viewer tests. The parent owns 
 - Keep spectators read-only. Ignore late updates after switching maps and clear disconnected drivers.
 - Project roads, route variants, stops and players in the same north-up viewport. Keep positions usable without vectors and list variants without drivers.
 - Fit the selected route or full network to route paths and located stops. Use roads and live drivers only when no route coordinates exist.
+- Match the in-game top-down bus markers with heading-aligned rectangles, line numbers and solid white nose arrows. Use teal for online drivers and amber while honking.
 - Keep selection by player ID and refresh details on every snapshot. Show free drive separately from stop-based trip progress.
 
 ## Work Guidance

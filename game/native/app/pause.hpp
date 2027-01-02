@@ -11,9 +11,9 @@ struct PauseForm : dialog::Layout {
   static constexpr std::array rows{
       "Resume driving", "New journey",        "Save journey",
       "Settings",       "Advance one minute", "Advance to next stop time",
-      "Quit OpenBus"};
-  static constexpr int minute = 4, timetable = 5, quit = 6;
-  static constexpr float client_width = 420, client_height = 508;
+      "Camera mode", "Quit OpenBus"};
+  static constexpr int minute = 4, timetable = 5, photo = 6, quit = 7;
+  static constexpr float client_width = 420, client_height = 568;
   static constexpr dialog::Rect bounds(std::size_t i) {
     return {22, 70 + 60 * static_cast<float>(i), client_width - 44, 48};
   }

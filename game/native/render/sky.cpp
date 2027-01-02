@@ -381,7 +381,8 @@ void Environment::haze(float visibility, float lightness, const Image *sheet,
     opacity = cloud_alpha(*sheet, p.x + p.y * sun.x / sun.y,
                           p.z + p.y * sun.z / sun.y);
   }
-  const float t = unit((altitude + .02f) / .04f) * (1 - opacity);
+  const float t =
+      unit((altitude + .02f) / .04f) * (1 - opacity * cloud_opacity);
   // TWeather.SetFogDensity, helper 00752d38. Visibility zero denotes
   // the host's unlimited range. A sight distance of 1 km halves direct
   // irradiance. Each light keeps its own RGB curve.

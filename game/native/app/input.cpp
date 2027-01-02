@@ -1390,6 +1390,140 @@ bool hud_editor_event(SettingsPanel &panel, const MenuContext &context,
 }
 
 void Input::event(const SDL_Event &e) {
+  if (ui.camera_mode && e.type != SDL_EVENT_QUIT &&
+      e.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+      e.type != SDL_EVENT_JOYSTICK_ADDED &&
+      e.type != SDL_EVENT_JOYSTICK_REMOVED) {
+    photo_event(e);
+    return;
+  }
+  dispatch(e);
+  if (ui.camera_mode && !scene.photo.previous) {
+    release();
+    scene.photo.open(sim, scene.cameras);
+  }
+}
+
+void Input::photo_event(const SDL_Event &e) {
+  auto &photo = scene.photo;
+  const auto mods =
+      e.type == SDL_EVENT_KEY_DOWN ? e.key.mod : SDL_GetModState();
+  const bool shift = (mods & SDL_KMOD_SHIFT) != 0;
+  const float step = shift ? 10.f : (mods & SDL_KMOD_CTRL) ? .1f : 1.f;
+  const auto back = [&] {
+    photo.close(scene.cameras);
+    ui.camera_mode = false;
+    ui.menu = true;
+    ui.selected = ui.menu_pressed = -1;
+  };
+  if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+    release();
+    photo.speed = 0;
+    photo.release_pointer();
+  } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP &&
+             e.button.button == SDL_BUTTON_LEFT) {
+    photo.release_pointer();
+  } else if (e.type == SDL_EVENT_MOUSE_MOTION &&
+             (e.motion.state & SDL_BUTTON_LMASK)) {
+    photo.drag(sim, e.motion.x * SDL_GetWindowPixelDensity(window), step);
+  } else if (e.type == SDL_EVENT_MOUSE_MOTION &&
+             (e.motion.state & SDL_BUTTON_RMASK)) {
+    const float sensitivity = .004f * std::min(1.f, 35 / photo.focal);
+    scene.cameras.rotate(e.motion.xrel * sensitivity,
+                         e.motion.yrel * sensitivity);
+  } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+             e.button.button == SDL_BUTTON_LEFT) {
+    int w = 0, h = 0;
+    if (SDL_GetWindowSizeInPixels(window, &w, &h)) {
+      const float scale = SDL_GetWindowPixelDensity(window);
+      photo.click(sim, e.button.x * scale, e.button.y * scale, w, h);
+    }
+  } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+    int w = 0, h = 0;
+    if (SDL_GetWindowSizeInPixels(window, &w, &h)) {
+      const float scale = SDL_GetWindowPixelDensity(window);
+      const float delta =
+          e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+      photo.wheel(sim, e.wheel.mouse_x * scale, e.wheel.mouse_y * scale, w, h,
+                  delta, step);
+    }
+  } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+    photo.release_pointer();
+    switch (e.gbutton.button) {
+    case SDL_GAMEPAD_BUTTON_EAST:
+      back();
+      break;
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+      photo.capture = true;
+      break;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+      photo.move(-1, 0);
+      break;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+      photo.move(1, 0);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_UP:
+      photo.move(0, -1);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+      photo.move(0, 1);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+      photo.adjust(sim, -1);
+      break;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+      photo.adjust(sim, 1);
+      break;
+    default:
+      break;
+    }
+  } else if (e.type == SDL_EVENT_KEY_DOWN) {
+    const auto code = e.key.scancode;
+    if (code != SDL_SCANCODE_LSHIFT && code != SDL_SCANCODE_RSHIFT &&
+        code != SDL_SCANCODE_LCTRL && code != SDL_SCANCODE_RCTRL)
+      photo.release_pointer();
+    if (code == SDL_SCANCODE_ESCAPE && !e.key.repeat) {
+      if (!photo.entry.empty())
+        photo.entry.clear();
+      else
+        back();
+    } else if (code == SDL_SCANCODE_F12 && !e.key.repeat)
+      photo.capture = true;
+    else if (code == SDL_SCANCODE_H && !e.key.repeat)
+      photo.hidden = !photo.hidden;
+    else if (code == SDL_SCANCODE_F && !e.key.repeat)
+      photo.focus_bus(sim, scene.cameras);
+    else if (photo.hidden)
+      return;
+    else if (code == SDL_SCANCODE_TAB)
+      photo.move(shift ? -1 : 1, 0);
+    else if (code == SDL_SCANCODE_UP)
+      photo.move(0, -1);
+    else if (code == SDL_SCANCODE_DOWN)
+      photo.move(0, 1);
+    else if (code == SDL_SCANCODE_LEFT)
+      photo.adjust(sim, -step);
+    else if (code == SDL_SCANCODE_RIGHT)
+      photo.adjust(sim, step);
+    else if (code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_KP_ENTER)
+      photo.commit(sim);
+    else if (code == SDL_SCANCODE_BACKSPACE && !photo.entry.empty())
+      photo.entry.pop_back();
+    else if (photo.entry.size() < 14) {
+      if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_9)
+        photo.entry += char('1' + code - SDL_SCANCODE_1);
+      else if (code == SDL_SCANCODE_0)
+        photo.entry += '0';
+      else if (code == SDL_SCANCODE_MINUS && photo.entry.empty())
+        photo.entry += '-';
+      else if (code == SDL_SCANCODE_PERIOD &&
+               photo.entry.find('.') == std::string::npos)
+        photo.entry += '.';
+    }
+  }
+}
+
+void Input::dispatch(const SDL_Event &e) {
   if (ui.settings.open() && !ui.configuring &&
       hud_editor_event(ui.settings, sim, window, e))
     return;
@@ -1710,7 +1844,8 @@ Point3 Input::flight_direction() const {
   const auto *keyboard = SDL_GetKeyboardState(nullptr);
   const auto held_key = [&](SDL_Scancode code) {
     const auto action = devices.keyboard_action(code, mods);
-    return keyboard[code] && action != "free-camera" && action != "pause";
+    return keyboard[code] &&
+           (ui.camera_mode || (action != "free-camera" && action != "pause"));
   };
   return {float(held_key(SDL_SCANCODE_D)) - float(held_key(SDL_SCANCODE_A)),
           float(held_key(SDL_SCANCODE_T)) - float(held_key(SDL_SCANCODE_Y)),
@@ -1719,7 +1854,10 @@ Point3 Input::flight_direction() const {
 
 // Camera translation uses presentation time, including while the bus is paused.
 void Input::flight(float seconds) {
-  if (scene.cameras.view == View::Free)
+  if (ui.camera_mode)
+    scene.photo.fly(scene.cameras, sim, flight_direction(), seconds,
+                    (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+  else if (scene.cameras.view == View::Free)
     scene.cameras.fly(flight_direction(), seconds,
                       sim.options.free_camera_speed,
                       (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);

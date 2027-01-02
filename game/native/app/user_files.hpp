@@ -16,6 +16,7 @@ public:
     FolderLock& operator=(const FolderLock&)=delete;
 };
 
+fs::path photo_folder(const Content& content);
 fs::path default_config_file(std::string_view filename);
 fs::path user_folder(const Content& content,bool config,bool create);
 void write_user_file(const Content& content,const fs::path& destination,std::string_view bytes,

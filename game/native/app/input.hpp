@@ -29,6 +29,8 @@ class Input {
     bool horn=false,alt_tap=false;
     float steer=0;
     std::uint64_t last_hover=0;
+    void dispatch(const SDL_Event&);
+    void photo_event(const SDL_Event&);
     void key(SDL_Scancode code,bool down);
     void gamepad_button(int button,bool down);
     void release();

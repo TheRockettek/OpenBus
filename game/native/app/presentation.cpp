@@ -6,6 +6,7 @@
 
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <semaphore>
 #include <sstream>
 #include <thread>
@@ -414,7 +415,7 @@ bool Presentation::posed_actor(render::Frame &f, const assets::Model &model,
 }
 
 void Presentation::actor(render::Frame &f, std::uint64_t id, const Mat4 &world,
-                         const actors::Movement &motion) {
+                         const actors::Movement &motion, bool full_detail) {
   const auto &list = motion.role == actors::Role::Driver && !drivers.empty()
                          ? drivers
                          : people;
@@ -425,7 +426,10 @@ void Presentation::actor(render::Frame &f, std::uint64_t id, const Mat4 &world,
     return;
   const auto &model =
       list[(id * 2654435761u + sim.options.seed) % list.size()].model;
-  const float ratio = 1.6f / std::max(distance, .35f);
+  // The highest finite ratio selects authored LOD 0 for both the skinned
+  // rig and its fallback. Keep the usual distance budget for other people.
+  const float ratio = full_detail ? std::numeric_limits<float>::max()
+                                  : 1.6f / std::max(distance, .35f);
   if (posed_actor(f, *model, ratio, world, motion, id, RenderStage::People))
     return;
   auto instances = actors_live.instances(*model, ratio, motion);
@@ -1510,7 +1514,9 @@ void Presentation::player(render::Frame &f, float dt, float fraction,
   }
   if (sim.cabin && (!people.empty() || !drivers.empty())) {
     const auto &layout = sim.cabin->layout();
-    if (cameras.view != View::Cab && !layout.drivers.empty()) {
+    const bool show_driver = photo.previous ? photo.player_driver != 0
+                                            : sim.options.player_driver;
+    if (show_driver && cameras.view != View::Cab && !layout.drivers.empty()) {
       render::LayerScope seated(f, render::Layer::Drivers, 0,
                                 render::Layer::Player);
       const auto &seat = layout.drivers.front();
@@ -1529,7 +1535,7 @@ void Presentation::player(render::Frame &f, float dt, float fraction,
         wheel.radius = VehicleBody::steering_radius;
       } else if (player_wheel)
         motion.wheel = *player_wheel;
-      actor(f, 0, transform * seat.transform(), motion);
+      actor(f, 0, transform * seat.transform(), motion, true);
     }
     const auto trailers = sim.bus->trailers();
     for (const auto &rider : sim.cabin->outside()) {
@@ -1578,6 +1584,24 @@ void Presentation::player(render::Frame &f, float dt, float fraction,
 
 // Assemble the scene once per rendered frame. The simulation clock determines
 // animation and particle advancement, while camera visibility is per view.
+Image Presentation::capture_photo(render::Device &device, float fraction) {
+  const int h = photo.output_height();
+  if (!h)
+    return device.capture();
+  // Build at the target aspect before visibility, lens fitting and scene LOD.
+  // No display scaling, generated frames or overlay enter the PNG.
+  const int w = h / 9 * 16;
+  auto &shot = build_reused(w, h, fraction);
+  shot.render_scale = 100;
+  shot.supersampling = shot.fsr1 = shot.motion_vectors = false;
+  shot.temporal_upscaler = shot.frame_generation = 0;
+  shot.ui = {};
+  auto image = device.capture_offscreen(shot);
+  if (image.width != w || image.height != h)
+    throw std::runtime_error("Renderer returned the wrong photo dimensions");
+  return image;
+}
+
 render::Frame Presentation::build(int w, int h, float fraction) {
   return build_frame(w, h, fraction, false);
 }
@@ -1626,7 +1650,11 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
   f.height = h;
   const float aspect = static_cast<float>(w) / static_cast<float>(h);
   cameras.prepare_exterior(sim, aspect);
-  last_camera = f.camera = cameras.camera(sim, aspect, fraction);
+  f.camera = cameras.camera(sim, aspect, fraction);
+  f.effects = sim.options.graphics_effects();
+  if (photo.previous)
+    photo.apply(f);
+  last_camera = f.camera;
   auto &e = f.environment;
   e = sim.sky.sample(state.date, state.time, sim.options.cloud,
                      sim.options.rain);
@@ -1644,7 +1672,6 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
   f.render_scale = sim.options.render_scale;
   f.supersampling = sim.options.supersampling;
   f.edge_aa = sim.options.edge_aa;
-  f.effects = sim.options.graphics_effects();
   last_projection = render::PaniniProjection(
       f.camera, sim.options.motion_vectors ? 0.f : f.effects.panini,
       f.effects.panini_squeeze);
@@ -1689,6 +1716,11 @@ render::Frame Presentation::build_frame(int w, int h, float fraction,
         sim.landscape.warn(error.what());
       }
     }
+  }
+  if (photo.previous) {
+    e.cloud_opacity = photo.opacity;
+    e.cloud_scale = photo.cloud_scale;
+    e.cloud_period *= photo.cloud_scale;
   }
   e.haze(Atmosphere::current(sim.options).visible_range(), profile.lightness,
          cloud_sheet.get(), f.camera.position);

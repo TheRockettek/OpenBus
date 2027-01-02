@@ -267,6 +267,37 @@ The desktop uses SDL physical scancodes. On a non-US keyboard, punctuation and l
 
 In the cab the pointer uses the rendered camera's ray and animated control meshes. Hover labels reflect authored event names. A press invokes the control event. Release requests its `_off` companion. An authored clickable surface needs a trigger and a readable mesh. The substitute cab supplies its own limited set of native controls. The ray tests nearby interactive triangles only, so a decorative panel can hide a valid target. Reposition the camera if an expected switch is hard to reach.
 
+### Camera mode
+
+Press **Esc** and choose **Camera mode**. Start with a frozen scene and a free camera behind the bus. If you are already flying, keep your current pose. Press **Esc** to return to the pause menu with the previous driving view restored.
+
+| Control | Action |
+|---|---|
+| WASD, T / Y, Shift | Fly, rise / descend and boost. Adjust travel speed under Body. |
+| Right drag, wheel over scene | Aim and change the focal length. |
+| Wheel over a setting | Scroll up to increase or down to decrease. The pointer selects the row. |
+| Left drag on a label or value | Move right to increase or left to decrease. The original row stays selected until release. Hold Ctrl for fine adjustments or Shift for larger steps with either mouse gesture. |
+| F | Set physical focus to the current depth of your bus. Repeat after moving. |
+| Tab / Shift + Tab, Up / Down | Change page and select a row. The panel also accepts clicks. |
+| Left / Right or minus / plus buttons | Adjust the value. Hold Ctrl for fine keyboard steps or Shift for larger steps. |
+| Number keys, minus, period, Enter | Set an exact value. Backspace edits the number and Esc cancels entry. Enter the clock as four digits, for example 1930. |
+| Grid, H | Toggle thirds guides or hide the entire panel and guides. Press H to bring them back. |
+| F12 or Save PNG | Save the current frame without controls, guides or driving overlays. F12 resumes its quick-load function outside camera mode. |
+
+Choose **Body > PNG size** before using **Save PNG** or **F12**. **Window** keeps the current drawable resolution. **1080p** (1920 by 1080), **1440p** (2560 by 1440) and **4K UHD** (3840 by 2160) render at full resolution independently of the window and display scale. Black preview bars mark the 16:9 frame in other window shapes. The exported image excludes the bars. A 4K shot may briefly pause the preview while the renderer reads back and saves the image.
+
+Use **World > Player driver** to include or hide your driver just for this camera session. The initial choice comes from **Settings > Interface > Show player driver**. Your driver uses the highest available model detail outside the cab. Passenger and AI driver visibility stays independent.
+
+The first capture creates the photos folder. Photos go to `omsi-native/photos` under the OpenBus state directory. The Windows default is `%LOCALAPPDATA%/OpenBus/state/omsi-native/photos`. Linux defaults to `~/.local/state/omsi-native/photos`. An absolute `XDG_STATE_HOME` replaces the state directory on either platform. The log records the full filename.
+
+**Body and lens.** Choose a film gate from 8 mm to 70 mm or enter a custom width and height. The 65 mm ALEXA preset starts at 54.12 by 25.58 mm with a 35 mm lens. Vertical and Horizontal preserve the corresponding sensor dimension. Fill crops and Overscan shows the entire gate. Shift is a percentage of the sensor dimension. Large shifts can move the bus out of frame. The vertical field of view stays below 179 degrees. Collision checks loaded terrain, building bounds and available scenery and parking volumes. Some add-ons have incomplete bounds.
+
+**Exposure and blur.** ISO 800, 0.02 seconds and f/4 give neutral exposure. Doubling ISO or shutter duration adds one stop. Shutter duration controls brightness. Motion uses screen velocities between rendered frames with a depth tolerance. For a portrait, zoom in, press F, lower the f-number and reduce ISO or post EV to compensate. Iris adjusts the shape of out-of-focus highlights. Ranges gives independent near and far ramps in metres. Blur limits use world render pixels.
+
+**Finishing.** Use Bloom, Vignette, Grain, Panini and Color to finish the image. Uncropped Panini can expose black edges. The built-in Vulkan renderer uses floating-point screen effects and suspends temporal reconstruction, frame generation and automatic exposure during camera mode. Camera settings last until you exit.
+
+**World and weather.** Fields marked with an asterisk affect the journey immediately. Time and weather changes persist after exiting. Cloud opacity, size, scattering and height fog are local to the shot. Simulation speed defaults to zero and runs up to twice normal speed using the usual fixed ticks. Manual driving inputs stay released. Apply the parking brake before advancing a stationary bus. Automatic driving can continue. Losing focus freezes the scene. Leaving returns to the pause menu and keeps elapsed journey time.
+
 ### Wheel, shifter and keyboard profiles
 
 Run `./omsi-linux --list-inputs` to inspect connected controllers. Open the [calibration panel](controls.md) with **Ctrl F1** or `--input-setup`. Start with the steering wheel centered and pedals released. Use Enter to measure the endpoints. Tab switches to buttons and keyboard assignments. **A** applies changes to the current drive and **S** writes a profile. A new wheel supplies steering only by default. See [wheel calibration, inverted and combined pedals, H-pattern shifting, profile syntax and diagnostics](controls.md) for the full procedure.
@@ -339,7 +370,7 @@ Use **Aids** in the Left Alt command grid or `--route-markers` to display the ma
 
 The minimap follows your heading and places your bus below centre to show more road ahead. Warmer, wider roads indicate higher speed tiers. The blue line and stop markers follow the current trip. If you schedule multiple trips, the selection map previews the first one. Both driving views switch to the next trip when it starts.
 
-Under **Settings → Interface**, enable **Perspective minimap** for a pulled-back view towards the horizon. Bus markers show direction, estimated paint colour and upright route numbers. Only your bus and scheduled buses appear as vehicle markers. Optional **Minimap buildings** adds simplified blocks beneath the highlighted route, including tall facades built into London junctions. In the top-down view, bus numbers rotate with the vehicles and a scale marks 100 m. Choose **Top-down roads → Baked** to cache roads while keeping the route, stops and vehicles live. The game draws roads directly when the cached tile cannot cover the view. **F5** opens a separate 3D view above the bus.
+Under **Settings → Interface**, enable **Perspective minimap** for a pulled-back view towards the horizon. Solid white arrows show which way buses face. Perspective route numbers stay upright. Online drivers appear in teal and turn amber when sounding the horn. Optional **Minimap buildings** adds simplified blocks beneath the highlighted route, including tall facades built into London junctions. In the top-down view, bus numbers rotate with the vehicles and a scale marks 100 m. Choose **Top-down roads → Baked** to cache roads while keeping the route, stops and vehicles live. The game draws roads directly when the cached tile cannot cover the view. **F5** opens a separate 3D view above the bus.
 
 On the selection map and both driving maps, blue areas indicate exposed water and green areas estimate woodland or parks from dense groups of trees. Boundaries are approximate. Open lawns and water painted directly onto terrain textures can be missed.
 
@@ -363,7 +394,7 @@ Press **Esc** to pause. Choose **Advance one minute** repeatedly or **Next stop 
 
 After the last selected trip, press **Esc** and choose **Continue to next trip**. The next entry on the same tour starts in your current bus at its current location and time. Drive to the starting stand if it differs. If no following trip is available, choose a different duty or press Esc to return. Trips already joined in setup still change automatically.
 
-The pause menu also lets you resume, start a new journey, save, open Settings or quit. Move with Up and Down and select with Enter. With a pointer press and release on the same row. Moving off the button before releasing cancels the action. **Shift + F2** opens [Options](preferences.md) directly. **Shift + F6** opens [date and weather](conditions.md). **Left Alt** and then typing `entry` opens the list of matching [entry point commands](actions.md).
+The pause menu also lets you resume, start a new journey, save, open Settings, enter [Camera mode](#camera-mode) or quit. Move with Up and Down and select with Enter. With a pointer press and release on the same row. Moving off the button before releasing cancels the action. **Shift + F2** opens [Options](preferences.md) directly. **Shift + F6** opens [date and weather](conditions.md). **Left Alt** and then typing `entry` opens the list of matching [entry point commands](actions.md).
 
 ```sh
 ./omsi-linux --list-weather

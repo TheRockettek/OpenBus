@@ -2172,6 +2172,41 @@ int main(int argc,char** argv) try {
     f.effects={};
     dev->render_frozen(f,true);
     check(dev->capture().rgba==first.rgba,"disabled HDR and bloom restore exact Vanilla pixels");
+    f.effects.photo.enabled=true;
+    f.effects.photo.gain=0;
+    dev->render(f);
+    const auto closed=dev->capture();
+    check(pixel(closed,240,150,1)==0 && pixel(closed,400,40,1)==pixel(first,400,40,1),
+          "camera shutter blackens world only");
+    f.effects.photo.gain=1;
+    f.effects.photo.focus=2;
+    f.effects.photo.far_start=.1f;
+    f.effects.photo.far_end=.2f;
+    dev->render(f);
+    const auto blurred=dev->capture();
+    f.effects.photo.focus=0;
+    dev->render(f);
+    const auto sharp=dev->capture();
+    check(blurred.rgba!=sharp.rgba && pixel(sharp,240,150,1)>130,
+          "depth blur samples rendered world");
+    // A solid face has no detail to blur, and the motion filter correctly
+    // rejects samples across its depth boundary. Use stripes on one plane.
+    auto plain=f.draws[0].mesh;
+    f.images["photo-stripes"]=striped_texture();
+    f.draws[0].mesh=rectangle("photo-stripes");
+    f.effects.photo.motion=1;
+    dev->render(f);
+    f.camera.position.x+=.1f;
+    dev->render(f);
+    const auto moving=dev->capture();
+    dev->render(f);
+    check(moving.rgba!=dev->capture().rgba,"camera blur follows pixel velocity");
+    f.camera.position.x-=.1f;
+    f.draws[0].mesh=std::move(plain);
+    f.images.erase("photo-stripes");
+    f.effects={};
+    dev->render(f);
+    check(dev->capture().rgba==first.rgba,"leaving camera restores Vanilla");
     f.effects.scattering=.7f;
     dev->render_frozen(f,true);
     check(dev->capture().rgba!=first.rgba,"atmospheric scattering changes world");
@@ -2398,6 +2433,19 @@ int main(int argc,char** argv) try {
     indexed_overlay(*dev);
     dense_packets(*dev);
     dev->present();
+
+    // A photo must not resize even a visible swap chain. Read back the
+    // bottom-right pixel beyond the dimensions of the preview.
+    Frame photo;
+    photo.width=1920; photo.height=1080; photo.camera.aspect=16.f/9;
+    photo.effects.photo.enabled=true;
+    photo.ui.box(1910,1070,10,10,rgb(0x1babed));
+    auto shot=dev->capture_offscreen(photo);
+    check(shot.width==1920 && shot.height==1080 && pixel(shot,1919,1079,2)==0xed,
+          "offscreen photo extent and resolve");
+    int window_w=0,window_h=0;
+    check(SDL_GetWindowSize(window.get(),&window_w,&window_h) && window_w==480 && window_h==300,
+          "photo preserves the window");
 
     // Exercise a non-aligned row pitch, frozen background invalidation on
     // resize, and query reuse across submissions.
