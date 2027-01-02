@@ -1,4 +1,5 @@
 #include "platform/platform.hpp"
+#include "platform/multiplayer.hpp"
 #include "platform/frame_thread.hpp"
 #include "platform_fixture.hpp"
 #include <array>
@@ -7,7 +8,14 @@
 #include <stdexcept>
 using namespace openbus;
 
-int main() try {
+int main(int argc, char **argv) try {
+    if (argc == 3 && std::string_view(argv[1]) == "--presence-test") {
+        const auto origin = "http://127.0.0.1:" + std::to_string(std::stoi(argv[2]));
+        // A nonempty expired token can never register a driver.
+        const auto reply = platform::exchange_presence(origin, "test-secret",
+            "probe\tTest\tCheck\tTest Bus\t76\tPier\t0\t0\t0\t90\t10\t10\t1\t3\t0\tmodel", false);
+        return reply.empty() ? 0 : 1;
+    }
     namespace fs = std::filesystem;
     const auto root = platform::temporary_directory(fs::temp_directory_path(), "openbus-platform-");
     struct Cleanup { fs::path root; ~Cleanup() { std::error_code error; fs::remove_all(root, error); } } cleanup{root};

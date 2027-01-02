@@ -34,7 +34,7 @@ cd ..
 go run .
 ```
 
-Open [the local directory](http://127.0.0.1:8080). Start a fresh desktop drive with `--multiplayer http://127.0.0.1:8080 --player-name Maya`. See the [multiplayer guide](apps/multiplayer/README.md) to publish route vectors or enable 3D peers. For a fictional sample network, run `go run . -demo` instead.
+Open [the local directory](http://127.0.0.1:8080). Start a fresh desktop drive with `--multiplayer http://127.0.0.1:8080 --player-name Maya`. See the [multiplayer guide](apps/multiplayer/README.md) to publish route vectors or configure 3D peers. For a fictional sample network, run `go run . -demo` instead.
 
 ## Resources
 

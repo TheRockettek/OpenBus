@@ -10,6 +10,8 @@ Own the Go service, Vue viewer, contract and integration design here. The simula
 
 - Use `https://minimap.openbus.gg` for the public viewer and driver connection examples. Keep local testing independent of that domain.
 - Default the relay listener to loopback. Keep fictional data confined to read-only demo mode. Accept driver updates only through the native protocol. Load operator-approved vector exports separately.
+- Merge published maps and active rooms by ID, order by descending online count then name and ID, and keep empty published maps browsable without consuming a live room.
+- Append relay receipt times only for drivers requesting timing. Preserve the legacy peer row.
 - Keep the directory and WebSocket snapshots free of session tokens. Bound rooms, drivers, viewers, stale state and peer replies. Keep the wire format and coordinate frame in DESIGN.md aligned with the simulator.
 - Preserve map revision isolation, stable player identity within a connection and presentation-only remote vehicles. Do not exchange installed content or filesystem paths.
 - Keep Go tests independent of Node, CMake and installed game data.

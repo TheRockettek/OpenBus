@@ -10,6 +10,7 @@
 #include <numbers>
 #include <sstream>
 #include <thread>
+#include <unordered_map>
 
 namespace openbus::app {
 namespace {
@@ -97,6 +98,14 @@ std::vector<RemoteBus> parse_peers(std::string_view input, Point3 origin) {
       break;
     auto row = input.substr(0, newline);
     input.remove_prefix(newline + 1);
+    // The optional final field is the relay's receipt time in microseconds.
+    std::uint64_t stamp{};
+    if (std::ranges::count(row, '\t') == 15) {
+      const auto last = row.rfind('\t');
+      if (!number(row.substr(last + 1), stamp) || !stamp)
+        continue;
+      row = row.substr(0, last);
+    }
     std::array<std::string_view, 15> f{};
     bool valid = true;
     for (auto &part : f) {
@@ -119,6 +128,7 @@ std::vector<RemoteBus> parse_peers(std::string_view input, Point3 origin) {
         length(p.position) > 2e7f || (f[13] != "true" && f[13] != "false") ||
         p.heading < 0 || p.heading > 360)
       continue;
+    p.timestamp = static_cast<double>(stamp) / 1e6;
     p.id = f[0];
     p.name = f[1];
     p.vehicle = f[2];
@@ -132,14 +142,84 @@ std::vector<RemoteBus> parse_peers(std::string_view input, Point3 origin) {
   return result;
 }
 
+void RemoteMotion::push(const RemoteBus &bus, double arrival) {
+  const double time = bus.timestamp > 0 ? bus.timestamp : arrival;
+  if (!samples.empty()) {
+    const auto &last = samples.back();
+    const double dt = time - last.time;
+    if (dt <= 0 && dt >= -.75)
+      return;
+    if (std::abs(dt) > .75 || arrival - received > .75 ||
+        length(bus.position - last.position) > 30) {
+      samples.clear();
+    } else {
+      // Slew the playback clock instead of restarting a blend on each reply.
+      jitter += .125 * (std::abs(arrival - received - dt) - jitter);
+      const double delay = std::clamp(.15 + 2 * jitter, .15, .35);
+      offset += std::clamp(arrival - time + delay - offset, -.005, .005);
+    }
+  }
+  if (samples.empty()) {
+    jitter = 0;
+    offset = arrival - time + .15;
+  }
+  received = arrival;
+  samples.push_back({time, bus.position, bus.heading, bus.speed});
+  if (samples.size() > 8)
+    samples.pop_front();
+}
+
+bool RemoteMotion::sample(RemoteBus &bus, double now) const {
+  if (samples.empty() || now - received > 3)
+    return false;
+  const double time = now - offset;
+  const auto &first = samples.front();
+  if (samples.size() == 1 || time <= first.time) {
+    bus.position = first.position;
+    bus.heading = first.heading;
+    return true;
+  }
+  auto next = std::ranges::lower_bound(samples, time, {}, &Sample::time);
+  if (next == samples.end())
+    --next;
+  const auto &b = *next, &a = *std::prev(next);
+  const float dt = static_cast<float>(b.time - a.time);
+  const auto delta = b.position - a.position;
+  const float turn = std::remainder(b.heading - a.heading, 360.f);
+  // Speed is unsigned. Infer reversing from travel and bound the tangents
+  // by the chord so stale speed reports cannot launch a stationary bus.
+  const auto tangent = [&](const Sample &s) {
+    const float angle = s.heading * degree;
+    Point3 direction{std::sin(angle), 0, std::cos(angle)};
+    const float sign =
+        direction.x * delta.x + direction.z * delta.z < 0 ? -1.f : 1.f;
+    auto v = direction * (sign * std::min(s.speed * dt, 1.5f * length(delta)));
+    v.y = std::clamp(delta.y, -s.speed * dt, s.speed * dt);
+    return v;
+  };
+  if (time > b.time) {
+    const float extra = std::min(.12f, static_cast<float>(time - b.time));
+    bus.position = b.position + tangent(b) * (extra / dt);
+    bus.heading = b.heading + std::clamp(turn / dt, -90.f, 90.f) * extra;
+    return true;
+  }
+  const float t = static_cast<float>((time - a.time) / (b.time - a.time));
+  const float u = 1 - t;
+  bus.position = a.position + delta * (t * t * (3 - 2 * t)) +
+                 (tangent(a) * u - tangent(b) * t) * (t * u);
+  bus.heading = a.heading + turn * t;
+  return true;
+}
+
 struct Multiplayer::Data {
   std::string url, id, name;
   Point3 origin;
   std::mutex mutex;
   std::string latest;
   bool tap = false;
-  Clock::time_point sent{}, received{}, published{};
-  std::vector<RemoteBus> previous, current;
+  Clock::time_point published{};
+  std::vector<RemoteBus> current;
+  std::unordered_map<std::string, RemoteMotion> motion;
   std::jthread worker;
 
   explicit Data(const Session &sim) : url(sim.options.multiplayer) {
@@ -154,10 +234,12 @@ struct Multiplayer::Data {
     bool offline = false;
     auto deadline = Clock::now();
     while (!stop.stop_requested()) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      std::this_thread::sleep_until(
+          std::min(deadline, Clock::now() + std::chrono::milliseconds(100)));
       const auto now = Clock::now();
       if (now < deadline)
         continue;
+      deadline = now + std::chrono::milliseconds(100);
       bool leave = false;
       {
         std::lock_guard lock(mutex);
@@ -169,7 +251,6 @@ struct Multiplayer::Data {
         pose = latest;
         tap = false;
       }
-      deadline = now + std::chrono::milliseconds(200);
       try {
         const auto response =
             platform::exchange_presence(url, token, pose, leave);
@@ -185,9 +266,16 @@ struct Multiplayer::Data {
         auto peers =
             parse_peers(std::string_view(response).substr(line + 1), origin);
         std::lock_guard lock(mutex);
-        previous = std::move(current);
+        const double arrival =
+            std::chrono::duration<double>(Clock::now().time_since_epoch())
+                .count();
+        std::erase_if(motion, [&](const auto &item) {
+          return std::ranges::find(peers, item.first, &RemoteBus::id) ==
+                 peers.end();
+        });
+        for (const auto &peer : peers)
+          motion[peer.id].push(peer, arrival);
         current = std::move(peers);
-        received = Clock::now();
         offline = false;
       } catch (const std::exception &e) {
         if (!offline)
@@ -209,29 +297,21 @@ Multiplayer::~Multiplayer() = default;
 void Multiplayer::update(Session &sim) {
   auto &d = *data;
   const auto now = Clock::now();
-  const bool publish =
-      now - d.sent >= std::chrono::milliseconds(100) || sim.horn_tap;
   std::lock_guard lock(d.mutex);
-  if (publish) {
-    d.tap |= sim.horn_tap;
-    d.latest =
-        presence_pose(sim, d.id, d.name, d.origin, sim.horn_down || d.tap);
-    d.published = d.sent = now;
-    sim.horn_tap = false;
-  }
-  sim.peers.clear();
-  if (now - d.received > std::chrono::seconds(3))
-    return;
-  const auto fraction = std::clamp(
-      std::chrono::duration<float>(now - d.received).count() * 5.f, 0.f, 1.f);
+  d.tap |= sim.horn_tap;
+  d.latest = presence_pose(sim, d.id, d.name, d.origin, sim.horn_down || d.tap);
+  d.published = now;
+  sim.horn_tap = false;
+}
+
+void Multiplayer::present(Session &sim) {
+  auto &d = *data;
+  std::lock_guard lock(d.mutex);
+  const double now =
+      std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
   sim.peers = d.current;
-  for (auto &bus : sim.peers) {
-    const auto old = std::ranges::find(d.previous, bus.id, &RemoteBus::id);
-    if (old == d.previous.end() || length(bus.position - old->position) > 30)
-      continue;
-    bus.position = old->position + (bus.position - old->position) * fraction;
-    bus.heading = old->heading +
-                  std::remainder(bus.heading - old->heading, 360.f) * fraction;
-  }
+  std::erase_if(sim.peers, [&](RemoteBus &bus) {
+    return !d.motion.at(bus.id).sample(bus, now);
+  });
 }
 } // namespace openbus::app

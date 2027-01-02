@@ -429,21 +429,23 @@ void startup_menu() {
           "interface scale honors drawable fit");
     SettingsPanel settings;
     MenuContext context(content,options,report);
-    check(options.share_drive() && options.player_name=="Driver" &&
+    check(options.share_drive() && options.remote_buses && options.player_name=="Driver" &&
           options.multiplayer=="https://minimap.openbus.gg","online defaults");
     settings.show(context,SettingsTab::Network);
     settings.action(context,SettingsPanel::Key::Right);
     settings.action(context,SettingsPanel::Key::Down);
     settings.name_text("Maya B\xC3\xA9");
     settings.name_text("\b");
+    settings.action(context,SettingsPanel::Key::Down);
+    settings.action(context,SettingsPanel::Key::Right);
     settings.action(context,SettingsPanel::Key::Accept);
     Options restored_network;
     check(!resolve_preferences(content,restored_network) && !restored_network.online &&
-          !options.share_drive() && restored_network.player_name=="Maya B",
+          !options.share_drive() && !restored_network.remote_buses && restored_network.player_name=="Maya B",
           "offline mode and UTF-8 display name survive restart");
     auto local=Options::parse(std::to_array<std::string_view>(
-        {"--multiplayer","http://127.0.0.1:8080","--player-name","Local"}));
-    check(!resolve_preferences(content,local) && local.share_drive() &&
+        {"--multiplayer","http://127.0.0.1:8080","--player-name","Local","--remote-buses"}));
+    check(!resolve_preferences(content,local) && local.share_drive() && local.remote_buses &&
           local.multiplayer=="http://127.0.0.1:8080" && local.player_name=="Local",
           "explicit multiplayer settings override saved values");
     settings.show(context,SettingsTab::Network);
@@ -549,6 +551,7 @@ void startup_menu() {
         };
         draw();
         click("Network");
+        click("Show online buses in 3D");
         click("Offline Mode");
         click("Display name");
         settings.name_text("Unsaved");
@@ -604,7 +607,7 @@ void startup_menu() {
                   "expected one editable row for "+std::string(field.label));
         click("Esc    Cancel");
         check(!settings.open() && !options.adaptive_traffic && !options.baked_minimap &&
-              options.player_name=="Maya" && options.online,
+              options.player_name=="Maya" && options.online && !options.remote_buses,
               "do not publish cancelled choices");
     }
     options.driver="Fixture driver";
@@ -1278,6 +1281,7 @@ void parsing() {
     fails([&]{parse({"--wind-speed","81"});},"wind bound");
     check(parse({"--sheet","settings"}).sheet==Sheet::Settings,"preferences panel");
     check(parse({"--sheet","settings-network"}).settings_tab==SettingsTab::Network &&
+          !parse({"--no-remote-buses"}).remote_buses &&
           !parse({"--offline"}).share_drive() && parse({"--online"}).share_drive() &&
           !parse({"--headless"}).share_drive() && !parse({"--frames","10"}).share_drive(),
           "network settings and interactive-only sharing");
@@ -1810,6 +1814,74 @@ void remote_bus_models(Session& sim, const fs::path& map, const fs::path& vehicl
     sim.options.standins=true;
 }
 
+void remote_bus_frame(Session& sim, Presentation& scene) {
+    const auto camera=scene.build_reused(800,600).camera;
+    auto& peer=sim.peers.at(0);
+    peer.position=camera.position+camera.forward*30.f;
+    const auto visible=[&] {
+        const auto& frame=scene.build_reused(800,600);
+        return std::ranges::any_of(frame.draws,[](const auto& draw) {
+            return draw.mesh && draw.source.layer==render::Layer::Services &&
+                   draw.source.id==0x70000000u;
+        });
+    };
+    check(visible(),"nearby online bus has 3D geometry with scheduled traffic disabled");
+    sim.options.remote_buses=false;
+    check(!visible() && sim.peers.size()==1,"marker-only mode keeps peer");
+    sim.options.remote_buses=true;
+    check(visible(),"restoring 3D shows the same player");
+    sim.peers.clear();
+    check(!visible(),"disconnected peer leaves reused frames");
+}
+
+void installed_remote_bus(const fs::path& root) {
+    Options options;
+    options.root=root;
+    options.headless=options.inspect_frame=true;
+    options.schedule="none";
+    options.range=150;
+    options.cars=options.walkers=options.trains=options.buses=0;
+    options.standins=false;
+    Session sim(options);
+    Presentation scene(sim);
+    auto& peer=sim.peers.emplace_back();
+    peer.id="0123456789abcdef01234567";
+    peer.model=model_id(sim.selection.vehicle.bus,sim.content);
+    remote_bus_frame(sim,scene);
+}
+
+void multiplayer_motion() {
+    auto peers=parse_peers(
+        "0123456789abcdef01234567\tMaya\tCitybus\t8P\tPier\t0\t0\t0\t359\t10\t34\t2\t6\ttrue\tmodel\t1000000\n"
+        "0123456789abcdef01234568\tBob\tCitybus\t8P\tPier\t0\t0\t0\t90\t9\t34\t2\t6\ttrue\tmodel\tbad\n",{});
+    check(peers.size()==1 && peers.front().timestamp==1,"relay sample timestamp");
+    RemoteMotion motion;
+    auto bus=peers.front();
+    motion.push(bus,10);
+    bus.timestamp=1.1;
+    bus.position.z=1;
+    bus.heading=1;
+    motion.push(bus,10.1);
+    motion.push(bus,10.18);
+    check(motion.sample(bus,10.2) && std::abs(bus.position.z-.5f)<.001f &&
+          std::abs(std::remainder(bus.heading,360.f))<.001f,"midpoint and wrapped heading");
+    check(motion.sample(bus,10.205) && bus.position.z>.54f,"sub-tick presentation");
+    check(motion.sample(bus,10.3) && bus.position.z>1.49f,"brief extrapolation");
+    check(motion.sample(bus,11) && bus.position.z<2.21f,"bounded extrapolation");
+    check(!motion.sample(bus,13.11),"duplicate snapshots cannot refresh stale poses");
+    bus.position.z=100;
+    bus.timestamp=1.2;
+    motion.push(bus,10.25);
+    check(motion.sample(bus,10.26) && bus.position.z==100,"teleport resets playback");
+    bus.position.z=99;
+    bus.timestamp=1.3;
+    bus.speed=0;
+    motion.push(bus,10.4);
+    check(motion.sample(bus,10.46) && bus.position.z<99.5f && bus.position.z>99,
+          "reverse braking with jitter");
+    check(motion.sample(bus,10.6) && bus.position.z==99,"stopped bus stays still");
+}
+
 void automatic_contacts() {
     Workspace w;
     const auto map=w.root/"Maps/Test";
@@ -1918,7 +1990,7 @@ void automatic_contacts() {
             check(minimap.hits.size()==1 &&
                   minimap.pick(minimap.hits.front().x,minimap.hits.front().y)==guidance.peers.front().id,
                   "online minimap selection");
-            guidance.peers.clear();
+            remote_bus_frame(guidance,presentation);
             minimap.draw(frame,guidance,presentation);
             check(minimap.hits.empty(),"online minimap disconnect");
         }
@@ -2943,6 +3015,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if(argc==3 && std::string_view(argv[1])=="--kowloon-signs") {kowloon_signs(platform::path(argv[2]));return 0;}
+    if(argc==3 && std::string_view(argv[1])=="--remote-bus") {installed_remote_bus(platform::path(argv[2]));return 0;}
     if (argc == 2 && std::string_view(argv[1]) == "--launcher-menu") {
         launcher_menu();
         std::cout<<"Windows launcher main menu passed\n";
@@ -2983,6 +3056,7 @@ int main(int argc, char** argv) try {
     landscape_geometry();
     fleet_rosters();
     scenery_frusta();
+    multiplayer_motion();
     automatic_contacts();
     streamed_regions();
     initial_framing();

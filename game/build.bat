@@ -8,7 +8,7 @@ cmake --preset windows-clang-desktop -DCMAKE_BUILD_TYPE=Release -DOPENBUS_ENABLE
 if errorlevel 1 goto :fail
 cmake --build --preset windows-clang-desktop --parallel %CMAKE_BUILD_PARALLEL_LEVEL% %*
 if errorlevel 1 goto :fail
-"build\windows-clang-desktop\omsi-native.exe" --menu
+"build\windows-clang-desktop\omsi-native.exe" --menu --multiplayer http://127.0.0.1:25001
 set "result=%errorlevel%"
 popd
 exit /b %result%

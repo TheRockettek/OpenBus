@@ -8,7 +8,7 @@ Owns native/platform/ and platform-specific filesystem, environment, process arg
 
 ## Local Contracts
 
-- Keep the blocking multiplayer exchange on the caller's network worker. Use WinHTTP or optional libcurl, timeouts, no redirects and bounded replies. Never log the private session token.
+- Keep the blocking multiplayer exchange on the caller's network worker. Request peer timestamps with `X-OpenBus-Timing: 1` on both platforms. Use WinHTTP or optional libcurl, timeouts, no redirects and bounded replies. Report the validated endpoint and transport error or HTTP status. Never log the private session token, driver payload or response body.
 
 Keep Windows and Linux semantics aligned for root containment, temporary files, exclusive publication, file locks and Unicode paths. Resolve existing Windows paths through the underlying file or directory handle before containment checks, including symbolic links and junctions. Preserve the original file when validation or publication fails.
 

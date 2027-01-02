@@ -179,6 +179,8 @@ constexpr Preference fields[] = {
      "Let rigid buses steer around tight corners near fixed obstacles. Next "
      "journey.",
      simulation, &O::auto_clearance, 0, 1, 1},
+    {"remote-buses", "Show online buses in 3D",
+     "Turn off to keep only the minimap markers.", display, &O::remote_buses, 0, 1, 1},
     {"minimap-3d", "Perspective minimap",
      "Show the road ahead towards the horizon.", display, &O::minimap_3d, 0, 1,
      1},

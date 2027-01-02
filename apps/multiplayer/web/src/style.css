@@ -7,12 +7,18 @@ header small { margin-left: auto; color: #baf778; font-weight: 600 }
 main { width: min(92%,1160px); margin: 6vh auto }
 h1 { font-size: clamp(32px,4vw,48px); margin: 0; letter-spacing: -1.8px }
 p, small { color: #506965; margin: 4px 0; display: block }
-nav { display: flex; flex-wrap: wrap; gap: 10px; margin: 28px 0 18px }
+nav { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(165px,100%),1fr)); gap: 10px; margin: 22px -5px 13px; padding: 5px; max-height: 32vh; overflow-y: auto }
+nav button { display: flex; flex-direction: column; align-items: start; justify-content: space-between; gap: 5px; text-align: left; overflow-wrap: anywhere }
+nav small { display: inline; color: inherit; opacity: .75 }
 button { cursor: pointer; border-radius: 9px; padding: 10px 14px; font: inherit; font-weight: 600; color: inherit; background: white; border: 1px solid #d6dfdc }
 button:hover { border-color: #117363 }
 button:focus-visible { outline: 3px solid #276ac9; outline-offset: 3px }
 nav button[aria-pressed=true] { background: #132e31; color: white }
-nav b { margin-left: 6px; opacity: .72 }
+nav b { display: flex; align-items: center; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 500; color: #506965 }
+nav b::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #98aaa7 }
+nav .occupied::before { background: #108063 }
+nav [aria-pressed=true] b { color: #d4e5e0 }
+nav [aria-pressed=true] .occupied::before { background: #baf778 }
 section { display: grid; grid-template-columns: minmax(0,1fr) 310px; background: white; border-radius: 16px; overflow: hidden; border: 1px solid #d6dfdc }
 .plot { position: relative; background: radial-gradient(#afc8bb 1px,transparent 1px) 0 0/22px 22px,#dfeae2; aspect-ratio: 100/68; overflow: hidden; touch-action: none; cursor: grab }
 .plot svg { display: block; height: 100%; width: 100% }
@@ -58,5 +64,5 @@ aside p { font-size: 13px; margin-top: 22px }
   .marker { min-width: 32px; height: 32px; font-size: 12px }
   .caption { font-size: 10px; bottom: 2px; left: 2px }
   nav button { font-size: 14px; padding: 8px }
-  nav { gap: 5px }
+  nav { gap: 5px; grid-template-columns: repeat(2,minmax(0,1fr)) }
 }

@@ -63,7 +63,7 @@ struct Options {
     }
     static void validate_player_name(std::string_view);
     fs::path export_map;
-    bool remote_buses=false;
+    bool remote_buses=true;
     fs::path root;
     fs::path controls,check_controls;
     fs::path preset,settings_file,export_settings;

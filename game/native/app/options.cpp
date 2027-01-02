@@ -361,8 +361,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.player_name = next();
     else if (k == "--map-revision")
       o.map_revision = next();
-    else if (k == "--remote-buses")
-      o.remote_buses = true;
+    else if (k == "--remote-buses" || k == "--no-remote-buses")
+      o.remote_buses = k == "--remote-buses";
     else if (k == "--export-map")
       o.export_map = platform::path(next());
     else if (k == "--tutorial")
@@ -1568,7 +1568,8 @@ Content
   --online / --offline       Share fresh interactive drives (default online) or stay offline
   --multiplayer ORIGIN       Override https://minimap.openbus.gg for this launch
   --player-name ALIAS        Public display name (default Driver, 1-48 UTF-8 bytes)
-  --remote-buses             Also draw non-colliding online buses in 3D
+  --remote-buses             Draw nearby online buses in 3D (default)
+  --no-remote-buses          Show online buses only on the minimap
   --map-revision NAME        Separate incompatible map versions in multiplayer
   --export-map OUT.json      Write local roads and timetable route vectors and exit
   --project FILE             Apply an external native map project to its installed map

@@ -1291,7 +1291,7 @@ bool hud_editor_event(SettingsPanel &panel, const MenuContext &context,
       else if (code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_KP_ENTER)
         panel.action(context, Key::Confirm);
       else if (code == SDL_SCANCODE_UP || code == SDL_SCANCODE_DOWN)
-        panel.action(context, Key::Up);
+        panel.action(context, code == SDL_SCANCODE_UP ? Key::Up : Key::Down);
       else if (code == SDL_SCANCODE_TAB)
         panel.action(context, Key::Next);
       else if (ctrl && (code == SDL_SCANCODE_S || code == SDL_SCANCODE_L))

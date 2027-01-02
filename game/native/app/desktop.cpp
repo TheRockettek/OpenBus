@@ -647,6 +647,8 @@ struct Ride {
     int w = 0, h = 0;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w < 1 || h < 1)
       throw std::runtime_error("drawable size unavailable");
+    if (multiplayer)
+      multiplayer->present(sim);
     ui.timings.observe(SDL_GetTicksNS());
     if (loaded_season != sim.season) {
       if (loaded_season) {

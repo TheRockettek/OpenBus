@@ -43,6 +43,7 @@ type player struct {
 	Model     string    `json:"-"`
 	Seen      time.Time `json:"-"`
 	lastHorn  time.Time
+	early     time.Duration
 }
 type summary struct {
 	ID      string `json:"id"`
@@ -57,14 +58,15 @@ type room struct {
 }
 type hub struct {
 	sync.Mutex
-	rooms   map[string]*room
-	layers  map[string][]byte
-	viewers chan struct{}
-	demo    bool
+	rooms     map[string]*room
+	layers    map[string][]byte
+	published map[string]string // approved map names, independent of active rooms
+	viewers   chan struct{}
+	demo      bool
 }
 
 func newHub() *hub {
-	return &hub{rooms: make(map[string]*room), layers: make(map[string][]byte), viewers: make(chan struct{}, 512)}
+	return &hub{rooms: make(map[string]*room), layers: make(map[string][]byte), published: make(map[string]string), viewers: make(chan struct{}, 512)}
 }
 
 var validID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,80}$")
@@ -170,7 +172,9 @@ func (h *hub) drive(w http.ResponseWriter, req *http.Request) {
 			w.WriteHeader(204)
 			return
 		}
-		if now.Sub(old.Seen) < 75*time.Millisecond {
+		// Absorb a short burst of jitter without raising the sustained rate.
+		p.early = max(0, old.early+75*time.Millisecond-now.Sub(old.Seen))
+		if p.early > 35*time.Millisecond {
 			h.Unlock()
 			w.WriteHeader(429)
 			return
@@ -178,7 +182,7 @@ func (h *hub) drive(w http.ResponseWriter, req *http.Request) {
 		p.ID = old.ID
 		p.lastHorn = old.lastHorn
 	}
-	// Short taps must span at least one viewer snapshot, even at 5 Hz.
+	// Short taps must span at least one viewer snapshot, even at 10 Hz.
 	if p.Horn {
 		p.lastHorn = now
 	} else {
@@ -201,8 +205,13 @@ func (h *hub) drive(w http.ResponseWriter, req *http.Request) {
 	})
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	fmt.Fprintln(w, token)
+	timed := req.Header.Get("X-OpenBus-Timing") == "1"
 	for _, a := range peers[:min(64, len(peers))] {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%g\t%g\t%g\t%g\t%g\t%d\t%d\t%d\t%t\t%s\n", a.ID, a.Name, a.Vehicle, a.Line, a.Next, a.X, a.Y, a.Z, a.Heading, a.Speed, a.Pax, a.Completed, a.Total, a.Horn, a.Model)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%g\t%g\t%g\t%g\t%g\t%d\t%d\t%d\t%t\t%s", a.ID, a.Name, a.Vehicle, a.Line, a.Next, a.X, a.Y, a.Z, a.Heading, a.Speed, a.Pax, a.Completed, a.Total, a.Horn, a.Model)
+		if timed {
+			fmt.Fprintf(w, "\t%d", a.Seen.UnixMicro())
+		}
+		fmt.Fprintln(w)
 	}
 }
 
@@ -212,6 +221,9 @@ func (h *hub) frame(key string) []byte {
 	defer h.Unlock()
 	r := h.rooms[key]
 	if r == nil {
+		if h.layers[key] != nil {
+			return []byte(`{"mapId":"` + key + `","players":[]}`)
+		}
 		return nil
 	}
 	if r.frame != nil && time.Since(r.encoded) < 180*time.Millisecond {
@@ -285,12 +297,24 @@ func (h *hub) routes() http.Handler {
 			return
 		}
 		h.Lock()
-		maps := make([]summary, 0, len(h.rooms))
+		maps := make([]summary, 0, len(h.rooms)+len(h.published))
+		for key, name := range h.published {
+			count := 0
+			if room := h.rooms[key]; room != nil {
+				count = len(room.drivers)
+			}
+			maps = append(maps, summary{key, name, count})
+		}
 		for key, room := range h.rooms {
-			maps = append(maps, summary{key, room.name, len(room.drivers)})
+			if _, ok := h.published[key]; !ok {
+				maps = append(maps, summary{key, room.name, len(room.drivers)})
+			}
 		}
 		h.Unlock()
 		sort.Slice(maps, func(i, j int) bool {
+			if maps[i].Players != maps[j].Players {
+				return maps[i].Players > maps[j].Players
+			}
 			return maps[i].Name < maps[j].Name || maps[i].Name == maps[j].Name && maps[i].ID < maps[j].ID
 		})
 		w.Header().Set("Content-Type", "application/json")
@@ -344,11 +368,15 @@ func main() {
 			if err != nil {
 				log.Fatal(err)
 			}
-			var meta struct{ MapID, Format string }
+			var meta struct{ MapID, Format, Name string }
 			if json.Unmarshal(data, &meta) != nil || meta.Format != "openbus-vectors-1" || !validID.MatchString(meta.MapID) || h.layers[meta.MapID] != nil {
 				log.Fatalf("Invalid or duplicate map %s", file.Name())
 			}
 			h.layers[meta.MapID] = data
+			if strings.TrimSpace(meta.Name) == "" {
+				meta.Name = strings.TrimSuffix(file.Name(), ".json")
+			}
+			h.published[meta.MapID] = meta.Name
 		}
 	}
 	go func() {

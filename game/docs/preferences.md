@@ -10,9 +10,9 @@ There are three independent settings sources. A normal launch uses the native de
 
 **Settings → Network** opens the multiplayer controls. New interactive drives start in **Online Mode** unless you saved **Offline Mode**. Online Mode shares your display name, simulated position, bus and trip information on the [multiplayer map](navigation.md#multiplayer-maps). Choose Offline Mode and Apply to stop sharing and remove remote players. Replayed, scripted and fixed-duration runs stay offline.
 
-Select **Display name** and type to replace `Driver`. Names can contain spaces and up to 48 UTF-8 bytes. Apply saves both the name and mode. Cancel discards the draft. Use `--sheet settings-network` to open this tab directly.
+Select **Display name** and type to replace `Driver`. Names can contain spaces and up to 48 UTF-8 bytes. **Show online buses in 3D** starts enabled. Turn it off for minimap markers only. Apply saves all three choices. Cancel discards the draft. Use `--sheet settings-network` to open this tab directly.
 
-The server defaults to `https://minimap.openbus.gg`. The `--multiplayer ORIGIN` override selects a server and enables sharing for the launch unless you also pass `--offline`. The address stays out of the saved profile. The flags `--online`, `--offline` and `--player-name ALIAS` override the saved mode and name.
+The server defaults to `https://minimap.openbus.gg`. The `--multiplayer ORIGIN` override selects a server and enables sharing for the launch unless you also pass `--offline`. The address stays out of the saved profile. The flags `--online`, `--offline` and `--player-name ALIAS` override the saved mode and name. Use `--remote-buses` or `--no-remote-buses` to override 3D visibility.
 
 ## Driving overlay
 

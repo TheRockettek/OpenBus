@@ -70,7 +70,9 @@ void export_network_map(const Content &content, const Options &options) {
   std::ostringstream out;
   out.imbue(std::locale::classic());
   out << "{\"format\":\"openbus-vectors-1\",\n\"mapId\":\"" << id
-      << "\",\"roads\":[" << std::fixed << std::setprecision(1);
+      << "\",\"name\":";
+  json_string(out, name);
+  out << ",\"roads\":[" << std::fixed << std::setprecision(1);
   bool comma = false;
   unsigned skipped = 0;
   for (std::size_t i = 0; i < map.tiles.size(); ++i) {

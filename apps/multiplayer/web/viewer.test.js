@@ -17,7 +17,7 @@ test('select a live driver and inspect a route without drivers', async t => {
     constructor(url) { socket = this; this.url = url }
     close() { }
   }
-  const directory = { demo: false, maps: [{ id: 'town', name: 'Town', players: 2 }, { id: 'other', name: 'Other', players: 1 }] }
+  const directory = { demo: false, maps: [{ id: 'town', name: 'Town', players: 2 }, { id: 'other', name: 'Other', players: 1 }, { id: 'empty', name: 'Empty', players: 0 }] }
   const layer = {
     mapId: 'town', format: 'openbus-vectors-1', roads: [[[0, 0], [5, 10]]],
     routes: [{ line: '21', name: 'Garden', from: 'South', to: 'North', paths: [[[1, 2], [3, 4]]], stops: [{ x: 1, z: 2, name: 'South' }] }]
@@ -29,6 +29,7 @@ test('select a live driver and inspect a route without drivers', async t => {
   w.eval(readFileSync('dist' + d.querySelector('script').getAttribute('src'), 'utf8'))
   await delay(0)
   assert.equal(socket.url.searchParams.get('map'), 'town')
+  assert.deepEqual(all('nav b').map(b=>b.textContent), ['2 online','1 online','0 online'])
   const driver = { id: 'b', name: 'Theo', vehicle: 'MAN SD202', speed: 10, pax: 23, line: '76', completed: 2, total: 7, next: 'East', horn: true, x: 1, z: 2, heading: 30 }
   const send = () => socket.onmessage({ data: JSON.stringify({ mapId: 'town', players: [{ ...driver, id: 'a', name: 'Jo' }, driver] }) })
   send()
@@ -52,4 +53,13 @@ test('select a live driver and inspect a route without drivers', async t => {
   await delay(0)
   assert.equal(all('.marker').length, 0)
   assert.match(text('.caption'), /no published vectors/)
+  layer.mapId = 'empty'
+  all('nav button')[2].click()
+  await delay(0)
+  socket.onmessage({ data: JSON.stringify({mapId:'empty', players:[]}) })
+  await delay(0)
+  assert.match(text('aside'), /No drivers online/)
+  all('.tabs button')[1].click()
+  await delay(0)
+  assert.match(text('.routes'), /Garden/)
 })

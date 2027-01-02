@@ -36,6 +36,8 @@ def exercise(root):
     batch(output, 0)
     files = [output / (name + ".json") for name in names]
     layers = [json.loads(path.read_text(encoding="utf-8")) for path in files]
+    if [layer["name"] for layer in layers] != names:
+        raise RuntimeError("map directory names lost")
     if len({layer["mapId"] for layer in layers}) != 2 or not all(layer["roads"] for layer in layers):
         raise RuntimeError("missing or duplicate vector layers")
     files[0].write_bytes(b"unrelated")

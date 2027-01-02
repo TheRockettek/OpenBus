@@ -8,11 +8,13 @@ Owns tests/ and its unlisted descendants.
 
 ## Local Contracts
 
+- Keep the multiplayer transport regression on an ephemeral loopback HTTP server. Verify timing negotiation, expired sessions reset and proxy errors identify the endpoint and status without private data.
+
 - Exercise Network settings offline in the host fixture. Verify default mode and origin, UTF-8 alias editing, Apply and Cancel, saved offline choices, CLI precedence and noninteractive exclusions.
 
 - Exercise the all-map export script through CTest with synthetic Unicode map names, decorative repeats, a protected installation and a failed output followed by a successful export. Keep catalog coverage for missing station-link indices and tile references.
 
-- Cover multiplayer pose validation, origin conversion, driver details and minimap selection and removal in the host fixture. Verify vector export against synthetic roads, stops, repeated departures and missing trips in the navigation catalog test. Keep native regressions independent of a running relay.
+- Cover timestamped and legacy multiplayer poses, jitter, sub-tick playback, heading wrap, bounded prediction, stale and teleport resets, origin conversion, driver details and minimap selection and removal in the host fixture. Check default 3D draws, marker-only mode and disconnect on reused frames. Run `host-test --remote-bus <OMSI-root>` for an installed Grundorf D92 check. Verify vector export against synthetic roads, stops, repeated departures and missing trips in the navigation catalog test. Keep native regressions independent of a running relay.
 
 Keep default CTest offline with synthetic fixtures. Verify resolved symbolic links that leave and stay within a data directory when link creation is supported. Gate installation tests on explicit local content. Use temporary output directories. Construct Unicode filesystem test paths with UTF-8 literals or platform::path. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 

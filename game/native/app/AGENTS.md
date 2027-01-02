@@ -9,10 +9,10 @@ Owns native/app/ and its unlisted descendants.
 ## Local Contracts
 
 - Default fresh interactive drives to Online Mode on `https://minimap.openbus.gg` with display name `Driver`. Persist the mode and public UTF-8 alias through Settings → Network. Keep manual server overrides launch-only. Offline Mode disconnects and clears peers. Exclude resumed, scripted, demo, hidden, headless and benchmark workloads.
-- Keep transport on a worker with bounded latest snapshots. Count passenger stops on the active trip, exclude waypoints and keep peers out of simulation, collisions and saves.
-- Use tile zero as the shared origin for presence and operator-requested vector exports. Keep revisions isolated. Export each available line and trip variant once, preserving gaps and using guarded user files. Never upload layers automatically.
+- Exchange poses on a worker at up to 10 Hz. Keep bounded per-peer histories and smooth remote movement per render frame with adaptive delay, shortest turns and at most 120 ms of prediction. Count passenger stops on the active trip, exclude waypoints and keep peers out of simulation, collisions and saves.
+- Use tile zero as the shared origin for presence and operator-requested vector exports. Keep revisions isolated. Include the map folder name for the viewer directory. Export each available line and trip variant once, preserving gaps and using guarded user files. Never upload layers automatically.
 - In vector exports omit and report station links with negative endpoint or tile indices while retaining the rest of the trip. Keep driving route validation strict and use complete tile loads for editor projects.
-- Keep remote minimap hits aligned with the scaled HUD and clear them on redraw. Show driver details on click and limit optional 3D peers to nearby visible models.
+- Keep remote minimap hits aligned with the scaled HUD and clear them on redraw. Show driver details on click and show nearby visible peers in 3D by default. Persist the marker-only opt-out in Network settings independently of sharing.
 
 - After static tile assembly, give flat scenery paint close to the road or terrain the ground lighting path without shadow casting. Preserve scenery identity, complexity, `[nomaplighting]` and the physical surface index.
 

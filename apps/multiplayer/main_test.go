@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,53 @@ func drive(api http.Handler, data, token string, leave bool) *httptest.ResponseR
 	api.ServeHTTP(w, r)
 	return w
 }
+func TestPublishedDirectory(t *testing.T) {
+	h := newHub()
+	for id, name := range map[string]string{"a": "Airport", "b": "Bay", "c": "Bay"} {
+		h.published[id] = name
+		h.layers[id] = []byte("{}")
+	}
+	api := h.routes()
+	check := func(want []summary) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/maps", nil))
+		var got struct{ Maps []summary }
+		if json.Unmarshal(w.Body.Bytes(), &got) != nil || !slices.Equal(got.Maps, want) {
+			t.Fatalf("directory: %s", w.Body)
+		}
+	}
+	empty := []summary{{"a", "Airport", 0}, {"b", "Bay", 0}, {"c", "Bay", 0}}
+	check(empty)
+	if len(h.rooms) != 0 || string(h.frame("b")) != `{"mapId":"b","players":[]}` {
+		t.Fatal("empty published room")
+	}
+	drive(api, pose("c", "First"), "", false)
+	drive(api, pose("live", "Second"), "", false)
+	drive(api, pose("live", "Third"), "", false)
+	check([]summary{{"live", "Test", 2}, {"c", "Bay", 1}, {"a", "Airport", 0}, {"b", "Bay", 0}})
+	h.expire(time.Now().Add(16 * time.Second))
+	check(empty)
+}
+
+func TestTimedReply(t *testing.T) {
+	h := newHub()
+	api := h.routes()
+	token := strings.TrimSpace(drive(api, pose("a", "One"), "", false).Body.String())
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/v1/drive", strings.NewReader(pose("a", "Two")))
+	r.Header.Set("Content-Type", "application/x-openbus")
+	r.Header.Set("X-OpenBus-Timing", "1")
+	api.ServeHTTP(w, r)
+	row := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+	if len(row) != 2 || !strings.HasSuffix(row[1], fmt.Sprintf("\tmodel\t%d", h.rooms["a"].drivers[token].Seen.UnixMicro())) {
+		t.Fatal("expected original relay timestamp")
+	}
+	if strings.Count(drive(api, pose("a", "Three"), "", false).Body.String(), "\t") != 28 {
+		t.Fatal("legacy peer format changed")
+	}
+}
+
 func TestLive(t *testing.T) {
 	h := newHub()
 	api := h.routes()
@@ -93,6 +142,22 @@ func TestLimits(t *testing.T) {
 		}
 	}
 }
+func TestDriverJitter(t *testing.T) {
+	h := newHub()
+	api := h.routes()
+	body := pose("town", "Driver")
+	token := strings.TrimSpace(drive(api, body, "", false).Body.String())
+	r := h.rooms["town"]
+	for _, code := range []int{200, 429} {
+		p := r.drivers[token]
+		p.Seen = time.Now().Add(-50 * time.Millisecond)
+		r.drivers[token] = p
+		if got := drive(api, body, token, false).Code; got != code {
+			t.Fatalf("jitter: got %d, want %d", got, code)
+		}
+	}
+}
+
 func TestShortHornAndExpiry(t *testing.T) {
 	h := newHub()
 	api := h.routes()

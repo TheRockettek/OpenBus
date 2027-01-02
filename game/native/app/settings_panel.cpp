@@ -25,6 +25,8 @@ constexpr std::size_t per_column = 11;
 constexpr float arrow_width = 32;
 
 SettingsTab tab_for(const Preference &field) {
+  if (field.name == "remote-buses")
+    return SettingsTab::Network;
   constexpr std::array post{
       "smaa", "smaa-threshold", "smaa-steps",     "taa",
       "ao",   "ao-radius",      "screen-wetness", "reflection-range",
@@ -84,6 +86,8 @@ std::size_t column_rows(SettingsTab page, std::size_t count) {
 }
 Rect row_bounds(std::size_t index, std::size_t rows_per_column,
                 SettingsTab page) {
+  if (page == SettingsTab::Network)
+    return {20, 248, 920, 40};
   // General also hosts the preset chooser below the preference rows.
   const float available = page == SettingsTab::General ? 222.f : 398.f;
   const float pitch =
@@ -174,6 +178,7 @@ void SettingsPanel::load(const MenuContext &s, int index) {
     auto preset_values = Preferences::preset(
         s.content, files[static_cast<std::size_t>(slot - 1)]);
     preset_values.values.online = draft.values.online;
+    preset_values.values.remote_buses = draft.values.remote_buses;
     preset_values.values.player_name = draft.values.player_name;
     draft = std::move(preset_values);
     status = std::to_string(draft.imported) + " records mapped. " +
@@ -200,13 +205,15 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
   }
   if (page == SettingsTab::Network) {
     if (k == Key::Down || k == Key::Up) {
-      selected = 1 - selected;
+      selected = (selected + (k == Key::Down ? 1 : 2)) % 3;
       replace_name = true;
       status.clear();
       return;
     }
     if (k == Key::Left || k == Key::Right) {
-      if (!editing_name())
+      if (selected == 2)
+        draft.values.remote_buses = !draft.values.remote_buses;
+      else if (!editing_name())
         draft.values.online = k == Key::Left;
       return;
     }
@@ -338,6 +345,11 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
       return;
     }
   if (page == SettingsTab::Network) {
+    if (hit(row_bounds(0, 1, page))) {
+      selected = 2;
+      action(s, Key::Right);
+      return;
+    }
     if (hit(online_mode) || hit(offline_mode))
       draft.values.online = hit(online_mode);
     selected = hit(name_box) || hit({20, 188, 224, 42}) ? 1 : 0;
@@ -428,11 +440,8 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     form.label(
         256, 201,
         values.player_name + (editing_name() && !replace_name ? "|" : ""), 670);
-    form.label(20, 261, "Minimap server", 215);
-    form.label(256, 261, s.options.multiplayer, 670, theme::muted);
-    form.label(20, 313,
-               "Use --multiplayer ORIGIN at launch to override the server.",
-               920, theme::muted);
+    form.label(20, 307, "Minimap server", 215);
+    form.label(256, 307, s.options.multiplayer, 670, theme::muted);
     form.fill({20, 358, 920, 1}, theme::line);
     form.label(20, 382,
                "Online Mode shares your display name, bus, map position, "
@@ -461,7 +470,7 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     const auto &field = *rows[i];
     auto row = row_bounds(i, rows_per_column, page);
     const auto r = value_bounds(row);
-    const bool active = static_cast<int>(i) == selected;
+    const bool active = static_cast<int>(i) + (page == SettingsTab::Network ? 2 : 0) == selected;
     const bool changed = field.get(s.options) != field.get(draft.values);
     if (!columns)
       row.w = 920;
@@ -512,6 +521,8 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   form.fill({20, 469, 920, 43}, theme::well);
   if (!status.empty())
     form.label(32, 481, status, 893);
+  else if (page == SettingsTab::Network && selected == 2)
+    form.label(32, 481, "Nearby online buses are visible to you and cannot collide with local traffic.", 893, theme::muted);
   else if (page == SettingsTab::Network)
     form.label(32, 481,
                editing_name() ? "Type to replace your name. Ctrl + A selects "

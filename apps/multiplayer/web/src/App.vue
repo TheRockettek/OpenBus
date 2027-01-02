@@ -7,6 +7,14 @@ const routes = shallowRef([]), roads = ref(''), route = shallowRef(null)
 const tab = ref('Drivers'), status = ref('Connecting'), loaded = ref(false)
 const focus = computed(() => players.value.find(p => p.id === selected.value))
 const total = computed(() => maps.value.reduce((sum, m) => sum + m.players, 0))
+const duplicateNames = computed(() => {
+  const seen = new Set(), repeated = new Set()
+  for (const {name} of maps.value) {
+    if (seen.has(name)) repeated.add(name)
+    seen.add(name)
+  }
+  return repeated
+})
 const visible = computed(() => (route.value ? [route.value] : routes.value))
 const routeLabel = r => [r.line,r.name || r.to].filter(Boolean).join(' · ')
 const matching = computed(() => routes.value.filter(r =>
@@ -69,7 +77,7 @@ function apply(frame) {
   const initial=!players.value.length
   players.value=frame.players
   if(!focus.value) selected.value=players.value[0]?.id || ''
-  if(initial && !route.value) fit()
+  if(initial && players.value.length && !route.value && !bounds.length) fit()
 }
 function connect(id,g) {
   if(g!==generation) return
@@ -152,7 +160,8 @@ onUnmounted(()=>{generation++;clearInterval(poll);clearTimeout(retry);socket?.cl
     <div v-if="error" role="alert">{{ error }} <button @click="refresh">Retry</button></div>
     <nav aria-label="Maps">
       <button v-for="m in maps" :key="m.id" :title="m.id" :aria-pressed="room?.id===m.id" @click="open(m)">
-        {{ m.name }} <small v-if="maps.some(other=>other.name===m.name && other.id!==m.id)">{{ m.id.slice(0,6) }}</small> <b>{{ m.players }}</b>
+        <span>{{ m.name }} <small v-if="duplicateNames.has(m.name)">{{ m.id.slice(0,6) }}</small></span>
+        <b :class="{occupied:m.players>0}">{{ m.players }} {{ demo ? 'sample' : 'online' }}</b>
       </button>
     </nav>
     <section v-if="room">
@@ -197,7 +206,7 @@ onUnmounted(()=>{generation++;clearInterval(poll);clearTimeout(retry);socket?.cl
               <b>{{ p.line || '–' }}</b><span>{{ p.name }}<small>{{ p.vehicle }}</small></span><em v-if="p.horn">Horn</em>
             </button>
           </div>
-          <p v-if="!players.length">Waiting for positions…</p>
+          <p v-if="!players.length">{{ online ? 'No drivers online' : 'Waiting for positions…' }}</p>
         </template>
         <template v-else>
           <input v-model="filter" placeholder="Find a line or destination" aria-label="Filter routes"/>
@@ -211,6 +220,6 @@ onUnmounted(()=>{generation++;clearInterval(poll);clearTimeout(retry);socket?.cl
         </template>
       </aside>
     </section>
-    <p v-else-if="loaded && !error">No drivers online. Maps appear when the first driver connects.</p>
+    <p v-else-if="loaded && !error">No maps available. Publish map vectors or connect a driver to get started.</p>
   </main>
 </template>
