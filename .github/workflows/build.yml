@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         working-directory: .
         run: pacman -Syu --noconfirm --needed git gcc cmake ninja pkgconf sdl3 sdl3_ttf glslang vulkan-icd-loader vulkan-swrast libx11 libxcb wayland fontconfig libpng libjpeg-turbo python python-pillow noto-fonts
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }} --parallel 4
       - run: ctest --preset ${{ matrix.preset }}
@@ -34,7 +34,7 @@ jobs:
         shell: msys2 {0}
         working-directory: game
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
