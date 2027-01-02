@@ -23,6 +23,7 @@ app::Options settings(const std::filesystem::path& root,unsigned spawn,float sec
     o.spawn=spawn;
     o.schedule="none";
     o.time=seconds;
+    o.authored_train_lengths=true; // Verify pre-v17 stock and exact timetable observations.
     o.buses=o.cars=o.walkers=0;
     return o;
 }
@@ -33,6 +34,25 @@ struct Stop {
     const char* service;
     const char* name;
 };
+
+void seeded_lengths(const std::filesystem::path& root) {
+    auto options=settings(root,6,18108);
+    options.authored_train_lengths=false;
+    app::Session session(options);
+    auto size=[&](unsigned seed) {
+        options.seed=seed;
+        session.scheduled.start(session.content,session.selection,options,session.landscape,*session.bus,0);
+        const auto& trains=session.scheduled.trains();
+        CHECK(trains.size()==1);
+        const auto n=trains.front().cars.size();
+        CHECK(n>=4 && n<=16 && session.landscape.traffic.trains().size()==n);
+        return n;
+    };
+    const auto first=size(1);
+    std::set<std::size_t> lengths{first};
+    for(unsigned seed=2;seed<=8;++seed) lengths.insert(size(seed));
+    CHECK(lengths.size()>1 && size(1)==first);
+}
 
 void approaching_stock(const std::filesystem::path& root) {
     app::Options options;
@@ -54,6 +74,8 @@ void approaching_stock(const std::filesystem::path& root) {
     for(unsigned i=0;i<300 && timetable.trains().empty();++i)
         session.step({});
     CHECK(!timetable.trains().empty() && !traffic.trains().empty());
+    for(const auto& train:timetable.trains())
+        CHECK(train.cars.size()>=4 && train.cars.size()<=16);
     for(const auto& car:timetable.trains().front().cars) {
         CHECK(std::ranges::contains(hints,app::RailModelFile{car.vehicle,false}));
         for(const auto& part:car.parts)
@@ -281,6 +303,7 @@ int main(int argc,char** argv) try {
         std::cerr<<"usage: rail-verify GAME_DIRECTORY [--sweep|--articulated]\n";
         return 2;
     }
+    seeded_lengths(argv[1]);
     approaching_stock(argv[1]);
     visit(argv[1],{6,18108,4,1,"RB","Grundorf"});
     visit(argv[1],{44,18076,10,-1,"RB","Falkensee"});

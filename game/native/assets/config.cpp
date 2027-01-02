@@ -1,5 +1,5 @@
-#include "platform/platform.hpp"
 #include "model.hpp"
+#include "platform/platform.hpp"
 
 #include <charconv>
 #include <numbers>
@@ -577,8 +577,8 @@ struct Config {
       const auto name = key(arg());
       const auto found = names.find(name);
       if (found == names.end() || found->second + 1 >= data.parts.size())
-        data.cache->warn(platform::utf8(path) + ": missing earlier animation parent " +
-                         name);
+        data.cache->warn(platform::utf8(path) +
+                         ": missing earlier animation parent " + name);
       else
         part->parent = found->second;
     } else if (tag == "[viewpoint]")
@@ -817,7 +817,8 @@ std::shared_ptr<ModelData> read_model(std::shared_ptr<Cache> cache,
       for (const auto &r : part.rules) {
         if (r.u_offset == "rolltreppe" || r.v_offset == "rolltreppe")
           info.escalator_rate =
-              key(platform::utf8(path.stem())) == "u-bhf ruhleben" ? -.05f : .05f;
+              key(platform::utf8(path.stem())) == "u-bhf ruhleben" ? -.05f
+                                                                   : .05f;
         if (!r.binding.light_map.empty() &&
             (r.light == "nightlighta" || r.selector == "nightlighta" ||
              std::ranges::any_of(r.extra_lights, [](const auto &entry) {

@@ -1,7 +1,7 @@
-#include "platform/platform.hpp"
 #include "detail.hpp"
 #include "log.hpp"
 #include "masonry.hpp"
+#include "platform/platform.hpp"
 
 namespace openbus::assets::detail {
 
@@ -394,7 +394,8 @@ std::shared_ptr<const Mesh> Library::mesh(const Path &file) {
   const auto path = data_->cache->content.require(file);
   const auto result = data_->cache->mesh(path);
   for (const auto index : result.unresolved)
-    data_->cache->warn(platform::utf8(path.parent_path()) + ": missing texture " +
+    data_->cache->warn(platform::utf8(path.parent_path()) +
+                       ": missing texture " +
                        result.mesh->materials[index].name);
   return result.mesh;
 }

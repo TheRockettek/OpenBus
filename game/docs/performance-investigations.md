@@ -350,4 +350,17 @@ After screening individual switches, compare all eight off with just `--persiste
 | Grundorf | 1 | 877.6 | 869.3 | 1.042 / 1.553 | 1.058 / 1.491 | 0.310 / 0.376 | 0.329 / 0.397 |
 | Grundorf | 2 | 876.3 | 891.6 | 1.040 / 1.508 | 1.013 / 1.575 | 0.342 / 0.418 | 0.328 / 0.375 |
 
-All paired frames matched tick, primary and mirror triangle counts, planned calls, lights, particles and overlays. The last Kowloon frame had 2,051 calls and 977,835 mirror triangles. Grundorf had 613 calls and 109,509 mirror triangles. Separate frame 40 PNGs were byte-identical on each map. The pair improved Kowloon throughput in both orders. Grundorf varied by about -1% to +2%. The result is hardware and scene dependent. Other switches showed no consistent additional gain across the two maps. Terrain caching writes to disk and extended streaming changes lookahead, so both remain opt-in.
+All paired frames matched tick, primary and mirror triangle counts, planned calls, lights, particles and overlays. The last Kowloon frame had 2,051 calls and 977,835 mirror triangles. Grundorf had 613 calls and 109,509 mirror triangles. Separate frame 40 PNGs were byte-identical on each map. The pair improved Kowloon throughput in both orders. Grundorf varied by about -1% to +2%. The result is hardware and scene dependent. Other switches showed no consistent additional gain across the two maps. Terrain caching writes to disk and extended streaming changes lookahead. Use explicit switches to reproduce these comparisons with the [current defaults](rendering.md#map-performance-controls).
+
+## Texture filtering default
+
+Windows Clang Release, Ryzen 9 7900X3D and RTX 3080 Ti, Diligent Vulkan. The preceding two offline cab drives ran at 1920 x 1080 with persistent draws and mirror hierarchy enabled. Each run used 50 warmup frames and 450 synchronized samples. The order was 8x, 16x, 16x, 8x. Ticks, visible draws, calls, triangles, mirrors, reflected triangles and overlays matched frame by frame. Each cell gives median / p95 in milliseconds.
+
+| Drive | Filter | Host pass 1 | GPU pass 1 | Host pass 2 | GPU pass 2 |
+|---|---|---|---|---|---|
+| Grundorf | 8x | 1.039 / 1.622 | 0.475 / 0.702 | 1.011 / 1.512 | 0.468 / 0.674 |
+| Grundorf | 16x | 1.006 / 1.487 | 0.474 / 0.680 | 1.033 / 1.480 | 0.474 / 0.659 |
+| Kowloon | 8x | 1.402 / 1.935 | 1.005 / 1.292 | 1.441 / 2.034 | 0.992 / 1.742 |
+| Kowloon | 16x | 1.402 / 2.038 | 1.011 / 1.248 | 1.403 / 2.146 | 1.006 / 1.291 |
+
+The 16x Kowloon GPU medians and host p95 were slightly higher in both orders. The differences are small and the GPU tails vary. Keep 8x by default and offer 16x for sharper angled textures. Local CSVs and launch logs are under `build/advanced/` with prefixes `Gfilter` and `Kfilter`.

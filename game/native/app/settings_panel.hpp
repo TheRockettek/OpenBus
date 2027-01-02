@@ -35,7 +35,8 @@ class SettingsPanel {
     std::size_t advanced_row{};
     bool expanded=false;
     void expand_graphics(bool);
-    int selected{},profile{};
+    int selected{},profile{}, manual_scale=100;
+    mutable int auto_scale=100; // Last resolved percentage for keyboard input.
     bool visible=false, controls_requested=false, replace_name=false;
     void select(SettingsTab);
     void load(const MenuContext&,int);

@@ -56,9 +56,11 @@ A headless restore with no extra ticks checks the recorded journey and reports t
 
 ### Storage rules
 
+New journeys with rail traffic use version 17. The version selects seeded train lengths using the stored simulation seed. Versions through 16 retain authored lengths even after saving again. With rail traffic disabled, OpenBus writes the oldest version that supports all active settings.
+
 Journeys using **Adaptive (IDM)** without seamless spawning write version 12, which records both the traffic model and the player script rate. Versions 1–11 restore Vanilla car following even if Adaptive is selected for new journeys. Vanilla saves without seamless spawning retain their previous formats, using version 9 for 50 Hz scripts, 10 for 25 Hz and 11 for 60 Hz. Older builds without the Adaptive model cannot replay version 12. Seamless spawning uses version 13, which adds its Boolean after the Adaptive flag. Earlier versions disable seamless spawning.
 
-Enabling any [optional driving response](preferences.md#driving-realism) selects version 16. It records automatic headlights, all three percentages, Junction slopes and AUTO clearance. Versions 1–15 replay with Vanilla responses. With all five settings at Vanilla, automatic headlights select version 15 and the other four driving assists use version 14 when headlights are manual. Earlier versions restore absent assists disabled. Drag events record the control and relative motion. Applied METAR weather replays offline.
+Enabling any [optional driving response](preferences.md#driving-realism) requires at least version 16. It records automatic headlights, all three percentages, Junction slopes and AUTO clearance. Versions 1–15 replay with Vanilla responses. With all five settings at Vanilla, automatic headlights select version 15 and the other four driving assists use version 14 when headlights are manual. Earlier versions restore absent assists disabled. Drag events record the control and relative motion. Applied METAR weather replays offline.
 
 | Item | Location or rule |
 |---|---|
@@ -83,5 +85,5 @@ A `preview` row establishes just those readable fields. A fully successful resto
 
 - [Storage functions](../native/app/save_slots.cpp) handle name validation, listing and path selection. The [user-file writer](../native/app/user_files.cpp) handles replacement.
 - [Panel logic](../native/app/save_panel.cpp) owns selection, confirmation and display. [SDL input handling](../native/app/save_input.cpp) starts text input only during name entry. The [desktop event loop](../native/app/desktop.cpp) owns replacement of the active ride.
-- [Fixture tests](../tests/app/saves.cpp) exercise headers through version 13, both line endings, malformed observations, output locations and linked paths. Their long filler records deliberately fail the full parser after a successful preview.
+- [Fixture tests](../tests/app/saves.cpp) exercise headers through version 17, both line endings, malformed observations, output locations and linked paths. Their long filler records deliberately fail the full parser after a successful preview.
 - [Installed controls](../tests/app/controls.cpp) check Unicode typing and deletion, list selection with the mouse, stale destination handling, cancellation, pause and a restored drive. [Host integration](../tests/app/installed.py) checks the two-step command sequence and both rendered tabs.

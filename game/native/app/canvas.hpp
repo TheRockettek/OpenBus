@@ -10,7 +10,8 @@ struct Canvas {
     static float factor(int width,int height,bool flexible=false) {
         const float fit = std::min(static_cast<float>(width)/1152.f,static_cast<float>(height)/675.f);
         // Fixed-size panels must fit; the anchored driving HUD can also grow.
-        const float preference = flexible ? interface_scale : std::min(1.f, interface_scale);
+        const float requested = interface_scale(width, height);
+        const float preference = flexible ? requested : std::min(1.f, requested);
         return std::clamp(fit * preference,.01f,3.f);
     }
     explicit Canvas(render::Frame& f,bool flexible=false):out(f.ui),scale(factor(f.width,f.height,flexible)) {

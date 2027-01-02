@@ -1,6 +1,6 @@
-#include "platform/platform.hpp"
 #include "detail.hpp"
 #include "geometry.hpp"
+#include "platform/platform.hpp"
 
 namespace openbus::assets::detail {
 namespace {

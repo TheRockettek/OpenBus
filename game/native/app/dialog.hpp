@@ -29,7 +29,7 @@ struct Layout {
     const float fw = static_cast<float>(w), fh = static_cast<float>(h);
     const float preferred = std::max(1.f, fh / 768.f);
     const float fit = std::min(fw / (width + 4), fh / (height + header + 4));
-    scale = std::min(fit, std::min(fit, preferred) * interface_scale);
+    scale = std::min(fit, std::min(fit, preferred) * interface_scale(w, h));
     x = std::floor((fw - scale * width) * .5f);
     y = std::floor((fh - scale * (height - header)) * .5f);
   }

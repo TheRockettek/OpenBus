@@ -81,6 +81,7 @@ struct Tester:Rig {
         key(SDL_SCANCODE_F6);
         check(scene.cameras.view==View::Free,"free");
         check(ui.aids && !draw().ui.items.empty(),"driving overlay enabled by default");
+        sim.options.minimap_3d=false; // Check the top-down distance scale.
         sim.options.benchmark.sweep_seconds=600;
         Interface sweep(sim);
         check(sweep.aids,"benchmark starts with driving aids");
@@ -697,7 +698,7 @@ struct Tester:Rig {
         check(!ui.frozen() && sim.options.volume==initial && !sim.options.max_fps,"cancel preferences");
         open();
         key(SDL_SCANCODE_RIGHT);
-        for(int row=0;row<5;++row) key(SDL_SCANCODE_DOWN); // View distance
+        for(int row=0;row<6;++row) key(SDL_SCANCODE_DOWN); // View distance
         key(SDL_SCANCODE_RIGHT);
         key(SDL_SCANCODE_TAB);
         key(SDL_SCANCODE_DOWN); // Maximum mirror resolution
@@ -709,13 +710,13 @@ struct Tester:Rig {
         key(SDL_SCANCODE_TAB);
         const auto traffic=draw();
         check(std::any_of(traffic.ui.items.begin(),traffic.ui.items.end(),[](const auto& row){
-            return row.text=="Train formations";
+            return row.text=="Scheduled buses";
         }),"AI traffic page");
         key(SDL_SCANCODE_RETURN);
         auto next=sim.options;
         ui.settings.apply_next(next);
-        check(!ui.frozen() && sim.frame==frame && sim.options.max_fps==5 && sim.options.mirror_size==512 &&
-              sim.options.mirror_range==50 && sim.options.volume<initial &&
+        check(!ui.frozen() && sim.frame==frame && sim.options.max_fps==5 && sim.options.mirror_size==1024 &&
+              sim.options.mirror_range==550 && sim.options.volume<initial &&
               sim.options.range==1000 && next.range==1050,
               "live and next-service preferences");
         open();key(SDL_SCANCODE_HOME);key(SDL_SCANCODE_RETURN);
@@ -723,7 +724,7 @@ struct Tester:Rig {
         ui.settings.apply_next(next);
         check(next.range==1000 && next.volume==initial && !next.max_fps &&
               next.traffic_interval==1 && next.mirror_interval==2 && next.mirror_fps==60 &&
-              !next.mirror_range && next.stagger_mirrors && next.persistent_commands &&
+              next.mirror_range==500 && next.stagger_mirrors && next.persistent_commands &&
               next.mirror_hierarchy,"restore native defaults");
     }
     void weather() {
@@ -890,7 +891,7 @@ struct Tester:Rig {
         conditions.move(1);conditions.change(1); // first local preset
         conditions.move(3);conditions.change(1); // collision
         conditions.move(1);conditions.change(1); // advanced sales
-        conditions.move(1);conditions.change(-1); // light traffic
+        conditions.move(1);conditions.change(-2); // Busy to Light
         conditions.move(1);conditions.change(1); // manual gearbox
         conditions.move(1);
         check(!conditions.accept(),"conditions should return to service chooser");
@@ -1311,6 +1312,7 @@ void verify_commands(Options o,SDL_Window* window) {
         e.gbutton.button=static_cast<Uint8>(value);
         test.input.event(e);
     };
+    test.sim.options.route_markers=false;
     tap();
     test.advance(10);
     check(menu.open() && test.sim.frame==0 && SDL_TextInputActive(window),"actions pause and text input");

@@ -273,10 +273,10 @@ void Interface::chrome(render::Frame &f) {
       }
     } else if (tool == Tool::Select) {
       heading("SELECTION");
-      ui.text(x, frame_y + 33, 16, "Select on the active tile", text_color, 204);
+      ui.text(x, frame_y + 33, 16, "Select on the active tile", text_color,
+              204);
       if (frame_h >= 126)
-        ui.text(x, frame_y + 60, 14, "Ctrl + arrows   Switch tile", muted,
-                202);
+        ui.text(x, frame_y + 60, 14, "Ctrl + arrows   Switch tile", muted, 202);
       if (frame_h >= 148)
         ui.text(x, frame_y + 82, 14, "Q / E   Rotate", muted);
       if (frame_h >= 169)

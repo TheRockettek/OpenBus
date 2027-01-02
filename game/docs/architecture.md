@@ -191,7 +191,7 @@ Version 12 appends the Boolean `adaptive_traffic` after `player_script_hz` for j
 | Selection | `spawn tour trip profile departure` | Zero-based indices. A departure of −1 retains the timetable time |
 | Conditions | `time temperature cloud rain range parking` | Seconds, °C, two fractions, metres and a fraction |
 | Activity | `seed cars walkers buses cold automatic_at_start manual_sales trains traffic_interval` | Initial simulation choices. The rail target is 0–16. The traffic interval is 1–2 |
-| Driving responses (version 16 only) | `auto_lights tyre_response suspension_response passenger_balance junction_grades auto_clearance` | A Boolean, three integer percentages from 0 to 100 and two Booleans. Version 16 retains the full version 14 activity row and writes this extra row only when a response is enabled. Earlier versions use zero for every response. |
+| Driving responses (version 16 onward) | `auto_lights tyre_response suspension_response passenger_balance junction_grades auto_clearance` | A Boolean, three integer percentages from 0 to 100 and two Booleans. Version 16 retains the full version 14 activity row and writes this extra row only when a response is enabled. Version 17 always includes this row and uses seeded departure lengths. Earlier versions than 16 use zero for every response. |
 | Extensions | `strict_scripts collisions has_pose next_stop "plate"` | A next stop of −1 means unspecified |
 | Optional pose | `tile_x tile_z x y z qx qy qz qw` | Only when `has_pose` is 1. Overrides spawn, using the imported tile and a nearly unit quaternion |
 | Climate | `visibility lightness wind_x wind_z wetness snow snowy_road precipitation` | Expanded initial weather values |

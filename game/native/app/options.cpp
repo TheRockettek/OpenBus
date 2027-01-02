@@ -316,6 +316,7 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--driving-aids",
         "--no-driving-aids",
         "--route-markers",
+        "--no-route-markers",
         "--baked-minimap",
         "--no-baked-minimap",
         "--vsync",
@@ -718,9 +719,10 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.panini = scalar();
     else if (k == "--panini-squeeze")
       o.panini_squeeze = scalar();
-    else if (k == "--ui-scale")
-      o.ui_scale = parse_number(k, next(), 75, 150);
-    else if (k == "--player-driver" || k == "--no-player-driver")
+    else if (k == "--ui-scale") {
+      const auto value = next();
+      o.ui_scale = key(value) == "auto" ? 0 : parse_number(k, value, 50, 150);
+    } else if (k == "--player-driver" || k == "--no-player-driver")
       o.player_driver = k == "--player-driver";
     else if (k == "--free-camera-speed")
       o.free_camera_speed = parse_number(k, next(), 1, 50);
@@ -1027,8 +1029,8 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.settings_tab = SettingsTab::Interface;
       o.hud_editor = true;
       o.hud_preview = k == "--hud-preview";
-    } else if (k == "--route-markers")
-      o.route_markers = true;
+    } else if (k == "--route-markers" || k == "--no-route-markers")
+      o.route_markers = k == "--route-markers";
     else if (k == "--no-standins")
       o.standins = false;
     else if (k == "--no-traffic")
@@ -1712,20 +1714,20 @@ Presentation
   --dewpoint C               Outside dew point (-100 to 65), capped at ambient
   --temperature C            Ambient Celsius (-60 to 65)
   --cloud N --rain N         Coverage and intensity in [0,1]
-  --cars N --walkers N       Traffic targets (16,24), also --no-traffic
+  --cars N --walkers N       Traffic targets (100,24), also --no-traffic
   --collisions               Enable manual-driving body contacts with scenery and traffic
-  --tyre-response PCT        Load and wet-speed grip response, 0-100 (Vanilla 0)
-  --suspension-response PCT  Spread road input over spring substeps, 0-100 (Vanilla 0)
-  --passenger-balance PCT    Use rider positions for axle loading, 0-100 (Vanilla 0)
+  --tyre-response PCT        Load and wet-speed grip response, 0-100 (default 100, Vanilla 0)
+  --suspension-response PCT  Spread road input over spring substeps, 0-100 (default 100, Vanilla 0)
+  --passenger-balance PCT    Use rider positions for axle loading, 0-100 (default 100, Vanilla 0)
   --junction-grades / --no-junction-grades
-                             Fit marked junctions to adjoining roads (default off)
+                             Fit marked junctions to adjoining roads (default on)
   --auto-clearance / --no-auto-clearance
                              Preview rigid bus front corners in slow AUTO turns (default off)
   --parking N                Fraction of parked vehicle markers used (0.65)
-  --buses N                  Scheduled bus target (8, up to 100)
+  --buses N                  Scheduled bus target (20, up to 100)
   --traffic-interval N       Road traffic solver interval (1=50 Hz, 2=25 Hz)
-  --seamless-traffic / --no-seamless-traffic  Prefer distant, clear car spawns (default off)
-  --traffic-model MODE       Civilian cars, vanilla (default) or adaptive (IDM)
+  --seamless-traffic / --no-seamless-traffic  Prefer distant, clear car spawns (default on)
+  --traffic-model MODE       Civilian cars, vanilla or adaptive (IDM, default)
   --player-script-hz N       Player frame scripts (25, 50 or 60 Hz, default 60)
   --player-script-interval N Legacy player rate (1=50 Hz, 2=25 Hz)
   --trains N                 Scheduled rail target (4, up to 16)
@@ -1738,16 +1740,16 @@ Presentation
   --max-fps N                Limit interactive frame rate (0 or 5 to 500)
   --max-complexity N         Maximum scenery detail level (0–4, 5=all)
   --mirror-min-pixels N      Minimum reflected object diameter (0–8 pixels)
-  --mirror-range METRES      Limit mirror distance to 50–1500 m (default 0, full distance)
+  --mirror-range METRES      Limit mirror distance to 50–1500 m (default 500, 0 for full distance)
   --min-object-size R        Minimum object diameter/distance ratio (0 to 0.2)
   --min-mirror-object-size R Minimum reflected object ratio (0 to 0.2)
-  --mirror-size N            Maximum mirror resolution in pixels (64, 128, 256, 512 or 1024)
+  --mirror-size N            Maximum mirror resolution in pixels (64, 128, 256, 512 default or 1024)
   --mirror-interval N        Update each mirror every N frames (1-4, default 2)
   --mirror-fps N             Absolute per-mirror FPS cap (0-500, default 60; 0 unlimited)
   --dynamic-mirrors / --no-dynamic-mirrors  Scale to projected glass size (default on)
   --stagger-mirrors / --no-stagger-mirrors  Alternate eligible mirror updates (default on)
   --anisotropy 1..16        Maximum texture anisotropy (default 8)
-  --scenery-lod 0..3        Generated scenery LOD quality (default 0, Vanilla)
+  --scenery-lod 0..3        Generated scenery LOD quality (default 2, Balanced)
   --render-scale 50..200    World resolution percentage (default 100)
   --panini 0..1             Panini widescreen projection strength (default 0)
   --panini-squeeze 0..1     Vertical framing preservation (default 0.5)
@@ -1779,20 +1781,20 @@ Presentation
   --dlss / --no-dlss         NVIDIA DLSS super resolution, optional SDK (default off)
   --motion-vectors / --no-motion-vectors  Visualize temporal pixel motion (default off)
   --fsr1 / --no-fsr1         AMD FSR 1 spatial upscale below 100% (default off)
-  --ui-scale 75..150         Interface size percentage (default 100)
+  --ui-scale auto|50..150    Interface size percentage (default auto)
   --player-driver / --no-player-driver   Show the player driver outside the cab
   --free-camera-speed 1..50   Free camera speed in metres per second (default 9)
-  --camera-transition 0..1000 Interior viewpoint transition milliseconds (default 0)
+  --camera-transition 0..1000 Interior viewpoint transition milliseconds (default 300)
   --mipmaps / --no-mipmaps   Generate and sample texture mipmaps (default on)
-  --batch-opaque-scenery / --no-batch-opaque-scenery  Group opaque scenery geometry (default Vanilla)
+  --batch-opaque-scenery / --no-batch-opaque-scenery  Group opaque scenery geometry (default Batched opaque)
   --persistent-commands / --no-persistent-commands  Reuse identical Vulkan argument ranges between frames. (default on)
-  --spatial-culling / --no-spatial-culling  Reject groups of static objects outside the main view. (default off)
-  --ordered-instances / --no-ordered-instances  Instance adjacent opaque road and scenery parts in source order. (default off)
+  --spatial-culling / --no-spatial-culling  Reject groups of static objects outside the main view. (default on)
+  --ordered-instances / --no-ordered-instances  Instance adjacent opaque road and scenery parts in source order. (default on)
   --mirror-hierarchy / --no-mirror-hierarchy  Share the map hierarchy across independent mirror views. (default on)
-  --gpu-commands / --no-gpu-commands  Generate indexed draws with Vulkan compute on supported hardware. (default off)
-  --tile-lookahead / --no-tile-lookahead  Prepare upcoming tiles up to 192 metres ahead. (default off)
-  --terrain-cache / --no-terrain-cache  Cache compiled ground vertices on disk for future tile loads. (default off)
-  --traffic-bounds / --no-traffic-bounds  Tighten scheduled vehicle searches while retaining exact contact tests. (default off)
+  --gpu-commands / --no-gpu-commands  Generate indexed draws with Vulkan compute on supported hardware. (default on)
+  --tile-lookahead / --no-tile-lookahead  Prepare upcoming tiles up to 192 metres ahead. (default on)
+  --terrain-cache / --no-terrain-cache  Cache compiled ground vertices on disk for future tile loads. (default on)
+  --traffic-bounds / --no-traffic-bounds  Tighten scheduled vehicle searches while retaining exact contact tests. (default on)
   --static-occlusion / --no-static-occlusion  Skip scenery hidden behind opaque faces (default off)
   --particle-limit N         Maximum rendered smoke and spray particles (0 to 2048)
   --no-sound-doppler         Disable moving traffic pitch shifts
@@ -1816,7 +1818,7 @@ Presentation
   --no-driving-aids          Hide the default driving overlay (toggle with F8)
   --hud-editor               Open the driving overlay editor
   --hud-preview              Preview the full-size overlay in the editor
-  --route-markers            Show authored directional arrows in the world
+  --route-markers / --no-route-markers  Show authored directional arrows in the world
   --minimap-3d --minimap-buildings  Perspective driving map and building blocks
   --baked-minimap            Sample cached top-down road tiles (default Vanilla)
   --vsync / --no-vsync      Synchronize presentation with the display (default on)

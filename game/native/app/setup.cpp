@@ -582,6 +582,7 @@ struct Setup::Data {
     settings.instruments = {};
     settings.checkpoint.reset();
     settings.resume.clear();
+    settings.authored_train_lengths = false;
     settings.save.clear();
     settings.trace.clear();
     settings.capture.clear();

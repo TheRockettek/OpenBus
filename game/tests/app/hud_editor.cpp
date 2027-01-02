@@ -392,7 +392,7 @@ void settings(const Content &content) {
 void fit(const Content &content) {
   for (const auto [w, h] :
        {std::pair{480, 270}, {960, 540}, {1280, 720}, {3440, 1440}}) {
-    for (const int scale : {75, 100, 150}) {
+    for (const int scale : {0, 50, 67, 75, 100, 150}) {
       set_interface_scale(scale);
       Screen s(w, h);
       DrivingReport report;

@@ -451,7 +451,7 @@ Both driving models use local routes. Civilian cars have no global origin-destin
 
 #### Adaptive car following
 
-Choose **Traffic → Car following → Adaptive (IDM)** for the next drive or pass `--traffic-model adaptive`. Vanilla is the default. The [following controller](../native/world/following.cpp) adapts the [Intelligent Driver Model](https://traffic-simulation.de/info/info_IDM.html) to the simulator's fixed updates. The model affects civilian cars at both 50 and 25 Hz. It shares spawning, walking, signal and right-of-way rules with Vanilla.
+Choose **Traffic → Car following → Adaptive (IDM)** for the next drive or pass `--traffic-model adaptive`. Adaptive is the default. The [following controller](../native/world/following.cpp) adapts the [Intelligent Driver Model](https://traffic-simulation.de/info/info_IDM.html) to the simulator's fixed updates. The model affects civilian cars at both 50 and 25 Hz. It shares spawning, walking, signal and right-of-way rules with Vanilla.
 
 The independent **Seamless car spawning** preference (`--seamless-traffic`) uses the outer population band, avoids the nearby forward cone and starts cars at their seeded lane cruising speed. Candidates must leave braking clearance for existing road traffic, player and service vehicles and rail bodies. The requested population is a target; a map with insufficient clear road length may supply fewer cars. The spawn policy uses simulation geometry so it works with manual and AUTO control.
 

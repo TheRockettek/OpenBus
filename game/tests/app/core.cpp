@@ -434,6 +434,27 @@ void startup_menu() {
     auto graphics=Options::parse(std::array<std::string_view,7>{"--anisotropy","16","--render-scale","75","--ui-scale","125","--supersampling"});
     check(graphics.anisotropy==16 && graphics.render_scale==75 && graphics.ui_scale==125 && graphics.supersampling,
           "graphics option parsing");
+    auto automatic=Options::parse(std::to_array<std::string_view>({"--ui-scale","auto"}));
+    auto compact=Options::parse(std::to_array<std::string_view>({"--ui-scale","57"}));
+    Preferences::current(compact).apply(automatic);
+    check(!Options{}.ui_scale && !automatic.ui_scale && compact.ui_scale==57,
+          "automatic UI scaling overrides a manual profile");
+    fails([]{Options::parse(std::to_array<std::string_view>({"--ui-scale","49"}));},"UI scale below minimum");
+    set_interface_scale(0);
+    const float auto_hud=Canvas::factor(3840,2160,true);
+    const dialog::Layout auto_panel(3840,2160,960,582);
+    const float hud1440=Canvas::factor(2560,1440,true);
+    const dialog::Layout panel1440(2560,1440,960,582);
+    set_interface_scale(75);
+    check(hud1440==Canvas::factor(2560,1440,true) &&
+          panel1440.scale==dialog::Layout(2560,1440,960,582).scale &&
+          automatic_interface_scale(3440,1440)==75,"1440p Auto matches manual 75% including ultrawide");
+    set_interface_scale(100);
+    check(automatic_interface_scale(1280,720)==100 && automatic_interface_scale(1920,1080)==100 &&
+          automatic_interface_scale(1920,1200)==90 && automatic_interface_scale(3840,2160)==50 &&
+          automatic_interface_scale(7680,4320)==50 &&
+          auto_hud<Canvas::factor(3840,2160,true) && auto_panel.scale<dialog::Layout(3840,2160,960,582).scale,
+          "automatic HUD and menu scale responds to drawable size");
     const dialog::Layout normal(1920,1080,960,582);
     set_interface_scale(75);
     const dialog::Layout smaller(1920,1080,960,582);
@@ -480,7 +501,7 @@ void startup_menu() {
     settings.action(context,SettingsPanel::Key::Right);
     settings.action(context,SettingsPanel::Key::Down);
     settings.action(context,SettingsPanel::Key::Right);
-    for(int row=0;row<4;++row) settings.action(context,SettingsPanel::Key::Down);
+    for(int row=0;row<5;++row) settings.action(context,SettingsPanel::Key::Down);
     settings.action(context,SettingsPanel::Key::Right);
     settings.action(context,SettingsPanel::Key::Accept);
     check(!settings.open() && options.max_fps!=before && options.range==1050 && !options.vsync,
@@ -581,17 +602,36 @@ void startup_menu() {
         click("Graphics");
         click("VSync");
         click("Interface");
+        click("Interface scale");
+        settings.action(context,SettingsPanel::Key::Confirm);
+        draw();
+        const dialog::Layout sizing(width,height,960,582);
+        const auto [sx,sy]=locate(f,"Interface scale");
+        settings.pointer(context,sizing.left(260),sy,width,height,true);
+        settings.motion(0,sy,width,height);
+        settings.release();
+        settings.action(context,SettingsPanel::Key::Right);
+        draw();
+        locate(f,"51 %");
+        settings.pointer(context,sizing.left(191),sy,width,height,true);
+        draw();
+        locate(f,std::to_string(automatic_interface_scale(width,height))+" %");
+        settings.action(context,SettingsPanel::Key::Confirm);
+        draw();
+        locate(f,"51 %");
         click("Top-down roads");
         locate(f,"Baked");
         click("Graphics");
         const auto hidden=[&](std::string_view title) {
             return std::ranges::none_of(f.ui.items,[&](const auto& item){return item.text==title;});
         };
-        check(hidden("Persistent draws") && hidden("Mirror hierarchy"),"advanced settings start collapsed");
+        check(hidden("Persistent draws") && hidden("Mirror hierarchy") && hidden("Motion vector debug") && hidden("Supersampling"),"advanced settings start collapsed");
         settings.action(context,SettingsPanel::Key::Up);
         settings.action(context,SettingsPanel::Key::Confirm);
         draw();
         locate(f,"Persistent draws");
+        locate(f,"Motion vector debug");
+        locate(f,"Supersampling");
         locate(f,"Mirror hierarchy");
         click("Scenery occlusion");
         locate(f,"Opaque walls");
@@ -623,7 +663,7 @@ void startup_menu() {
         check(hidden("Mirror hierarchy"),"mirror optimization belongs to advanced graphics");
         click("Traffic");
         click("Car following");
-        locate(f,"Adaptive (IDM)");
+        locate(f,"Vanilla");
         click("Sound");
         const auto [volume_x,volume_y]=locate(f,"Master volume");
         const dialog::Layout scale(width,height,960,582);
@@ -666,7 +706,7 @@ void startup_menu() {
             check(std::ranges::count(labels,field.label)==1,
                   "expected one editable row for "+std::string(field.label));
         click("Esc    Cancel");
-        check(!settings.open() && !options.adaptive_traffic && !options.baked_minimap &&
+        check(!settings.open() && options.adaptive_traffic && !options.baked_minimap &&
               options.player_name=="Maya" && options.online && !options.remote_buses,
               "do not publish cancelled choices");
     }
@@ -746,10 +786,10 @@ void setting_profiles() {
     check(profile.encode().find("private")==std::string::npos,"stored personal data");
     for(const auto& s:profile.notes) check(s.find("private")==std::string::npos,"printed personal data");
     check(Preferences::read(saved).encode()==profile.encode(),"preferences round trip");
-    check(!Options{}.auto_start_bus && !Options{}.minimap_3d &&
-          !Options{}.minimap_buildings && !Options{}.baked_minimap && !Options{}.batch_opaque_scenery &&
-          !Options{}.static_occlusion && Options{}.mirror_range==0,
-          "new buses, minimap and Vanilla renderer defaults");
+    check(!Options{}.auto_start_bus && Options{}.minimap_3d && Options{}.route_markers &&
+          !Options{}.minimap_buildings && !Options{}.baked_minimap && Options{}.batch_opaque_scenery &&
+          !Options{}.static_occlusion && Options{}.mirror_range==500 && Options{}.mirror_size==512,
+          "new buses, minimap and batched renderer defaults");
     auto aids = Options::parse(std::array<std::string_view,10>{
         "--auto-start-bus","--minimap-3d","--minimap-buildings","--baked-minimap","--batch-opaque-scenery",
         "--traffic-model","adaptive","--mirror-range","350","--static-occlusion"});
@@ -819,37 +859,39 @@ void setting_profiles() {
         "--tyre-response","65","--suspension-response","85","--passenger-balance","55","--junction-grades",
         "--auto-clearance"}));
     const auto vanilla=Preferences::current(Options{}).encode();
-    check(!vanilla.contains("tyre-response") && !vanilla.contains("suspension-response") &&
-          !vanilla.contains("passenger-balance") && !vanilla.contains("junction-grades") &&
-          !vanilla.contains("auto-clearance"),
-          "older profile readers need no new keys at zero");
+    check(!vanilla.contains("\ntrains ") && !vanilla.contains("auto-clearance"),
+          "omit retired train row and disabled clearance");
+    std::ofstream(saved)<<vanilla<<"trains 8\n";
+    check(Preferences::read(saved).encode()==vanilla,"ignore retired train cap on profile import");
     auto one_response=Options{};
+    one_response.tyre_response=one_response.suspension_response=0;
+    one_response.junction_grades=false;
     one_response.passenger_balance=75;
     const auto partial=Preferences::current(one_response).encode();
-    check(partial.contains("passenger-balance 75\n") && !partial.contains("tyre-response") &&
-          !partial.contains("suspension-response"),"only enabled response keys are added to profiles");
+    check(partial.contains("passenger-balance 75\n") && partial.contains("tyre-response 0") &&
+          partial.contains("suspension-response 0"),"save disabled handling options");
     Preferences::current(one_response).save(content,saved);
     auto reloaded=assists;
     Preferences::read(saved).apply(reloaded,false);
     check(!reloaded.tyre_response && !reloaded.suspension_response && reloaded.passenger_balance==75 &&
           !reloaded.junction_grades && !reloaded.auto_clearance,
-          "omitted response keys restore Vanilla when switching profiles");
+          "explicit zero response keys restore Vanilla when switching profiles");
     Preferences::current(assists).save(content,saved);
     const auto enabled_assists=Preferences::read(saved);
     auto disabled_assists=Options::parse(std::to_array<std::string_view>({
         "--no-auto-metar","--no-auto-lights","--no-auto-indicators","--no-auto-heating","--no-auto-interior-lights","--no-auto-doors",
         "--tyre-response","0","--no-junction-grades","--no-auto-clearance"}));
     enabled_assists.apply(disabled_assists);
-    check(!Options{}.tyre_response && !Options{}.suspension_response && !Options{}.passenger_balance &&
+    check(Options{}.tyre_response==100 && Options{}.suspension_response==100 && Options{}.passenger_balance==100 &&
           enabled_assists.values.tyre_response==65 && disabled_assists.tyre_response==0 &&
           disabled_assists.passenger_balance==55 && enabled_assists.values.junction_grades &&
-          !Options{}.junction_grades && !disabled_assists.junction_grades &&
+          Options{}.junction_grades && !disabled_assists.junction_grades &&
           !Options{}.auto_clearance && enabled_assists.values.auto_clearance &&
           !disabled_assists.auto_clearance && !assists.collisions && assists.needs_collision_index() &&
           disabled_assists.suspension_response==85,"independent driving response profile and overrides");
     for(auto field:{&Options::auto_metar,&Options::auto_lights,&Options::auto_indicators,&Options::auto_heating,&Options::auto_interior_lights,&Options::auto_doors,&Options::auto_clearance})
-        check(!(Options{}.*field) && enabled_assists.values.*field && !(disabled_assists.*field),
-              "independent default-off assists and CLI precedence");
+        check((Options{}.*field)==(field==&Options::auto_indicators) && enabled_assists.values.*field && !(disabled_assists.*field),
+              "independent assists and CLI precedence");
     auto imperial=Options::parse(std::to_array<std::string_view>({"--speed-units","mph","--map-theme","oled"}));
     Preferences::current(imperial).save(content,saved);
     const auto speed_profile=Preferences::read(saved);
@@ -868,31 +910,31 @@ void setting_profiles() {
           "player driver defaults, persistence and explicit override");
     check(Options{}.free_camera_speed==9 && Preferences::read(saved).values.free_camera_speed==16,
           "free camera speed defaults and persistence");
-    check(Options{}.camera_transition_ms==0 && Preferences::read(saved).values.camera_transition_ms==400,
+    check(Options{}.camera_transition_ms==300 && Preferences::read(saved).values.camera_transition_ms==400,
           "interior camera transition is optional and persists");
     const auto map_options=Options::parse(std::to_array<std::string_view>({
-        "--persistent-commands","--ordered-instances","--gpu-commands","--spatial-culling",
-        "--mirror-hierarchy","--terrain-cache","--tile-lookahead","--traffic-bounds"}));
+        "--batch-opaque-scenery","--persistent-commands","--ordered-instances","--gpu-commands",
+        "--spatial-culling","--mirror-hierarchy","--terrain-cache","--tile-lookahead","--traffic-bounds"}));
     Preferences::current(map_options).save(content,saved);
-    const auto maps=Preferences::read(saved).values;
+    const auto maps=Preferences::read(saved);
     auto unoptimized=Options::parse(std::to_array<std::string_view>({
-        "--no-persistent-commands","--no-mirror-hierarchy"}));
-    Preferences::read(saved).apply(unoptimized);
+        "--no-batch-opaque-scenery","--no-persistent-commands","--no-ordered-instances","--no-gpu-commands",
+        "--no-spatial-culling","--no-mirror-hierarchy","--no-terrain-cache","--no-tile-lookahead","--no-traffic-bounds"}));
+    maps.apply(unoptimized);
     Preferences::current(unoptimized).save(content,saved);
-    const auto disabled_maps=Preferences::read(saved).values;
-    for(auto field : {&Options::persistent_commands,&Options::mirror_hierarchy})
-        check(Options{}.*field && maps.*field && !(disabled_maps.*field),
-              "advanced graphics defaults respect explicit and saved opt-outs");
-    for(auto field : {&Options::ordered_instances,
-                      &Options::gpu_commands,&Options::spatial_culling,
+    Options restored;
+    Preferences::read(saved).apply(restored);
+    for(auto field : {&Options::batch_opaque_scenery,&Options::persistent_commands,&Options::mirror_hierarchy,
+                      &Options::ordered_instances,&Options::gpu_commands,&Options::spatial_culling,
                       &Options::terrain_cache,&Options::tile_lookahead,&Options::traffic_bounds})
-        check(!(Options{}.*field) && maps.*field,"map optimization opt-in round trip");
+        check(Options{}.*field && maps.values.*field && !(unoptimized.*field) && !(restored.*field),
+              "advanced graphics defaults respect explicit and saved opt-outs");
     const auto vanilla_effects=Options{}.graphics_effects();
     check(!vanilla_effects.hdr && !vanilla_effects.cascades && !vanilla_effects.smaa &&
-          !vanilla_effects.screen_space() && vanilla_effects.auto_exposure==0 && vanilla_effects.bloom==0 &&
+          !vanilla_effects.screen_space() && vanilla_effects.auto_exposure==1 && vanilla_effects.bloom==0 &&
           vanilla_effects.wetness==0 && vanilla_effects.scattering==0 &&
           vanilla_effects.height_fog==0 && vanilla_effects.snow==0 && vanilla_effects.panini==0,
-          "world enhancements default off");
+          "only automatic exposure starts at full strength");
     const auto enhanced=Options::parse(std::to_array<std::string_view>({
         "--hdr","--exposure","1.25","--bloom",".4","--surface-wetness",".5",
         "--scattering",".7","--height-fog",".2","--snow-effect",".8",
@@ -906,7 +948,7 @@ void setting_profiles() {
     const auto lod_quality=std::ranges::find(preferences(),"scenery-lod"sv,&Preference::name);
     check(threshold->display(enhanced)=="0.100" && bloom_strength->display(enhanced)=="40 %" &&
           bloom_strength->display(Options{})=="Off" && lod_quality->display(enhanced)=="Balanced" &&
-          lod_quality->display(Options{})=="Vanilla","fine-grained graphics settings display");
+          lod_quality->display(Options{})=="Balanced","fine-grained graphics settings display");
     auto cadence=Options::parse(std::array<std::string_view,8>{
         "--ai-script-interval","3","--ai-script-near","35",
         "--scenery-script-interval","4","--scenery-script-near","80"});
@@ -923,7 +965,7 @@ void setting_profiles() {
     fails([&]{Preferences::preset(content,"../settings.oop");},"escaped preset");
     fails([&]{profile.save(content,game/"bad.omsp");},"settings in installation");
     for(const char* text:{"volume nan","volume 0\nvolume 1","volume 0.3 tail","unknown 1","max-fps 4",
-                          "mirror-size 257","mirror-interval 5","mirror-fps 501","mirror-range 49","mirror-range 1501",
+                          "ui-scale 49","ui-scale 151","mirror-size 257","mirror-interval 5","mirror-fps 501","mirror-range 49","mirror-range 1501",
                           "mipmaps 2","shadows 0.25","passenger-factor 501","particle-limit -1"}) {
         std::ofstream(saved)<<"OMSI_NATIVE_SETTINGS 1\n"<<text<<'\n';
         fails([&]{Preferences::read(saved);},text);
@@ -1390,7 +1432,8 @@ void parsing() {
     check(parse({"--traffic-interval","2","--buses","100"}).traffic_interval==2,
           "half-rate traffic option");
     fails([&]{parse({"--traffic-interval","0"});},"invalid traffic interval");
-    check(!parse({}).adaptive_traffic && !parse({"--traffic-model","vanilla"}).adaptive_traffic &&
+    check(parse({}).cars==100 && parse({}).buses==20 && parse({}).seamless_traffic &&
+          parse({}).adaptive_traffic && !parse({"--traffic-model","vanilla"}).adaptive_traffic &&
           parse({"--traffic-model","adaptive"}).adaptive_traffic,
           "car following is opt-in and independent of the traffic interval");
     fails([&]{parse({"--traffic-model","bad"});},"invalid car following model");
@@ -2072,7 +2115,7 @@ void automatic_contacts() {
             check(guidance.peers.size()==1 && guidance.peers.front().position.z==30 &&
                   guidance.peers.front().details()=="Maya | Citybus | 32 km/h | 34 pax | 8P 2/6 Pier | Horn",
                   "remote coordinates and route details");
-            guidance.peers.front().position=guidance.state().transform().point({0,0,30});
+            guidance.peers.front().position=guidance.state().transform().point({0,0,70});
             Minimap minimap;
             render::Frame frame;
             frame.width=1280; frame.height=720;
@@ -2115,8 +2158,9 @@ void automatic_contacts() {
         check(region.route_markers.size()==1 && region.route_markers.front().model->instances().empty(),
               "only help arrows are retained outside ordinary scenery");
         check(region.route_markers.front().labels==std::vector<std::string>{"8A"},"route marker retains authored label");
+        guidance.options.route_markers=false;
         const auto hidden=presentation.build(800,600);
-        check(marker(hidden)==hidden.draws.end(),"route markers hidden by default");
+        check(marker(hidden)==hidden.draws.end(),"disabled route markers hidden");
         guidance.options.driving_aids=true;
         const auto hud_only=presentation.build(800,600);
         check(marker(hud_only)==hud_only.draws.end(),"F8 display does not enable route markers");
@@ -2214,6 +2258,7 @@ void automatic_contacts() {
             mode.close(cameras);
             check(cameras.camera(sim,1)==prior,"photo mode restores prior view");
         }
+        sim.options.camera_transition_ms=0;
         cameras.select(View::Cab,sim);
         const auto first=cameras.camera(sim,1,1,start);
         cameras.cycle(1,sim,start);
@@ -2264,6 +2309,8 @@ void automatic_contacts() {
           "map loading reports tile, vehicle and traffic preparation");
     {
         auto assisted=options;
+        assisted.tyre_response=assisted.suspension_response=assisted.passenger_balance=0;
+        assisted.junction_grades=false;
         assisted.auto_indicators=assisted.auto_heating=assisted.auto_interior_lights=true;
         Session driver(assisted);
         auto &locals=driver.bus->machine().locals;

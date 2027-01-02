@@ -25,21 +25,32 @@ constexpr float arrow_width = 32;
 constexpr Rect remote_row{20, 248, 920, 40};
 constexpr float choice_height = 29;
 bool toggle(const Preference &f) {
-  return std::holds_alternative<bool Options::*>(f.member);
+  return f.name != "fsr1" && std::holds_alternative<bool Options::*>(f.member);
 }
 bool menu(const Preference &f) {
-  constexpr std::array modes{"ticket-mode",        "wear",
-                             "speed-units",        "scenery-lod",
-                             "temporal-upscaler",  "frame-generation",
-                             "traffic-interval",   "mirror-interval",
-                             "ai-script-interval", "scenery-script-interval",
-                             "anisotropy",         "mirror-size",
-                             "max-complexity",     "map-theme"};
+  constexpr std::array modes{"ticket-mode",
+                             "wear",
+                             "speed-units",
+                             "scenery-lod",
+                             "temporal-upscaler",
+                             "frame-generation",
+                             "traffic-interval",
+                             "mirror-interval",
+                             "ai-script-interval",
+                             "scenery-script-interval",
+                             "anisotropy",
+                             "mirror-size",
+                             "max-complexity",
+                             "map-theme",
+                             "fsr1"};
   return std::ranges::find(modes, f.name) != modes.end();
 }
 Rect tab(std::size_t index) {
   constexpr float pitch = 920.f / tab_count;
   return {20 + pitch * static_cast<float>(index), 2, pitch - 1, 42};
+}
+Rect auto_scale_button(Rect row) {
+  return {row.x + 152, row.y + 4, 57, row.h - 8};
 }
 Rect value_bounds(Rect row) {
   return {row.x + 218, row.y + 2, row.w - 222, row.h - 4};
@@ -101,15 +112,11 @@ void SettingsPanel::select(SettingsTab index) {
            "panini-squeeze"});
     break;
   case SettingsTab::Graphics:
-    group(false, "Display and resolution",
+    group(false, "Display and scaling",
           {"max-fps", "vsync", "render-scale", "temporal-upscaler",
-           "frame-generation"});
-    group(false, "Scenery",
-          {"range", "max-complexity", "min-object-size", "scenery-lod"});
-    group(true, "Image quality",
-          {"anisotropy", "mipmaps", "supersampling", "edge-aa", "fsr1"});
-    group(true, "World and diagnostics",
-          {"shadows", "particle-limit", "motion-vectors"});
+           "frame-generation", "fsr1"});
+    group(true, "World detail",
+          {"range", "max-complexity", "scenery-lod", "shadows", "anisotropy"});
     break;
   case SettingsTab::Mirrors:
     group(false, "Mirror quality",
@@ -127,7 +134,7 @@ void SettingsPanel::select(SettingsTab index) {
     break;
   case SettingsTab::Traffic:
     group(false, "Vehicles and pedestrians",
-          {"cars", "buses", "trains", "parking", "walkers"});
+          {"cars", "buses", "parking", "walkers"});
     group(true, "Road behaviour",
           {"traffic-model", "traffic-interval", "seamless-traffic"});
     group(true, "Passenger arrivals", {"map-demand", "passenger-factor"});
@@ -158,7 +165,7 @@ void SettingsPanel::select(SettingsTab index) {
 
   const bool graphics = page == SettingsTab::Graphics;
   const float bottom = page == SettingsTab::General ? 318.f
-                       : graphics                   ? (expanded ? 302.f : 416.f)
+                       : graphics                   ? (expanded ? 221.f : 416.f)
                                                     : 458.f;
   const float heading = graphics && expanded ? 22.f : 26.f;
   float pitch = 43;
@@ -194,14 +201,23 @@ void SettingsPanel::select(SettingsTab index) {
       group(false, {},
             {"batch-opaque-scenery", "persistent-commands", "ordered-instances",
              "gpu-commands", "static-occlusion"});
+      group(false, "Texture and edge quality",
+            {"mipmaps", "supersampling", "edge-aa"});
       group(true, {},
             {"spatial-culling", "mirror-hierarchy", "tile-lookahead",
              "terrain-cache", "traffic-bounds"});
+      group(true, "Visibility and diagnostics",
+            {"min-object-size", "particle-limit", "motion-vectors"});
+      float top = bottom + 39;
       for (auto i = advanced_row + 1; i < rows.size(); ++i) {
-        rows[i].bounds.y =
-            bottom + 39 +
-            static_cast<float>((i - advanced_row - 1) % 5) * 23.5f;
-        rows[i].bounds.h = 22.5f;
+        auto &row = rows[i];
+        if (row.bounds.x != rows[i - 1].bounds.x)
+          top = bottom + 39;
+        if (!row.heading.empty())
+          top += 22;
+        row.bounds.y = top;
+        row.bounds.h = 21;
+        top += 22;
       }
     }
   }
@@ -255,6 +271,7 @@ void SettingsPanel::show(const MenuContext &s, SettingsTab initial) {
   expanded = false;
   select(initial);
   draft = Preferences::current(s.options);
+  manual_scale = draft.values.ui_scale ? draft.values.ui_scale : 100;
   apply_next(draft.values);
   try {
     files = installed_presets(s.content);
@@ -401,6 +418,16 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
     return;
   }
   if (k == Key::Confirm) {
+    if (page == SettingsTab::Interface &&
+        rows.at(static_cast<std::size_t>(selected)).field->name == "ui-scale") {
+      auto &scale = draft.values.ui_scale;
+      if (scale)
+        manual_scale = std::exchange(scale, 0);
+      else
+        scale = manual_scale;
+      status.clear();
+      return;
+    }
     if (page == SettingsTab::Controls) {
       controls_requested = true;
       return;
@@ -435,6 +462,9 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
       break;
     case Key::Left:
     case Key::Right:
+      if (page == SettingsTab::Interface && !draft.values.ui_scale &&
+          rows.at(static_cast<std::size_t>(selected)).field->name == "ui-scale")
+        draft.values.ui_scale = auto_scale;
       rows.at(static_cast<std::size_t>(selected))
           .field->change(draft.values, k == Key::Left ? -1 : 1);
       break;
@@ -597,7 +627,9 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
       return;
     }
     const auto &field = *rows[i].field;
-    if (toggle(field))
+    if (field.name == "ui-scale" && hit(auto_scale_button(row)))
+      action(s, Key::Confirm);
+    else if (toggle(field))
       action(s, Key::Right);
     else if (menu(field))
       open_choice();
@@ -617,6 +649,7 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     return;
   }
   dialog::Form form(f, width, height);
+  auto_scale = automatic_interface_scale(f.width, f.height);
   form.window("Settings");
   form.fill({20, 43, 920, 1}, theme::line);
   for (std::size_t i = 0; i < names.size(); ++i)
@@ -673,8 +706,9 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
                  17);
       form.label(row.x + 38, row.y + 8, "Advanced Graphics", 300, theme::text);
       form.label(row.x + 500, row.y + 8,
-                 expanded ? "Collapse" : "Show performance settings", 405,
-                 theme::accent, 14, dialog::Align::Right);
+                 expanded ? "Collapse"
+                          : "Performance, image quality and diagnostics",
+                 405, theme::accent, 14, dialog::Align::Right);
       continue;
     }
     const auto &field = *rows[i].field;
@@ -690,8 +724,14 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     if (active)
       form.fill({row.x, row.y, 3, row.h}, theme::accent);
     const auto inset = (row.h - 17) / 2;
-    form.label(row.x + 10, row.y + inset, std::string(field.label), 203);
-    const auto value = field.display(draft.values);
+    const bool scaling = field.name == "ui-scale";
+    const bool automatic = scaling && !draft.values.ui_scale;
+    if (scaling)
+      form.button(auto_scale_button(row), "Auto", automatic, true, 14);
+    form.label(row.x + 10, row.y + inset, std::string(field.label),
+               scaling ? 139 : 203);
+    const auto value = automatic ? std::to_string(auto_scale) + " %"
+                                 : field.display(draft.values);
     const auto color = changed ? theme::accent : theme::text;
     const float end = r.x + r.w - 6, mid = r.y + r.h / 2;
     if (toggle(field)) {
@@ -714,9 +754,9 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
                      1.7f * form.scale);
     } else {
       const auto track = track_bounds(r);
-      const float t =
-          static_cast<float>((field.get(draft.values) - field.minimum) /
-                             (field.maximum - field.minimum));
+      const float t = static_cast<float>(
+          ((automatic ? auto_scale : field.get(draft.values)) - field.minimum) /
+          (field.maximum - field.minimum));
       const float thumb = track.x + t * track.w;
       form.fill({track.x, mid - 2, track.w, 4}, theme::line);
       if (t > 0)
@@ -748,6 +788,40 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
                "keeps the current drive unchanged.",
                918, theme::muted);
   }
+  if (page == SettingsTab::Graphics && !expanded) {
+    const auto &o = draft.values;
+    const int scale = std::min(200, o.render_scale * (o.supersampling ? 2 : 1));
+    const auto resolution = [](int w, int h) {
+      return std::to_string(w) + " x " + std::to_string(h);
+    };
+    form.fill({20, 351, 920, 57}, theme::well);
+    form.label(32, 359,
+               "Window   " + resolution(f.width, f.height) +
+                   "      /      Spatial render size   " +
+                   resolution(f.width * scale / 100, f.height * scale / 100),
+               890, theme::text);
+    const bool native = o.hdr || o.bloom > 0 || o.auto_exposure > 0 ||
+                        o.taa > 0 || o.ao > 0 || o.gi > 0 || o.smaa ||
+                        o.motion_vectors;
+    std::string note = "Menus and instruments stay at window resolution.";
+    if (native && (o.temporal_upscaler || o.frame_generation || o.fsr1))
+      note = o.auto_exposure > 0
+                 ? "Turn off automatic exposure in Post FX and other native "
+                   "effects to use upscaling or frame generation."
+                 : "Native effects or motion diagnostics take priority over "
+                   "upscaling and frame generation.";
+    else if (o.temporal_upscaler)
+      note = "Temporal upscaling chooses its own input size. Spatial settings "
+             "are the fallback.";
+    else if (o.fsr1 && scale >= 100)
+      note = "AMD FSR 1 needs a spatial render size below 100%. Lower the "
+             "render scale or turn off supersampling.";
+    else if (o.fsr1 && o.edge_aa)
+      note = "AMD FSR 1 replaces spatial edge smoothing while upscaling.";
+    else if (o.supersampling)
+      note = "Supersampling doubles the selected scale, up to 200%.";
+    form.label(32, 382, note, 890, theme::muted, 14);
+  }
   const auto inspected = hovered.value_or(static_cast<std::size_t>(selected));
   form.fill({20, 469, 920, 43}, theme::well);
   if (!status.empty())
@@ -768,10 +842,11 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     form.label(32, 481, "Open the input editor to change or import controls.",
                893, theme::muted);
   else if (page == SettingsTab::Graphics && inspected == advanced_row)
-    form.label(32, 481,
-               "Enter    Expand or collapse rendering, streaming and traffic "
-               "performance settings.",
-               893, theme::muted);
+    form.label(
+        32, 481,
+        "Enter    Expand or collapse additional image quality, diagnostics and "
+        "performance settings.",
+        893, theme::muted);
   else {
     const auto &field = *rows.at(inspected).field;
     form.label(32, 474, std::string(field.hint), 895, theme::text, 14);
@@ -784,6 +859,9 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
                895, theme::muted, 13);
   }
   form.button(defaults, "Home    Defaults");
+  const bool scale_selected =
+      page == SettingsTab::Interface &&
+      rows.at(static_cast<std::size_t>(selected)).field->name == "ui-scale";
   const bool enter_opens =
       page == SettingsTab::Controls ||
       (page != SettingsTab::Network && !rows.empty() &&
@@ -793,15 +871,16 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
       choice ? "Up / Down    Browse      Enter    Choose"
       : page == SettingsTab::Controls
           ? "Tab    Page      Enter    Edit controls"
+      : scale_selected ? "Left / Right    Adjust      Enter    Toggle Auto"
       : enter_opens
           ? "Tab    Page      ↑ ↓    Select      Enter    Open / close"
           : "Tab    Page       ↑ ↓    Select       ← →    Adjust";
   form.label(185, 538, hint, 435, theme::muted, 14);
   form.button(cancel, choice ? "Esc    Back" : "Esc    Cancel");
   form.button(ok,
-              choice        ? "Enter    Choose"
-              : enter_opens ? "Apply settings"
-                            : "Enter    Apply",
+              choice                          ? "Enter    Choose"
+              : enter_opens || scale_selected ? "Apply settings"
+                                              : "Enter    Apply",
               true);
   if (choice) {
     const auto &field = *rows.at(static_cast<std::size_t>(selected)).field;

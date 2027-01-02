@@ -109,9 +109,46 @@ struct Vehicle {
   float length() const { return front - back; }
 };
 
+// Choose once per scheduled departure, independent of streaming and scan order.
+unsigned car_count(unsigned seed, unsigned departure, bool paired) {
+  unsigned x = seed + 0x9e3779b9u * (departure + 1);
+  x = (x ^ (x >> 16)) * 0x7feb352du;
+  x = (x ^ (x >> 15)) * 0x846ca68bu;
+  x ^= x >> 16;
+  return 4 + (paired ? 2 * (x % 7) : x % 13);
+}
+
 struct Formation {
   std::vector<Vehicle> cars;
   float length{};
+
+  // Keep linked pairs (including shared bogies and gangways) together.
+  bool paired = true;
+
+  Formation sized(unsigned count) const {
+    if (!count || count == cars.size())
+      return *this;
+    Formation result;
+    const Index stride = paired ? 2 : 1;
+    const Index units = cars.size() / stride;
+    const Index target = count / stride;
+    result.cars.reserve(count);
+    // Keep both ends of the authored train. Cycle intermediate coaches,
+    // or repeat the complete stock pattern for one- and two-unit sets.
+    for (Index i = 0; i < target; ++i) {
+      Index member = i % units;
+      if (i + 1 == target)
+        member = units - 1;
+      else if (i && units > 2)
+        member = 1 + (i - 1) % (units - 2);
+      for (Index j = 0; j < stride; ++j) {
+        const auto &car = cars[member * stride + j];
+        result.cars.push_back(car);
+        result.length += car.length();
+      }
+    }
+    return result;
+  }
 };
 
 // Some authored units describe two coaches, a joint and four bogies as a
@@ -257,6 +294,7 @@ struct Stock {
       for (auto &car : unit)
         car.reversed = !car.reversed;
     }
+    train.paired &= unit.size() == 2;
     for (const auto &car : unit) {
       train.length += car.length();
       if (train.cars.size() >= 128 || !(train.length <= 2000))
@@ -554,7 +592,7 @@ void publish(const Candidate &candidate, ScheduledTrain &train,
 } // namespace
 
 struct RailTimetable::Data {
-  using PlanKey = std::tuple<std::string, Index, std::string, Index>;
+  using PlanKey = std::tuple<std::string, Index, std::string, Index, unsigned>;
   std::map<std::string, RailLine> tracks;
   std::map<PlanKey, Plan> plans;
   std::vector<Departure> runs;
@@ -600,6 +638,7 @@ struct RailTimetable::Data {
         }
       }
     Geometry geometry{scene, {}};
+    unsigned departure = 0;
     for (const auto &line : catalog.lines)
       for (Index t = 0; t < line.tours.size(); ++t) {
         const auto &tour = line.tours[t];
@@ -618,7 +657,12 @@ struct RailTimetable::Data {
           const auto &trip = tour.trips[i];
           if (!trip.available)
             continue;
-          const auto key = PlanKey{trip.name, trip.profile, tour.group, t};
+          const unsigned count =
+              options.authored_train_lengths
+                  ? 0
+                  : car_count(options.seed, departure++, formation->paired);
+          const auto key =
+              PlanKey{trip.name, trip.profile, tour.group, t, count};
           auto [pos, fresh] = plans.try_emplace(key);
           auto &plan = pos->second;
           if (fresh)
@@ -635,10 +679,22 @@ struct RailTimetable::Data {
                 const auto &marker = info.markers[j];
                 geometry.locate(at->second, stop, marker.id, marker.tile);
               }
-              plan.motion = RailMotion::plan(at->second, formation->length,
+              auto stock_count = count;
+              plan.formation = formation->sized(stock_count);
+              // Short tracks must fit the whole train on each reversal.
+              while (stock_count > 4 &&
+                     (plan.formation.length > 2000 ||
+                      std::ranges::any_of(at->second.sections,
+                                          [&](const auto &section) {
+                                            return section.length() <=
+                                                   plan.formation.length + 1;
+                                          }))) {
+                stock_count -= formation->paired ? 2u : 1u;
+                plan.formation = formation->sized(stock_count);
+              }
+              plan.motion = RailMotion::plan(at->second, plan.formation.length,
                                              info.duration, info.calls);
               plan.track = &at->second;
-              plan.formation = *formation;
               plan.reversed = info.reversed;
             } catch (const std::exception &e) {
               report(trip.name + " rail service, " + e.what());

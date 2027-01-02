@@ -15,7 +15,7 @@
 namespace openbus::app {
 namespace {
 constexpr std::string_view journal_prefix = "OMSI_NATIVE_JOURNEY ";
-constexpr int latest_version = 16;
+constexpr int latest_version = 17;
 
 // Previews, replacement guards and replay share the exact header grammar.
 int journal_version(std::string_view header) {
@@ -219,6 +219,7 @@ void prepare_resume(Options &o) {
   require(within(o.time, 0, 86400) && within(o.temperature, -60, 65) &&
           within(o.cloud, 0, 1) && within(o.rain, 0, 1) &&
           within(o.range, 80, 1200) && within(o.parking, 0, 1));
+  o.authored_train_lengths = state->format < 17;
   o.trains = 0;
   o.traffic_interval = 1;
   o.player_script_hz = 50;
@@ -752,14 +753,15 @@ void Journey::save(const fs::path &path) const {
   const bool ride = o.tyre_response || o.suspension_response ||
                     o.passenger_balance || o.junction_grades ||
                     o.auto_clearance;
-  const int format = ride                       ? 16
-                     : o.auto_lights            ? 15
-                     : assists                  ? 14
-                     : o.seamless_traffic       ? 13
-                     : o.adaptive_traffic       ? 12
-                     : o.player_script_hz == 60 ? 11
-                     : o.player_script_hz == 25 ? 10
-                                                : 9;
+  const int format = o.trains && !o.authored_train_lengths ? 17
+                     : ride                                ? 16
+                     : o.auto_lights                       ? 15
+                     : assists                             ? 14
+                     : o.seamless_traffic                  ? 13
+                     : o.adaptive_traffic                  ? 12
+                     : o.player_script_hz == 60            ? 11
+                     : o.player_script_hz == 25            ? 10
+                                                           : 9;
   out << journal_prefix << format << '\n'
       << fields(sim.frame, automatic) << '\n'
       << fields(date_string(o.date), o.season) << '\n'
@@ -791,7 +793,7 @@ void Journey::save(const fs::path &path) const {
   else if (o.player_script_hz == 25)
     out << " 2";
   out << '\n';
-  if (ride)
+  if (format >= 16)
     out << fields(o.auto_lights, o.tyre_response, o.suspension_response,
                   o.passenger_balance, o.junction_grades, o.auto_clearance)
         << '\n';

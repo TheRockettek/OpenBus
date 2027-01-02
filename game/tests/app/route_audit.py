@@ -58,8 +58,8 @@ def exercise(directory):
             and flat["wheel_samples"] == flat["terrain_samples"] == 48
             and flat["end_reason"] == "frame_limit" and not flat["visits"]
             and flat["road_samples"] == flat["edge_samples"] == 0
-            and not flat["tyre_response"] and not flat["suspension_response"] and not flat["passenger_balance"]
-            and not flat["junction_grades"] and not flat["auto_clearance"] and not flat["body_checks"]
+            and flat["tyre_response"] == flat["suspension_response"] == flat["passenger_balance"] == 100
+            and flat["junction_grades"] and not flat["auto_clearance"] and not flat["body_checks"]
             and flat["bus"] == "Vehicles/test.bus" and flat["map"] == "Test"
             and not flat["events"] and not flat["guide_issues"], flat)
     run("--route-audit", audit, "--tyre-response", "40", "--suspension-response", "75",

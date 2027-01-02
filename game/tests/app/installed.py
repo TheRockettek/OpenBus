@@ -144,7 +144,7 @@ def test(game, build, out, desktop, berlin):
     for preset_name in choices:
         values=run("--inspect-settings", "--preset", preset_name, "--volume", .375, "--no-traffic")
         require(all(v in values for v in ("volume=0.375 (command line)", "cars=0 (command line)",
-                                          "buses=0 (command line)", "trains=0 (command line)")),
+                                          "buses=0 (command line)")),
                 "preset override precedence")
     portable = out/"tuning.omsp"
     clone = out/"copied.omsp"
@@ -339,7 +339,7 @@ def test(game, build, out, desktop, berlin):
                             "--time", "04:05:55", "--schedule", "none", "--buses", 0, "--trains", 4,
                             "--camera", "map"),
                         scheduled_buses=0, unhandled=0)
-        require(int(metro["rail_models"]) >= 8 and int(metro["scheduled_trains"]) > 0, "Berlin morning U1")
+        require(int(metro["rail_models"]) >= 4 and int(metro["scheduled_trains"]) > 0, "Berlin morning U1")
     cpu = metrics(run("--inspect-frame", "--size", "800x480", "--camera", "cab"),
                   frame_check="passed", mirrors=1, ticks=1)
     require(int(cpu["contact_shadows"]) >= 5 and int(cpu["retarder_levels"]) == 1, "D92 contacts and retarder")
@@ -571,9 +571,19 @@ def test(game, build, out, desktop, berlin):
                 "manual gearbox direction")
         require(float(updates[192]["clutch"]) > .8 and float(updates[292]["clutch"]) < .01, "clutch travel")
     for label, args, cut, end in journals:
+        if label in ("demo", "script60", "adaptive", "seamless-manual", "seamless-auto"):
+            args = ["--trains", 0, "--tyre-response", 0, "--suspension-response", 0,
+                    "--passenger-balance", 0, "--no-junction-grades", "--no-auto-indicators",
+                    "--traffic-model", "vanilla", "--no-seamless-traffic", *args]
+        elif label in ("junction", "clearance"):
+            args = ["--tyre-response", 0, "--suspension-response", 0, "--passenger-balance", 0, *args]
+        elif label == "response":
+            args = ["--trains", 0, *args]
         first, restored, direct = (out / f"{label}-{n}.omsi" for n in range(3))
         run("--headless", *args, "--frames", cut, "--save", first)
         report = metrics(run("--headless", "--resume", first), ticks=cut)
+        if label == "rail":
+            require(first.read_bytes().startswith(b"OMSI_NATIVE_JOURNEY 17"), "seeded train journal")
         if label == "response":
             require((report["tyre_response"], report["suspension_response"],
                      report["passenger_balance"]) == ("75", "85", "100")

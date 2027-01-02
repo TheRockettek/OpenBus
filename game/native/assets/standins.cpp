@@ -1,8 +1,8 @@
-#include "platform/platform.hpp"
 #include "standins.hpp"
 #include "detail.hpp"
 #include "geometry.hpp"
 #include "masonry.hpp"
+#include "platform/platform.hpp"
 
 #include <numbers>
 

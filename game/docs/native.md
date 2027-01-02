@@ -368,7 +368,7 @@ The [sky and lighting guide](sky.md) describes local time, map coordinates, the 
 
 The standard overlay shows the line, destination, next platform and approximate distance. With an active timetable the route panel shows how early or late you are relative to the next scheduled arrival. The clock panel includes temperature, map, passenger count and automatic driver status. With mirror avoidance enabled, both panels move inward to keep cab mirrors visible where space permits. They return to the corners when you look away. The speed panel reports absolute speed in km/h, gear or parking state, engine speed and door or camera status.
 
-Use **Aids** in the Left Alt command grid or `--route-markers` to display the map's authored directional route arrows and their labels within the scenery range. This can be enabled independently of the F8 display.
+Use **Aids** in the Left Alt command grid or `--no-route-markers` to hide the map's authored directional route arrows and their labels within the scenery range. This can be enabled independently of the F8 display.
 
 The minimap follows your heading and places your bus below centre to show more road ahead. Warmer, wider roads indicate higher speed tiers. The blue line and stop markers follow the current trip. If you schedule multiple trips, the selection map previews the first one. Both driving views switch to the next trip when it starts.
 
@@ -418,11 +418,11 @@ The pause menu also lets you resume, start a new journey, save, open Settings, e
 | `--temperature` | −60 to 65 °C, default 18. Overrides the preset temperature and lets precipitation type follow the freezing point. |
 | `--weather` | Installed `.owt` file. Includes visibility, lightness, wind, ground wetness, precipitation and existing snow. Explicit cloud, rain and temperature values take priority. |
 | `--cloud`, `--rain` | Each in [0,1], defaults 0.39 and 0. Rain raises effective cloud cover and fog. |
-| `--cars`, `--walkers` | Moving traffic targets from 0 to 500, defaults 16 and 24. Fulfilment depends on available paths. |
+| `--cars`, `--walkers` | Moving traffic targets from 0 to 500, defaults 100 and 24. Fulfilment depends on available paths. |
 | `--trains` | Background scheduled rail cap, 0 to 16 formations, default 4. Independent of the bus limit. |
 | `--traffic-interval` | Civilian road traffic update interval in 20 ms host ticks. Default 1 (50 Hz), optional 2 (25 Hz). |
-| `--traffic-model` | Choose `vanilla` (default) or `adaptive` for civilian [car following](world.md). This is independent of the update interval. |
-| `--buses` | Background scheduled bus cap, 0 to 100, default 8. It cannot create a service where no departure is active. |
+| `--traffic-model` | Choose `vanilla` or `adaptive` (default) for civilian [car following](world.md). This is independent of the update interval. |
+| `--buses` | Background scheduled bus cap, 0 to 100, default 20. It cannot create a service where no departure is active. |
 | `--collisions` | Enable manual-driving contact sweeps against eligible scenery, parked bodies and traffic. Off by default. AUTO bypasses player-body contacts until manual takeover. See [collisions](collision.md). |
 | `--parking` | Occupied parking marker fraction from 0 to 1, default 0.65. Independent of moving traffic. |
 | `--no-traffic` | Sets the four moving traffic targets to zero. Passenger exchange and parked cars have their own settings. Later explicit traffic counts take precedence. |

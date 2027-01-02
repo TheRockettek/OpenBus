@@ -1,6 +1,6 @@
-#include "platform/platform.hpp"
 #include "detail.hpp"
 #include "masonry.hpp"
+#include "platform/platform.hpp"
 
 #include <charconv>
 #include <numbers>
@@ -18,13 +18,15 @@ Season calendar(const fs::path &file, int day) {
   std::string line;
   const auto value = [&]() {
     if (!std::getline(input, line))
-      throw std::runtime_error(platform::utf8(file) + ": truncated [addseason]");
+      throw std::runtime_error(platform::utf8(file) +
+                               ": truncated [addseason]");
     const auto s = detail::trim(line);
     int v = 0;
     const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
     if (ec != std::errc{} ||
         (end != s.data() + s.size() && *end != ' ' && *end != '\t'))
-      throw std::runtime_error(platform::utf8(file) + ": invalid [addseason] value");
+      throw std::runtime_error(platform::utf8(file) +
+                               ": invalid [addseason] value");
     return v;
   };
   // TMap.GetSeason uses [start,end). A later overlapping record wins.
@@ -36,7 +38,8 @@ Season calendar(const fs::path &file, int day) {
     const int id = value(), begin = value(), end = value();
     if (id < 0 || id > 5 || begin < 0 || end < 0 || begin > 65535 ||
         end > 65535)
-      throw std::runtime_error(platform::utf8(file) + ": invalid [addseason] range");
+      throw std::runtime_error(platform::utf8(file) +
+                               ": invalid [addseason] range");
     if (begin <= day && day < end)
       result = static_cast<Season>(id);
   }

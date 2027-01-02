@@ -135,9 +135,6 @@ constexpr Preference fields[] = {
      "Introduce new cars away from your bus at cruising speed with space to "
      "merge.",
      simulation, &O::seamless_traffic, 0, 1, 1},
-    {"trains", "Train formations",
-     "Maximum number of active scheduled formations, including freight.",
-     simulation, &O::trains, 0, 16, 1},
     {"parking", "Parked cars",
      "Share of eligible parking positions that should have a vehicle.",
      simulation, &O::parking, 0, 1, .05},
@@ -415,8 +412,9 @@ constexpr Preference fields[] = {
      "Move overlay items in from the top and bottom edges of the window.",
      display, &O::hud_padding_y, 0, 2160, 8},
     {"ui-scale", "Interface scale",
-     "Adjust menu and HUD size within the available screen area.", display,
-     &O::ui_scale, 75, 150, 5},
+     "Auto adjusts menus and the HUD as the window changes. Drag to set 50 to "
+     "150% or use arrows for 1% steps.",
+     display, &O::ui_scale, 50, 150, 1},
     {"player-driver", "Show player driver",
      "Show the driver of your bus outside the cab.", display, &O::player_driver,
      0, 1, 1},
@@ -466,7 +464,9 @@ double Preference::get(const Options &o) const {
                     member);
 }
 void Preference::set(Options &o, double value) const {
-  if (!std::isfinite(value) || value < minimum || value > maximum ||
+  if (!std::isfinite(value) ||
+      (value < minimum && !(name == "ui-scale" && value == 0)) ||
+      value > maximum ||
       (!std::holds_alternative<float Options::*>(member) &&
        value != std::trunc(value)) ||
       (name == "max-fps" && value > 0 && value < 5) ||
@@ -493,14 +493,15 @@ bool Preference::explicit_value(const Options &o) const {
            o.specified.contains("--no-fsr3") ||
            o.specified.contains("--xess") || o.specified.contains("--no-xess");
   if (o.specified.contains("--no-traffic") &&
-      (name == "cars" || name == "walkers" || name == "buses" ||
-       name == "trains"))
+      (name == "cars" || name == "walkers" || name == "buses"))
     return true;
   return o.specified.contains("--" + std::string(name)) ||
          o.specified.contains("--no-" + std::string(name));
 }
 void Preference::change(Options &o, int direction) const {
   double next = get(o);
+  if (name == "ui-scale" && next == 0)
+    next = 100;
   if (std::holds_alternative<bool Options::*>(member))
     next = next == 0 ? 1 : 0;
   else if (name == "anisotropy")
@@ -582,6 +583,8 @@ std::string Preference::display(const Options &o) const {
   }
   if (name == "ai-script-near" || name == "scenery-script-near")
     return get(o) == 0 ? "Off" : std::to_string(std::lround(get(o))) + " m";
+  if (name == "ui-scale" && !o.ui_scale)
+    return "Auto";
   if (name == "render-scale" || name == "ui-scale")
     return std::to_string(std::lround(get(o))) + " %";
   if (name == "anisotropy")
@@ -690,10 +693,7 @@ std::string Preferences::encode() const {
       << "player-name " << std::quoted(values.player_name) << '\n';
   for (const auto &f : fields) {
     const auto value = f.get(values);
-    // Older readers reject unknown names. An absent response is Vanilla.
-    if ((f.driving_response() || f.name == "junction-grades" ||
-         f.name == "auto-clearance") &&
-        value == 0)
+    if (f.name == "auto-clearance" && value == 0)
       continue;
     out << f.name << ' ' << value << '\n';
   }
@@ -801,6 +801,13 @@ Preferences Preferences::read(const fs::path &path) {
     if (!(in >> value) || in >> extra || !seen.insert(name).second)
       throw std::invalid_argument(
           "settings require one unique name and value per line");
+    // Validate retired profile rows without overriding the CLI train cap.
+    if (name == "trains") {
+      const auto limit = number(value);
+      if (!(limit >= 0 && limit <= 16 && limit == std::floor(limit)))
+        throw std::invalid_argument("invalid legacy train limit");
+      continue;
+    }
     field(name).set(result.values, number(value));
   }
   if (expected >= 0 &&

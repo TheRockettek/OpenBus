@@ -68,16 +68,16 @@ struct Options {
     fs::path controls,check_controls;
     fs::path preset,settings_file,export_settings;
     bool list_presets=false,inspect_settings=false;
-    int max_fps=0,mirror_size=256,mirror_interval=2,mirror_fps=60,particle_limit=2048;
+    int max_fps=0,mirror_size=512,mirror_interval=2,mirror_fps=60,particle_limit=2048;
     float min_object_size=0, min_mirror_object_size=0;
     int max_complexity=5, mirror_min_pixels=2;
-    int mirror_range=0;
+    int mirror_range=500;
     bool dynamic_mirrors=true,stagger_mirrors=true,mipmaps=true;
     HudLayout hud = standard_hud();
     int hud_padding_x=32, hud_padding_y=32;
     bool hud_avoid_mirrors=true, hud_editor=false, hud_preview=false;
-    int anisotropy=8, render_scale=100, ui_scale=100;
-    int camera_transition_ms=0, free_camera_speed=9;
+    int anisotropy=8, render_scale=100, ui_scale=0; // 0 selects automatic interface sizing
+    int camera_transition_ms=300, free_camera_speed=9;
     bool player_driver=true;
     bool supersampling=false, edge_aa=false, fsr1=false, motion_vectors=false;
     int temporal_upscaler=0, frame_generation=0;
@@ -88,39 +88,39 @@ struct Options {
     bool cascades=false;
     float cascade_extent=24;
     float taa=0, ao=0, ao_radius=1.5f, screen_wetness=0, reflection_range=18;
-    float gi=0, gi_radius=3, auto_exposure=0, exposure_speed=1.5f;
+    float gi=0, gi_radius=3, auto_exposure=1, exposure_speed=1.5f;
     bool smaa=false;
     float smaa_threshold=.1f;
     int smaa_steps=16;
     float panini=0, panini_squeeze=.5f;
-    int scenery_lod=0;
+    int scenery_lod=2;
     render::GraphicsEffects graphics_effects() const {
         return {hdr, exposure, bloom, bloom_threshold, bloom_radius,
                 wetness, scattering, height_fog, fog_height, snow_effect, snow_size, cascades, cascade_extent,
                 taa, ao, ao_radius, screen_wetness, reflection_range,
                 gi, gi_radius, auto_exposure, exposure_speed, smaa, smaa_threshold, smaa_steps, panini, panini_squeeze, scenery_lod};
     }
-    bool batch_opaque_scenery=false;
+    bool batch_opaque_scenery=true;
     bool static_occlusion=false;
     bool persistent_commands=true;
-    bool spatial_culling=false;
-    bool ordered_instances=false;
+    bool spatial_culling=true;
+    bool ordered_instances=true;
     bool mirror_hierarchy=true;
-    bool gpu_commands=false;
-    bool tile_lookahead=false;
-    bool terrain_cache=false;
-    bool traffic_bounds=false;
+    bool gpu_commands=true;
+    bool tile_lookahead=true;
+    bool terrain_cache=true;
+    bool traffic_bounds=true;
 
     bool scenery_audio=true,traffic_audio=true,sound_doppler=true;
     unsigned ai_script_interval=5,scenery_script_interval=5;
     float ai_script_near=0,scenery_script_near=0;
     unsigned player_script_hz=60; // fixed for the lifetime of a journey
-    unsigned tyre_response=0, suspension_response=0, passenger_balance=0;
-    bool junction_grades=false, auto_clearance=false;
-    bool auto_start_bus=false, minimap_3d=false, minimap_buildings=false, baked_minimap=false;
+    unsigned tyre_response=100, suspension_response=100, passenger_balance=100;
+    bool junction_grades=true, auto_clearance=false;
+    bool auto_start_bus=false, minimap_3d=true, minimap_buildings=false, baked_minimap=false;
     int map_theme=0;
     int speed_units=0; // 0 auto, 1 mph, 2 km/h
-    bool auto_metar=false, auto_lights=false, auto_indicators=false, auto_heating=false, auto_interior_lights=false, auto_doors=false;
+    bool auto_metar=false, auto_lights=false, auto_indicators=true, auto_heating=false, auto_interior_lights=false, auto_doors=false;
     fs::path project_file;
     std::shared_ptr<const editor::Project> project;
     fs::path timetable_project;
@@ -179,13 +179,14 @@ struct Options {
     SettingsTab settings_tab=SettingsTab::Graphics;
     SetupPage setup_page=SetupPage::Service;
     float time=43200,temperature=18,cloud=.39f,rain=0,range=1000,volume=.7f,parking=.65f;
-    unsigned seed=1,cars=16,walkers=24,buses=8,trains=4,traffic_interval=1;
-    bool adaptive_traffic=false, seamless_traffic=false;
+    unsigned seed=1,cars=100,walkers=24,buses=20,trains=4,traffic_interval=1;
+    bool authored_train_lengths=false; // Replay journeys through version 16.
+    bool adaptive_traffic=true, seamless_traffic=true;
     int frames=0;
     std::size_t coupling=0;
     BenchmarkOptions benchmark;
     bool headless=false,hidden=false,vsync=true,audio=true,shadows=true,mirrors=true,ui=true,fullscreen=false;
-    bool mouse_drive=false,start_screen=false,driving_aids=true,route_markers=false;
+    bool mouse_drive=false,start_screen=false,driving_aids=true,route_markers=true;
     bool demo=false,autodrive=false,list=false,list_liveries=false,help=false,cold=false,menu=false,diagnostics=false,frame_chart=false,verbose=false,standins=true;
     bool list_maps=false,list_buses=false,list_lines=false,match_trip=false;
     bool explicit_time=false,explicit_trip=false,explicit_frames=false,verify_trip=false;
