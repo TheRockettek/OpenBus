@@ -29,7 +29,7 @@ jobs:
       - name: Install dependencies
         working-directory: .
         run: pacman -Syu --noconfirm --needed git gcc cmake ninja pkgconf sdl3 sdl3_ttf glslang vulkan-icd-loader vulkan-swrast libx11 libxcb wayland fontconfig libpng libjpeg-turbo python python-pillow noto-fonts
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run isolated mutation campaign
         env:
           MUTATION_SUITE: ${{ inputs.suite }}
