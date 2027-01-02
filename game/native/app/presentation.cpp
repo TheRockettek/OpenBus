@@ -1514,8 +1514,8 @@ void Presentation::player(render::Frame &f, float dt, float fraction,
   }
   if (sim.cabin && (!people.empty() || !drivers.empty())) {
     const auto &layout = sim.cabin->layout();
-    const bool show_driver = photo.previous ? photo.player_driver != 0
-                                            : sim.options.player_driver;
+    const bool show_driver =
+        photo.previous ? photo.player_driver != 0 : sim.options.player_driver;
     if (show_driver && cameras.view != View::Cab && !layout.drivers.empty()) {
       render::LayerScope seated(f, render::Layer::Drivers, 0,
                                 render::Layer::Player);

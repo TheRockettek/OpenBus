@@ -1002,13 +1002,19 @@ void launch_map_editor(const Content &content, Setup &chooser) {
   }
   const auto executable = std::string(base) + OPENBUS_EDITOR_NAME;
   const auto root = platform::utf8(content.root());
-  const char *args[]{executable.c_str(), "--game-dir", root.c_str(), "--map",
-                     chooser.selected_map().c_str(), nullptr};
+  const char *args[]{executable.c_str(),
+                     "--game-dir",
+                     root.c_str(),
+                     "--map",
+                     chooser.selected_map().c_str(),
+                     nullptr};
   const auto properties = SDL_CreateProperties();
   SDL_Process *process = nullptr;
   if (properties &&
-      SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args) &&
-      SDL_SetBooleanProperty(properties, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true))
+      SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER,
+                             args) &&
+      SDL_SetBooleanProperty(properties,
+                             SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true))
     process = SDL_CreateProcessWithProperties(properties);
   if (process)
     SDL_DestroyProcess(process);
@@ -1507,7 +1513,10 @@ int desktop(Options options) {
         if ((ride->ui.atmosphere.open() && ride->ui.atmosphere.loading()) ||
             (ride->chooser && (ride->chooser->audit_pending() ||
                                ride->chooser->preview_pending()))) {
-          if (SDL_WaitEventTimeout(&event, ride->chooser && ride->chooser->preview_animating() ? 12 : 100))
+          if (SDL_WaitEventTimeout(
+                  &event, ride->chooser && ride->chooser->preview_animating()
+                              ? 12
+                              : 100))
             dispatch(event);
           redraw = true;
         } else {

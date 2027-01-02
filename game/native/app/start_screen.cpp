@@ -19,7 +19,8 @@ constexpr float list_step = 32;
 constexpr Rect map_box{530, 116, 438, 40}, driver_box{116, 116, 352, 40};
 constexpr Rect map_list{530, 156, 438, map_rows * list_step},
     saved_list{530, 216, 438, situation_rows * list_step};
-constexpr Rect audit_button{530, 168, 215, 36}, editor_button{753, 168, 215, 36};
+constexpr Rect audit_button{530, 168, 215, 36},
+    editor_button{753, 168, 215, 36};
 constexpr Rect audit_close{790, 696, 178, 44}, audit_prev{32, 696, 130, 44},
     audit_next{170, 696, 130, 44};
 constexpr Index audit_rows = 20;
@@ -609,7 +610,8 @@ void StartScreen::draw(render::Frame &frame, const Options &settings,
              hot(Control::Map, map_box) || drop == Drop::Map);
   form.button(audit_button, "Check map assets",
               hot(Control::Audit, audit_button));
-  form.button(editor_button, "Map editor", hot(Control::MapEditor, editor_button));
+  form.button(editor_button, "Map editor",
+              hot(Control::MapEditor, editor_button));
   if (choice == Mode::Situation) {
     form.fill(saved_list, theme::well);
     const auto start = first(selected, on_map.size(), situation_rows);

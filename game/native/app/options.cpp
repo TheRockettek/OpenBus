@@ -683,9 +683,14 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.auto_interior_lights = k == "--auto-interior-lights";
     else if (k == "--map-theme") {
       const auto theme = key(next());
-      if (theme != "light" && theme != "dark" && theme != "oled" && theme != "ui")
-        throw std::invalid_argument("map theme must be light, dark, oled or ui");
-      o.map_theme = theme == "light" ? 0 : theme == "dark" ? 1 : theme == "oled" ? 2 : 3;
+      if (theme != "light" && theme != "dark" && theme != "oled" &&
+          theme != "ui")
+        throw std::invalid_argument(
+            "map theme must be light, dark, oled or ui");
+      o.map_theme = theme == "light"  ? 0
+                    : theme == "dark" ? 1
+                    : theme == "oled" ? 2
+                                      : 3;
     } else if (k == "--speed-units") {
       const auto unit = key(next());
       if (unit != "auto" && unit != "mph" && unit != "km/h" && unit != "kmh")

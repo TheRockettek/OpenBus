@@ -1,8 +1,8 @@
 #include "setup.hpp"
-#include "map_theme.hpp"
 #include "canvas.hpp"
 #include "daytime.hpp"
 #include "editor/project.hpp"
+#include "map_theme.hpp"
 #include "platform/platform.hpp"
 #include "preferences.hpp"
 #include "route.hpp"
@@ -259,8 +259,8 @@ struct Setup::Data {
       return;
     if (preview_selection) {
       advance(now);
-      transition.emplace(Transition{now, preview_center, {}, preview_span, 0,
-                                    std::move(preview_route)});
+      transition.emplace(Transition{
+          now, preview_center, {}, preview_span, 0, std::move(preview_route)});
     }
     preview_selection = selection;
     preview_route = {};
@@ -1561,9 +1561,9 @@ bool Setup::home() const { return data->home; }
 void Setup::wheel(int offset) {
   if (data->dropdown) {
     auto &list = *data->dropdown;
-    list.first_visible = static_cast<Index>(std::clamp(
-        static_cast<int>(list.first_visible) + offset, 0,
-        static_cast<int>(list.count - list.visible)));
+    list.first_visible = static_cast<Index>(
+        std::clamp(static_cast<int>(list.first_visible) + offset, 0,
+                   static_cast<int>(list.count - list.visible)));
     list.move(offset);
   } else if (home() && !data->daytime)
     data->start->scroll(offset, data->feedback);

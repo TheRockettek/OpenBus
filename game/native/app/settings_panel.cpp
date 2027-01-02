@@ -34,7 +34,7 @@ bool menu(const Preference &f) {
                              "traffic-interval",   "mirror-interval",
                              "ai-script-interval", "scenery-script-interval",
                              "anisotropy",         "mirror-size",
-                             "max-complexity", "map-theme"};
+                             "max-complexity",     "map-theme"};
   return std::ranges::find(modes, f.name) != modes.end();
 }
 Rect tab(std::size_t index) {
@@ -93,9 +93,9 @@ void SettingsPanel::select(SettingsTab index) {
     group(false, "Overlay and units",
           {"ui-scale", "driving-aids", "speed-units", "hud-avoid-mirrors",
            "hud-padding-x", "hud-padding-y"});
-    group(
-        true, "Navigation",
-        {"map-theme", "minimap-3d", "minimap-buildings", "baked-minimap", "route-markers"});
+    group(true, "Navigation",
+          {"map-theme", "minimap-3d", "minimap-buildings", "baked-minimap",
+           "route-markers"});
     group(true, "Camera",
           {"player-driver", "camera-transition", "free-camera-speed", "panini",
            "panini-squeeze"});

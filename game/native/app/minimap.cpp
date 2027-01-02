@@ -1,6 +1,6 @@
 #include "minimap.hpp"
-#include "map_theme.hpp"
 #include "canvas.hpp"
+#include "map_theme.hpp"
 #include "presentation.hpp"
 
 #include <cmath>
@@ -184,8 +184,8 @@ std::shared_ptr<Minimap::Tile> Minimap::make_tile(Point3 center,
   if (prepare_next) {
     // The worker owns its stroke list, independent of the live landscape.
     try {
-      result->pending =
-          std::async(std::launch::async, Tile::bake, result->strokes, palette.ground);
+      result->pending = std::async(std::launch::async, Tile::bake,
+                                   result->strokes, palette.ground);
     } catch (const std::system_error &) {
       // A host without spare workers can bake the tile on demand.
     }
@@ -650,7 +650,7 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
   c.box(left, height - 34, width - left - 8, 25, ground, 4);
   c.text(left + 5, height - 28, 11, bar == 37 ? "50 m" : "100 m",
          rgb(palette.scale));
-  c.line(width - 19 - bar, height - 20, width - 19, height - 20, rgb(palette.scale),
-         1.5f);
+  c.line(width - 19 - bar, height - 20, width - 19, height - 20,
+         rgb(palette.scale), 1.5f);
 }
 } // namespace openbus::app

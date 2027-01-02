@@ -202,7 +202,8 @@ constexpr Preference fields[] = {
      "Turn off to keep only the minimap markers.", display, &O::remote_buses, 0,
      1, 1},
     {"map-theme", "Map theme",
-     "Set colours for both maps. OLED uses black ground. OpenBus matches the menu.",
+     "Set colours for both maps. OLED uses black ground. OpenBus matches the "
+     "menu.",
      display, &O::map_theme, 0, 3, 1},
     {"minimap-3d", "Perspective minimap",
      "Tilt the map towards the horizon to see more road ahead. Turn off for a "
