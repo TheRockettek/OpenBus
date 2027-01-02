@@ -136,6 +136,9 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 
 ## Verification
 
+- Check lane picking and turn toggles on generated crossings, report navigation, per-direction closures, speed and priority, undo, automatic reset, replay, seam repair, graph rebuilds and the bake guard. Exercise drawing a turn over a deck, unsupported and duplicate rejection, single-step undo and connectivity in the baked copy.
+- Exercise endpoint elevation and curvature previews, cancellation, generated T and four-way traffic connectivity, shared-edge levelling, duplicate preview and reversible scenery hides. Verify project reload, export and source preservation.
+- Check road placement and reshape, lane snapping, explicit join rejection, undo, OBMap reload, source preservation and the traffic graph after baking into a disposable map folder.
 - Exercise Unicode scenery search, preview, selection, journal reload and texture search. Check recursive folders, both scrollbars, usage counts after project edits and road prop replay without paths or collision. Verify adjacent geometry is translated and only becomes selectable on its own tile. Cover Ctrl-click previews, negative and diagonal tile selection, brush suppression, single-step creation, reselection, undo and redo.
 - Exercise the startup Map editor action by pointer at multiple sizes and by keyboard after changing maps in the host fixture.
 

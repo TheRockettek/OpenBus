@@ -1,7 +1,8 @@
 #include "../platform_fixture.hpp"
-#include "platform/platform.hpp"
 #include "editor/interface.hpp"
 #include "editor/survey.hpp"
+#include "platform/platform.hpp"
+#include "world/traffic.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -87,6 +88,379 @@ struct Fixture {
     }
     ~Fixture() { std::error_code ec; fs::remove_all(root,ec); }
 };
+
+void lane_links() {
+  Fixture f;
+  write(f.game / "Splines/Marcel/invis_street.sli",
+        "[onlyeditor]\n[path]\n0\n0\n0.1\n3\n0\n");
+  write(f.game / "Splines/deck.sli", "[heightprofile]\n-25\n25\n0.1\n0.1\n");
+  Content content(f.game);
+  Workspace w(content, f.folder);
+  Controller ctl(w);
+  std::ostringstream out;
+  ctl.execute("road Splines/Marcel/invis_street.sli 140 130 10 0 10 0 0", out);
+  ctl.execute("road Splines/Marcel/invis_street.sli 150 150 10 90 10 0 0", out);
+  auto t = w.load(0);
+  world::LaneId from{0, t.splines.at(0).id, 0, false},
+      to{0, t.splines.at(1).id, 0, false};
+  rejected([&] { w.connect_lanes(from, to); }, "road surface");
+  ctl.execute("road Splines/deck.sli 150 125 10 0 50 0 0", out);
+  ctl.centre({0, 0}, {150, 150});
+  DesktopOptions options;
+  options.lane_editor = true;
+  Interface lanes(ctl, options);
+  lanes.top();
+  lanes.view.distance = 72;
+  lanes.frame(1170, 700);
+  lanes.press(lanes.view.project({140, 10.1f, 135}).value());
+  lanes.frame(1170, 700);
+  lanes.press({182, 131});
+  lanes.frame(1170, 700);
+  auto exit = lanes.view.project({155, 10.1f, 150}).value();
+  lanes.move(exit);
+  lanes.frame(1170, 700);
+  lanes.press(exit);
+  auto verify = [&](Workspace &workspace) {
+    auto &g = workspace.motor_graph({0, 0});
+    auto next = [&](world::LaneId id) { return g.at(id).exits.at(0); };
+    check(next(next(next(from))) == to, "turn connects across deck");
+  };
+  verify(w);
+  rejected([&] { w.connect_lanes(from, to); }, "unconnected");
+  w.undo();
+  check(w.motor_graph({0, 0}).at(from).exits.empty(), "undo both arcs");
+  w.redo();
+  w.save(f.root / "link.obmap");
+  Workspace restored(content, {}, f.root / "link.obmap");
+  verify(restored);
+  auto dest = f.root / "export/maps/Link";
+  fs::create_directories(dest.parent_path());
+  restored.bake(dest);
+  for (auto name : {"Splines", "Sceneryobjects", "Texture"})
+    fs::copy(f.game / name, f.root / "export" / name,
+             fs::copy_options::recursive);
+  Content baked(f.root / "export");
+  Workspace exported(baked, dest);
+  verify(exported);
+}
+
+void lane_directions() {
+  Fixture f;
+  write(f.game / "Splines/shared.sli",
+        "[heightprofile]\n-3\n3\n0\n0\n[path]\n0\n0\n0\n3\n2\n");
+  Content content(f.game);
+  Workspace w(content, f.folder);
+  Controller ctl(w);
+  std::ostringstream out;
+  ctl.execute("road Splines/shared.sli 10 30 10 0 20 0 0", out);
+  ctl.execute("road Splines/shared.sli 10 50.8 10 0 20 0 0", out);
+  auto t = w.load(0);
+  auto first = t.splines.at(0).id, second = t.splines.at(1).id;
+  const auto forward = world::LaneId{0, first, 0, false};
+  const auto next = world::LaneId{0, second, 0, false};
+  const auto reverse = world::LaneId{0, first, 0, true};
+  check(w.motor_graph({0, 0}).at(forward).exits == std::vector{next},
+        "repaired seam offered");
+  auto rule = w.settings(forward);
+  rule.speed = 30;
+  rule.exits = {next};
+  w.configure(forward, rule);
+  ctl.execute("lane " + std::to_string(first) + " 0 rev close", out);
+  world::Traffic graph;
+  graph.add(w.load(0), {});
+  graph.connect();
+  auto live = graph.motor_lanes();
+  check(live.size() == 3 &&
+            std::ranges::find(live, reverse, &world::MotorLane::id) ==
+                live.end(),
+        "directional closure");
+  auto item = std::ranges::find(live, forward, &world::MotorLane::id);
+  check(item != live.end() && item->exits == std::vector{next},
+        "forward seam intact");
+  near(item->speed, 30, "directional speed");
+  w.undo();
+  check(w.settings(reverse) == world::LaneSettings{}, "reverse reset by undo");
+  auto moved = w.segment({0, 0}, second);
+  moved.start.x = 25;
+  w.road(moved);
+  check(w.motor_graph({0, 0}).at(forward).exits.empty(),
+        "geometry edit invalidates candidates");
+  w.undo();
+  check(w.motor_graph({0, 0}).at(forward).exits.size() == 1,
+        "undo refreshes candidates");
+}
+
+void network_tools() {
+  Fixture f;
+  write(f.game / "Splines/Marcel/str_0spur_4m.sli",
+        "[heightprofile]\n0\n4\n0.1\n0.1\n");
+  write(f.game / "Splines/Marcel/invis_street.sli",
+        "[onlyeditor]\n[path]\n0\n0\n0.1\n3\n0\n");
+  auto original = read(f.folder / "a.map");
+  for (int id : {61, 62, 63})
+    original += "[object]\n0\nSceneryobjects\\signs\\Blue sign.sco\n" +
+                std::to_string(id) + "\n70\n60\n0\n" + (id == 63 ? "30" : "0") +
+                "\n0\n0\n0\n";
+  write(f.folder / "a.map", original);
+  Content content(f.game);
+  Workspace w(content, f.folder);
+  Controller ctl(w);
+  std::ostringstream log;
+  ctl.execute("optimise map", log);
+  check(!w.dirty() && log.str().find("duplicates=1") != std::string::npos,
+        "duplicate preview " + log.str());
+  ctl.execute("optimise map apply", log);
+  check(w.load(0).objects.size() == 4 &&
+            w.history().active.scenery.contains({{0, 0}, 62, 0}),
+        "hide exact duplicate");
+  w.save(f.root / "clean.obmap");
+  Workspace clean(content, {}, f.root / "clean.obmap");
+  check(clean.load(0).objects.size() == 4, "hidden after reload");
+  w.undo();
+  check(w.load(0).objects.size() == 5, "restore duplicate");
+  rejected([&] { ctl.execute("crossing 150 150 10 0 5 15", log); }, "3 or 4");
+  ctl.execute("crossing 23 150 13 0 4 15 level", log);
+  near(w.map().sample(0, 23, 150).elevation, 13, "level junction centre");
+  near(w.map().sample(w.index({-1, 0}), 300, 150).elevation, 13,
+       "level shared boundary");
+  near(w.map().sample(0, 23, 220).elevation, 10, "preserve distant terrain");
+  w.undo();
+  near(w.map().sample(0, 23, 150).elevation, 10,
+       "undo levelling with crossing");
+  for (int arms : {3, 4}) {
+    w.crossing({0, 0}, {150, 10, 150}, 23, arms, 15);
+    auto t = w.load(0);
+    check(t.paths.size() == static_cast<size_t>(arms * (arms + 1)),
+          "generated lanes");
+    world::Traffic graph;
+    graph.add(t, {});
+    graph.connect();
+    check(graph.stats().connections >=
+              static_cast<size_t>(2 * arms * (arms - 1)),
+          "traffic traverses junction");
+    check(t.road_height(151, 152, 10).has_value(), "junction deck");
+    w.undo();
+    check(w.load(0).paths.empty(), "one-step junction undo");
+  }
+  w.redo();
+  auto network = w.motor_graph({0, 0});
+  auto entry = std::ranges::find_if(
+      network, [](const auto &row) { return row.second.exits.size() == 3; });
+  check(entry != network.end(), "crossing offers three exits");
+  auto key = entry->first;
+  auto &incoming = entry->second;
+  auto target = incoming.exits.front();
+  ctl.centre({0, 0}, {150, 150});
+  DesktopOptions options;
+  options.lane_editor = true;
+  Interface lanes(ctl, options);
+  lanes.top();
+  lanes.view.distance = 72;
+  lanes.frame(1170, 700);
+  lanes.press(
+      lanes.view.project(incoming.points[incoming.points.size() / 2]).value());
+  lanes.frame(1170, 700);
+  auto &points = network.at(target).points;
+  lanes.press(lanes.view.project(points[points.size() * 2 / 3]).value(), true);
+  check(w.settings(key).exits == std::vector{target},
+        "Shift-click isolates the chosen turn");
+  lanes.frame(1170, 700);
+  lanes.press({216, 162});
+  check(w.settings(key).speed == 55, "speed button");
+  lanes.frame(640, 400);
+  lanes.press({61, 181});
+  check(w.settings(key).priority == 64, "compact priority button");
+  lanes.escape();
+  lanes.execute("lanes");
+  lanes.text(std::to_string(key.object) + "/0 fwd end");
+  lanes.accept();
+  check(lanes.dialog == Dialog::None, "lane report centres editor");
+  lanes.frame(1170, 700);
+  lanes.press({52, 289});
+  check(w.settings(key).exits.size() == 2, "report row opens lane controls");
+  w.undo();
+  const auto prefix = "lane " + std::to_string(key.object) + " 0 fwd ";
+  rejected([&] { ctl.execute(prefix + "only 999999 0 fwd", log); },
+           "disconnected");
+  rejected([&] { ctl.execute(prefix + "speed 250", log); }, "invalid lane");
+  rejected([&] { w.bake(f.root / "bad-export"); }, "lane rules");
+  w.save(f.root / "lanes.obmap");
+  Workspace replay(content, {}, f.root / "lanes.obmap");
+  world::Traffic traffic;
+  traffic.add(replay.load(0), {});
+  traffic.connect();
+  auto verify = [&] {
+    auto live = traffic.motor_lanes();
+    auto lane = std::ranges::find(live, key, &world::MotorLane::id);
+    check(lane != live.end() && lane->exits == std::vector{target},
+          "only selected turn routed");
+    near(lane->speed, 55, "traffic speed");
+    near(lane->priority, 64, "traffic priority");
+  };
+  verify();
+  traffic.add(replay.load(1), {-300, 0, 0});
+  traffic.connect();
+  verify();
+  ctl.execute(prefix + "close", log);
+  traffic.add(w.load(0), {});
+  traffic.connect();
+  check(traffic.stats().lanes == 19, "closed direction excluded");
+  w.undo();
+  check(!w.settings(key).closed, "undo lane closure");
+  w.redo();
+  ctl.execute("reset-lanes", log);
+  check(w.history().active.lanes.empty(), "reset tile");
+  w.save(f.root / "crossing.obmap");
+  Workspace restored(content, {}, f.root / "crossing.obmap");
+  auto dest = f.root / "generated";
+  restored.bake(dest);
+  check(restored.load(0).paths.size() == 20 &&
+            read(dest / "a.map").find("invis_street.sli") != std::string::npos,
+        "generated crossing bake");
+  check(read(f.folder / "a.map") == original, "source intact");
+}
+
+void road_project() {
+  Fixture f;
+  write(f.game / "Splines/road.sli",
+        "[heightprofile]\n-3\n3\n0\n0\n[path]\n0\n0\n0\n3\n0\n");
+  write(f.game / "Sceneryobjects/signs/Junction.sco",
+        "[surface]\n[fixed]\n[path]\n0\n0\n0\n0\n0\n10\n0\n0\n0\n3\n0\n0\n["
+        "mesh]\nplate.x\n");
+  Content content(f.game);
+  Workspace work(content, f.folder);
+  Controller ctl(work);
+  std::ostringstream log;
+  const auto original = read(f.folder / "a.map");
+  auto file = f.root / "city.obmap";
+  work.save(file);
+  check(read(file).starts_with("OPENBUS-MAP 1\n"), "OBMap snapshot");
+  ctl.execute("road Splines/road.sli 10 10 10 0 20 0 1 0 0 5", log);
+  ctl.execute("road Splines/road.sli 10.1 30 11 2 30 80 2 1 5 0", log);
+  auto tile = work.load(0);
+  check(tile.splines.size() == 2, "new splines");
+  auto first = tile.splines[0], second = tile.splines[1];
+  check(first.next == second.id && second.previous == first.id,
+        "reciprocal spline links");
+  near(second.start.x, 10, "snap sideways");
+  near(second.start.y, 11, "snap elevation");
+  near(second.point(0, 0, 30).y, 13, "curve rise");
+  near(second.grade(0), .05f, "entry slope");
+  auto change = work.segment({0, 0}, second.id);
+  change.radius = 40;
+  work.road(change);
+  work.undo();
+  near(work.load(0).splines[1].radius, 80, "undo reshape");
+  work.redo();
+  auto end = work.load(0).splines[1].point(0, 0, 30);
+  editor::detail::Road junction;
+  junction.junction = true;
+  junction.file = "Sceneryobjects/signs/Junction.sco";
+  junction.start = end;
+  junction.start.x += .1f;
+  rejected([&] { work.road(junction, 1, Workspace::Join{second.id, 9, 0}); },
+           "no compatible");
+  auto id = work.road(junction, 1, Workspace::Join{second.id, 0, 0});
+  std::ostringstream lanes;
+  work.lanes({0, 0}, lanes);
+  check(lanes.str().find(" -> " + std::to_string(id)) != std::string::npos,
+        "connected junction lane: " + lanes.str());
+  ctl.centre({0, 0}, {10, 20});
+  Interface ui(ctl, {});
+  ui.frame(1170, 700);
+  ui.press({185, 87});
+  ui.frame(1170, 700);
+  auto middle = ui.view.project({10.35f, 10, 20.8f});
+  check(middle.has_value(), "road in view");
+  check(ui.view.terrain(*middle).has_value(), "road terrain hit");
+  ui.press(*middle, true);
+  check(ui.dialog == Dialog::Road, "shift-click opens spline editor");
+  ui.frame(640, 400);
+  ui.escape();
+  ui.frame(1170, 700);
+  ui.press(*middle);
+  check(ui.dialog == Dialog::Road, "click opens road placement");
+  ui.dialog_open(Dialog::Textures);
+  ui.text("road.sli");
+  ui.accept();
+  check(ui.dialog == Dialog::Road, "profile picker returns to road form");
+  ui.escape();
+  ui.frame(1170, 700);
+  ui.press({60, 367});
+  ui.frame(1170, 700);
+  auto from = ui.view.project(first.point(0, 0, 10)).value();
+  auto to = ui.view.project(first.point(0, 0, 10) + Point3{3, 0, 0}).value();
+  auto revision = work.revision();
+  ui.press(from);
+  ui.move(to);
+  ui.frame(1170, 700);
+  check(revision == work.revision(), "preview does not publish");
+  ui.escape();
+  ui.release(to);
+  check(revision == work.revision(), "cancel bend");
+  ui.frame(1170, 700);
+  ui.press(from);
+  ui.release(to);
+  auto arc = work.load(0).splines.at(0);
+  check(arc.radius < 0 &&
+            std::abs(arc.point(0, 0, arc.length / 2).x - 13) < .01f,
+        "midpoint bend");
+  near(arc.point(0, 0, arc.length).z, 30, "fixed endpoint");
+  work.undo();
+  ui.frame(1170, 700);
+  auto start = ui.view.project(first.start).value();
+  auto moved = ui.view.project({12, 10, 11}).value();
+  ui.press(start);
+  ui.move(moved);
+  ui.wheel(2, false);
+  ui.release(moved);
+  arc = work.load(0).splines.at(0);
+  check(std::abs(arc.start.x - 12) < .01f &&
+            std::abs(arc.start.y - 10.2f) < .01f,
+        "drag and lift start");
+  near(arc.point(0, 0, arc.length).y, 11, "preserve end elevation");
+  work.undo();
+  work.create_tile({1, 0}, 10);
+  ctl.execute("road Splines/road.sli 280 125 10 90 20 0 0", log);
+  ctl.execute("tile 1 0", log);
+  ctl.execute("road Splines/road.sli 0.25 125 10 80 20 0 0 1", log);
+  auto across = work.load(work.index({1, 0})).splines.at(0);
+  near(across.start.x, 0, "cross-tile snap");
+  check(across.previous == work.load(0).splines.at(2).id,
+        "cross-tile predecessor");
+  work.undo();
+  work.undo();
+  ctl.execute("road Splines/road.sli 10 10 10 0 20 0 0", log);
+  work.save(file);
+  check(read(f.folder / "a.map") == original, "source intact after save");
+  write(f.folder / "a.map", "[version]\n14\n");
+  Workspace opened(content, {}, file);
+  check(opened.load(0).objects.size() >= 3,
+        "snapshot retains original objects");
+  near(opened.load(0).splines.at(1).radius, 40, "saved reshape");
+  auto dest = f.root / "export/maps/Copy";
+  fs::create_directories(dest.parent_path());
+  rejected([&] { opened.bake(f.game / "maps/New"); }, "content tree");
+  opened.bake(dest);
+  rejected([&] { opened.bake(dest); }, "new export");
+  for (auto name : {"Splines", "Sceneryobjects", "Texture"})
+    fs::copy(f.game / name, f.root / "export" / name,
+             fs::copy_options::recursive);
+  Content exported(f.root / "export");
+  Workspace copy(exported, dest);
+  check(copy.load(copy.index({1, 0})).splines.size() == 1, "baked tile spline");
+  near(copy.load(0).splines.at(1).radius, 40, "baked curve");
+  std::ostringstream baked;
+  copy.lanes({0, 0}, baked);
+  check(baked.str() == lanes.str(), "baked lane connections");
+  world::Traffic traffic;
+  traffic.add(copy.load(0), {});
+  traffic.connect();
+  check(traffic.stats().connections >= 2,
+        "traffic connects baked splines and junction");
+  check(read(f.folder / "a.map") == "[version]\n14\n",
+        "installed layout unchanged");
+}
 
 void gallery_controls() {
     Fixture f;
@@ -1147,6 +1521,10 @@ void safety(const Fixture& f) {
 
 int main() try {
     Fixture files;
+    lane_links();
+    lane_directions();
+    network_tools();
+    road_project();
     scenery_browser();
     gallery_controls();
     terrain(files);

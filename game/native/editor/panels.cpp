@@ -57,6 +57,9 @@ std::string report_text(const std::string &row) {
       text = "World  " + field("world") + "   ·   " +
              count("entries", "record") + "   ·   " +
              count("samples", "sample") + "   ·   " + count("gaps", "gap");
+    if (action == "optimise")
+      return text + "   " + field("duplicates") + " duplicate copies   " +
+             field("skipped") + " tiles skipped";
     if (action == "links")
       text += "   ·   " + count("splines", "spline") + "   ·   " +
               field("invalid") + " invalid   ·   " + field("protected") +
@@ -130,6 +133,9 @@ std::string report_text(const std::string &row) {
                 ? "Missing path"
                 : "Disconnected, gap " + field("gap") + " m");
   }
+  if (row.starts_with("object tile=") && !field("keep").empty())
+    return place + "    Hide #" + field("id") + "    Keep #" + field("keep") +
+           "    " + platform::utf8(platform::path(field("file")).filename());
   if (row.starts_with("object tile=") || row.starts_with("spline tile="))
     return "#" + field("id") + "    " +
            platform::utf8(platform::path(field("file")).filename()) +
@@ -214,134 +220,189 @@ void Interface::chrome(render::Frame &f) {
   const auto step = short_view ? 32.f : 39.f;
   const auto body = top + 37 + step * 4;
   const auto x = 26.f;
-  buttons.push_back({14, top, 232, body - top + 42, {}});
-  ui.box(14, top, 232, body - top + 42, panel);
-  ui.text(x, top + 10, 13, "TOOLS", muted);
-  ui.text(183, top + 10, 13, "1  –  8", muted);
-  for (std::size_t i = 0; i < tools.size(); ++i) {
-    const auto role = static_cast<Tool>(i);
-    const auto bx = x + 107 * static_cast<float>(i % 2);
-    const auto by = top + 32 + step * static_cast<float>(i / 2);
+  if (lane_mode)
+    lane_panel(f);
+  else {
+    buttons.push_back({14, top, 232, body - top + 42, {}});
+    ui.box(14, top, 232, body - top + 42, panel);
+    ui.text(x, top + 10, 13, "TOOLS", muted);
     button(
-        bx, by, 101, step - 6, std::string(tools[i]),
-        [this, role] { pick_tool(role); }, tool == role);
-    ui.text(bx + 81, by + (step - 20) * .5f, 12, std::to_string(i + 1),
-            tool == role ? ink : muted, 13);
-  }
-  button(
-      x, body, 65, 31, "Grid", [this] { view.grid = !view.grid; }, view.grid);
-  button(x + 71, body, 65, 31, "Top", [this] { this->top(); }, view.pitch > 89);
-  button(
-      x + 142, body, 66, 31, "Night",
-      [this] { execute(ctl.night ? "preview day" : "preview night"); },
-      ctl.night);
-  const auto frame_y = body + 51;
-  const auto frame_h = std::min(h - (short_view ? 42 : 94) - frame_y, 208.f);
-  if (frame_h > 84) {
-    buttons.push_back({14, frame_y, 232, frame_h, {}});
-    ui.box(14, frame_y, 232, frame_h, panel);
-    auto heading = [&](std::string title) {
-      ui.text(x, frame_y + 11, 13, std::move(title), muted, 198);
-    };
-    auto adjust = [&](float y, std::string value,
-                      std::function<void(int)> apply) {
-      ui.text(x, y + 5, 15, std::move(value), text_color, 124);
-      button(x + 134, y, 34, 28, "−", [apply] { apply(-1); });
-      button(x + 174, y, 34, 28, "+", [apply] { apply(1); });
-    };
-    if (tool == Tool::Select && selection) {
-      const auto &s = *selection;
-      heading("OBJECT   " + std::to_string(inspected->id) +
-              (s.hidden ? "   ·   HIDDEN" : ""));
-      ui.text(x, frame_y + 32, 17, platform::utf8(s.file.stem()), text_color,
-              203);
-      ui.text(x, frame_y + 55, 14, "X  " + num(s.x) + "    Z  " + num(s.z),
-              muted, 202);
-      if (frame_h >= 182) {
-        adjust(frame_y + 78, "Yaw   " + num(s.yaw, 0) + "°",
-               [this](int d) { turn(static_cast<float>(d) * 15); });
-        adjust(frame_y + 111, "Lift   " + num(s.lift, 2) + " m",
-               [this](int d) { elevate(static_cast<float>(d) * .25f); });
-      }
-      if (frame_h >= 110) {
-        const auto y = frame_y + frame_h - 39;
-        button(x, y, 63, 29, "Copy", [this] { copy(); });
-        button(x + 69, y, 64, 29, "Label",
-               [this] { dialog_open(Dialog::Text); });
-        button(x + 139, y, 69, 29, s.hidden ? "Show" : "Hide",
-               [this] { execute(selection->hidden ? "show" : "hide"); });
-      }
-    } else if (tool == Tool::Select) {
-      heading("SELECTION");
-      ui.text(x, frame_y + 33, 16, "Select on the active tile", text_color,
-              204);
-      if (frame_h >= 126)
-        ui.text(x, frame_y + 60, 14, "Ctrl + click   Switch or create", muted, 202);
-      if (frame_h >= 148)
-        ui.text(x, frame_y + 82, 14, "Q / E   Rotate", muted);
-      if (frame_h >= 169)
-        ui.text(x, frame_y + 103, 14, "Page up / down   Lift", muted, 202);
-      if (frame_h >= 190)
-        ui.text(x, frame_y + 124, 14, "F   Centre selection", muted);
-      if (frame_h >= 97)
-        button(x, frame_y + frame_h - 42, 208, 31, "Browse scenery    B",
-               [this] { dialog_open(Dialog::Assets); });
-    } else if (tool == Tool::Place) {
-      heading("PLACEMENT");
-      ui.text(x, frame_y + 32, 16,
-              ctl.palette.empty() ? "No model chosen"
-                                  : platform::utf8(ctl.palette.stem()),
-              text_color, 202);
-      if (frame_h >= 170) {
-        adjust(frame_y + 61, "Yaw   " + num(yaw, 0) + "°",
-               [this](int d) { turn(static_cast<float>(d) * 15); });
-        adjust(frame_y + 94, "Lift   " + num(lift, 2) + " m",
-               [this](int d) { elevate(static_cast<float>(d) * .25f); });
-      }
-      if (frame_h >= 97)
-        button(x, frame_y + frame_h - 42, 208, 31, "Browse scenery    B",
-               [this] { dialog_open(Dialog::Assets); });
-    } else if (tool >= Tool::Paint) {
-      heading(tool == Tool::Paint ? "GROUND PAINT" : "ERASE GROUND PAINT");
-      adjust(frame_y + 31, "Radius   " + num(radius, 0) + " m",
-             [this](int d) { adjust_radius(d); });
-      adjust(frame_y + 64, "Opacity   " + num(opacity * 100, 0) + "%",
-             [this](int d) { adjust_strength(d); });
-      if (tool == Tool::Paint && frame_h > 144) {
-        adjust(frame_y + 99, "Layer   " + std::to_string(layer),
-               [this](int d) { choose_layer(d); });
-        const auto &layers = work.history().layers;
-        if (static_cast<std::size_t>(layer) < layers.size() && frame_h > 188) {
-          const auto &path = layers[static_cast<std::size_t>(layer)].texture;
-          if (!path.empty()) {
-            ui.picture(x, frame_y + 139, 50, 50, path);
-            ui.text(x + 61, frame_y + 143, 15, platform::utf8(path.filename()),
-                    text_color, 143);
-            ui.text(x + 61, frame_y + 168, 13, "Q / E   Cycle", muted, 143);
-          } else
-            ui.text(x, frame_y + 140, 14, "Layer unavailable", warn, 204);
+        145, top + 3, 89, 25, "Roads",
+        [this] {
+          pick_tool(Tool::Select);
+          ctl.selected.reset();
+          roads = true;
+        },
+        roads);
+    for (std::size_t i = 0; i < tools.size(); ++i) {
+      const auto role = static_cast<Tool>(i);
+      const auto bx = x + 107 * static_cast<float>(i % 2);
+      const auto by = top + 32 + step * static_cast<float>(i / 2);
+      button(
+          bx, by, 101, step - 6, std::string(tools[i]),
+          [this, role] { pick_tool(role); }, !roads && tool == role);
+      ui.text(bx + 81, by + (step - 20) * .5f, 12, std::to_string(i + 1),
+              !roads && tool == role ? ink : muted, 13);
+    }
+    button(
+        x, body, 65, 31, "Grid", [this] { view.grid = !view.grid; }, view.grid);
+    button(
+        x + 71, body, 65, 31, "Top", [this] { this->top(); }, view.pitch > 89);
+    button(
+        x + 142, body, 66, 31, "Night",
+        [this] { execute(ctl.night ? "preview day" : "preview night"); },
+        ctl.night);
+    const auto frame_y = body + 51;
+    const auto frame_h = std::min(h - (short_view ? 42 : 94) - frame_y, 208.f);
+    if (frame_h > 84 || (roads && frame_h >= 78)) {
+      buttons.push_back({14, frame_y, 232, frame_h, {}});
+      ui.box(14, frame_y, 232, frame_h, panel);
+      auto heading = [&](std::string title) {
+        ui.text(x, frame_y + 11, 13, std::move(title), muted, 198);
+      };
+      auto adjust = [&](float y, std::string value,
+                        std::function<void(int)> apply) {
+        ui.text(x, y + 5, 15, std::move(value), text_color, 124);
+        button(x + 134, y, 34, 28, "−", [apply] { apply(-1); });
+        button(x + 174, y, 34, 28, "+", [apply] { apply(1); });
+      };
+      if (roads) {
+        const auto row = frame_y + 5;
+        const auto gap = std::min(34.f, (frame_h - 8) / 4);
+        auto mode = [this](bool sco, bool automatic, bool grips) {
+          cancel_drag();
+          junction = sco;
+          generate = automatic;
+          handles = grips;
+        };
+        button(
+            x, row, 99, gap - 2, "Spline",
+            [mode] { mode(false, false, false); },
+            !junction && !generate && !handles);
+        button(
+            x + 107, row, 101, gap - 2, "Junction",
+            [mode] { mode(true, false, false); }, junction);
+        button(
+            x, row + gap, 99, gap - 2, "Handles",
+            [mode] { mode(false, false, true); }, handles);
+        button(
+            x + 107, row + gap, 101, gap - 2, "Generate",
+            [mode] { mode(false, true, false); }, generate);
+        button(x, row + 2 * gap, 99, gap - 2, "Lanes",
+               [this] { open_lanes(); });
+        button(x + 107, row + 2 * gap, 101, gap - 2, "Bake map",
+               [this] { dialog_open(Dialog::Bake); });
+        button(x, row + 3 * gap, 208, gap - 2, "Optimise map",
+               [this] { show_report("optimise map"); });
+        if (frame_h >= 166)
+          ui.text(x, frame_y + 145, 14,
+                  handles    ? "Drag ends or centre"
+                  : generate ? "Click the junction centre"
+                             : "Click to place",
+                  text_color, 205);
+        if (frame_h >= 188)
+          ui.text(x, frame_y + 166, 13,
+                  handles ? "Wheel changes end height"
+                          : "Shift-click to edit a spline",
+                  muted, 205);
+      } else if (tool == Tool::Select && selection) {
+        const auto &s = *selection;
+        heading("OBJECT   " + std::to_string(inspected->id) +
+                (s.hidden ? "   ·   HIDDEN" : ""));
+        ui.text(x, frame_y + 32, 17, platform::utf8(s.file.stem()), text_color,
+                203);
+        ui.text(x, frame_y + 55, 14, "X  " + num(s.x) + "    Z  " + num(s.z),
+                muted, 202);
+        if (frame_h >= 182) {
+          adjust(frame_y + 78, "Yaw   " + num(s.yaw, 0) + "°",
+                 [this](int d) { turn(static_cast<float>(d) * 15); });
+          adjust(frame_y + 111, "Lift   " + num(s.lift, 2) + " m",
+                 [this](int d) { elevate(static_cast<float>(d) * .25f); });
         }
-      } else if (tool == Tool::Erase && frame_h >= 155) {
-        ui.text(x, frame_y + 108, 14, "Reveal the original ground", muted, 205);
-        ui.text(x, frame_y + 129, 14, "beneath the painted layers.", muted,
-                205);
-      }
-    } else {
-      heading("TERRAIN BRUSH");
-      adjust(frame_y + 31, "Radius   " + num(radius, 0) + " m",
-             [this](int d) { adjust_radius(d); });
-      adjust(frame_y + 64,
-             tool == Tool::Level ? "Level   " + num(level, 2) + " m"
-             : tool == Tool::Smooth
-                 ? "Strength   " + num(smoothing * 100, 0) + "%"
-                 : "Step   " + num(strength, 1) + " m",
-             [this](int d) { adjust_strength(d); });
-      if (frame_h >= 188) {
-        ui.box(x, frame_y + 107, 208, 1, line);
-        ui.text(x, frame_y + 120, 14, "Drag to shape the ground.", muted, 205);
-        ui.text(x, frame_y + 141, 14, "Shift + wheel   Radius", muted, 205);
-        ui.text(x, frame_y + 162, 14, "Shift + click   Sample level", muted,
-                205);
+        if (frame_h >= 110) {
+          const auto y = frame_y + frame_h - 39;
+          button(x, y, 63, 29, "Copy", [this] { copy(); });
+          button(x + 69, y, 64, 29, "Label",
+                 [this] { dialog_open(Dialog::Text); });
+          button(x + 139, y, 69, 29, s.hidden ? "Show" : "Hide",
+                 [this] { execute(selection->hidden ? "show" : "hide"); });
+        }
+      } else if (tool == Tool::Select) {
+        heading("SELECTION");
+        ui.text(x, frame_y + 33, 16, "Select on the active tile", text_color,
+                204);
+        if (frame_h >= 126)
+          ui.text(x, frame_y + 60, 14, "Ctrl + click   Switch or create", muted,
+                  202);
+        if (frame_h >= 148)
+          ui.text(x, frame_y + 82, 14, "Q / E   Rotate", muted);
+        if (frame_h >= 169)
+          ui.text(x, frame_y + 103, 14, "Page up / down   Lift", muted, 202);
+        if (frame_h >= 190)
+          ui.text(x, frame_y + 124, 14, "F   Centre selection", muted);
+        if (frame_h >= 97)
+          button(x, frame_y + frame_h - 42, 208, 31, "Browse scenery    B",
+                 [this] { dialog_open(Dialog::Assets); });
+      } else if (tool == Tool::Place) {
+        heading("PLACEMENT");
+        ui.text(x, frame_y + 32, 16,
+                ctl.palette.empty() ? "No model chosen"
+                                    : platform::utf8(ctl.palette.stem()),
+                text_color, 202);
+        if (frame_h >= 170) {
+          adjust(frame_y + 61, "Yaw   " + num(yaw, 0) + "°",
+                 [this](int d) { turn(static_cast<float>(d) * 15); });
+          adjust(frame_y + 94, "Lift   " + num(lift, 2) + " m",
+                 [this](int d) { elevate(static_cast<float>(d) * .25f); });
+        }
+        if (frame_h >= 97)
+          button(x, frame_y + frame_h - 42, 208, 31, "Browse scenery    B",
+                 [this] { dialog_open(Dialog::Assets); });
+      } else if (tool >= Tool::Paint) {
+        heading(tool == Tool::Paint ? "GROUND PAINT" : "ERASE GROUND PAINT");
+        adjust(frame_y + 31, "Radius   " + num(radius, 0) + " m",
+               [this](int d) { adjust_radius(d); });
+        adjust(frame_y + 64, "Opacity   " + num(opacity * 100, 0) + "%",
+               [this](int d) { adjust_strength(d); });
+        if (tool == Tool::Paint && frame_h > 144) {
+          adjust(frame_y + 99, "Layer   " + std::to_string(layer),
+                 [this](int d) { choose_layer(d); });
+          const auto &layers = work.history().layers;
+          if (static_cast<std::size_t>(layer) < layers.size() &&
+              frame_h > 188) {
+            const auto &path = layers[static_cast<std::size_t>(layer)].texture;
+            if (!path.empty()) {
+              ui.picture(x, frame_y + 139, 50, 50, path);
+              ui.text(x + 61, frame_y + 143, 15,
+                      platform::utf8(path.filename()), text_color, 143);
+              ui.text(x + 61, frame_y + 168, 13, "Q / E   Cycle", muted, 143);
+            } else
+              ui.text(x, frame_y + 140, 14, "Layer unavailable", warn, 204);
+          }
+        } else if (tool == Tool::Erase && frame_h >= 155) {
+          ui.text(x, frame_y + 108, 14, "Reveal the original ground", muted,
+                  205);
+          ui.text(x, frame_y + 129, 14, "beneath the painted layers.", muted,
+                  205);
+        }
+      } else {
+        heading("TERRAIN BRUSH");
+        adjust(frame_y + 31, "Radius   " + num(radius, 0) + " m",
+               [this](int d) { adjust_radius(d); });
+        adjust(frame_y + 64,
+               tool == Tool::Level ? "Level   " + num(level, 2) + " m"
+               : tool == Tool::Smooth
+                   ? "Strength   " + num(smoothing * 100, 0) + "%"
+                   : "Step   " + num(strength, 1) + " m",
+               [this](int d) { adjust_strength(d); });
+        if (frame_h >= 188) {
+          ui.box(x, frame_y + 107, 208, 1, line);
+          ui.text(x, frame_y + 120, 14, "Drag to shape the ground.", muted,
+                  205);
+          ui.text(x, frame_y + 141, 14, "Shift + wheel   Radius", muted, 205);
+          ui.text(x, frame_y + 162, 14, "Shift + click   Sample level", muted,
+                  205);
+        }
       }
     }
   }
@@ -747,7 +808,8 @@ void Interface::report_panel(render::Frame &f) {
   if (matches.empty())
     ui.text(x + 30, y + 151, 15,
             records.empty() &&
-                    (action.starts_with("validate") ||
+                    (action.starts_with("optimise") ||
+                     action.starts_with("validate") ||
                      action.starts_with("tracks") ||
                      action.starts_with("links") || action.starts_with("seams"))
                 ? "No issues reported"
@@ -758,6 +820,8 @@ void Interface::report_panel(render::Frame &f) {
           failure ? warn : accent, width - 44);
   const bool stitch = summary.starts_with("survey=seams ") &&
                       summary.find(" samples=0 ") == summary.npos;
+  const bool optimise = summary.starts_with("survey=optimise ") &&
+                        !summary.ends_with(" duplicates=0");
   const bool trim =
       summary.starts_with("survey=links ") && !summary.ends_with(" invalid=0");
   const bool projected = summary.starts_with("coverage tiles=") ||
@@ -769,13 +833,26 @@ void Interface::report_panel(render::Frame &f) {
              show_report(targets ? "coverage map" : "atlas");
            });
   ui.text(x + 22, y + height - 40, 13,
-          stitch || trim ? "Filters affect the list only. Undo is available."
-          : targets      ? "Enter to view a world tile and its records"
+          stitch || trim || optimise
+              ? "Filters affect the list only. Undo is available."
+          : targets   ? "Enter to view a world tile and its records"
           : projected ? "Enter to focus a source on the map"
                       : "Arrows to browse   ·   Enter to inspect a result   ·  "
                         " Esc to return",
           muted,
-          width - ((stitch || trim || projected || targets) ? 277 : 150));
+          width - ((stitch || trim || optimise || projected || targets) ? 277
+                                                                        : 150));
+  if (optimise) {
+    button(
+        x + width - 242, y + height - 49, 119, "Hide copies",
+        [this] {
+          const auto command = action;
+          std::ostringstream out;
+          ctl.execute(command + " apply", out);
+          show_report(command);
+        },
+        true);
+  }
   if (stitch || trim) {
     const std::string scope =
         summary.find(" scope=tile ") == summary.npos ? "map" : "tile";
@@ -805,6 +882,7 @@ void Interface::modal(render::Frame &f) {
   const float height = std::min(
       h - 44, browsing()                                             ? 568.f
               : dialog == Dialog::Help                               ? 430.f
+              : dialog == Dialog::Road                               ? 720.f
               : dialog == Dialog::Map                                ? 526.f
               : (dialog == Dialog::Tile || dialog == Dialog::Origin) ? 312.f
               : form(dialog)                                         ? 435.f
@@ -813,7 +891,15 @@ void Interface::modal(render::Frame &f) {
   ui.box(0, 0, w, h, theme::veil);
   ui.box(x, y, width, height, panel);
   ui.text(x + 23, y + 17, 21,
-          dialog == Dialog::Textures ? "Texture library"
+          dialog == Dialog::Crossing ? "Generate junction"
+          : dialog == Dialog::Road   ? (draft.junction  ? "Place junction"
+                                        : draft.replace ? "Edit spline"
+                                                        : "Lay spline")
+          : dialog == Dialog::Bake   ? "Bake OMSI map"
+          : dialog == Dialog::Textures
+              ? (road_picker
+                     ? (draft.junction ? "Junction models" : "Spline profiles")
+                     : "Texture library")
           : dialog == Dialog::Origin ? "Geographic origin"
           : dialog == Dialog::Search ? "Find on map"
           : dialog == Dialog::Map    ? "Map properties"
@@ -852,15 +938,18 @@ void Interface::modal(render::Frame &f) {
   if (form(dialog)) {
     const bool material = dialog == Dialog::Layer || dialog == Dialog::NewLayer;
     const auto spacing = std::min(
-        49.f,
-        (height - 142) /
-            ((dialog == Dialog::Tile || dialog == Dialog::Origin) ? 3.f : 6.f));
+        49.f, (height - 142) /
+                  ((dialog == Dialog::Tile || dialog == Dialog::Origin) ? 3.f
+                   : dialog == Dialog::Road
+                       ? std::clamp(std::floor((height - 142) / 40), 5.f, 14.f)
+                       : 6.f));
     const auto rows =
         static_cast<std::size_t>(std::max(1.f, (height - 141) / spacing));
     const auto first = field < rows ? 0 : field - rows + 1;
     for (std::size_t i = first; i < fields.size() && i < first + rows; ++i) {
       const auto by = y + 55 + static_cast<float>(i - first) * spacing;
-      const bool image = material && i < 2;
+      const bool image =
+          (material && i < 2) || (dialog == Dialog::Road && i == 0);
       const auto width_field = width - (image ? 252 : 164);
       ui.text(x + 22, by + spacing * .5f - 10, 14, fields[i].label,
               i == field ? accent : muted, 108);
@@ -905,15 +994,31 @@ void Interface::modal(render::Frame &f) {
     } else {
       ui.text(
           x + 23, y + height - 85, 14,
-          material
+          dialog == Dialog::Crossing ? "3 arms for a T, 4 for crossroads. "
+                                       "Approaches range from 3 to 100 m."
+          : dialog == Dialog::Road
+              ? (field >= fields.size() - 3
+                     ? "Optional join. Enter an object ID "
+                       "and zero-based lane indices."
+                     : "Tab for more fields. Zero disables "
+                       "snap. Radius 0 is straight.")
+          : dialog == Dialog::Bake
+              ? "Choose a new directory outside the installation."
+          : material
               ? "Mask pixels   64 / 128 / 256 / 512 / 1024. Detail is optional."
           : dialog == Dialog::Origin
               ? "Reference point at X 0, Z 0 in tile 0,0. Degrees north and "
                 "east."
               : "The outer edges follow the neighbouring terrain.",
           muted, width - 45);
-      ui.text(x + 23, y + height - 55, 14, "Ctrl + Backspace clears a field",
-              muted, width - 255);
+      if (dialog == Dialog::Crossing)
+        button(
+            x + 22, y + height - 61, 177,
+            level_crossing ? "Level ground: On" : "Level ground: Off",
+            [this] { level_crossing = !level_crossing; }, level_crossing);
+      else
+        ui.text(x + 23, y + height - 55, 14, "Ctrl + Backspace clears a field",
+                muted, width - 255);
     }
     button(x + width - 220, y + height - 61, 84, "Cancel",
            [this] { escape(); });
@@ -938,7 +1043,8 @@ void Interface::modal(render::Frame &f) {
       if (n == choice || b.contains(pointer))
         ui.box(b.x, b.y, b.w, b.h, n == choice ? hover : tile);
       constexpr float indent = 51.f;
-      ui.picture(b.x + 7, by + 3, 35, 35, work.content().root() / path);
+      if (!road_picker)
+        ui.picture(b.x + 7, by + 3, 35, 35, work.content().root() / path);
       ui.text(b.x + indent, by + 2, 16, platform::utf8(path.filename()),
               choice == n ? accent : text_color, b.w - indent - 12);
       ui.text(b.x + indent, by + 21, 12, platform::utf8(path.parent_path()),

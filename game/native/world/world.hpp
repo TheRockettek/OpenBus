@@ -5,6 +5,8 @@
 #include "waiting.hpp"
 
 #include <span>
+#include <map>
+#include <compare>
 
 #include <chrono>
 #include <unordered_map>
@@ -137,6 +139,22 @@ public:
     std::size_t size() const { return triangles.size(); }
 };
 
+// The tile ordinal and authored object/path identify a lane independently
+// of the streaming order and the transient indices of the traffic graph.
+struct LaneId {
+    std::size_t tile{};
+    std::uint32_t object{};
+    int path{};
+    bool reverse{};
+    auto operator<=>(const LaneId&) const = default;
+};
+struct LaneSettings {
+    int speed{}; // km/h, zero inherits the authored limit
+    int priority{-1};
+    bool closed{};
+    std::vector<LaneId> exits; // empty inherits automatic connections
+    bool operator==(const LaneSettings&) const = default;
+};
 struct Tile {
     std::size_t index{};
     std::vector<Instance> objects;
@@ -156,6 +174,7 @@ struct Tile {
     Material asphalt, pavement;
     std::vector<std::filesystem::path> chrono_files; // active overrides, in application order
 
+    std::map<LaneId,LaneSettings> lane_settings;
     std::optional<float> road_height(float x, float z, float near_y = 0) const;
     // If a surface object has no usable geometry, build a junction from
     // its public lane centre lines. Call before uploading roads to the GPU.

@@ -32,7 +32,34 @@ template <class T> std::string text_value(T value) {
 void Interface::start_form(Dialog next) {
   fields.clear();
   const auto &map = work.map();
-  if (next == Dialog::Map) {
+  if (next == Dialog::Crossing) {
+    level_crossing = false;
+    fields = {{"Centre X", text_value(draft.start.x)},
+              {"Centre Z", text_value(draft.start.z)},
+              {"Elevation (m)", text_value(draft.start.y)},
+              {"Heading (deg)", text_value(draft.heading)},
+              {"Arms (3 / 4)", "4"},
+              {"Approach (m)", "15"}};
+  } else if (next == Dialog::Bake) {
+    fields = {{"New folder", ""}};
+  } else if (next == Dialog::Road) {
+    fields = {{draft.junction ? "Junction SCO" : "Profile SLI",
+               platform::utf8(draft.file)},
+              {"X (m)", text_value(draft.start.x)},
+              {"Z (m)", text_value(draft.start.z)},
+              {"Elevation (m)", text_value(draft.start.y)},
+              {"Heading (deg)", text_value(draft.heading)},
+              {"Snap (m)", draft.replace ? "0" : "4"}};
+    if (!draft.junction)
+      fields.insert(fields.end(),
+                    {{"Length (m)", text_value(draft.length)},
+                     {"Radius (m)", text_value(draft.radius)},
+                     {"Rise (m)", text_value(draft.rise)},
+                     {"Start grade %", text_value(draft.grade_in)},
+                     {"End grade %", text_value(draft.grade_out)}});
+    fields.insert(fields.end(),
+                  {{"Join ID", ""}, {"Target lane", "0"}, {"Local lane", "0"}});
+  } else if (next == Dialog::Map) {
     fields.push_back({"Display name", map.friendly_name});
     for (const auto &line : map.description)
       fields.push_back({"Line " + std::to_string(fields.size()), line});
@@ -129,7 +156,37 @@ void Interface::apply_form() {
   const auto real = [&](std::size_t n) {
     return number<float>(value(n), fields.at(n).label);
   };
-  if (dialog == Dialog::Map) {
+  if (dialog == Dialog::Crossing) {
+    work.crossing(draft.tile, {real(0), real(2), real(1)}, real(3), integer(4),
+                  real(5), level_crossing);
+    notify(work.history().steps.back().title);
+    return;
+  }
+  if (dialog == Dialog::Bake) {
+    work.bake(platform::path(value(0)));
+    notify("Baked map to " + value(0));
+    return;
+  } else if (dialog == Dialog::Road) {
+    draft.file = platform::path(value(0));
+    draft.start = {real(1), real(3), real(2)};
+    draft.heading = real(4);
+    if (!draft.junction) {
+      draft.length = real(6);
+      draft.radius = real(7);
+      draft.rise = real(8);
+      draft.grade_in = real(9);
+      draft.grade_out = real(10);
+    }
+    std::optional<Workspace::Join> join;
+    auto n = fields.size() - 3;
+    if (!value(n).empty())
+      join = Workspace::Join{number<uint32_t>(value(n), "Join ID"),
+                             integer(n + 1), integer(n + 2)};
+    auto id = work.road(draft, real(5), join);
+    (draft.junction ? last_junction : last_profile) = draft.file;
+    notify("Applied road " + std::to_string(id));
+    return;
+  } else if (dialog == Dialog::Map) {
     std::vector<std::string> lines;
     for (std::size_t i = 1; i < fields.size(); ++i)
       lines.push_back(value(i));

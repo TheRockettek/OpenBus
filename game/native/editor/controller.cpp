@@ -148,6 +148,18 @@ std::string_view commands() {
   objects ["filter"]            List current tile placements
   find "text" | find "#ID"      Search map paths, labels or an exact ID
   validate [tile|map]           Check references, terrain seams and duplicate IDs
+  crossing X Z Y HEADING ARMS APPROACH [level]   Generate a T or four-way junction
+  optimise [tile|map] [apply]   Preview or hide exact duplicate scenery
+  lane ID PATH fwd|rev speed KMH | priority N | close | open | auto | reset
+  lane ID PATH fwd|rev link TARGET PATH fwd|rev
+  lane ID PATH fwd|rev only TARGET PATH fwd|rev [TARGET PATH fwd|rev ...]
+  reset-lanes                   Restore all automatic lane rules on this tile
+  roads | lanes                 List splines or matching motor lane ends
+  road FILE X Z Y HEADING LENGTH RADIUS RISE [SNAP [GRADE_IN GRADE_OUT]]
+  reshape ID X Z Y HEADING LENGTH RADIUS RISE [SNAP [GRADE_IN GRADE_OUT]]
+  junction FILE X Z Y HEADING [SNAP]
+  Append "join ID TARGET_LANE LOCAL_LANE" after snap (and grades for roads)
+  bake DIR                      Export a fresh OMSI map directory
   links [tile|map]              Locate absent spline predecessors and successors
   trim-links [tile|map]         Detach only the invalid spline references
   tracks [tile|map]             Locate missing timetable paths and disconnected links
@@ -176,6 +188,129 @@ void Controller::execute(std::string_view command, std::ostream &out) {
   if (cmd == "help") {
     args.end();
     out << commands();
+  } else if (cmd == "crossing") {
+    auto p = args.point();
+    float y = args.number<float>(), heading = args.number<float>();
+    int arms = args.number<int>();
+    float approach = args.number<float>();
+    const bool level = args.more();
+    if (level && key(args.text()) != "level")
+      throw std::runtime_error("expected level");
+    args.end();
+    w.crossing(tile, {p.x, y, p.z}, heading, arms, approach, level);
+    out << w.history().steps.back().title << '\n';
+  } else if (cmd == "optimise") {
+    auto area = args.more() ? key(args.text()) : "tile";
+    if (area != "map" && area != "tile")
+      throw std::runtime_error("expected tile or map");
+    bool apply = args.more();
+    if (apply && key(args.text()) != "apply")
+      throw std::runtime_error("expected apply");
+    args.end();
+    w.optimise(area == "map" ? std::nullopt : std::optional{tile}, apply, out);
+  } else if (cmd == "bake") {
+    auto path = platform::path(args.text());
+    args.end();
+    w.bake(path);
+    out << "Baked " << platform::utf8(path) << '\n';
+  } else if (cmd == "reset-lanes") {
+    args.end();
+    w.reset_lanes(tile);
+  } else if (cmd == "lane") {
+    auto read_id = [&] {
+      auto object = args.number<uint32_t>();
+      int path = args.number<int>();
+      auto dir = key(args.text());
+      if (dir != "fwd" && dir != "rev")
+        throw std::runtime_error("Expected fwd or rev");
+      return world::LaneId{w.index(tile), object, path, dir == "rev"};
+    };
+    auto id = read_id();
+    auto rule = w.settings(id);
+    auto action = key(args.text());
+    if (action == "speed")
+      rule.speed = args.number<int>();
+    else if (action == "priority")
+      rule.priority = args.number<int>();
+    else if (action == "close" || action == "open")
+      rule.closed = action == "close";
+    else if (action == "auto")
+      rule.exits.clear();
+    else if (action == "reset")
+      rule = {};
+    else if (action == "link") {
+      auto target = read_id();
+      args.end();
+      w.connect_lanes(id, target);
+      return;
+    } else if (action == "only") {
+      rule.exits.clear();
+      const auto &graph = w.motor_graph(tile);
+      if (!graph.contains(id))
+        throw std::runtime_error("Unknown incoming lane");
+      do {
+        auto target = read_id();
+        std::optional<world::LaneId> match;
+        for (auto k : graph.at(id).exits)
+          if (k.object == target.object && k.path == target.path &&
+              k.reverse == target.reverse) {
+            if (match)
+              throw std::runtime_error("Ambiguous lane");
+            match = k;
+          }
+        if (!match)
+          throw std::runtime_error("Exit is disconnected");
+        rule.exits.push_back(*match);
+      } while (args.more());
+    } else
+      throw std::runtime_error("Unknown lane operation");
+    args.end();
+    w.configure(id, rule);
+    out << "Lane " << id.object << "/" << id.path << " updated\n";
+  } else if (cmd == "roads" || cmd == "lanes") {
+    args.end();
+    if (cmd == "lanes")
+      w.lanes(tile, out);
+    else
+      for (auto &s : w.load(w.index(tile)).splines)
+        out << s.id << " "
+            << platform::utf8(s.file.lexically_relative(w.content().root()))
+            << " XZY " << s.start.x << " " << s.start.z << " " << s.start.y
+            << " heading " << s.heading << " length " << s.length << " radius "
+            << s.radius << '\n';
+  } else if (cmd == "road" || cmd == "junction" || cmd == "reshape") {
+    detail::Road r;
+    r.tile = tile;
+    r.junction = cmd == "junction";
+    if (cmd == "reshape")
+      r = w.segment(tile, args.number<uint32_t>());
+    else
+      r.file = platform::path(args.text());
+    auto value = [&] { return args.number<float>(); };
+    r.start.x = value();
+    r.start.z = value();
+    r.start.y = value();
+    r.heading = value();
+    if (!r.junction) {
+      r.length = value();
+      r.radius = value();
+      r.rise = value();
+    }
+    float snap = args.more() ? value() : 0.f;
+    if (!r.junction && args.more()) {
+      r.grade_in = value();
+      r.grade_out = value();
+    }
+    std::optional<Workspace::Join> join;
+    if (args.more()) {
+      if (key(args.text()) != "join")
+        throw std::runtime_error("expected join ID TARGET_LANE LOCAL_LANE");
+      join = Workspace::Join{args.number<uint32_t>(), args.number<int>(),
+                             args.number<int>()};
+    }
+    args.end();
+    auto id = w.road(r, snap, join);
+    out << "Road " << id << '\n';
   } else if (cmd == "status") {
     args.end();
     status(out);

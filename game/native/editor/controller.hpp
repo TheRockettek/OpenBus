@@ -26,7 +26,7 @@ public:
 struct DesktopOptions {
     fs::path save_path, capture;
     std::string browse,report;
-    bool hidden = false, ui = true;
+    bool hidden = false, ui = true, lane_editor=false;
     int width = 1366, height = 768, frames = 0;
 };
 int desktop(Controller&, const DesktopOptions&);

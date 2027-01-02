@@ -30,6 +30,12 @@ struct Agent {
 Mat4 interpolate_pose(const Mat4& previous,const Mat4& current,float alpha);
 bool footprints_overlap(const Agent& a,const Agent& b,float clearance=0);
 
+struct MotorLane {
+    LaneId id;
+    std::vector<Point3> points;
+    std::vector<LaneId> exits;
+    float speed{}, priority{}, density{};
+};
 struct TrafficStats {
     std::size_t lanes{}, connections{}, sources{}, exits{}, signals{};
 };
@@ -74,6 +80,7 @@ public:
     void remove(std::size_t tile_index);
     void connect();
     TrafficStats stats() const;
+    std::vector<MotorLane> motor_lanes() const;
 
     // Replenishes the local population up to the requested limits.
     void spawn(std::size_t cars, std::size_t people, Point3 near, float radius);

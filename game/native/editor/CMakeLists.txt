@@ -1,12 +1,12 @@
-add_library(omsi_project project.cpp spline_audit.cpp atlas.cpp format.cpp paint.cpp additions.cpp projection.cpp)
+add_library(omsi_project project.cpp roads.cpp spline_audit.cpp atlas.cpp format.cpp paint.cpp additions.cpp projection.cpp)
 target_link_libraries(omsi_project PUBLIC omsi_world)
 target_compile_options(omsi_project PRIVATE ${openbus_warning_options})
 
-add_library(omsi_editor workspace.cpp brush.cpp seams.cpp controller.cpp properties.cpp survey.cpp tracks.cpp coordinates.cpp)
+add_library(omsi_editor workspace.cpp network.cpp road_tools.cpp bake.cpp brush.cpp seams.cpp controller.cpp properties.cpp survey.cpp tracks.cpp coordinates.cpp)
 target_link_libraries(omsi_editor PUBLIC omsi_session)
 target_compile_options(omsi_editor PRIVATE ${openbus_warning_options})
 
-add_library(omsi_editor_view view.cpp interface.cpp panels.cpp forms.cpp preview.cpp report.cpp)
+add_library(omsi_editor_view view.cpp lane_editor.cpp handles.cpp interface.cpp panels.cpp forms.cpp preview.cpp report.cpp)
 target_link_libraries(omsi_editor_view PUBLIC omsi_editor omsi_presentation)
 target_compile_options(omsi_editor_view PRIVATE ${openbus_warning_options})
 

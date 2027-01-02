@@ -1,8 +1,8 @@
 # Native map editor
 
-`omsi-editor` edits map properties, terrain, ground layers and independent scenery from a local installation. It can add fresh terrain tiles beyond the original grid. Save the changes as a small external project and pass it to `omsi-native --project FILE`. The editor and simulator share a C++23 project reader. They load the ordinary map and model files from the installation and apply the journal in memory. Neither application needs a Windows process.
+`omsi-editor` opens installed maps and edits road networks, terrain, ground layers, properties and independent scenery. Save a project outside the installation and open it with `omsi-native --project FILE` to drive it.
 
-The installation remains the source of the scenery, textures, roads and base elevations. A project stores references, numeric edits, user-entered text and undo history. To return to the installed map, start the simulator without `--project`. No map export or replacement of original files is needed.
+An `.obmap` captures the available primary tile layouts and reversible edits. Keep the source installation available for global settings, base terrain, asset definitions, textures, timetables and Chrono layers. A legacy `.omproject` stores only the journal. Opening the simulator without `--project` returns to the installed map.
 
 ## Build and start
 
@@ -35,7 +35,7 @@ Use **Save** or **Ctrl + S** in the editor. Then open the same file in the simul
 
 Pass `--game-dir DIR` to either command to override installation discovery. In a new session the default map is Grundorf. Opening a journal selects its recorded map. When supplying an explicit `--map` with a project, select the matching installed directory. `--spawn N` selects a zero-based entry point for the view. It leaves the recorded map and the simulator’s entry points unchanged.
 
-`--new FILE` requires a new path outside the game directory, with its parent directory already present. A new desktop project stays in memory until saved. If no path was given, the first desktop save chooses a timestamped file under `$XDG_STATE_HOME/omsi-native` or `$HOME/.local/state/omsi-native` and prints the full path. The extension `.omproject` is a convention.
+`--new FILE` requires a new path outside the game directory, with its parent directory already present. A new desktop project stays in memory until saved. If no path was given, the first desktop save chooses a timestamped file under `$XDG_STATE_HOME/omsi-native` or `$HOME/.local/state/omsi-native` and prints the full path. New desktop saves default to `.obmap`. Choose `.omproject` explicitly for a small installation-relative journal.
 
 To work without a window system, build the same executable in a separate directory.
 
@@ -45,6 +45,73 @@ cmake -S /absolute/path/to/source -B build-headless \
 cmake --build build-headless --target omsi-editor editor-test --parallel
 build-headless/omsi-editor --headless --map Grundorf --command spawns
 ```
+
+## Roads and OBMap projects
+
+Open an existing map with `--map Grundorf`. Save it to convert it, or use the first command below for a batch conversion. Use a fresh output directory for each bake.
+
+```sh
+"$EDITOR" --headless --map Grundorf --new town.obmap
+"$EDITOR" --project town.obmap
+"$HOST" --project town.obmap
+"$EDITOR" --headless --project town.obmap --bake TownExport
+```
+
+Choose **Roads** above the tool palette. Click the ground to place a spline or junction. Shift-click within 15 m of an existing spline to reshape it. Click **Browse** to search installed profiles or junctions. Use Tab or the wheel to reach the lower fields. Apply creates one undo step.
+
+- **Spline** uses an SLI profile. Heading is clockwise from north. Positive radius turns right, negative turns left and zero goes straight. Start elevation is absolute. Rise is the total height change in metres. Start and end grades are percentages. The height curve passes through both elevations at the specified grades.
+- **Handles** shows white endpoints and amber midpoints on the active tile. Drag an endpoint to move it while preserving the tangent at the opposite end. The wheel raises or lowers the moving end by 10 cm per notch. Without a height adjustment it snaps to another spline endpoint within 1 m in three dimensions. Drag the midpoint sideways to change curvature while keeping both ends fixed. The gold centre line and white lane guides preview the arc. Release to commit one undo step. Esc cancels. This changes one spline at a time. Check both ends with **Lanes** after editing a shared endpoint.
+- **Generate** creates a flat, unmarked T-junction or crossroads. Click the centre, choose three or four arms, set the rotation and enter an approach length from 3 to 100 m. With a heading of zero, a T has west, east and south arms. The centre is a 16 m square. The approaches are 8 m wide with lane centres 2 m on either side. The elevation is the spline baseline. Keep the entire footprint on one tile. On slopes, turn on **Level ground** to flatten the terrain cells under the asphalt, including shared tile edges. This can move terrain-relative scenery nearby. The checkbox defaults to off. Undo restores terrain and roads together.
+- The generator uses `Splines/Marcel/str_0spur_4m.sli` for asphalt and `Splines/Marcel/invis_street.sli` for traffic. It follows the map's driving side and creates each through or turning movement except U-turns. These pieces remain individual splines after baking. Undo removes the complete generation step. The generator does not split existing roads, lay out footpaths or install signals. Use **Lanes** and the normal spline tools to connect the open arms.
+- **Junction** takes a fixed surface SCO with motor lanes. The model supplies its paths, turns and signal definitions. Use the scenery browser separately for visual props. Placing a junction does not create signal heads, timetable paths or new turn definitions.
+- **Snap** aligns a spline start or junction lane end with a compatible motor lane on the active tile or its eight neighbours. The range is 0 to 50 metres including height. Zero disables snapping. An automatic miss leaves the requested placement unchanged. To require a match, enter the target object ID under **Join ID** and the zero-based target and local lane indices. The join moves the whole piece. Check the remaining ends after moving or reshaping it.
+- **Lanes** opens the [lane editor](#lane-editor) for civilian traffic. The ordinary Roads overlay shows spline lanes in teal and object lanes in amber.
+
+For batch authoring, the following commands operate on the active tile. Use forward slashes and quote paths containing spaces. For a specific join append `join ID TARGET_LANE LOCAL_LANE` after the snap distance and any required grades.
+
+```text
+roads
+road FILE X Z Y HEADING LENGTH RADIUS RISE [SNAP [GRADE_IN GRADE_OUT]]
+reshape ID X Z Y HEADING LENGTH RADIUS RISE [SNAP [GRADE_IN GRADE_OUT]]
+junction FILE X Z Y HEADING [SNAP]
+crossing X Z Y HEADING ARMS APPROACH [level]
+optimise [tile|map] [apply]
+lanes
+lane ID PATH fwd|rev link TARGET PATH fwd|rev
+lane ID PATH fwd|rev only TARGET PATH fwd|rev [TARGET PATH fwd|rev ...]
+lane ID PATH fwd|rev speed KMH
+lane ID PATH fwd|rev priority N
+lane ID PATH fwd|rev close|open|auto|reset
+reset-lanes
+bake DIR
+```
+
+### Lane editor
+
+Open **Roads > Lanes** or launch `omsi-editor --project town.obmap --lane-editor`. **Top view** helps distinguish nearby lanes. Each arrow represents a travel direction. Blue indicates automatic rules, amber indicates an edit and red indicates closure to civilian cars.
+
+1. Click the line or arrow of an incoming lane. Its path turns gold. The numbered exits follow the actual traffic graph, including compatible junction arcs and connections to adjacent tiles. Use **Report** to search by object or path and select a row to focus that lane.
+2. Click an exit on the map or in the list to toggle it. Solid green means allowed and dashed red means blocked. Shift-click an exit on the map to allow only that movement. Use **Auto exits** to restore automatic turns. The last available exit cannot be toggled off directly. **Close** removes that travel direction from civilian traffic.
+3. Adjust the speed limit in 5 km/h steps or cycle priority between automatic, yield, normal and high. Priority affects the civilian conflict solver. Signals still apply. **Reset lane** clears the selected direction's edits. **Reset tile rules** clears the active tile in one undo step.
+4. Click empty ground or press Esc to deselect. Use Ctrl-click to edit another tile. Save the project and drive it with `omsi-native --project town.obmap`.
+
+For a missing turn, select the incoming lane and choose **Draw link**. Hover over a blue outbound lane to preview the curve. Click to create the link or press Esc to cancel. Both lanes must be open on the same tile, with endpoints 2 to 60 m apart and enough room for a turn. The editor checks the road surface under the curve before adding it. Build the deck first if the turn would cross bare ground.
+
+Each link adds two editable one-way splines using `Splines/Marcel/invis_street.sli`. They bake as ordinary roads. Coincident endpoints can connect to other compatible lanes automatically. Check the numbered exits after drawing. Undo removes both parts together. Resetting rules leaves the road geometry in place.
+
+After moving roads, check custom turns and reset them if the target has moved away. When a selected exit is missing, traffic cannot substitute a forbidden turn. Closing a lane does not edit timetables, pedestrian paths or scheduled vehicle routes.
+
+For batch work, `lanes` reports object IDs, zero-based path slots and directions. For example, `lane 100 0 fwd only 101 2 rev` restricts forward traffic on path 0 of object 100 to the reverse direction of path 2 on object 101, provided those lanes connect. A speed of 0 restores the authored limit. Priority accepts 0 to 255 or -1 for automatic. The `auto` action restores automatic turns only. Use `reset` to clear all settings for the direction.
+
+Custom lane rules are OpenBus project data. Reset them before baking to OMSI. Existing projects with no rules continue to use automatic routing.
+
+### Review duplicate scenery
+
+**Roads → Optimise map** scans the project without changing it. Each result lists the original ID to keep and the copy to hide. **Hide copies** applies the full scan in one undo step, including rows outside the current search filter. For one tile, use `optimise tile` followed by `optimise tile apply`. Save the project to retain the changes. Undo restores the copies. This pass can reduce redundant scenery draws where duplicates exist. It does not simplify meshes or change road topology.
+
+The scan looks for independent, fixed scenery with the same resolved file, full transform and complexity on the same tile. It skips edited placements, labels, trees, repeated IDs, linked and functional objects, and several categories of animated or scripted model. Unavailable tiles, layouts with warnings and active Chrono overlays are skipped. Review the result on the service dates you use. Scenery hides are project-only and currently prevent baking.
+
+**Bake map** copies the source map directory and emits edited OMSI layouts, new tiles and terrain heights. It checks the resulting layouts and grids before publishing. The output still needs the installed assets. Existing paths and destinations inside the installation are refused. Keep active scenery, paint, layer, link trimming, title, description and geographic origin edits in the project. Bake refuses those changes, linked map entries and modified text outside Windows-1252. The export does not rebuild lightmaps, timetables or Chrono data. Respect content licences when sharing a snapshot or bake.
 
 ## Using the viewport
 
@@ -454,7 +521,7 @@ auto masks = project.paint(tile, map);
 
 Use `apply(map, folder)` on the unedited terrain once, before the first tile is loaded. The selected canonical folder must match the journal. For each fresh tile, call `apply(tile, map)` after the world loader has resolved the installed references. A renderer can then call `paint` exactly once and keep the resulting images until the tile is evicted. A simulation without frame production may skip the paint step. Retain the ordinary [world loader lifetime and thread rules](world.md#lifetime-and-concurrency).
 
-[Landscape](../native/app/landscape.cpp) follows that order. The terrain cache receives the edited grids before height-relative placements are resolved. The map display text and appended grids are applied at this stage. On each fresh tile, `apply(tile, map)` merges the active layer definitions with that tile’s original mask references before applying scenery edits. This is required even on a tile with no scenery edits. The tile changes are visible to the usual scene builder, collision index, particles and lights, including the display-free simulation path. Original roads, paths, timetables and traffic controls keep their source definitions. A separately defined road surface still takes precedence for vehicle contact. Raising ground around a road can create clipping. Verify the result from the driver’s viewpoint.
+[Landscape](../native/app/landscape.cpp) follows that order. The terrain cache receives the edited grids before height-relative placements are resolved. The map display text and appended grids are applied at this stage. On each fresh tile, `apply(tile, map)` merges the active layer definitions with that tile’s original mask references before applying scenery edits. This is required even on a tile with no scenery edits. The tile changes are visible to the usual scene builder, collision index, particles and lights, including the display-free simulation path. The loader resolves road and junction edits from the project layouts before applying Chrono layers. Timetables retain their source definitions. A separately defined road surface still takes precedence for vehicle contact. Raising ground around a road can create clipping. Verify the result from the driver’s viewpoint.
 
 A project does not depend on the current camera location or a particular in-memory tile index. It uses signed map coordinates, resolved through `TerrainMap::find`. When a map repeats a tile coordinate the first declaration wins, as in the simulator. A scenery key also includes a numeric map object ID and a repetition number. If a [Chrono](chrono.md) date changes the target of an edit, the loader checks its identity before applying it.
 
@@ -506,7 +573,7 @@ Only changed label slots go into the project. [Display textures](../native/app/d
 
 ## Project format and safety
 
-[format.cpp](../native/editor/format.cpp) reads a versioned line-oriented UTF-8 journal. Canonical output uses a decimal point and enough significant digits for an exact single-precision round trip. Text is double-quoted with backslash escaping. The reader accepts CRLF. A final newline and a matching footer are required. A minimal valid empty project for the stock map is shown below.
+[format.cpp](../native/editor/format.cpp) reads a versioned line-oriented UTF-8 journal. Canonical output uses a decimal point and enough significant digits for an exact single-precision round trip. Text is double-quoted with backslash escaping. The reader accepts CRLF. A final newline and a matching footer are required. An `OPENBUS-MAP 1` header identifies OBMap. The map line is followed by `layout TX TZ BYTES` records. Each body holds exactly that many UTF-8 bytes plus a newline delimiter. The journal follows these blocks. Preserve original line endings inside the counted bytes. The small legacy format below omits layouts.
 
 ```text
 OMSI-NATIVE-MAP 1
@@ -517,6 +584,10 @@ finish 0 0
 The map line stores a single folder name and the number of applied steps. Ordered groups follow. A group begins with `begin "title"` and ends with `end`. Its records use the following grammar. Angle-bracketed items below are descriptions.
 
 ```text
+lane TILE_INDEX ID PATH REVERSE SPEED PRIORITY CLOSED COUNT [EXIT_TILE_INDEX EXIT_ID EXIT_PATH EXIT_REVERSE ...]
+segment TX TZ ID "SLI" X Y Z HEADING LENGTH RADIUS RISE GRADE_IN GRADE_OUT PREVIOUS NEXT
+reshape TX TZ ID "SLI" X Y Z HEADING LENGTH RADIUS RISE GRADE_IN GRADE_OUT PREVIOUS NEXT
+junction TX TZ ID "SCO" X LIFT_OR_Y Z HEADING 0 0 0 0 0 0 0
 title "DISPLAY_NAME"
 description LINE_COUNT "LINE_1" ... "LINE_N"
 origin LATITUDE LONGITUDE VERTICAL_OFFSET
@@ -545,7 +616,7 @@ The following bounds are enforced in the native project reader or editor.
 
 | Item | Limit |
 | --- | --- |
-| File and history | 8 MiB, 4,096 groups, 131,072 edit records. A group must contain an edit. |
+| File and history | 512 MiB for OBMap or 8 MiB for a legacy journal, 4,096 groups, 131,072 edit records. A group must contain an edit. |
 | Editor batch input | 8 MiB, 16,384 bytes per command. |
 | Display text | A nonblank name up to 256 UTF-8 bytes, up to 128 description lines of at most 2,048 bytes each and 8,192 bytes across all lines. |
 | Map extensions | 128 new tiles and 256 total ground layers. Image paths are at most 1,024 bytes each. |
@@ -584,4 +655,4 @@ In local software-rendered tests the bank example produced a visible raised patc
 
 ## Scope and limits
 
-The editor implements an independent native terrain and scenery workflow on an installed source map. A sidecar can append ground but does not create a standalone map package or new entry point, remove an installed tile or renumber installed layers. It does not write original MAP, terrain, model, texture or timetable files. It does not change lane topology, create junctions, relink transit stops, rebuild Chrono histories or edit arbitrary script state. The viewport offers fixed daytime and night settings. It does not run the driving simulation, show live traffic, simulate full weather or guarantee that a date-dependent placement remains present on another service date. Use the host with the project to verify interaction, collision, seasonal materials and service behavior. Unreadable and protected models remain subject to the [ordinary asset eligibility rules](assets.md).
+The editor requires an installed source map. It cannot add entry points, remove installed tiles, renumber installed layers, design arbitrary junction models, relink transit stops, rebuild Chrono histories or edit arbitrary script state. The viewport offers fixed daytime and night settings. Use the host with the project to verify traffic, collision, seasonal materials and date-dependent placements. Unreadable and protected models remain subject to the [ordinary asset eligibility rules](assets.md).

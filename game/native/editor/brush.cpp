@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 
@@ -52,6 +53,43 @@ float height(const TerrainMap &map, const Address &at) {
   return map.grid(at.tile).vertex(at.key.x, at.key.z);
 }
 } // namespace
+
+// Flatten precisely the cells touched by each rotated 4 m asphalt strip.
+// Project both rectangles onto the grid and strip axes before editing their
+// vertices. Adjacent grids own independent copies of boundary heights.
+void Workspace::level_deck(detail::Step &step, const detail::Road &r) const {
+  const float spacing = live_.tiles.at(index(r.tile)).width / cells;
+  const float angle = r.heading * std::numbers::pi_v<float> / 180;
+  const float c = std::cos(angle), s = std::sin(angle), half = r.length * .5f;
+  const float cx = r.start.x + 2 * c + half * s,
+              cz = r.start.z - 2 * s + half * c;
+  const float reach = spacing * .5f * (std::abs(c) + std::abs(s));
+  const float extent_x = 2 * std::abs(c) + half * std::abs(s) + spacing * .5f;
+  const float extent_z = 2 * std::abs(s) + half * std::abs(c) + spacing * .5f;
+  for (int z = 0; z < cells; ++z)
+    for (int x = 0; x < cells; ++x) {
+      const float dx = (static_cast<float>(x) + .5f) * spacing - cx;
+      const float dz = (static_cast<float>(z) + .5f) * spacing - cz;
+      if (std::abs(dx) >= extent_x || std::abs(dz) >= extent_z ||
+          std::abs(dx * c - dz * s) >= 2 + reach ||
+          std::abs(dx * s + dz * c) >= half + reach)
+        continue;
+      for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 2; ++i) {
+          const VertexCoord point{Index(r.tile.x) * cells + x + i,
+                                  Index(r.tile.z) * cells + z + j};
+          for (const auto &a : owners(live_, r.tile, point)) {
+            if (height(live_, a) == r.start.y)
+              continue;
+            auto source =
+                live_.tiles.at(a.tile).generated
+                    ? state_->generated.at(a.key.tile).vertex(a.key.x, a.key.z)
+                    : height(base_, a);
+            step.terrain[a.key] = {source, r.start.y};
+          }
+        }
+    }
+}
 
 void Workspace::sculpt(TileId id, std::span<const Centre> centres, float radius,
                        Brush mode, float amount) {

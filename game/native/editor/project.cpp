@@ -174,6 +174,34 @@ void Data::compile(const TerrainMap &source) {
     if (!step.size() || edits > max_edits)
       throw std::runtime_error("empty or excessive project edit");
     check_metadata(step);
+    for (const auto &[lane, policy] : step.lanes) {
+      const auto validate = [&](world::LaneId k) {
+        if (k.tile >= base.tiles.size() || !base.tiles[k.tile].available() ||
+            !k.object || k.path < 0 || k.path >= 100000)
+          throw std::runtime_error("invalid lane reference");
+      };
+      validate(lane);
+      if (policy.speed < 0 || policy.speed > 200 || policy.priority < -1 ||
+          policy.priority > 255 || policy.exits.size() > 128)
+        throw std::runtime_error("invalid lane settings");
+      std::set<world::LaneId> unique;
+      for (auto target : policy.exits) {
+        validate(target);
+        if (target == lane || !unique.insert(target).second)
+          throw std::runtime_error("invalid lane exit");
+      }
+      if (n < cursor) {
+        if (policy == world::LaneSettings{})
+          active.lanes.erase(lane);
+        else
+          active.lanes[lane] = policy;
+      }
+    }
+    for (const auto &road : step.roads) {
+      (void)tile(road.tile);
+      if (n < cursor)
+        active.roads.push_back(road);
+    }
     if (step.origin || step.clear_origin) {
       if (step.origin && step.clear_origin)
         throw std::runtime_error("duplicate map origin");
@@ -303,6 +331,7 @@ void Data::compile(const TerrainMap &source) {
         active.scenery[site] = value;
     }
   }
+  compile_roads(base);
   compile_paint(base, maximum);
   std::erase_if(definitions, [&](const auto &item) {
     return !referenced.contains(item.first);
@@ -365,6 +394,8 @@ void Project::apply(TerrainMap &original,
   }
   for (auto &[i, grid] : staged)
     map.set_grid(i, std::move(grid));
+  for (const auto &[id, source] : data->layouts)
+    map.layouts[map.find(id.x, id.z)] = source;
   if (data->active.display)
     map.friendly_name = *data->active.display;
   if (data->active.description)
@@ -379,6 +410,21 @@ void Project::apply(world::Tile &tile, const TerrainMap &map) const {
   const TileId id{entry.x, entry.z};
   if (map.find(id.x, id.z) != tile.index)
     return; // second declaration of a duplicate tile
+  const auto &rules = data->active.lanes;
+  for (auto it = rules.lower_bound({tile.index});
+       it != rules.end() && it->first.tile == tile.index; ++it) {
+    const auto &k = it->first;
+    const auto matches =
+        std::count_if(tile.paths.begin(), tile.paths.end(), [&](const auto &p) {
+          return p.kind == 0 && p.object_id == k.object && p.index == k.path &&
+                 (p.direction == 2 || p.direction == int(k.reverse));
+        });
+    if (matches == 1)
+      tile.lane_settings.insert(*it);
+    else
+      tile.warnings.push_back("Project skipped missing or ambiguous lane on " +
+                              std::to_string(k.object));
+  }
   const auto &detached = data->active.detach;
   if (!detached.empty())
     for (auto &spline : tile.splines)

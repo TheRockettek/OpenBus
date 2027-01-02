@@ -147,9 +147,13 @@ struct Loader::Data {
     } else {
       Tile adjacent;
       adjacent.index = index;
-      const auto file = content.require(folder, map.tiles[index].filename);
-      auto layout = read_layout(file, adjacent);
-      overlays.apply(file, adjacent, layout);
+      const auto &entry = map.tiles[index];
+      const auto file = entry.generated
+                            ? folder / entry.filename
+                            : content.require(folder, entry.filename);
+      auto layout = read_layout(file, adjacent, map.layout(index));
+      if (!entry.generated)
+        overlays.apply(file, adjacent, layout);
       for (auto &s : adjacent.splines) {
         if (s.length <= 0)
           continue;
@@ -174,7 +178,7 @@ struct Loader::Data {
     std::vector<GradeRegion> regions;
     for (std::size_t i = 0; i < map.tiles.size(); ++i) {
       const auto &other = map.tiles[i];
-      if (!other.available() || other.generated ||
+      if (!other.available() || (other.generated && !map.layout(i)) ||
           std::abs(double(other.x) - base.x) > 1 ||
           std::abs(double(other.z) - base.z) > 1)
         continue;
@@ -210,7 +214,7 @@ struct Loader::Data {
     const auto &location = map.tiles.at(index);
     Tile tile;
     tile.index = index;
-    if (location.generated) {
+    if (location.generated && !map.layout(index)) {
       if (services_only)
         return std::nullopt;
       tile.layers = layers;
@@ -218,9 +222,12 @@ struct Loader::Data {
       tile.pavement = pavement;
       return tile;
     }
-    const auto path = content.require(folder, location.filename);
-    auto layout = read_layout(path, tile);
-    overlays.apply(path, tile, layout);
+    const auto path = location.generated
+                          ? folder / location.filename
+                          : content.require(folder, location.filename);
+    auto layout = read_layout(path, tile, map.layout(index));
+    if (!location.generated)
+      overlays.apply(path, tile, layout);
     // Use the exact same attachment transforms, road data and project
     // guards on marked tiles. The majority contain no service markers.
     if (services_only && !has_site(layout))

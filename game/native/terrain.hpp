@@ -59,6 +59,12 @@ public:
     bool world_coordinates = false;
     bool left_hand_traffic = false;
     std::vector<MapTile> tiles;
+    // Immutable UTF-8 project layouts, keyed by the original tile ordinal.
+    std::map<std::size_t,std::shared_ptr<const std::string>> layouts;
+    const std::string* layout(std::size_t index) const {
+        const auto it=layouts.find(index);
+        return it==layouts.end()?nullptr:it->second.get();
+    }
     std::vector<EntryPoint> spawns;
 
     // The declaration order is visible to spawn and timetable indices, even

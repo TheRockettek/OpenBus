@@ -22,7 +22,8 @@ class Reader {
         return true;
     }
 public:
-    explicit Reader(const fs::path& path) : file(path), input(read_text(path)) {}
+    explicit Reader(const fs::path& path, const std::string* source=nullptr) : file(path), input(source?*source:read_text(path)) {}
+    std::size_t line_number() const {return line;}
 
     [[noreturn]] void fail(const std::string& reason) const {
         throw std::runtime_error(file.string() + ":" + std::to_string(line) + ": " + reason);

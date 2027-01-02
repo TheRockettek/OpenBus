@@ -24,6 +24,6 @@ struct Changes {
 
 // Shared .map grammar. Chrono records can select earlier items for edits.
 // Indices are kept stable until the last file for this tile has been read.
-void append_layout(const fs::path& file, Tile& tile, Layout& layout, Changes* changes);
+void append_layout(const fs::path& file, Tile& tile, Layout& layout, Changes* changes, const std::string* source=nullptr, std::vector<SegmentRange>* ranges=nullptr);
 
 } // namespace openbus::world::detail

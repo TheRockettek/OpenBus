@@ -3,6 +3,7 @@
 #include "world/chrono.hpp"
 
 #include <algorithm>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -21,7 +22,8 @@ struct Record {
 // map can be valid in a Chrono layer. Never treat a deletion as permission
 // to clear one of the base map's links.
 std::unordered_set<Id> calendar_splines(const Content &content,
-                                        const fs::path &folder) {
+                                        const fs::path &folder,
+                                        Id *maximum = nullptr) {
   std::unordered_set<Id> result;
   const auto chrono = content.find(folder, "Chrono");
   if (chrono.empty())
@@ -42,7 +44,12 @@ std::unordered_set<Id> calendar_splines(const Content &content,
       world::detail::Layout layout;
       world::detail::Changes changes;
       world::detail::append_layout(f.path(), tile, layout, &changes);
+      if (maximum)
+        for (const auto &p : layout.placements)
+          *maximum = std::max(*maximum, p.object.id);
       for (const auto &s : tile.splines) {
+        if (maximum)
+          *maximum = std::max(*maximum, s.id);
         result.insert(s.id);
         if (result.size() > limit)
           throw std::length_error("too many Chrono spline IDs");
@@ -52,6 +59,33 @@ std::unordered_set<Id> calendar_splines(const Content &content,
   return result;
 }
 } // namespace
+
+std::uint32_t next_road_id(const Content &content, const fs::path &folder,
+                           const TerrainMap &map) {
+  Id highest = 0;
+  calendar_splines(content, folder, &highest);
+  for (std::size_t i = 0; i < map.tiles.size(); ++i) {
+    const auto &t = map.tiles[i];
+    auto path = t.generated ? folder / platform::path(t.filename)
+                            : content.find(folder, platform::path(t.filename));
+    if (!map.layout(i) && (t.generated || path.empty()))
+      continue;
+    world::Tile tile;
+    auto layout = world::detail::read_layout(path, tile, map.layout(i));
+    for (const auto &s : tile.splines)
+      highest = std::max({highest, s.id, s.previous, s.next});
+    for (const auto &p : layout.placements)
+      highest = std::max(highest, p.object.id);
+  }
+  std::istringstream in(read_text(folder / "global.cfg"));
+  std::string line;
+  while (std::getline(in, line))
+    if (key(line).starts_with("[nextidcode]") && std::getline(in, line))
+      highest = std::max(highest, static_cast<Id>(std::stoul(line)));
+  if (highest >= first_added - 1)
+    throw std::runtime_error("map road ID range exhausted");
+  return highest + 1;
+}
 
 SplineAudit::SplineAudit(const Content &content, const fs::path &folder,
                          const TerrainMap &map) {

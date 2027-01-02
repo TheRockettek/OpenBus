@@ -27,7 +27,12 @@ struct Placement {
     int slot{}, offset{};
     bool tangential{};
 };
+struct SegmentRange {
+    std::size_t first, end; // zero-based line range, including tag
+    int version;
+};
 struct Layout {
+    int version{};
     std::vector<Placement> placements;
     std::vector<Rules> spline_rules;
     bool water{};
@@ -106,7 +111,7 @@ void fit_junction(Tile&, const JunctionSite&, std::span<const GradeRegion> regio
 void fit_junctions(Tile&, std::span<const JunctionSite> marked,
                    std::span<const JunctionSite> fixed, std::vector<GradeRegion> regions);
 
-Layout read_layout(const fs::path& file, Tile& tile);
+Layout read_layout(const fs::path& file, Tile& tile, const std::string* source=nullptr, std::vector<SegmentRange>* ranges=nullptr);
 SplineDefinition read_spline(const Content& content, const fs::path& file);
 ObjectDefinition read_object(const Content& content, const fs::path& file);
 std::vector<GroundLayer> read_ground(const Content& content, const fs::path& global);

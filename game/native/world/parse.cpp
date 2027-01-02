@@ -158,15 +158,17 @@ fs::path texture(const Content &content, const fs::path &dir,
 
 } // namespace
 
-Layout read_layout(const fs::path &file, Tile &tile) {
+Layout read_layout(const fs::path &file, Tile &tile, const std::string *source,
+                   std::vector<SegmentRange> *ranges) {
   Layout layout;
-  append_layout(file, tile, layout, nullptr);
+  append_layout(file, tile, layout, nullptr, source, ranges);
   return layout;
 }
 
 void append_layout(const fs::path &file, Tile &tile, Layout &layout,
-                   Changes *changes) {
-  Reader r(file);
+                   Changes *changes, const std::string *source,
+                   std::vector<SegmentRange> *ranges) {
+  Reader r(file, source);
   struct Owner {
     Placement *placement{};
     Spline *spline{};
@@ -186,12 +188,17 @@ void append_layout(const fs::path &file, Tile &tile, Layout &layout,
   while (r.tag(tag)) {
     if (tag == "[version]") {
       version = r.integer<int>();
+      if (!changes)
+        layout.version = version;
       if (version < 11 || version > 14)
         r.fail("supported map versions are 11 through 14");
     } else if (tag == "[spline]" || tag == "[spline_h]") {
       if (!version)
         r.fail("missing map version");
+      const auto line = r.line_number() - 1;
       tile.splines.push_back(read_segment(r, version, tag == "[spline_h]"));
+      if (ranges)
+        ranges->push_back({line, r.line_number(), version});
       layout.spline_rules.emplace_back();
       const auto index = tile.splines.size() - 1;
       select_spline(index);

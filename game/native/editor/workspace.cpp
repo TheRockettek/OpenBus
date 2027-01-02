@@ -21,7 +21,7 @@ Workspace::Workspace(const Content &content, const fs::path &folder,
       throw std::runtime_error("explicit map differs from project map");
   } else
     state_ = std::make_shared<detail::Data>(content, folder);
-  saved_ = project().serialize();
+  saved_ = detail::serialize(*state_, false);
   base_ = TerrainMap::load(state_->folder);
   live_ = base_;
   project().apply(live_, state_->folder);
@@ -63,11 +63,22 @@ void Workspace::change(std::shared_ptr<detail::Data> next) {
   // check and all serialization limits succeed, preserving that reference.
   next->compile(base_);
   const Project candidate(next);
-  const bool changed = candidate.serialize() != saved_;
-  auto preview = base_;
-  candidate.apply(preview, next->folder);
-  live_ = std::move(preview);
-  atlas_.reset();
+  const bool changed = detail::serialize(*next, false) != saved_;
+  // An undo, redo or commit changes exactly one step. Directed rules
+  // affect only the traffic graph, so retain the unfiltered candidate lanes
+  // and rendered scene across a sequence of turn edits.
+  const auto &step = next->cursor > state_->cursor
+                         ? next->steps.at(next->cursor - 1)
+                         : state_->steps.at(state_->cursor - 1);
+  if (step.lanes.size() != step.size()) {
+    auto preview = base_;
+    candidate.apply(preview, next->folder);
+    live_ = std::move(preview);
+    loader_ = std::make_unique<world::Loader>(content_, state_->folder, live_);
+    atlas_.reset();
+    network_tile_.reset();
+    ++geometry_revision_;
+  }
   state_ = std::move(next);
   dirty_ = changed;
   ++revision_;
@@ -210,14 +221,27 @@ void Workspace::save(const fs::path &destination) {
           "project changed on disk, reopen it before saving");
   } else if (fs::exists(path))
     throw std::runtime_error("new project destination already exists");
-  const auto bytes = project().serialize();
+  auto snapshot = std::make_shared<detail::Data>(*state_);
+  if (key(platform::utf8(destination.extension())) == ".obmap" &&
+      snapshot->sources.empty()) {
+    snapshot->capture(base_);
+    snapshot->compile(base_);
+  }
+  const auto bytes = detail::serialize(*snapshot);
   // Recheck source heights against the current on-disk terrain. The base
   // preview cache may have been populated before a content update.
-  (void)detail::parse(content_, bytes);
-  app::write_user_file(content_, path, bytes,
-                       [](std::string_view s) { return s == detail::magic; });
+  auto validated = detail::parse(content_, bytes);
+  auto preview = base_;
+  Project(validated).apply(preview, validated->folder);
+  app::write_user_file(content_, path, bytes, [](std::string_view s) {
+    return s == detail::magic || s == detail::obmagic;
+  });
+  state_ = validated;
+  live_ = std::move(preview);
+  loader_ = std::make_unique<world::Loader>(content_, state_->folder, live_);
   source_ = path;
-  original_ = saved_ = bytes;
+  original_ = bytes;
+  saved_ = detail::serialize(*state_, false);
   dirty_ = false;
   lock.sync();
 }

@@ -1,5 +1,6 @@
 #include "data.hpp"
 #include "platform/platform.hpp"
+#include "world/detail.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -28,7 +29,7 @@ std::string read_project(const Content &content, const fs::path &path) {
       fs::hard_link_count(file) != 1)
     throw std::runtime_error("open a regular, unlinked project file");
   const auto size = fs::file_size(file);
-  if (!size || size > max_bytes)
+  if (!size || size > map_bytes)
     throw std::runtime_error("empty or oversized project");
   std::ifstream in(file, std::ios::binary);
   std::string bytes(static_cast<std::size_t>(size), '\0');
@@ -83,7 +84,8 @@ void read_scenery(std::istream &row, Step &step, std::string_view command) {
 } // namespace
 
 std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
-  if (bytes.size() > max_bytes || !bytes.ends_with('\n'))
+  const bool ob = bytes.starts_with(obmagic);
+  if (bytes.size() > (ob ? map_bytes : max_bytes) || !bytes.ends_with('\n'))
     throw std::runtime_error("oversized or incomplete edit journal");
   std::istringstream stream(bytes);
   std::string line;
@@ -99,7 +101,7 @@ std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
           line.find('\0') != std::string::npos)
         throw std::runtime_error("unexpected data in edit journal");
       if (n == 1) {
-        if (line != magic)
+        if (line != (ob ? obmagic : magic))
           throw std::runtime_error("unrecognized editor format");
         continue;
       }
@@ -117,7 +119,18 @@ std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
         row >> data->cursor;
       } else if (!data)
         throw std::runtime_error("missing map header");
-      else if (cmd == "begin" && !open) {
+      else if (ob && cmd == "layout" && data->steps.empty() && !open) {
+        TileId tile;
+        std::size_t size{};
+        if (!(row >> tile.x >> tile.z >> size) || size > 16u * 1024 * 1024 ||
+            data->sources.size() >= 100000)
+          throw std::runtime_error("invalid layout size or coordinates");
+        auto text = std::make_shared<std::string>(size, '\0');
+        if (!stream.read(text->data(), static_cast<std::streamsize>(size)) ||
+            stream.get() != '\n' || !data->sources.emplace(tile, text).second)
+          throw std::runtime_error("truncated or repeated layout");
+        (void)from_utf8(*text);
+      } else if (cmd == "begin" && !open) {
         if (data->steps.size() >= max_steps)
           throw std::runtime_error("too many steps");
         data->steps.emplace_back().title = quoted(row, 128);
@@ -136,7 +149,32 @@ std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
         if (++edits > max_edits)
           throw std::runtime_error("too many edits");
         auto &step = data->steps.back();
-        if (cmd == "origin" || cmd == "clear-origin") {
+        if (cmd == "lane") {
+          auto read_lane = [&] {
+            world::LaneId id;
+            if (!(row >> id.tile >> id.object >> id.path >> id.reverse))
+              throw std::runtime_error("invalid directed lane");
+            return id;
+          };
+          auto id = read_lane();
+          auto [it, fresh] = step.lanes.try_emplace(id);
+          auto &v = it->second;
+          unsigned count = 0;
+          if (!fresh || !(row >> v.speed >> v.priority >> v.closed >> count) ||
+              count > 128)
+            throw std::runtime_error("invalid lane settings");
+          while (count--)
+            v.exits.push_back(read_lane());
+        } else if (cmd == "segment" || cmd == "reshape" || cmd == "junction") {
+          auto &road = step.roads.emplace_back();
+          road.replace = cmd == "reshape";
+          road.junction = cmd == "junction";
+          row >> road.tile.x >> road.tile.z >> road.id;
+          road.file = platform::path(quoted(row, 1024));
+          row >> road.start.x >> road.start.y >> road.start.z >> road.heading >>
+              road.length >> road.radius >> road.rise >> road.grade_in >>
+              road.grade_out >> road.previous >> road.next;
+        } else if (cmd == "origin" || cmd == "clear-origin") {
           if (step.origin || step.clear_origin)
             throw std::runtime_error("duplicate map origin");
           if (cmd == "clear-origin")
@@ -213,28 +251,72 @@ std::shared_ptr<Data> parse(const Content &content, const std::string &bytes) {
       }
       finish(row);
     }
-    if (!complete || !data)
+    if (!complete || !data || (ob && data->sources.empty()))
       throw std::runtime_error("truncated project");
   } catch (const std::exception &error) {
     throw std::runtime_error("project line " + std::to_string(n) + ": " +
                              error.what());
   }
   const auto map = TerrainMap::load(data->folder);
+  for (const auto &[id, text] : data->sources) {
+    const auto &t = map.tiles.at(data->index(map, id));
+    world::Tile check;
+    world::detail::read_layout(data->folder / platform::path(t.filename), check,
+                               text.get());
+  }
+  if (std::any_of(data->steps.begin() + static_cast<std::ptrdiff_t>(std::min(
+                                            data->cursor, data->steps.size())),
+                  data->steps.end(),
+                  [](const auto &s) { return !s.roads.empty(); })) {
+    auto all = *data;
+    all.cursor = all.steps.size();
+    all.compile(map);
+  }
   data->compile(map);
   return data;
 }
 
-std::string serialize(const Data &data) {
+std::string serialize(const Data &data, bool include_layouts) {
   std::ostringstream out;
   out.imbue(std::locale::classic());
   out << std::setprecision(std::numeric_limits<float>::max_digits10);
-  out << magic << "\nmap "
+  const auto limit = data.sources.empty() ? max_bytes : map_bytes;
+  out << (data.sources.empty() ? magic : obmagic) << "\nmap "
       << std::quoted(platform::utf8(data.folder.filename())) << ' '
       << data.cursor << '\n';
+  if (include_layouts)
+    for (const auto &[id, text] : data.sources) {
+      out << "layout " << id.x << ' ' << id.z << ' ' << text->size() << '\n'
+          << *text << '\n';
+      if (out.tellp() > static_cast<std::streamoff>(limit))
+        throw std::runtime_error("OBMap exceeds 512 MiB");
+    }
   std::size_t edits = 0;
   for (const auto &step : data.steps) {
     out << "begin " << std::quoted(step.title) << '\n';
     edits += step.size();
+    for (const auto &[id, v] : step.lanes) {
+      auto key = [&](world::LaneId k) {
+        out << ' ' << k.tile << ' ' << k.object << ' ' << k.path << ' '
+            << k.reverse;
+      };
+      out << "lane";
+      key(id);
+      out << ' ' << v.speed << ' ' << v.priority << ' ' << v.closed << ' '
+          << v.exits.size();
+      for (auto target : v.exits)
+        key(target);
+      out << '\n';
+    }
+    for (const auto &s : step.roads)
+      out << (s.junction  ? "junction "
+              : s.replace ? "reshape "
+                          : "segment ")
+          << s.tile.x << ' ' << s.tile.z << ' ' << s.id << ' '
+          << std::quoted(platform::utf8(s.file)) << ' ' << s.start.x << ' '
+          << s.start.y << ' ' << s.start.z << ' ' << s.heading << ' '
+          << s.length << ' ' << s.radius << ' ' << s.rise << ' ' << s.grade_in
+          << ' ' << s.grade_out << ' ' << s.previous << ' ' << s.next << '\n';
     if (step.origin) {
       const auto &geo = *step.origin;
       out << std::setprecision(std::numeric_limits<double>::max_digits10)
@@ -290,12 +372,12 @@ std::string serialize(const Data &data) {
       out << '\n';
     }
     out << "end\n";
-    if (out.tellp() > static_cast<std::streamoff>(max_bytes))
+    if (out.tellp() > static_cast<std::streamoff>(limit))
       throw std::runtime_error("edit journal too large");
   }
   out << "finish " << data.steps.size() << ' ' << edits << '\n';
   auto result = std::move(out).str();
-  if (result.size() > max_bytes)
+  if (result.size() > limit)
     throw std::runtime_error("edit journal too large");
   return result;
 }

@@ -39,6 +39,8 @@ class View {
     };
     std::vector<TileSurface> neighbours_;
     std::vector<Target> targets_;
+    std::vector<world::Path> lanes_;
+    std::vector<world::Spline> segments_;
     std::optional<TileId> tile_;
     std::size_t revision_{}, scene_draws_{};
     bool night_{};
@@ -61,6 +63,10 @@ public:
     std::optional<Point3> terrain(Pixel pixel) const;
     std::optional<TilePick> tile_at(Pixel pixel) const;
     std::optional<Pick> pick(Pixel pixel);
+    void lane_overlay();
+    const auto& segments() const {return segments_;}
+    std::optional<Point3> plane(Pixel,float height) const;
+    void handles(const world::Spline* preview);
     void circle(Centre point, float radius, render::Color color);
     void ghost(const fs::path& relative, Point3 position, float yaw);
     void pan(float right, float forward);

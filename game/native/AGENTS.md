@@ -16,6 +16,8 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 
 - `log.hpp` provides a synchronized severity-filtered diagnostic sink for console and optional file records. Keep structured diagnostic messages separate from machine-readable stdout, and avoid logging within high-frequency rendering and simulation loops.
 
+- TerrainMap carries immutable project tile layouts by ordinal. Keep the shared text reader and diagnostics equivalent for in-memory and installed layouts.
+
 ## Work Guidance
 
 - Use the `openbus` C++ namespace for project APIs.
@@ -39,7 +41,7 @@ Keep library code usable without a display. Preserve file layouts, units and dia
 - [vehicle/AGENTS.md](vehicle/AGENTS.md) covers Vehicle physics, cab, script feedback and articulation.
 - [assets/AGENTS.md](assets/AGENTS.md) covers Meshes, textures, fonts, animation and visual substitutes.
 - [audio/AGENTS.md](audio/AGENTS.md) covers Sound graph, mixing and spatial audio.
-- [editor/AGENTS.md](editor/AGENTS.md) covers Terrain and scenery authoring.
+- [editor/AGENTS.md](editor/AGENTS.md) covers terrain, scenery, spline networks, OBMap and map export.
 - [timetable/AGENTS.md](timetable/AGENTS.md) covers Timetable authoring and interchange.
 - [passengers/AGENTS.md](passengers/AGENTS.md) covers Passenger demand, boarding and cabin paths.
 - [navigation/AGENTS.md](navigation/AGENTS.md) covers Service route discovery and automatic driving.

@@ -53,7 +53,8 @@ std::string word(std::string_view value) {
 
 bool Interface::reporting(std::string_view command) {
   const auto action = word(command);
-  return action == "validate" || action == "links" || action == "tracks" ||
+  return action == "optimise" || action == "lanes" || action == "roads" ||
+         action == "validate" || action == "links" || action == "tracks" ||
          action == "seams" || action == "dependencies" || action == "find" ||
          action == "lightmaps" || action == "atlas" || action == "coverage" ||
          action == "profile" || action == "geo";
@@ -85,6 +86,34 @@ void Interface::choose_record() {
     return;
   }
   const auto &row = records.at(matches.at(choice));
+  if (key(action) == "lanes") {
+    world::LaneId k{work.index(ctl.tile)};
+    std::istringstream input_row(row);
+    std::string dir;
+    char slash{};
+    if (!(input_row >> k.object >> slash >> k.path >> dir) || slash != '/' ||
+        (dir != "fwd" && dir != "rev")) {
+      escape();
+      return;
+    }
+    k.reverse = dir == "rev";
+    const auto &network = work.motor_graph(ctl.tile);
+    auto it = network.find(k);
+    if (it == network.end())
+      throw std::runtime_error("Lane no longer available");
+    const auto end = it->second.points.back();
+    const float width = work.map().tiles.at(k.tile).width;
+    ctl.centre(ctl.tile,
+               {std::clamp(end.x, 0.f, width), std::clamp(end.z, 0.f, width)});
+    dialog = Dialog::None;
+    open_lanes();
+    graph = network;
+    graph_tile = ctl.tile;
+    graph_revision = work.geometry_revision();
+    incoming = k;
+    view.distance = std::min(65.f, view.distance);
+    return;
+  }
   if (row.starts_with("target world=")) {
     std::istringstream field(row.substr(13));
     TileId id;

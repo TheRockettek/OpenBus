@@ -50,6 +50,10 @@ struct Lane {
   std::vector<Index> next;
   std::vector<Crossing> crossings;
   bool junction{}, seam{};
+  const LaneSettings *settings{}; // owned by the source chunk until replaced
+  LaneId id() const {
+    return {std::get<0>(key), owner, path, std::get<2>(key)};
+  }
 
   void include(Point3 p) {
     low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
@@ -112,7 +116,8 @@ struct Lane {
   }
 };
 
-std::optional<Lane> make_lane(const Path &p, Point3 origin, Key key) {
+std::optional<Lane> make_lane(const Path &p, Point3 origin, Key key,
+                              const LaneSettings *settings) {
   Lane lane;
   lane.key = key;
   lane.owner = p.object_id;
@@ -137,6 +142,15 @@ std::optional<Lane> make_lane(const Path &p, Point3 origin, Key key) {
       limit = r.value / 3.6f;
     if (r.type == "no_cars" && p.kind == 0)
       return {};
+  }
+  if (settings) {
+    lane.settings = settings;
+    if (settings->closed)
+      return {};
+    if (settings->speed > 0)
+      limit = static_cast<float>(settings->speed) / 3.6f;
+    if (settings->priority >= 0)
+      lane.priority = static_cast<float>(settings->priority);
   }
   lane.points.reserve(p.points.size());
   lane.lengths.reserve(p.points.size());
@@ -264,6 +278,7 @@ struct Chunk {
   Point3 origin{};
   std::vector<Path> paths;
   std::vector<SignalGroup> signals;
+  std::map<LaneId, LaneSettings> settings;
   bool linked = false;
 };
 
@@ -775,7 +790,15 @@ struct Traffic::Data {
       for (int direction = 0; direction < 2; ++direction) {
         if (p.direction != 2 && p.direction != direction)
           continue;
-        auto lane = make_lane(p, chunk.origin, {tile, i, direction != 0});
+        const LaneSettings *settings = nullptr;
+        if (p.kind == 0 && !chunk.settings.empty()) {
+          auto it =
+              chunk.settings.find({tile, p.object_id, p.index, direction != 0});
+          if (it != chunk.settings.end())
+            settings = &it->second;
+        }
+        auto lane =
+            make_lane(p, chunk.origin, {tile, i, direction != 0}, settings);
         if (!lane)
           continue;
         const auto index = graph.size();
@@ -929,8 +952,25 @@ struct Traffic::Data {
           ++stats.connections;
         }
       }
+      // Filter only after seam repair. An unavailable chosen exit must
+      // never cause a prohibited alternative to be chosen as a fallback.
+      if (from.settings && !from.settings->exits.empty()) {
+        const auto &allowed = from.settings->exits;
+        stats.connections -= std::erase_if(from.next, [&](Index n) {
+          return std::find(allowed.begin(), allowed.end(), graph[n].id()) ==
+                 allowed.end();
+        });
+      }
       if (from.next.empty())
         ++stats.exits;
+    }
+    if (std::ranges::any_of(graph, [](const auto &l) {
+          return l.settings && !l.settings->exits.empty();
+        })) {
+      std::fill(incoming.begin(), incoming.end(), false);
+      for (const auto &l : graph)
+        for (auto n : l.next)
+          incoming[n] = true;
     }
     stats.sources =
         static_cast<Index>(std::count(incoming.begin(), incoming.end(), false));
@@ -1939,8 +1979,9 @@ Traffic &Traffic::operator=(Traffic &&) noexcept = default;
 void Traffic::add(const Tile &tile, Point3 tile_origin) {
   if (!valid(tile_origin))
     throw std::invalid_argument("invalid traffic tile origin");
-  data->tiles.insert_or_assign(tile.index,
-                               Chunk{tile_origin, tile.paths, tile.signals});
+  data->tiles.insert_or_assign(
+      tile.index,
+      Chunk{tile_origin, tile.paths, tile.signals, tile.lane_settings});
   data->dirty = true;
 }
 void Traffic::remove(Index tile_index) {
@@ -1949,6 +1990,21 @@ void Traffic::remove(Index tile_index) {
 }
 void Traffic::connect() { data->connect(); }
 TrafficStats Traffic::stats() const { return data->stats; }
+std::vector<MotorLane> Traffic::motor_lanes() const {
+  std::vector<MotorLane> result;
+  for (const auto &lane : data->graph)
+    if (lane.kind == 0) {
+      auto &item = result.emplace_back();
+      item.id = lane.id();
+      item.points = lane.points;
+      item.speed = lane.speed_limit * 3.6f;
+      item.priority = lane.priority;
+      item.density = lane.density;
+      for (auto n : lane.next)
+        item.exits.push_back(data->graph[n].id());
+    }
+  return result;
+}
 void Traffic::spawn(Index cars, Index people, Point3 near, float radius) {
   data->spawn(cars, people, near, radius);
 }

@@ -36,6 +36,8 @@ Interface::Interface(Controller &c, DesktopOptions o)
       layer = static_cast<int>(i);
       break;
     }
+  if (options.lane_editor)
+    open_lanes();
   if (!options.browse.empty()) {
     dialog_open(Dialog::Assets);
     text(options.browse);
@@ -72,7 +74,7 @@ void Interface::save() {
     options.save_path =
         folder /
         platform::path(platform::utf8(work.history().folder.filename()) + "-" +
-                       std::to_string(stamp) + ".omproject");
+                       std::to_string(stamp) + ".obmap");
   }
   work.save(options.save_path);
   notify("Saved   " + platform::utf8(options.save_path));
@@ -83,11 +85,17 @@ void Interface::cancel_drag() {
   scrolling = nullptr;
   stroke.clear();
   drag.reset();
+  bend.reset();
   view.preview_offset.reset();
 }
 void Interface::pick_tool(Tool next) {
   cancel_drag();
   notify({});
+  roads = handles = generate = lane_mode = drawing_link = false;
+  link_targets.clear();
+  incoming.reset();
+  graph_tile.reset();
+  graph.clear();
   tool = next;
   if (tool != Tool::Select)
     ctl.selected.reset();
@@ -121,13 +129,17 @@ void Interface::adjust_strength(int n) {
 void Interface::move(Pixel p) {
   pointer = p;
   if (scrolling) {
-    scrolling->jump(p.y,grab);
+    scrolling->jump(p.y, grab);
     return;
   }
   over_ui = p.x < 0 || p.y < 0 || dialog != Dialog::None ||
             std::any_of(
                 buttons.begin(), buttons.end(),
                 [&](const auto &b) { return b.contains(p); });
+  if (bend) {
+    move_handle(p);
+    return;
+  }
   hit = over_ui ? std::nullopt : view.terrain(p);
   if (!hit)
     return;
@@ -184,6 +196,80 @@ void Interface::press(Pixel p, bool sample, bool ctrl) {
     }
     return;
   }
+  if (lane_mode) {
+    click_lane(p, sample);
+    return;
+  }
+  if (roads && handles && !sample) {
+    float best = 10;
+    for (const auto &s : view.segments())
+      if (!s.file.empty() && s.length > 0)
+        for (int grip : {0, 2, 1}) {
+          auto q = view.project(
+              s.point(0, 0, s.length * .5f * static_cast<float>(grip)));
+          if (!q)
+            continue;
+          auto d = std::hypot(q->x - p.x, q->y - p.y);
+          if (d < best) {
+            best = d;
+            bend = Bend{s, grip, p, 0, {}, work.revision(), ctl.tile};
+          }
+        }
+    if (!bend)
+      notify("Drag a white endpoint or amber midpoint");
+    else
+      notify("Editing spline " + std::to_string(bend->original.id) +
+             "    Esc to cancel");
+    return;
+  }
+  if (roads && generate && !sample && hit) {
+    draft = {};
+    draft.tile = ctl.tile;
+    draft.start = *hit;
+    draft.heading = yaw;
+    dialog_open(Dialog::Crossing);
+    return;
+  }
+  if (roads && !hit)
+    return;
+  if (roads && hit) {
+    auto tile = work.load(work.index(ctl.tile));
+    float nearest = 1e9f;
+    const world::Spline *target = nullptr;
+    for (const auto &s : tile.splines) {
+      if (s.file.empty() || s.length <= 0)
+        continue;
+      int count = std::clamp(static_cast<int>(s.length / 2), 1, 512);
+      for (int n = 0; n <= count; ++n) {
+        auto q = s.point(
+            0, 0, s.length * static_cast<float>(n) / static_cast<float>(count));
+        float d = std::hypot(hit->x - q.x, hit->z - q.z);
+        if (d < nearest) {
+          nearest = d;
+          target = &s;
+        }
+      }
+    }
+    draft = {};
+    if (sample) {
+      if (!target || nearest > 15)
+        throw std::runtime_error("Shift-click within 15 m of a spline");
+      draft = work.segment(ctl.tile, target->id);
+    } else {
+      draft.tile = ctl.tile;
+      draft.junction = junction;
+      draft.start = *hit;
+      draft.heading = yaw;
+      draft.length = 25;
+      draft.file = junction ? last_junction : last_profile;
+      if (junction && draft.file.empty())
+        draft.file = ctl.palette;
+      if (!junction && target && draft.file.empty())
+        draft.file = target->file.lexically_relative(work.content().root());
+    }
+    dialog_open(Dialog::Road);
+    return;
+  }
   if (tool == Tool::Select) {
     const auto found = view.pick(p);
     if (!found) {
@@ -220,6 +306,25 @@ void Interface::release(Pixel p) {
   if (scrolling) {
     move(p);
     scrolling = nullptr;
+    return;
+  }
+  if (bend) {
+    move(p);
+    auto preview = std::move(bend->preview);
+    cancel_drag();
+    if (!preview) {
+      notify("Drag cancelled");
+      return;
+    }
+    auto r = work.segment(ctl.tile, preview->id);
+    r.start = preview->start;
+    r.heading = preview->heading;
+    r.length = preview->length;
+    r.radius = preview->radius;
+    r.rise = *preview->delta_height;
+    work.road(r);
+    notify("Reshaped spline " + std::to_string(r.id) +
+           "   Check lane connections");
     return;
   }
   if (!drag && stroke.empty())
@@ -262,6 +367,12 @@ void Interface::orbit(float dx, float dy) {
   }
 }
 void Interface::wheel(float delta, bool brush) {
+  if (bend) {
+    if (bend->grip != 1)
+      bend->lift += delta * .1f;
+    move_handle(pointer);
+    return;
+  }
   if (dialog == Dialog::Assets && brush) {
     preview.zoom = std::clamp(preview.zoom * std::pow(1.15f, delta), .5f, 2.f);
     return;
@@ -410,7 +521,8 @@ void Interface::dialog_open(Dialog next) {
   cancel_drag();
   inspect();
   if (next == Dialog::Textures) {
-    if (!(dialog == Dialog::Layer || dialog == Dialog::NewLayer) || field > 1)
+    if (dialog != Dialog::Road &&
+        (!(dialog == Dialog::Layer || dialog == Dialog::NewLayer) || field > 1))
       throw std::runtime_error("Choose the main or detail texture field");
     browser_owner = dialog;
     fields.at(field).value = input;
@@ -424,7 +536,23 @@ void Interface::dialog_open(Dialog next) {
     start_form(next);
   else if (next == Dialog::Assets || next == Dialog::Textures) {
     const bool textures = next == Dialog::Textures;
-    if (files.empty() || browsing_textures != textures) {
+    if (textures && browser_owner == Dialog::Road) {
+      road_picker = true;
+      files.clear();
+      names.clear();
+      const auto root =
+          work.content().require(draft.junction ? "Sceneryobjects" : "Splines");
+      for (const auto &e : fs::recursive_directory_iterator(
+               root, fs::directory_options::skip_permission_denied))
+        if (!e.is_symlink() && e.is_regular_file() &&
+            key(platform::utf8(e.path().extension())) ==
+                (draft.junction ? ".sco" : ".sli"))
+          files.push_back(e.path().lexically_relative(work.content().root()));
+      std::sort(files.begin(), files.end());
+      for (const auto &path : files)
+        names.push_back(key(platform::utf8(path)));
+    } else if (road_picker || files.empty() || browsing_textures != textures) {
+      road_picker = false;
       files = textures
                   ? work.textures("", 200000)
                   : work.catalogue("", std::numeric_limits<std::size_t>::max());
@@ -485,7 +613,7 @@ void Interface::choose(int delta) {
         std::clamp(static_cast<int>(field) + delta, 0,
                    static_cast<int>(fields.size()) - 1)));
   } else if ((browsing() || dialog == Dialog::Report) && !matches.empty()) {
-    reveal_choice=true;
+    reveal_choice = true;
     choice = static_cast<std::size_t>(
         std::clamp(static_cast<int>(choice) + delta, 0,
                    static_cast<int>(matches.size()) - 1));
@@ -522,7 +650,8 @@ void Interface::accept() {
     apply_form();
   else if (dialog == Dialog::Textures) {
     if (matches.empty())
-      throw std::runtime_error("No matching ground texture");
+      throw std::runtime_error(road_picker ? "No matching road asset"
+                                           : "No matching ground texture");
     input = platform::utf8(files.at(matches.at(choice)));
     fields.at(field).value = input;
     dialog = browser_owner;
@@ -546,7 +675,7 @@ void Interface::accept() {
   dialog = Dialog::None;
 }
 void Interface::escape() {
-  scrolling=nullptr;
+  scrolling = nullptr;
   if (dialog == Dialog::Textures) {
     dialog = browser_owner;
     input = fields.at(field).value;
@@ -554,9 +683,17 @@ void Interface::escape() {
   } else if (dialog != Dialog::None) {
     dialog = Dialog::None;
     notify({});
-  } else if (drag || !stroke.empty())
+  } else if (bend || drag || !stroke.empty())
     cancel_drag();
-  else if (ctl.selected || tool != Tool::Select) {
+  else if (drawing_link)
+    drawing_link = false;
+  else if (lane_mode && incoming) {
+    incoming.reset();
+    notify({});
+  } else if (lane_mode) {
+    pick_tool(Tool::Select);
+    roads = true;
+  } else if (roads || ctl.selected || tool != Tool::Select) {
     ctl.selected.reset();
     pick_tool(Tool::Select);
   } else
@@ -631,7 +768,7 @@ render::Frame &Interface::frame(int width, int height, bool ctrl) {
   if (!options.ui)
     return f;
   move(pointer);
-  const bool choosing = ctrl && !over_ui && !drag && stroke.empty();
+  const bool choosing = ctrl && !over_ui && !bend && !drag && stroke.empty();
   if (!choosing && !over_ui && hit) {
     if (tool == Tool::Place && !ctl.palette.empty())
       view.ghost(ctl.palette, *hit + Point3{0, lift, 0}, yaw);
@@ -649,6 +786,12 @@ render::Frame &Interface::frame(int width, int height, bool ctrl) {
     }
   }
   buttons.clear();
+  if (lane_mode)
+    lane_overlay(f);
+  else if (roads)
+    view.lane_overlay();
+  if (roads && handles)
+    view.handles(bend && bend->preview ? &*bend->preview : nullptr);
   chrome(f);
   if (choosing) {
     if (const auto target = view.tile_at(pointer)) {

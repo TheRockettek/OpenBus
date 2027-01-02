@@ -11,7 +11,7 @@
 namespace openbus::editor {
 enum class Tool { Select, Place, Raise, Lower, Level, Smooth, Paint, Erase };
 enum class Dialog { None, Assets, Text, Command, Help, Exit, Map, Tile, NewLayer, Layer, Textures,
-                    Report, Search, Origin };
+                    Report, Search, Origin, Road, Bake, Crossing };
 
 class Interface {
     struct Button {
@@ -46,7 +46,35 @@ class Interface {
     std::vector<Field> fields;
     std::size_t field{};
     Dialog browser_owner=Dialog::None;
-    bool browsing_textures{};
+    bool browsing_textures{}, road_picker{}, roads{}, junction{};
+    bool handles{},generate{},level_crossing{};
+    bool lane_mode{}, drawing_link{};
+    std::map<world::LaneId,std::vector<world::Spline>> link_targets;
+    Workspace::MotorGraph graph;
+    std::map<world::LaneId,Pixel> markers;
+    std::optional<world::LaneId> incoming;
+    std::optional<TileId> graph_tile;
+    std::size_t graph_revision{}, exit_page{};
+    void open_lanes();
+    void lane_overlay(render::Frame&);
+    void lane_panel(render::Frame&);
+    std::optional<world::LaneId> pick_lane(Pixel) const;
+    void click_lane(Pixel,bool only);
+    void toggle_exit(world::LaneId,bool only);
+    void apply_lane(world::LaneSettings);
+    struct Bend {
+      world::Spline original;
+      int grip{};
+      Pixel press{};
+      float lift{};
+      std::optional<world::Spline> preview;
+      std::size_t revision{};
+      TileId tile;
+    };
+    std::optional<Bend> bend;
+    void move_handle(Pixel);
+    detail::Road draft;
+    fs::path last_profile,last_junction;
     enum class Scope { Library, Map, Tile };
     Scope scope=Scope::Library;
     std::string folder;
@@ -78,7 +106,7 @@ class Interface {
     void filter_assets();
     void scrollbar(render::Frame&,Scroll&,float x,float y,float width,float row,
                    std::size_t page,std::size_t count);
-    static bool form(Dialog d) {return d==Dialog::Map || d==Dialog::Tile || d==Dialog::Layer || d==Dialog::NewLayer || d==Dialog::Origin;}
+    static bool form(Dialog d) {return d==Dialog::Crossing || d==Dialog::Road || d==Dialog::Bake || d==Dialog::Map || d==Dialog::Tile || d==Dialog::Layer || d==Dialog::NewLayer || d==Dialog::Origin;}
     bool browsing() const {return dialog==Dialog::Assets || dialog==Dialog::Textures;}
     void start_form(Dialog);
     void focus_field(std::size_t);
@@ -121,7 +149,7 @@ public:
     void move(Pixel);
     void press(Pixel, bool sample=false, bool ctrl=false);
     void release(Pixel);
-    void cancel_scroll() { scrolling=nullptr; }
+    void cancel_scroll() { scrolling=nullptr; bend.reset(); }
     void wheel(float delta, bool brush);
     void orbit(float dx,float dy);
     void dialog_open(Dialog);

@@ -1,8 +1,8 @@
 #include "view.hpp"
-#include "world/origins.hpp"
 #include "render/sampling.hpp"
 #include "render/theme.hpp"
 #include "survey.hpp"
+#include "world/origins.hpp"
 
 #include "app/landscape.hpp"
 #include "assets/depot_sites.hpp"
@@ -210,6 +210,11 @@ void View::rebuild() {
   const auto &map = w.map();
   const auto width = map.tiles[index].width;
   auto tile = w.load(index);
+  segments_ = tile.splines;
+  lanes_.clear();
+  for (const auto &p : tile.paths)
+    if (p.kind == 0 && p.points.size() >= 2)
+      lanes_.push_back(p);
   patch_.reset();
   warnings_ = tile.warnings;
   displays.next_frame();
@@ -277,7 +282,8 @@ void View::rebuild() {
       try {
         neighbour = w.load(i);
       } catch (const std::exception &e) {
-        // Show fallback terrain, but opening it as an editable layout would fail.
+        // Show fallback terrain, but opening it as an editable layout would
+        // fail.
         selectable = false;
         warnings_.push_back(e.what());
         neighbour.index = i;
@@ -317,7 +323,7 @@ void View::rebuild() {
   }
   scene_draws_ = frame_.draws.size();
   tile_ = ctl.tile;
-  revision_ = w.revision();
+  revision_ = w.geometry_revision();
 }
 
 void View::pan(float right, float forward) {
@@ -378,7 +384,8 @@ static float surface_distance(Point3 eye, Point3 direction, const Mesh &mesh,
 }
 
 std::optional<Point3> View::terrain(Pixel p) const {
-  if (!ground_ || tile_ != ctl.tile || revision_ != ctl.workspace.revision())
+  if (!ground_ || tile_ != ctl.tile ||
+      revision_ != ctl.workspace.geometry_revision())
     return {};
   const auto eye = frame_.camera.position, direction = ray(p);
   const auto index = ctl.workspace.index(*tile_);
@@ -395,7 +402,8 @@ std::optional<Point3> View::terrain(Pixel p) const {
 }
 
 std::optional<TilePick> View::tile_at(Pixel p) const {
-  if (!ground_ || tile_ != ctl.tile || revision_ != ctl.workspace.revision())
+  if (!ground_ || tile_ != ctl.tile ||
+      revision_ != ctl.workspace.geometry_revision())
     return {};
   const auto &map = ctl.workspace.map();
   const auto index = ctl.workspace.index(ctl.tile);
@@ -503,6 +511,33 @@ void View::line(Point3 a, Point3 b, render::Color color, float width) {
   if (u && v)
     frame_.ui.line(u->x, u->y, v->x, v->y, color, width);
 }
+void View::lane_overlay() {
+  for (const auto &lane : lanes_) {
+    const auto color = render::rgb(lane.spline ? 0x40eacb : 0xffc554);
+    const auto &points = lane.points;
+    for (std::size_t i = 1; i < points.size(); ++i)
+      line(points[i - 1], points[i], color, 2);
+    for (bool front : {true, false}) {
+      const auto end = front ? points.front() : points.back();
+      const auto p = project(end);
+      if (!p)
+        continue;
+      frame_.ui.box(p->x - 3, p->y - 3, 6, 6, color);
+      if (lane.direction == (front ? 0 : 1))
+        continue;
+      const auto q = project(front ? points[1] : points[points.size() - 2]);
+      if (!q)
+        continue;
+      const float len = std::hypot(q->x - p->x, q->y - p->y);
+      if (len < 1)
+        continue;
+      const float dx = (q->x - p->x) / len, dy = (q->y - p->y) / len;
+      for (float side : {-5.f, 5.f})
+        frame_.ui.line(p->x + 4 * dx, p->y + 4 * dy, p->x + 13 * dx + side * dy,
+                       p->y + 13 * dy - side * dx, color, 2);
+    }
+  }
+}
 void View::circle(Centre point, float radius, render::Color color) {
   const auto &w = ctl.workspace;
   const auto i = w.index(ctl.tile);
@@ -571,8 +606,8 @@ void View::projected_grid(const Projection &projection) {
 }
 
 render::Frame &View::frame(int width, int height, bool helpers) {
-  if (!tile_ || *tile_ != ctl.tile || revision_ != ctl.workspace.revision() ||
-      night_ != ctl.night)
+  if (!tile_ || *tile_ != ctl.tile ||
+      revision_ != ctl.workspace.geometry_revision() || night_ != ctl.night)
     rebuild();
   if (width <= 0 || height <= 0)
     throw std::runtime_error("invalid drawable size");

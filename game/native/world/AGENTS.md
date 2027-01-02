@@ -26,6 +26,7 @@ Preserve tile-local coordinates, path indices and seeded traffic. Test seams and
 - Reject disjoint junction lane and segment bounds before narrow-phase crossing tests. Retain a margin for opposing-turn closest passes and preserve the original crossing selection order.
 - Publish completed traffic snapshots for presentation interpolation, including accumulated ground travel for gait and wheel animation. Preserve the previous motion snapshot when only population membership changes. The default solver runs at 50 Hz. The selectable 25 Hz mode keeps player footprint and signal updates at 50 Hz and advances civilian motion in 40 ms steps.
 - Reuse unchanged tile lanes and internal junction crossings. Undo repaired seams before relinking and rebuild replaced tiles. Remap crossing, population and route indices by tile, source path and direction. Retain the original endpoint cell order and graph order within cells for seeded routing.
+- Address edited motor lanes by tile ordinal, object ID, path slot and travel direction. Apply turn restrictions after geometric matching and seam repair, before retaining plans. Never fall back to a forbidden exit when a target unloads. Leave pedestrian and scheduled paths unchanged.
 - Preserve valid planned lane prefixes across tile graph updates. Repair only unique, near-collinear spline seams with a small forward gap at the same elevation. Decelerate at genuine nearby spline ends and hold briefly before retirement. Release prolonged crossing waits only when the chosen arc clears the stationary conflicting body.
 
 - The session-owned persistent civilian worker starts lazily for populations of at least 64 actors (including large replenishments) and receives copied player footprints and replenishment parameters. Smaller populations use the direct solver to avoid handoff overhead. Complete the tick before traffic queries, publication, reset or terrain streaming. Keep ordered actor movement and seeded spawning on the same solver. Measure contention and tail latency before adding workers.
@@ -38,6 +39,8 @@ Preserve tile-local coordinates, path indices and seeded traffic. Test seams and
 - Read spline height intervals in standard order. Accept paired endpoints only on pathless walls with multiple strips, a vertical face and an exact match to every two-point visual profile in order. Derive implicit cant width after normalization.
 
 - Use the same tile meridian and row widths for loaded origins and vacant editor cells. Projecting a vacant cell must leave map indices and the reference meridian unchanged.
+
+- Read project layouts before Chrono expansion for scene loading and neighbouring junction fits. Keep generated tiles without layouts empty. Report exact spline record spans when requested by the editor.
 
 ## Work Guidance
 

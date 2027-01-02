@@ -19,13 +19,15 @@ Usage: omsi-editor [--game-dir DIR] [--map NAME] [--new FILE | --project FILE]
   --game-dir DIR     Installed content directory, otherwise OPENBUS_DIR or Steam
   --map NAME         Installed map name, defaults to Grundorf for a new session
   --new FILE         New external project. Existing destinations are refused
-  --project FILE     Open a native edit journal and its installed map
+  --project FILE     Open an .obmap or legacy .omproject with installed dependencies
+  --bake DIR         Export a new OMSI map directory outside installed content
   --headless         Run commands without opening the desktop
   --batch FILE       Read one command per line, or - for standard input
   --command TEXT     Apply a single command. Options run in argument order
   --spawn INDEX      Equivalent to --command 'spawn INDEX'
   --save             Save after successful commands. Implicit with --new --headless
   --browse FILTER    Open the desktop scenery browser with a search applied
+  --lane-editor      Start in the interactive motor lane editor
   --report COMMAND   Open a desktop map survey, such as 'validate map'
   --size WxH         Desktop window size in pixels
   --frames N         Stop after presenting N frames
@@ -48,7 +50,7 @@ int integer(std::string_view text, int lo, int hi) {
 } // namespace
 
 int run(int argc, char **argv) {
-  fs::path root, file, create;
+  fs::path root, file, create, bake;
   std::string map;
   bool headless = false, save = false;
   std::vector<std::pair<bool, std::string>> actions;
@@ -70,6 +72,8 @@ int run(int argc, char **argv) {
       map = value();
     else if (arg == "--project")
       file = platform::path(value());
+    else if (arg == "--bake")
+      bake = platform::path(value());
     else if (arg == "--new")
       create = platform::path(value());
     else if (arg == "--headless")
@@ -86,6 +90,8 @@ int run(int argc, char **argv) {
       options.capture = platform::path(value());
     else if (arg == "--hidden")
       options.hidden = true;
+    else if (arg == "--lane-editor")
+      options.lane_editor = true;
     else if (arg == "--browse")
       options.browse = value();
     else if (arg == "--report")
@@ -106,6 +112,10 @@ int run(int argc, char **argv) {
   }
   if (!file.empty() && !create.empty())
     throw std::runtime_error("choose --project or --new");
+  if (options.lane_editor &&
+      (headless || !options.ui || !options.browse.empty() ||
+       !options.report.empty()))
+    throw std::runtime_error("--lane-editor requires a desktop viewport");
   if (headless && (!options.browse.empty() || !options.report.empty()))
     throw std::runtime_error("--browse and --report need the desktop");
   if (!options.report.empty() && (!options.browse.empty() || !options.ui))
@@ -167,6 +177,10 @@ int run(int argc, char **argv) {
     work.save(options.save_path);
     std::cout << "saved=" << std::quoted(platform::utf8(options.save_path))
               << '\n';
+  }
+  if (!bake.empty()) {
+    work.bake(bake);
+    std::cout << "baked=" << platform::utf8(bake) << "\n";
   }
   controller.status(std::cout);
   if (headless) {
