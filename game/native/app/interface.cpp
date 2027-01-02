@@ -466,7 +466,7 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
   else if (!s.traction_ready)
     hint = k.format("{engine}   Start engine");
   else if (rt.complete)
-    hint = "Service complete";
+    hint = "Service complete    Esc   Next trip";
   else if (rt.at_stop && (rt.leaving || rt.boarding))
     hint = "Boarding   " + std::to_string(rt.boarding) +
            "     •     Alighting   " + std::to_string(rt.leaving);
@@ -776,8 +776,27 @@ void Interface::move(int offset) {
     selected = (selected + offset + count) % count;
 }
 void Interface::activate_menu(Session &s) {
-  menu = false;
   menu_pressed = -1;
+  if (selected == PauseForm::minute || selected == PauseForm::timetable) {
+    if (selected == PauseForm::timetable && s.route.complete) {
+      continue_trip = true;
+      menu = false;
+      selected = -1;
+      return;
+    }
+    const auto wait = selected == PauseForm::minute ? std::optional<float>(60.f)
+                                                    : s.next_stop_wait();
+    if (wait) {
+      try {
+        s.advance_clock(*wait);
+      } catch (const std::exception &e) {
+        s.message(e.what());
+        menu = false;
+      }
+    }
+    return;
+  }
+  menu = false;
   switch (selected) {
   case 1:
     new_game = setup = true;
@@ -788,7 +807,7 @@ void Interface::activate_menu(Session &s) {
   case 3:
     settings.show(s);
     break;
-  case 4:
+  case PauseForm::quit:
     quit = true;
     break;
   default:
@@ -1034,7 +1053,14 @@ void Interface::draw(render::Frame &f, const Session &s,
   }
   if (menu && !help) {
     c.box(0, 0, c.w, c.h, theme::veil);
-    PauseForm(f.width, f.height).draw(f, selected, menu_pressed);
+    const auto wait = s.next_stop_wait();
+    const std::string action =
+        s.route.complete ? "Continue to next trip"
+        : wait ? "Next stop time   " + clock_string(s.state().time + *wait)
+               : "No upcoming stop time";
+    PauseForm(f.width, f.height)
+        .draw(f, selected, menu_pressed, clock_string(s.state().time), action,
+              s.route.complete || wait.has_value());
     return;
   }
   const auto *followed = scene.cameras.followed(s);

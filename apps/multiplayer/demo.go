@@ -11,6 +11,7 @@ func (h *hub) samples() {
 			r.drivers[p.ID] = p
 		}
 		h.rooms[key] = r
+		h.published[key] = name
 		h.layers[key] = []byte(`{"format":"openbus-vectors-1","mapId":"` + key + `","roads":[[[0,160],[1000,160]],[[0,430],[1000,430]],[[100,0],[100,600]],[[810,0],[810,600]],[[330,0],[330,600]],[[480,0],[480,600]],[[0,340],[1000,340]],[[0,550],[950,550],[950,0]],[[0,60],[1000,60]],[[610,60],[610,550]],[[0,250],[1000,250]]],"routes":`)
 	}
 	add("kowloon-demo", "Kowloon",
@@ -22,9 +23,9 @@ func (h *hub) samples() {
 	add("grundorf-demo", "Grundorf", player{Name: "Ari", Vehicle: "MAN NL202", Line: "76", X: 480, Z: 205, Total: 4, Completed: 1, Pax: 9})
 	for id, data := range h.layers {
 		routes := map[string]string{
-			"kowloon-demo":  `[{"line":"8P","name":"Harbour","from":"Garden","to":"Pier","paths":[[[100,430],[480,430],[480,160],[810,160]]],"stops":[{"x":100,"z":430,"name":"Garden"},{"x":480,"z":430,"name":"Harbour Road"},{"x":810,"z":160,"name":"Pier"}]},{"line":"6","from":"Central","to":"Pier","paths":[[[480,550],[480,60]]]},{"line":"8A","from":"Market","to":"South","paths":[[[950,160],[100,160]]]},{"line":"13X","from":"Bay","to":"North","paths":[[[810,60],[810,550]]]},{"line":"21","from":"North","to":"Garden","paths":[[[810,550],[100,550],[100,430]]]}]`,
-			"berlin-demo":   `[{"line":"5","from":"West","to":"North","paths":[[[330,60],[330,550]]]},{"line":"92","from":"Centre","to":"East","paths":[[[100,340],[950,340]]]}]`,
-			"grundorf-demo": `[{"line":"76","from":"Station","to":"Hospital","paths":[[[480,60],[480,550]]]}]`,
+			"kowloon-demo":  `[{"line":"8P","name":"Harbour","from":"Garden","to":"Pier","paths":[[[100,430],[480,430],[480,160],[810,160]]],"stops":[{"x":100,"z":430,"name":"Garden"},{"x":480,"z":430,"name":"Harbour Road"},{"x":810,"z":160,"name":"Pier"}]},{"line":"6","from":"Central","to":"Pier","paths":[[[480,550],[480,60]]],"stops":[{"name":"Central","x":480,"z":550},{"name":"Pier","x":480,"z":60}]},{"line":"8A","from":"Market","to":"South","paths":[[[950,160],[100,160]]],"stops":[{"name":"Market","x":950,"z":160},{"name":"South","x":100,"z":160}]},{"line":"13X","from":"Bay","to":"North","paths":[[[810,60],[810,550]]],"stops":[{"name":"Bay","x":810,"z":60},{"name":"North","x":810,"z":550}]},{"line":"21","from":"North","to":"Garden","paths":[[[810,550],[100,550],[100,430]]],"stops":[{"name":"North","x":810,"z":550},{"name":"Garden","x":100,"z":430}]}]`,
+			"berlin-demo":   `[{"line":"5","from":"West","to":"North","paths":[[[330,60],[330,550]]],"stops":[{"name":"West","x":330,"z":60},{"name":"North","x":330,"z":550}]},{"line":"92","from":"Centre","to":"East","paths":[[[100,340],[950,340]]],"stops":[{"name":"Centre","x":100,"z":340},{"name":"East","x":950,"z":340}]}]`,
+			"grundorf-demo": `[{"line":"76","from":"Station","to":"Hospital","paths":[[[480,60],[480,550]]],"stops":[{"name":"Station","x":480,"z":60},{"name":"Hospital","x":480,"z":550}]}]`,
 		}
 		h.layers[id] = append(data, routes[id]+"}"...)
 	}

@@ -332,9 +332,16 @@ std::vector<std::string> bus_names(const Content &content, bool drivers_only) {
   std::vector<std::string> list;
   const auto vehicles = content.require("Vehicles");
   const auto ai_name = [](std::string_view name) {
-    return name.starts_with("ai_") || name.starts_with("ki_") ||
-           name.ends_with("_ai") || name.ends_with("_ki") ||
-           name.find("_ai_") != name.npos || name.find("_ki_") != name.npos;
+    while (!name.empty()) {
+      const auto end = name.find_first_of(" _-.()[]/\\\t");
+      const auto token = name.substr(0, end);
+      if (token == "ai" || token == "ki")
+        return true;
+      if (end == name.npos)
+        break;
+      name.remove_prefix(end + 1);
+    }
+    return false;
   };
   for (auto &folder : children(content, vehicles, true)) {
     if (drivers_only && ai_name(key(platform::utf8(folder.filename()))))
@@ -351,12 +358,18 @@ std::vector<std::string> bus_names(const Content &content, bool drivers_only) {
         try {
           data::Reader input(file);
           bool driver_camera = false;
-          for (std::string tag; input.tag(tag);)
-            if (tag == "[add_camera_driver]") {
+          bool ai_variant = false;
+          for (std::string tag; input.tag(tag);) {
+            if (tag == "[friendlyname]") {
+              const auto make = input.text();
+              const auto model = input.text();
+              ai_variant = ai_name(key(make)) || ai_name(key(model));
+              if (ai_variant)
+                break;
+            } else if (tag == "[add_camera_driver]")
               driver_camera = true;
-              break;
-            }
-          if (!driver_camera)
+          }
+          if (!driver_camera || ai_variant)
             continue;
         } catch (const std::exception &) {
           continue;

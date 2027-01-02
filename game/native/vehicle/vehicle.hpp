@@ -344,6 +344,8 @@ public:
     void set_collision_query(SweepQuery);
     void teleport(Point3 position, float heading);
     void set_time(float seconds);
+    void advance_clock(float seconds);
+    void begin_trip(Schedule schedule, std::chrono::sys_days day);
     void set_date(std::chrono::year_month_day);
     void set_weather(float temperature_c, float rainfall, int street_condition = 0);
     void set_humidity(float relative_fraction);

@@ -71,6 +71,16 @@ struct Fixture {
 void export_vectors() {
     Fixture source, output;
     app::Options options;
+    write(source.tt/"Depot.ttl","[newtour]\nDepot only\nStaff\n31\n[addtrip]\nOutbound\n1\n33\n");
+    write(source.tt/"Short.ttp","[trip]\n\nEast\n8\n[station_typ2]\n42\n[station_typ2]\n43\n[profile]\nDay\n4\n");
+    write(source.tt/"Short.ttl","[newtour]\nAI\nStaff\n31\n[addtrip]\nShort\n0\n120\n");
+    write(source.root/"Vehicles/Bus/Town.hof",
+          "[name]\nTown\n[addterminus_list]\n{normal}\t12\tEast\n[end]\n"
+          "[infosystem_trip]\n90002\nEastbound\n12\nXXX\n"
+          "[infosystem_busstop_list]\n2\nWest\nEast\n"
+          "[infosystem_trip]\n90004\nOther origin\n12\n9\n"
+          "[infosystem_busstop_list]\n2\nMarket\nEast\n"
+          "[infosystem_trip]\n90003\nWestbound\n13\n9\n");
     options.map="Town";
     options.export_map=output.root/"town.json";
     app::export_network_map(Content(source.root),options);
@@ -81,7 +91,16 @@ void export_vectors() {
     CHECK(json.contains("\"name\":\"West\""));
     CHECK(json.contains("\"name\":\"East\""));
     CHECK(json.contains("Outbound") && !json.contains("Absent"));
+    CHECK(!json.contains("Short") && !json.contains("Depot only"));
     CHECK(json.find("Outbound")==json.rfind("Outbound"));
+    CHECK(json.contains("\"ibis\":[{\"line\":900,\"route\":2,\"destination\":12}]"));
+    CHECK(json.contains("\"departures\":[{\"time\":18300,\"days\":96,\"profile\":0"));
+    CHECK(json.contains("\"time\":86340,\"days\":31,\"profile\":1"));
+    CHECK(json.contains("\"time\":90000,\"days\":31,\"profile\":1"));
+    CHECK(json.contains("\"name\":\"East\",\"arrival\":240"));
+    CHECK(json.contains("\"name\":\"East\",\"arrival\":420"));
+    write(source.tt/"Short.ttl","[userallowed]\n[newtour]\nA\nStaff\n31\n[addtrip]\nShort\n0\n120\n");
+    write(source.tt/"Short.ttp","[trip]\n\nEast\n8\n[station_typ2]\n42\n[profile]\nDay\n4\n");
     // A broken second leg must not remove the first leg or the trip.
     write(source.tt/"Outbound.ttp","[trip]\n\nWest\n9\n[station_typ2]\n42\n[station_typ2]\n43\n"
           "[station_typ2]\n42\n[profile]\nDay\n7\n[profile]\nNight\n4\n");
@@ -91,6 +110,7 @@ void export_vectors() {
     app::export_network_map(Content(source.root),options);
     std::ifstream partial(options.export_map);
     std::string gap{std::istreambuf_iterator<char>(partial),{}};
+    CHECK(!gap.contains("Short"));
     CHECK(gap.contains("Outbound") && gap.contains("\"paths\":[[["));
     CHECK(gap.find("\"name\":\"West\"")!=gap.rfind("\"name\":\"West\""));
     write(source.tt/"StnLinks.cfg",

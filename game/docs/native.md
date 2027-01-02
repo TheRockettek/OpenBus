@@ -43,7 +43,7 @@ Paths containing spaces or shell metacharacters need quoting. `OPENBUS_DIR` poin
 ./omsi-linux --map Berlin-Spandau --list-lines --schedule '5 & 5N.ttl'
 ```
 
-Listings are read-only and exit before creating a window. Map inventory requires `global.cfg`. Vehicle inventory scans the immediate directories under `Vehicles` and includes AI variants and trailers. Listing a file establishes its presence. It says nothing about the required meshes, script compatibility, complete steering or plugin support. The service menu filters common trailer and AI filename patterns. It can still encounter incomplete add-ons. A failed replacement stays in the chooser with a diagnostic and the previous journey remains available.
+Listings are read-only and exit before creating a window. Map inventory requires `global.cfg`. Vehicle inventory scans the immediate directories under `Vehicles` and includes AI variants and trailers. Listing a file establishes its presence. It says nothing about the required meshes, script compatibility, complete steering or plugin support. The service menu requires a driver camera and filters common trailer filenames. It hides vehicles marked AI or KI in the folder, filename, make or model. It can still encounter incomplete add-ons. A failed replacement stays in the chooser with a diagnostic and the previous journey remains available.
 
 All tour, trip, profile and spawn numbers are **zero based** and belong to the selected file or map. A tour groups several consecutive runs. The trip is the position within that tour. The tour's printed name can be a number distinct from its ordinal. The line listing gives the count of available trips and how many have a plausible point to start from. The detailed form adds entry index, offset in metres, stop count and departure/arrival descriptions. A check-start warning warrants reviewing the spawn. See [navigation](navigation.md) for the matching criteria.
 
@@ -56,7 +56,7 @@ Press **F10** while driving. The alternative path is **Esc → New game → Choo
 | Map | Rebuilds the map, timetable and entry lists. A missing terrain grid or unavailable entry can prevent startup. |
 | Vehicle family and vehicle | Chooses a directory and a `.bus` definition. The paint list is rebuilt for the vehicle. Use a front vehicle for an articulated bus. |
 | Paint scheme | Uses installed `.cti` names. Standard leaves the base materials unchanged. |
-| Line | Lists user-selectable timetables and a free-drive option. |
+| Line | Lists timetables marked `[userallowed]` that have tours. A previously selected AI-only line opens in free drive. |
 | Tour and First trip | Resets dependent values, suggests an entry and sets the simulation clock to the selected departure. |
 | Trip count | Includes consecutive entries of the selected tour. The default is one. The host validates each connection on load. |
 | Entry point | Allows a custom start. A custom choice can place the driver beyond the available guide. |
@@ -359,7 +359,11 @@ In **General**, adjust [tyre grip, suspension and passenger balance](preferences
 
 For a full editor of the calendar, sky, air, wind and road surface, use **Shift + F6**. Open the panel at startup with `--sheet weather`. Read [Time and weather](conditions.md) for the field ranges, external presets, cloud sampling, command-line precedence and live replay.
 
-Press **Esc** to pause. The five buttons return to the drive, start a new game, open the save browser, open Options or quit. Move with Up and Down and select with Enter. With a pointer press and release on the same row. Moving off the button before releasing cancels the action. **Shift + F2** opens [Options](preferences.md) directly. **Shift + F6** opens [date and weather](conditions.md). **Left Alt** and then typing `entry` opens the list of matching [entry point commands](actions.md).
+Press **Esc** to pause. Choose **Advance one minute** repeatedly or **Next stop time** to move the clock to the displayed time. Both keep the game paused and leave the bus in place. The next time is the next future scheduled arrival, or departure when waiting at a stop. Pass-through waypoints are skipped. The clock and date roll over at midnight.
+
+After the last selected trip, press **Esc** and choose **Continue to next trip**. The next entry on the same tour starts in your current bus at its current location and time. Drive to the starting stand if it differs. If no following trip is available, choose a different duty or press Esc to return. Trips already joined in setup still change automatically.
+
+The pause menu also lets you resume, start a new journey, save, open Settings or quit. Move with Up and Down and select with Enter. With a pointer press and release on the same row. Moving off the button before releasing cancels the action. **Shift + F2** opens [Options](preferences.md) directly. **Shift + F6** opens [date and weather](conditions.md). **Left Alt** and then typing `entry` opens the list of matching [entry point commands](actions.md).
 
 ```sh
 ./omsi-linux --list-weather

@@ -235,6 +235,8 @@ Lists must be in nondecreasing tick order. Within a tick, preserve input order. 
 | `fare-complete` | Empty | Attempt to finish the current exchange |
 | `reset` | Nonnegative entry-point index | Reposition through the same session reset path |
 | `time` | Seconds | Change the clock and synchronize traffic |
+| `advance-clock` | Positive seconds up to 86400 | Advance the clock without driving and keep the timetable day across midnight |
+| `next-trip` | Empty | Continue the completed tour on its next entry in the same vehicle and reset the automatic driver |
 | `weather` | Cloud, rain and temperature, space-separated | Apply live weather through the normal setter |
 | `calendar` | ISO date and seconds since midnight | Set the civil date and clock, resynchronize traffic and refresh seasonal materials |
 | `atmosphere` | Full weather tuple | Restore the panel's values without rereading a preset |

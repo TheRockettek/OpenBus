@@ -273,9 +273,10 @@ void DrivingReport::update(const Session &s) {
   }
 }
 
-void DrivingReport::reset(const Session &s) {
+void DrivingReport::reset(const Session &s, bool new_trip) {
   update(s);
-  ++drive.resets;
+  if (!new_trip)
+    ++drive.resets;
   drive.complete = false;
   carry.boarded += s.route.boarded;
   carry.alighted += s.route.alighted;

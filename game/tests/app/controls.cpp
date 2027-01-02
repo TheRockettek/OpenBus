@@ -314,26 +314,29 @@ struct Tester:Rig {
         key(SDL_SCANCODE_ESCAPE);
         check(!ui.frozen(),"close inspector");
         key(SDL_SCANCODE_ESCAPE);
-        check(ui.menu && ui.selected<0 && draw().ui.items.size()==15,"five-button pause form");
-        click(610,267);
+        check(ui.menu && ui.selected<0 && draw().ui.items.size()==19,"pause form with time controls");
+        click(610,207);
         check(ui.menu && !ui.setup,"gap between rows");
-        ui.pointer(sim,576,480,1152,675,true);
-        check(ui.menu && ui.menu_pressed==4 && !ui.quit,"quit waits for release");
-        ui.menu_release(sim,575,412,1152,675);
+        ui.pointer(sim,576,540,1152,675,true);
+        check(ui.menu && ui.menu_pressed==6 && !ui.quit,"quit waits for release");
+        ui.menu_release(sim,575,352,1152,675);
         check(!ui.quit && ui.menu && !ui.settings.open(),"drag across rows cancels");
+        const auto before_skip=sim.state().time;
         click(576,412);
+        check(ui.menu && sim.state().time==before_skip+60 && sim.frame==0,"minute jump stays paused");
+        click(576,352);
         check(ui.settings.open() && !ui.menu,"options via pause");
         key(SDL_SCANCODE_ESCAPE);
         key(SDL_SCANCODE_ESCAPE);
-        click(576,350);
+        click(576,290);
         check(ui.saves.open() && !ui.menu,"save via pause");
         key(SDL_SCANCODE_ESCAPE);
         key(SDL_SCANCODE_ESCAPE);
         key(SDL_SCANCODE_UP);
-        check(ui.selected==4,"pause wraps to quit");
+        check(ui.selected==6,"pause wraps to quit");
         key(SDL_SCANCODE_DOWN);
         check(ui.selected==0,"pause wraps to continue");
-        click(620,238);
+        click(620,178);
         check(!ui.frozen(),"continue");
         sim.time(45000);
         check(sim.state().time==45000,"clock control");
@@ -735,7 +738,7 @@ struct Tester:Rig {
         check(start.requested()==StartScreen::Action::Quit && start.requested()==StartScreen::Action::None,
               "close request consumed once");
         key(SDL_SCANCODE_ESCAPE);
-        Rig::click(576,296);
+        Rig::click(576,236);
         check(ui.new_game && ui.setup && !ui.menu,"pause to start form");
         ui.new_game=ui.setup=false;
     }

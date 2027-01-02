@@ -724,6 +724,109 @@ void Session::time(float seconds) {
   landscape.traffic.set_time(state().time);
   scheduled.step(0, landscape, *bus);
 }
+std::optional<float> Session::next_stop_wait() const {
+  const auto &host = bus->host();
+  if (!host.schedule || route.complete ||
+      host.next_stop >= host.schedule->stops.size())
+    return {};
+  const auto &stops = host.schedule->stops;
+  const float now = stops[host.next_stop].departure + host.delay_seconds;
+  for (auto i = host.next_stop; i < stops.size(); ++i) {
+    if (route.waypoint(i) && !route.waypoint_halt(i))
+      continue;
+    const auto &stop = stops[i];
+    const bool here = i == host.next_stop && (route.at_stop || route.served);
+    const float due =
+        !here && stop.arrival > now ? stop.arrival : stop.departure;
+    if (due > now && due - now <= 86400)
+      return due - now;
+  }
+  return {};
+}
+
+void Session::advance_clock(float seconds) {
+  using namespace std::chrono;
+  const auto date = state().date;
+  if (state().time + seconds >= 86400 && date == year{9999} / December / 31)
+    throw std::invalid_argument("End of calendar reached");
+  bus->advance_clock(seconds);
+  if (recording) {
+    std::ostringstream out;
+    out << std::setprecision(9) << seconds;
+    remember("advance-clock", out.str());
+  }
+  route.layover = std::max(0.f, route.layover - seconds);
+  landscape.traffic.set_time(state().time);
+  scheduled.step(0, landscape, *bus);
+  if (date != state().date)
+    refresh_season();
+}
+
+void Session::continue_trip() {
+  const auto &file = selection.vehicle.schedule;
+  const auto &host = bus->host();
+  if (!route.complete || !host.schedule ||
+      key(file.extension().string()) != ".ttl")
+    throw std::invalid_argument(
+        "No following tour trip. Select a new service.");
+  auto choice = options.selection;
+  choice.trip += options.trip_count;
+  choice.timetable = host.schedule->timetable;
+  choice.start_seconds.reset();
+  auto next = Schedule::load(file, choice);
+  if (next.stops.size() < 2)
+    throw std::invalid_argument("Next trip has no playable stops");
+
+  // Preserve any explicit timetable shift, including on later continuations.
+  if (options.selection.start_seconds) {
+    auto original = choice;
+    original.trip = options.selection.trip;
+    const auto previous = Schedule::load(file, original);
+    const float shift =
+        *options.selection.start_seconds - previous.stops.at(0).departure;
+    for (auto &stop : next.stops) {
+      stop.arrival += shift;
+      stop.departure += shift;
+    }
+    choice.start_seconds = next.stops.front().departure;
+  }
+  const double service_now =
+      host.schedule->stops.at(host.next_stop).departure + host.delay_seconds;
+  const auto day =
+      std::chrono::sys_days(state().date) -
+      std::chrono::days{std::lround((service_now - state().time) / 86400.)};
+
+  // Resolve the new route before retiring the completed one.
+  Route pending;
+  pending.line_revision = route.line_revision + 1;
+  pending.seed = route.seed;
+  pending.capacity = route.capacity;
+  pending.passenger_factor = route.passenger_factor;
+  pending.density = route.density;
+  pending.demand_time = state().time;
+  pending.load_stands(landscape, next, file);
+  if (!pending.stands.front().located)
+    throw std::runtime_error("Next trip's starting stop is unavailable");
+  bus->begin_trip(std::move(next), day);
+  report.reset(*this, true);
+  if (desk)
+    desk->reset();
+  if (cabin)
+    cabin->reset(0);
+  bus->set_passengers(0);
+  route = std::move(pending);
+  route.seek(*bus, 0);
+  options.selection = choice;
+  options.trip_count = 1;
+  options.stop.reset();
+  scheduled.reserve_trip(file, choice, *bus->host().schedule, landscape);
+  assist_parking = false;
+  assist_doors = DoorAssist::Idle;
+  assist_door_retry = assist_front = assist_rear = 0;
+  remember("next-trip");
+  message("Next trip   " + state().line + "   " + state().destination);
+}
+
 void Session::message(std::string value) {
   status = std::move(value);
   status_seconds = 2.5f;

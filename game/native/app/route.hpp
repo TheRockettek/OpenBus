@@ -95,6 +95,7 @@ struct Route {
     // routes keep strict validation when no skipped-link counter is supplied.
     void prepare(const Schedule&,const fs::path& timetable,unsigned* skipped_links=nullptr);
     void bind(const std::map<std::size_t,Region>& regions,const Schedule&,const TerrainMap* map=nullptr);
+    void load_stands(Landscape&,const Schedule&,const fs::path& timetable);
     void start(Landscape&,vehicle::Bus&,const fs::path& timetable);
     void seek(vehicle::Bus&,std::size_t stop);
     void refresh(Landscape&,const vehicle::Bus&);
@@ -125,6 +126,7 @@ private:
     void select_service(vehicle::Bus& bus,bool at_boundary);
     bool arrived=false,request=false,encountered=false,stopped_at_call=false;
     float service_clock=0;
+    void refresh(Landscape&,const Schedule&);
     void change(std::size_t id);
 };
 

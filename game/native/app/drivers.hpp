@@ -40,7 +40,7 @@ public:
     void start(const Session&);
     void refresh(const Session&);
     void identify(Session&,const Options& choice);
-    void reset(const Session&);
+    void reset(const Session&,bool new_trip=false);
     void step(const Session&,bool automatic,unsigned served,std::size_t index,float delay);
     void print() const;
     void commit(const Session&) const;

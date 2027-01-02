@@ -53,7 +53,7 @@ struct Interface {
     FrameHistory timings;
     mutable Minimap minimap;
     input::MouseDrive mouse;
-    bool remove_bus=false;
+    bool remove_bus=false,continue_trip=false;
     bool menu=false,setup=false,help=false,stats=false,paused=false,quit=false,autodrive=false;
     bool configuring=false,equipment_help=false,new_game=false,aids=false;
     LessonPanel lesson;

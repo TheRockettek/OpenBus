@@ -626,9 +626,12 @@ void startup_menu() {
     std::ofstream(w.root/"Vehicles/City_KI/Bus.bus") << "[add_camera_driver]\n";
     std::ofstream(w.root/"Vehicles/Playable/City_AI_main.bus") << "[add_camera_driver]\n";
     std::ofstream(w.root/"Vehicles/Cars/OrdinaryName.bus") << "[mesh]\n";
+    std::ofstream(w.root/"Vehicles/Playable/City (AI).bus") << "[add_camera_driver]\n";
+    std::ofstream(w.root/"Vehicles/Playable/City.bus") << "[add_camera_driver]\n[friendlyname]\nCity\nM18 KI-Version\nWhite\n";
+    std::ofstream(w.root/"Vehicles/Playable/Express.bus") << "[friendlyname]\nTransit_AI_1.3\nExpress\nBlue\n[add_camera_driver]\n";
     Content inventory(w.root);
     check(bus_names(inventory,true)==std::vector<std::string>{"Playable/Driver.bus"} &&
-          bus_names(inventory,false).size()==5,"vehicle selector filters AI families and requires an authored driver camera");
+          bus_names(inventory,false).size()==8,"vehicle selector filters AI families and requires an authored driver camera");
     const auto map=platform::path("Mar\xc3\xa9 Bay");
     fs::create_directories(w.root/"maps"/map);
     std::ofstream(w.root/"maps"/map/"global.cfg") << "[name]\nMaré Bay\n";
@@ -1324,9 +1327,9 @@ void parsing() {
         pause.width=width; pause.height=height;
         form.draw(pause,-1,-1);
         const auto& out=pause.ui;
-        check(out.items.size()==14 && out.items[0].w<=static_cast<float>(width) &&
+        check(out.items.size()==4+2*PauseForm::rows.size() && out.items[0].w<=static_cast<float>(width) &&
               out.items[0].h<=static_cast<float>(height),"pause fits window");
-        for(int i=0;i<5;++i) {
+        for(int i=0;i<int(PauseForm::rows.size());++i) {
             const auto& rect=out.items.at(4+2*static_cast<std::size_t>(i));
             check(form.hit(rect.x,rect.y)==i && form.hit(rect.x+rect.w-1,rect.y+rect.h-1)==i &&
                   form.hit(rect.x+rect.w,rect.y)==-1 && form.hit(rect.x,rect.y+rect.h)==-1 &&
@@ -2283,7 +2286,9 @@ void automatic_contacts() {
         write(tt/"StnLinks.cfg","[stnlink]\n40\n42\n43\n1\n1\n15\n55\n0\n0\n[stnlink_entry]\n41\n0\n0\n60\n");
         write(tt/"Outbound.ttp","[trip]\n\nEast\n9\n[station_typ2]\n42\n[station_typ2]\n43\n[profile]\nDay\n7\n[profile]\nPeak\n10\n");
         write(tt/"9.ttl","[userallowed]\n[newtour]\nA\nTown buses\n31\n[addtrip]\nOutbound\n1\n600\n");
+        write(tt/"0-AI.ttl","[newtour]\nA\nTown buses\n31\n[addtrip]\nOutbound\n1\n600\n");
         setup_options.map="Preview";
+        setup_options.schedule="0-AI.ttl";
         Setup chooser(sim.content,setup_options,false);
         render::Frame frame;
         frame.width=1152; frame.height=675;
@@ -2337,7 +2342,8 @@ void automatic_contacts() {
         }),"line preview accepts its authored nonzero profile");
         chooser.move(7);
         const auto accepted=chooser.accept();
-        check(accepted && Schedule::load(platform::path(accepted->schedule),accepted->selection).profile==u"Peak",
+        check(accepted && platform::path(accepted->schedule).filename()=="9.ttl" &&
+              Schedule::load(platform::path(accepted->schedule),accepted->selection).profile==u"Peak",
               "journey uses the same authored line profile as its preview");
         auto stale_clock=*accepted;
         stale_clock.time=600*60+7*60;
@@ -2351,6 +2357,68 @@ void automatic_contacts() {
             Setup explicit_clock(sim.content,stale_clock,false);
             const auto selected=explicit_clock.accept();
             check(selected && selected->time==stale_clock.time,"explicit standalone simulation clock remains selectable");
+        }
+        {
+            Workspace saved;
+            write(tt/"Night.ttl","[userallowed]\n[newtour]\nA\nTown buses\n31\n"
+                  "[addtrip]\nOutbound\n1\n1425\n[addtrip]\nOutbound\n0\n5\n");
+            auto night=*accepted;
+            night.schedule="Night.ttl";
+            night.selection={};
+            night.headless=true;
+            night.time=23*3600+54*60;
+            night.stop=1;
+            night.spawn.reset();
+            night.pose=SavedPose{0,0,{12,0,47}};
+            night.passenger_factor=0;
+            night.save=saved.root/"night.omsi";
+            Journey run(night);
+            auto& s=run.sim;
+            Interface ui(s);
+            const auto date=s.state().date;
+            const auto position=s.state().position;
+            check(s.next_stop_wait()==60.f,"next arrival at 23:55");
+            ui.menu=true;
+            ui.selected=PauseForm::timetable;
+            ui.activate_menu(s);
+            check(ui.menu && s.frame==0 && s.state().time==86100 && s.state().position==position,
+                  "advance to due time without driving");
+            fails([&]{s.continue_trip();},"cannot interrupt an active trip");
+            for(int i=0;i<5;++i) run.step(false,{.brake=1});
+            check(s.route.at_stop,"night terminal");
+            check(s.gear(vehicle::Gear::Drive) && s.action(vehicle::Action::ToggleParkingBrake),
+                  "night departure controls");
+            for(int i=0;i<500 && !s.route.complete;++i) run.step(false,{.throttle=.65f});
+            for(int i=0;i<250 && std::abs(s.state().speed)>.01f;++i) run.step(false,{.brake=1});
+            check(s.route.complete && !s.next_stop_wait(),"terminal completed");
+            ui.selected=PauseForm::timetable;
+            ui.activate_menu(s);
+            check(ui.continue_trip && !ui.menu,"offer following trip");
+            const auto before=s.state();
+            s.continue_trip();
+            check(s.options.selection.trip==1 && s.route.index==0 && !s.route.complete &&
+                  s.state().position==before.position && s.state().time==before.time &&
+                  s.bus->host().schedule->profile==u"Day","continue in place on next authored profile");
+            s.advance_clock(*s.next_stop_wait());
+            check(std::chrono::sys_days(s.state().date)==std::chrono::sys_days(date)+std::chrono::days{1} &&
+                  std::abs(s.state().time-300)<.01f && std::abs(s.bus->host().delay_seconds)<.01f,
+                  "midnight preserves service day");
+            ui.menu=true;
+            ui.selected=PauseForm::minute;
+            ui.activate_menu(s);
+            check(ui.menu && std::abs(s.state().time-360)<.01f,"repeatable paused minute");
+            run.save(night.save);
+            Options restore;
+            restore.root=w.root;
+            restore.resume=night.save;
+            restore.headless=true;
+            prepare_resume(restore);
+            Journey replay(restore);
+            check(replay.sim.options.selection.trip==1 && replay.sim.state().date==s.state().date &&
+                  replay.sim.state().time==s.state().time,"restore continued trip and skipped time");
+            s.route.complete=true;
+            fails([&]{s.continue_trip();},"no trip beyond end of tour");
+            check(s.route.complete && s.options.selection.trip==1,"failed continuation preserves route");
         }
         for(const bool parked:{false,true}) {
             auto departure=*accepted;

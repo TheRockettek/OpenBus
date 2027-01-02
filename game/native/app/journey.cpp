@@ -612,6 +612,13 @@ void Journey::playback(const Command &e) {
     std::size_t index = 0;
     parse(e.parameter, index);
     sim.reset(index);
+  } else if (e.name == "next-trip") {
+    sim.continue_trip();
+    driver.reset();
+  } else if (e.name == "advance-clock") {
+    float seconds = 0;
+    parse(e.parameter, seconds);
+    sim.advance_clock(seconds);
   } else if (e.name == "time") {
     float time = 0;
     parse(e.parameter, time);

@@ -8,9 +8,13 @@ The game computes a compatibility ID from the normalized folder name, revision l
 
 The operator exports one `openbus-vectors-1` JSON document per map. The server reads regular JSON files in the configured directory at startup. Each contains `mapId`, `name` (older files use the filename stem), `roads` as arrays of [x,z] polylines, and `routes` with line, name, from, to, paths and located stops (name, x, z). The exporter groups repeated departures by line and trip name. Disconnected sections stay separate. The Vue viewer projects these paths and live markers through the same viewport.
 
+Each route can include `departures` sorted by service-day seconds (`time`), with the tour name, operating-day mask (`days`) and `profile` ID. Bits 0 through 6 represent Monday through Sunday, bit 7 represents public holidays, and bits 8 and 9 restrict school term and vacation service. The `profiles` object maps IDs to names and ordered passenger `calls` with stop names and arrival and departure offsets in seconds. Add each offset to the departure time without wrapping at midnight. Calls can include stops without coordinates.
+
+Optional `ibis` entries contain numeric line, route and destination codes. Render them with minimum widths of five, two and three digits. The exporter prefers matching stop sequences over endpoints and destination names. Missing metadata does not prevent route display.
+
 ## Viewer
 
-- GET `/api/v1/maps` returns a demo flag and the union of published maps and active rooms by ID, with name and player count. Published names take precedence. Order by descending count, then name and ID. Empty published maps have an empty player snapshot and consume no driver room. The directory refreshes every four seconds.
+- GET `/api/v1/maps` returns a demo flag and published maps with qualifying routes, with ID, name and player count. Joining an unpublished or route-free map does not list it. The exporter requires a `[userallowed]` line with at least two mapped passenger stops. The relay removes routes with fewer than two markers, explicit `aiOnly: true` or `userAllowed: false`, or timing profiles without any two-call service. Legacy files may lack eligibility flags. Order by descending count, then name and ID. Empty published maps have an empty player snapshot and consume no driver room. The directory refreshes every four seconds.
 - GET `/api/v1/maps/{id}/vectors` returns the static layer or 404. GET `/api/v1/maps/{id}/players` returns a snapshot.
 - WebSocket `/api/v1/live?map={id}` streams snapshots containing mapId and players every 250 ms. The server shares encoded frames across spectators, drops slow writers and closes when an unpublished room disappears. Published maps keep streaming through zero drivers. The browser reconnects and ignores obsolete room updates.
 

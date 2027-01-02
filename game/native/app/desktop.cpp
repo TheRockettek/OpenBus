@@ -567,6 +567,20 @@ struct Ride {
       }
       input.event(e);
       input.settings_controls();
+      if (ui.continue_trip) {
+        ui.continue_trip = false;
+        try {
+          sim.continue_trip();
+          journey.driver.reset();
+          ui.driver_status.clear();
+        } catch (const std::exception &e) {
+          log::write(log::Level::Info, "timetable", e.what());
+          ui.duties.show(sim);
+          ui.duties.action(sim, DutyPanel::Key::NextTrip);
+          ui.duties.error(
+              "No following trip available. Choose another duty or press Esc.");
+        }
+      }
       if (ui.saves.pending())
         request = ui.saves.apply(journey, scene.cameras.view);
       if (ui.duties.pending()) {

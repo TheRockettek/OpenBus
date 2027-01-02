@@ -51,9 +51,41 @@ func TestPublishedDirectory(t *testing.T) {
 	drive(api, pose("c", "First"), "", false)
 	drive(api, pose("live", "Second"), "", false)
 	drive(api, pose("live", "Third"), "", false)
-	check([]summary{{"live", "Test", 2}, {"c", "Bay", 1}, {"a", "Airport", 0}, {"b", "Bay", 0}})
+	check([]summary{{"c", "Bay", 1}, {"a", "Airport", 0}, {"b", "Bay", 0}})
 	h.expire(time.Now().Add(16 * time.Second))
 	check(empty)
+}
+
+func TestFilterDirectory(t *testing.T) {
+	h := newHub()
+	publish := func(id, routes string) {
+		t.Helper()
+		data := fmt.Sprintf(`{"format":"openbus-vectors-1","mapId":"%s","roads":[[[3,4],[5,6]]],"routes":%s}`, id, routes)
+		if err := h.publish([]byte(data), id+".json"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invalid := `{"stops":[]},{"stops":[{}]},{"aiOnly":true,"stops":[{},{}]},{"userAllowed":false,"stops":[{},{}]},{"stops":[{},{}],"profiles":{"0":{"calls":[{}]}}}`
+	publish("empty", "[]")
+	publish("filtered", "["+invalid+"]")
+	publish("mixed", "["+invalid+`,{"line":"76","stops":[{},{}],"ibis":[{"line":7600}]}]`)
+	api := h.routes()
+	if drive(api, pose("filtered", "One"), "", false).Code != 200 {
+		t.Fatal("hidden map should still relay drivers")
+	}
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/maps", nil))
+	var got struct{ Maps []summary }
+	if json.Unmarshal(w.Body.Bytes(), &got) != nil || !slices.Equal(got.Maps, []summary{{"mixed", "mixed", 0}}) {
+		t.Fatal(w.Body)
+	}
+	var layer struct {
+		Routes []json.RawMessage
+		Roads  []json.RawMessage
+	}
+	if json.Unmarshal(h.layers["mixed"], &layer) != nil || len(layer.Routes) != 1 || len(layer.Roads) != 1 || !strings.Contains(string(layer.Routes[0]), "7600") {
+		t.Fatal("expected one route with metadata and roads")
+	}
 }
 
 func TestTimedReply(t *testing.T) {

@@ -74,6 +74,7 @@ public:
     void start(const Content&,const Selection&,const Options&,Landscape&,const vehicle::Bus&,std::size_t limit=8);
     void step(float dt,Landscape&,const vehicle::Bus&);
     void step(float dt,Landscape&,const TrafficPlayer&);
+    void reserve_trip(const fs::path&,const ScheduleSelection&,const Schedule&,Landscape&);
     // Return the player's previous service to dispatch on the next
     // positive tick, preserving active actors, delay memory and trains.
     void release_duty() noexcept;

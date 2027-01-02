@@ -85,6 +85,9 @@ public:
     void conditions(const Atmosphere&);
     void calendar(std::chrono::year_month_day date,float seconds);
     void time(float seconds);
+    std::optional<float> next_stop_wait() const;
+    void advance_clock(float seconds);
+    void continue_trip();
     void step(vehicle::Controls c={},bool automatic=false);
     void finish() const;
     std::string status;

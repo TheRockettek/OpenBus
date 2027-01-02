@@ -297,18 +297,13 @@ func (h *hub) routes() http.Handler {
 			return
 		}
 		h.Lock()
-		maps := make([]summary, 0, len(h.rooms)+len(h.published))
+		maps := make([]summary, 0, len(h.published))
 		for key, name := range h.published {
 			count := 0
 			if room := h.rooms[key]; room != nil {
 				count = len(room.drivers)
 			}
 			maps = append(maps, summary{key, name, count})
-		}
-		for key, room := range h.rooms {
-			if _, ok := h.published[key]; !ok {
-				maps = append(maps, summary{key, room.name, len(room.drivers)})
-			}
 		}
 		h.Unlock()
 		sort.Slice(maps, func(i, j int) bool {
@@ -347,6 +342,71 @@ func (h *hub) routes() http.Handler {
 	})
 }
 
+// Filter once at startup, leaving the large road layer and any unknown fields intact.
+func (h *hub) publish(data []byte, filename string) error {
+	var layer struct {
+		MapID, Format, Name string
+		Routes              []json.RawMessage
+	}
+	if err := json.Unmarshal(data, &layer); err != nil {
+		return err
+	}
+	if _, exists := h.layers[layer.MapID]; exists || layer.Format != "openbus-vectors-1" || !validID.MatchString(layer.MapID) {
+		return fmt.Errorf("invalid format or duplicate map ID")
+	}
+	kept := layer.Routes[:0]
+	for _, raw := range layer.Routes {
+		var route struct {
+			Stops       []struct{}
+			AIOnly      bool
+			UserAllowed *bool
+			Profiles    map[string]struct{ Calls []struct{} }
+		}
+		if err := json.Unmarshal(raw, &route); err != nil {
+			return err
+		}
+		if route.AIOnly || (route.UserAllowed != nil && !*route.UserAllowed) || len(route.Stops) < 2 {
+			continue
+		}
+		// Old exports included non-stopping waypoints in the marker count.
+		playable := len(route.Profiles) == 0
+		for _, profile := range route.Profiles {
+			if len(profile.Calls) >= 2 {
+				playable = true
+				break
+			}
+		}
+		if playable {
+			kept = append(kept, raw)
+		}
+	}
+	if len(kept) == 0 {
+		h.layers[layer.MapID] = nil
+		return nil
+	}
+	if len(kept) != len(layer.Routes) {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return err
+		}
+		routes, err := json.Marshal(kept)
+		if err != nil {
+			return err
+		}
+		fields["routes"] = routes
+		data, err = json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(layer.Name) == "" {
+		layer.Name = strings.TrimSuffix(filename, ".json")
+	}
+	h.layers[layer.MapID] = data
+	h.published[layer.MapID] = layer.Name
+	return nil
+}
+
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	demo := flag.Bool("demo", false, "serve only fictional players and routes")
@@ -368,15 +428,9 @@ func main() {
 			if err != nil {
 				log.Fatal(err)
 			}
-			var meta struct{ MapID, Format, Name string }
-			if json.Unmarshal(data, &meta) != nil || meta.Format != "openbus-vectors-1" || !validID.MatchString(meta.MapID) || h.layers[meta.MapID] != nil {
-				log.Fatalf("Invalid or duplicate map %s", file.Name())
+			if err := h.publish(data, file.Name()); err != nil {
+				log.Fatalf("Invalid map %s: %v", file.Name(), err)
 			}
-			h.layers[meta.MapID] = data
-			if strings.TrimSpace(meta.Name) == "" {
-				meta.Name = strings.TrimSuffix(file.Name(), ".json")
-			}
-			h.published[meta.MapID] = meta.Name
 		}
 	}
 	go func() {

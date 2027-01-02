@@ -17,6 +17,26 @@ const duplicateNames = computed(() => {
 })
 const visible = computed(() => (route.value ? [route.value] : routes.value))
 const routeLabel = r => [r.line,r.name || r.to].filter(Boolean).join(' · ')
+const departureIndex = ref(0)
+const departure = computed(() => route.value?.departures?.[departureIndex.value])
+const profile = computed(() => route.value?.profiles?.[departure.value?.profile])
+const pad = (value, size=2) => String(value).padStart(size,'0')
+function serviceTime(seconds) {
+  return [Math.floor(seconds/3600), Math.floor(seconds/60)%60, seconds%60].map(n=>pad(n)).join(':')
+}
+function serviceDays(mask) {
+  const days = mask & 127
+  const labels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun']
+  const terms = []
+  if (days===127) terms.push('Mon–Sun')
+  else if (days===31) terms.push('Mon–Fri')
+  else if (days===96) terms.push('Sat–Sun')
+  else terms.push(...labels.filter((_,i)=>days & (1<<i)))
+  if (mask & 128) terms.push('Public holidays')
+  if ((mask & 768)===256) terms.push('School term')
+  if ((mask & 768)===512) terms.push('School holidays')
+  return terms.join(' · ') || 'No operating days'
+}
 const matching = computed(() => routes.value.filter(r =>
   [r.line, r.name, r.from, r.to].join(' ').toLowerCase().includes(filter.value.trim().toLowerCase())))
 const kmh = p => Math.round(p.speed * 3.6)
@@ -24,7 +44,7 @@ const progress = p => p.total ? Math.round(p.completed * 100 / p.total) : 0
 const colors = ['#097c75','#cd5d36','#4461b4','#914790','#95701a','#4b8437']
 const geometry = paths => paths.map(path => path.map(([x,z],i) => (i ? 'L' : 'M') + x + ',' + (-z)).join('')).join('')
 let socket, retry, poll, generation = 0, dragging, directoryBusy = false
-let bounds = []
+let networkBounds, roadBounds
 const view = ref({ x: 0, z: 0, width: 1000 })
 const height = computed(() => view.value.width * 0.68)
 const viewBox = computed(() => [view.value.x - view.value.width/2, -view.value.z - height.value/2, view.value.width, height.value].join(' '))
@@ -33,14 +53,26 @@ const markerStyle = p => ({
   top: (50 - 100 * (p.z-view.value.z)/height.value) + '%',
   '--angle': p.heading + 'deg'
 })
-function fit(paths = bounds) {
+function extent({paths=[], stops=[], boxes=[]}) {
   let west=Infinity, east=-Infinity, south=Infinity, north=-Infinity
   function include(x,z) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return
     west=Math.min(x,west); east=Math.max(x,east); south=Math.min(z,south); north=Math.max(z,north)
   }
   for (const path of paths) for (const [x,z] of path) include(x,z)
-  if (paths===bounds || !paths.length) for (const p of players.value) include(p.x,p.z)
+  for (const p of stops) include(p.x,p.z)
+  for (const box of boxes) {
+    if (!box) continue
+    include(box.west,box.south)
+    include(box.east,box.north)
+  }
   if (west===Infinity) return
+  return {west,east,south,north}
+}
+function fit() {
+  const box = route.value?.bounds ?? networkBounds ?? extent({stops:players.value,boxes:[roadBounds]})
+  if (!box) return
+  const {west,east,south,north} = box
   view.value={x:(east+west)/2,z:(south+north)/2,width:Math.max(400,east-west,(north-south)/0.68)*1.18}
 }
 function zoom(factor) { view.value.width = Math.max(70,Math.min(2e7,view.value.width * factor)) }
@@ -62,10 +94,8 @@ function pick(p, center=false) {
 }
 function chooseRoute(r) {
   route.value=r
-  if (!r) return fit()
-  const paths = [...r.paths]
-  if (r.stops?.length) paths.push(r.stops.map(s => [s.x,s.z]))
-  fit(paths.length ? paths : bounds)
+  departureIndex.value=0
+  fit()
 }
 async function get(path) {
   const res=await fetch('/api/v1/maps'+path)
@@ -77,7 +107,7 @@ function apply(frame) {
   const initial=!players.value.length
   players.value=frame.players
   if(!focus.value) selected.value=players.value[0]?.id || ''
-  if(initial && players.value.length && !route.value && !bounds.length) fit()
+  if(initial && players.value.length && !networkBounds && !roadBounds) fit()
 }
 function connect(id,g) {
   if(g!==generation) return
@@ -103,7 +133,7 @@ async function open(m) {
   socket?.close()
   room.value=m
   tab.value='Drivers'; filter.value=''; selected.value=''
-  routes.value=[]; roads.value=''; bounds=[]; route.value=null; players.value=[]
+  routes.value=[]; roads.value=''; networkBounds=roadBounds=undefined; route.value=null; players.value=[]
   online.value=false
   if(!m) return
   const base='/'+encodeURIComponent(m.id)
@@ -115,8 +145,11 @@ async function open(m) {
     if(g!==generation)return
     if(layer.mapId!==m.id || layer.format!=='openbus-vectors-1') throw Error()
     roads.value=geometry(layer.roads)
-    const variants=layer.routes.map((r,i)=>({...r,index:i,color:colors[i%colors.length],d:geometry(r.paths)}))
-    bounds=layer.roads.concat(variants.flatMap(r=>r.paths))
+    const variants=layer.routes.map((r,i)=>({
+      ...r,index:i,color:colors[i%colors.length],d:geometry(r.paths),bounds:extent(r)
+    }))
+    networkBounds=extent({boxes:variants.map(r=>r.bounds)})
+    if (!networkBounds) roadBounds=extent({paths:layer.roads})
     routes.value=variants
     status.value=demo.value?'Illustrative network':'Map vectors'
     fit()
@@ -153,10 +186,38 @@ onUnmounted(()=>{generation++;clearInterval(poll);clearTimeout(retry);socket?.cl
     </svg>
     <strong>OpenBus</strong><span>Multiplayer</span>
     <small>{{ demo ? 'Sample data' : online ? '● Live' : room ? 'Connecting…' : 'Directory' }}</small>
+    <div class="community">
+      <a href="https://github.com/TheRockettek/OpenBus" target="_blank" rel="noopener noreferrer"
+         aria-label="OpenBus on GitHub (opens in a new tab)">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m6 5-5 5 5 5m8-10 5 5-5 5M12 3 8 17"/>
+        </svg>
+        GitHub
+      </a>
+      <a href="https://discord.gg/XkutEy5wc" target="_blank" rel="noopener noreferrer"
+         aria-label="Join OpenBus on Discord (opens in a new tab)">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 3h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H9l-5 3v-3a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3Z"/>
+          <path d="M6 9h.1m3.9 0h.1m3.9 0h.1" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+        Discord
+      </a>
+    </div>
   </header>
   <main>
-    <h1>Map directory</h1>
-    <p>{{ maps.length }} maps · {{ total }} players</p>
+    <div class="directory-heading">
+      <div>
+        <h1>Map directory</h1>
+        <p>{{ maps.length }} maps · {{ total }} players</p>
+      </div>
+      <a class="missing-map" href="https://github.com/TheRockettek/OpenBus/issues/new?template=missing-map-from-map-directory.md"
+         target="_blank" rel="noopener noreferrer" aria-label="Report a missing map on GitHub (opens in a new tab)">
+        Report a missing map
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 2h5v5M14 2 7 9M6 3H2v11h11v-4"/>
+        </svg>
+      </a>
+    </div>
     <div v-if="error" role="alert">{{ error }} <button @click="refresh">Retry</button></div>
     <nav aria-label="Maps">
       <button v-for="m in maps" :key="m.id" :title="m.id" :aria-pressed="room?.id===m.id" @click="open(m)">
@@ -208,6 +269,42 @@ onUnmounted(()=>{generation++;clearInterval(poll);clearTimeout(retry);socket?.cl
           </div>
           <p v-if="!players.length">{{ online ? 'No drivers online' : 'Waiting for positions…' }}</p>
         </template>
+        <div v-else-if="route" class="schedule">
+          <button class="back" @click="chooseRoute(null)">← All routes</button>
+          <h3>{{ routeLabel(route) }}</h3>
+          <small>{{ [route.from,route.to].filter(Boolean).join(' → ') }}</small>
+          <h4>IBIS codes</h4>
+          <table v-if="route.ibis?.length" class="codes" aria-label="IBIS codes">
+            <thead><tr><th>Line</th><th>Route</th><th>Destination</th></tr></thead>
+            <tbody><tr v-for="(code,i) in route.ibis" :key="i">
+              <td>{{ pad(code.line,5) }}</td><td>{{ pad(code.route) }}</td><td>{{ pad(code.destination,3) }}</td>
+            </tr></tbody>
+          </table>
+          <small v-else>No matching IBIS codes published.</small>
+          <h4>Timetable</h4>
+          <template v-if="departure">
+            <label for="departure">Departure ({{ route.departures.length }})</label>
+            <select id="departure" v-model="departureIndex">
+              <option v-for="(run,i) in route.departures" :key="i" :value="i">
+                {{ serviceTime(run.time) }} · {{ serviceDays(run.days) }} · {{ run.tour }}
+              </option>
+            </select>
+            <small>{{ serviceDays(departure.days) }}</small>
+            <small>Tour {{ departure.tour }}<template v-if="profile?.name"> · {{ profile.name }}</template></small>
+            <div v-if="profile?.calls?.length" class="calls">
+              <table aria-label="Scheduled stop times">
+                <thead><tr><th>Stop</th><th>Arrive</th><th>Depart</th></tr></thead>
+                <tbody><tr v-for="(call,i) in profile.calls" :key="i">
+                  <td>{{ call.name }}</td>
+                  <td>{{ serviceTime(departure.time+call.arrival) }}</td>
+                  <td>{{ serviceTime(departure.time+call.departure) }}</td>
+                </tr></tbody>
+              </table>
+            </div>
+            <small v-else>No passenger calls published.</small>
+          </template>
+          <small v-else>No timetable published for this route.</small>
+        </div>
         <template v-else>
           <input v-model="filter" placeholder="Find a line or destination" aria-label="Filter routes"/>
           <div class="list routes">
@@ -220,6 +317,6 @@ onUnmounted(()=>{generation++;clearInterval(poll);clearTimeout(retry);socket?.cl
         </template>
       </aside>
     </section>
-    <p v-else-if="loaded && !error">No maps available. Publish map vectors or connect a driver to get started.</p>
+    <p v-else-if="loaded && !error">No maps with passenger routes are available yet.</p>
   </main>
 </template>

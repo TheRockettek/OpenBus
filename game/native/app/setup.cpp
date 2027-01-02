@@ -729,8 +729,7 @@ struct Setup::Data {
           selected_name = catalog->find("5 & 5N") ? "5 & 5N" : "130 & N30";
         for (Index i = 0; i < catalog->lines.size(); ++i) {
           const auto &item = catalog->lines[i];
-          if (item.tours.empty() ||
-              (!item.user_allowed && key(item.name) != key(selected_name)))
+          if (item.tours.empty() || !item.user_allowed)
             continue;
           lines.push_back(i);
           if (key(item.name) == key(selected_name))

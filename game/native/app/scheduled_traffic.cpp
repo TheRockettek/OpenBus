@@ -1196,6 +1196,39 @@ void ScheduledTraffic::step(float dt, Landscape &landscape,
   if (data->limit || data->rail_enabled)
     data->step(dt, landscape, snapshot);
 }
+void ScheduledTraffic::reserve_trip(const fs::path &file,
+                                    const ScheduleSelection &choice,
+                                    const Schedule &schedule,
+                                    Landscape &landscape) {
+  data->player_stands.clear();
+  for (const auto &call : schedule.stops)
+    data->player_stands.insert(call.object_id);
+  for (auto &run : data->departures) {
+    if (run.line->file != file || run.tour_id != choice.tour ||
+        run.trip_id != choice.trip)
+      continue;
+    run.assigned = true;
+    data->deferred.erase(run.block);
+    // A transferred bus can still have its previous trip's actor ID.
+    for (auto it = data->active.begin(); it != data->active.end();) {
+      if (it->departure != &run) {
+        ++it;
+        continue;
+      }
+      const auto id = it->bus.id;
+      std::erase_if(data->published,
+                    [id](const auto &bus) { return bus.id == id; });
+      std::erase_if(data->bodies,
+                    [id](const auto &body) { return body.id == id; });
+      data->previous_poses.erase(id);
+      it = data->active.erase(it);
+      landscape.traffic.set_buses(data->bodies);
+    }
+    break;
+  }
+  data->until_scan = 0;
+}
+
 void ScheduledTraffic::release_duty() noexcept {
   data->reserved = nullptr;
   for (auto &run : data->departures)

@@ -2314,6 +2314,27 @@ void Bus::set_time(float seconds) {
   impl_->service_days = 0;
   impl_->clocks();
 }
+void Bus::advance_clock(float seconds) {
+  if (!(seconds > 0 && seconds <= 86400))
+    throw std::invalid_argument("invalid clock advance");
+  // Keep the unwrapped timetable clock across civil midnight.
+  edit().clock += seconds;
+  impl_->clocks();
+}
+
+void Bus::begin_trip(Schedule schedule, std::chrono::sys_days day) {
+  if (schedule.stops.empty())
+    throw std::invalid_argument("empty trip");
+  auto &bus = edit();
+  bus.boundaries.clear();
+  bus.leg_index = bus.service_origin = 0;
+  bus.service_day = day;
+  bus.host.schedule = std::move(schedule);
+  bus.host.next_stop = bus.state.next_stop = 0;
+  const auto &trip = *bus.host.schedule;
+  bus.service(trip.line, trip.target, trip.profile, {}, {});
+}
+
 void Bus::set_date(std::chrono::year_month_day date) {
   edit();
   impl_->calendar(date);

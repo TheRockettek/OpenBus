@@ -1057,6 +1057,26 @@ void Route::prepare(const Schedule &schedule, const fs::path &file,
   guides.assign(legs.size(), {});
 }
 
+void Route::load_stands(Landscape &l, const Schedule &schedule, const fs::path &file) {
+  prepare(schedule, file);
+  // Station markers can live in a different tile from every path reference.
+  // Resolve their authored owners once, then retain those regions as we stream.
+  try {
+    std::map<std::uint32_t, std::size_t> owners;
+    if (schedule.timetable)
+      owners = station_tiles(*schedule.timetable);
+    else if (key(file.parent_path().filename().string()) == "ttdata")
+      owners =
+          station_tiles(TimetableData::load(file.parent_path().parent_path()));
+    for (const auto &stop : schedule.stops)
+      if (const auto it = owners.find(stop.object_id); it != owners.end())
+        stop_regions.insert(it->second);
+  } catch (const std::exception &error) {
+    l.warn(std::string("Station tile lookup: ") + error.what());
+  }
+  refresh(l, schedule);
+}
+
 void Route::start(Landscape &l, vehicle::Bus &bus, const fs::path &file) {
   auto plan = std::move(services);
   auto map_density = std::move(density);
@@ -1078,23 +1098,7 @@ void Route::start(Landscape &l, vehicle::Bus &bus, const fs::path &file) {
   if (!bus.host().schedule)
     return;
   const auto &schedule = *bus.host().schedule;
-  prepare(schedule, file);
-  // Station markers can live in a different tile from every path reference.
-  // Resolve their authored owners once, then retain those regions as we stream.
-  try {
-    std::map<std::uint32_t, std::size_t> owners;
-    if (schedule.timetable)
-      owners = station_tiles(*schedule.timetable);
-    else if (key(file.parent_path().filename().string()) == "ttdata")
-      owners =
-          station_tiles(TimetableData::load(file.parent_path().parent_path()));
-    for (const auto &stop : schedule.stops)
-      if (const auto it = owners.find(stop.object_id); it != owners.end())
-        stop_regions.insert(it->second);
-  } catch (const std::exception &error) {
-    l.warn(std::string("Station tile lookup: ") + error.what());
-  }
-  refresh(l, bus);
+  load_stands(l, schedule, file);
   if (!stands.empty()) {
     std::size_t nearest = 0;
     float best = 90;
@@ -1128,6 +1132,11 @@ void Route::refresh(Landscape &l, const vehicle::Bus &bus) {
   revision = l.revision;
   if (!bus.host().schedule)
     return;
+  refresh(l, *bus.host().schedule);
+}
+
+void Route::refresh(Landscape &l, const Schedule &schedule) {
+  revision = l.revision;
   // A long link can leave and re-enter the visible tile set. Binding only
   // streamed scenery then selects the first unrelated contiguous fragment.
   // Keep the authored path and platform data independently of draw range.
@@ -1137,7 +1146,7 @@ void Route::refresh(Landscape &l, const vehicle::Bus &bus) {
   for (const auto &leg : legs)
     for (const auto &ref : leg)
       required.insert(ref.tile);
-  for (const auto &track : bus.host().schedule->tracks)
+  for (const auto &track : schedule.tracks)
     for (const auto &station : track.stations)
       required.insert(station.tile);
   std::erase_if(route_regions, [&](const auto &entry) {
@@ -1168,7 +1177,7 @@ void Route::refresh(Landscape &l, const vehicle::Bus &bus) {
   };
   for (auto index : required)
     load(index);
-  bind(route_regions, *bus.host().schedule, &l.map);
+  bind(route_regions, schedule, &l.map);
 }
 
 void Route::bind(const std::map<std::size_t, Region> &regions,
