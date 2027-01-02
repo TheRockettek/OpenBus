@@ -36,7 +36,7 @@ jobs:
         run: python3 tests/quality/run.py mutation --suite "$MUTATION_SUITE" --jobs 4 --output build/quality/mutation-ci
       - name: Preserve reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mutation-results
           path: game/build/quality/mutation-ci
