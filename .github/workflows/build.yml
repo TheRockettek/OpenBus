@@ -62,7 +62,7 @@ jobs:
       - run: ctest --preset windows-headless
       - name: Stage Windows runtime
         run: python tools/package_windows.py --build build/windows-desktop --dll-dir /ucrt64/bin --licenses /ucrt64/share/licenses --output build/OpenBus-windows-x64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenBus-windows-x64
           path: game/build/OpenBus-windows-x64.zip
