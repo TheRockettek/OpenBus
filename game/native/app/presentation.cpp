@@ -732,6 +732,44 @@ struct RoadVariables {
 void Presentation::services(render::Frame &f, float dt, float fraction,
                             bool reuse) {
   displayed_services = substitute_services = 0;
+  if (sim.options.remote_buses) {
+    std::erase_if(peer_models, [&](const auto &item) {
+      return std::ranges::find(sim.peers, item.first, &RemoteBus::id) ==
+             sim.peers.end();
+    });
+    // The server sends nearest first. Limit cold asset work to one choice
+    // per frame and never add remote footprints to local traffic.
+    bool loaded = false;
+    unsigned drawn = 0;
+    for (const auto &peer : sim.peers) {
+      if (drawn >= 24)
+        break;
+      const float distance = length(peer.position - f.camera.position);
+      if (distance > sim.options.range || !visible_in_views(peer.position, 14))
+        continue;
+      auto &visual = peer_models[peer.id];
+      if (visual.model_id != peer.model) {
+        if (loaded)
+          continue;
+        loaded = true;
+        visual = {peer.model, fleet.remote_model(peer)};
+      }
+      if (!visual.model)
+        continue;
+      const auto pose = peer.pose();
+      const float ratio = std::clamp(12.f / std::max(distance, 1.f), .01f, 1.f);
+      Numbers vars{{"ai", 1.f},
+                   {"velocity", peer.speed * 3.6f},
+                   {"elec_busbar_main", 1.f}};
+      auto parts = visual.model->instances(vars, ratio, assets::View::AI);
+      if (parts.empty())
+        parts = visual.model->instances(vars, 1.f, assets::View::Exterior);
+      render::LayerScope layer(f, render::Layer::Services,
+                               0x70000000u + drawn++);
+      for (auto &part : parts)
+        f.draws.push_back(draw_instance(pose, std::move(part)));
+    }
+  }
   fleet.retain(sim.scheduled.buses());
   for (const auto &bus : sim.scheduled.buses()) {
     const auto pose = sim.scheduled.pose(bus, fraction);

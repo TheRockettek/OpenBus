@@ -1,9 +1,12 @@
 #include "fleet.hpp"
+#include "platform/platform.hpp"
+#include "setup.hpp"
 #include "timetable/ai.hpp"
 #include "vehicle/script_texture.hpp"
 
 #include <algorithm>
 #include <charconv>
+#include <random>
 #include <sstream>
 
 namespace openbus::app {
@@ -131,8 +134,15 @@ std::vector<FleetRecord> read_fleet(const Content &content,
 }
 
 Fleet::Fleet(Session &s) : sim(s) {
-  if (!s.options.buses)
+  if (s.options.buses)
+    load_roster();
+}
+
+void Fleet::load_roster() {
+  if (roster_loaded)
     return;
+  roster_loaded = true;
+  auto &s = sim;
   try {
     records =
         read_fleet(s.content, s.content.find(s.selection.map, "ailists.cfg"));
@@ -189,6 +199,76 @@ const Fleet::Type &Fleet::load(const fs::path &file) {
     sim.landscape.warn("Fleet " + file.filename().string() + ": " + ex.what());
   }
   return entry;
+}
+
+std::shared_ptr<const assets::Model>
+Fleet::remote_model(const RemoteBus &peer) {
+  // Match only identifiers computed from locally listed vehicles.
+  if (!local_models) {
+    auto &catalog = local_models.emplace();
+    const auto &own = sim.selection.vehicle.bus;
+    catalog.emplace(model_id(own, sim.content), own);
+    for (const auto &name : bus_names(sim.content, false)) {
+      const auto file = sim.content.find("Vehicles", platform::path(name));
+      if (!file.empty())
+        catalog.emplace(model_id(file, sim.content), file);
+    }
+  }
+  const auto it = local_models->find(peer.model);
+  if (it != local_models->end())
+    return remote_model(peer.id, load(it->second).model);
+  return remote_model(peer.id);
+}
+
+std::shared_ptr<const assets::Model>
+Fleet::remote_model(std::string_view player_id,
+                    std::shared_ptr<const assets::Model> local_match) {
+  if (local_match || !sim.options.standins)
+    return local_match;
+
+  // Multiplayer can use the map roster even with scheduled traffic off.
+  // Give each model one chance regardless of its depot's fleet size.
+  if (!remote_candidates) {
+    load_roster();
+    auto &extra = remote_candidates.emplace();
+    timetable::AiList groups;
+    try {
+      groups = timetable::AiList::read(
+          sim.content.find(sim.selection.map, "ailists.cfg"), false);
+    } catch (const std::exception &ex) {
+      sim.landscape.warn(std::string("Multiplayer AI groups: ") + ex.what());
+    }
+    const auto &view = sim.selection.vehicle.selection.timetable;
+    if (view && view->ai)
+      groups.overlay(*view->ai);
+    // Weighted traffic groups can contain buses as well as cars. Keep
+    // them separate from scheduled assignments and ignore disabled rows.
+    for (const auto &group : groups.groups)
+      if (!group.depot)
+        for (const auto &member : group.members)
+          if (member.weight && key(member.file).ends_with(".bus"))
+            if (auto file = sim.content.find(member.file); !file.empty())
+              extra.push_back(std::move(file));
+  }
+  auto models = *remote_candidates;
+  for (const auto &record : records)
+    if (record.active(sim.state().date) &&
+        key(record.bus.extension().string()) == ".bus")
+      models.push_back(record.bus);
+  std::ranges::sort(models);
+  models.erase(std::unique(models.begin(), models.end()), models.end());
+
+  // Keep appearance independent of arrival order and simulation randomness.
+  std::vector<std::uint32_t> seed{sim.options.seed};
+  for (char c : player_id)
+    seed.push_back(static_cast<unsigned char>(c));
+  std::seed_seq sequence(seed.begin(), seed.end());
+  std::mt19937 random(sequence);
+  std::shuffle(models.begin(), models.end(), random);
+  for (const auto &file : models)
+    if (const auto &type = load(file); type.model)
+      return type.model;
+  return {};
 }
 
 Fleet::Unit Fleet::choose(const ScheduledBus &bus) {

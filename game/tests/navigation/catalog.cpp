@@ -3,6 +3,7 @@
 #include "navigation/recovery.hpp"
 #include "navigation/service_day.hpp"
 #include "app/route.hpp"
+#include "app/multiplayer.hpp"
 #include "app/scheduled_traffic.hpp"
 #include "assets/rail.hpp"
 #include "platform/platform.hpp"
@@ -66,6 +67,42 @@ struct Fixture {
     }
     ~Fixture() { std::error_code ec; fs::remove_all(root,ec); }
 };
+
+void export_vectors() {
+    Fixture source, output;
+    app::Options options;
+    options.map="Town";
+    options.export_map=output.root/"town.json";
+    app::export_network_map(Content(source.root),options);
+    std::ifstream input(options.export_map);
+    std::string json{std::istreambuf_iterator<char>(input),{}};
+    CHECK(json.contains("\"roads\":[[["));
+    CHECK(json.contains("\"paths\":[[["));
+    CHECK(json.contains("\"name\":\"West\""));
+    CHECK(json.contains("\"name\":\"East\""));
+    CHECK(json.contains("Outbound") && !json.contains("Absent"));
+    CHECK(json.find("Outbound")==json.rfind("Outbound"));
+    // A broken second leg must not remove the first leg or the trip.
+    write(source.tt/"Outbound.ttp","[trip]\n\nWest\n9\n[station_typ2]\n42\n[station_typ2]\n43\n"
+          "[station_typ2]\n42\n[profile]\nDay\n7\n[profile]\nNight\n4\n");
+    std::ofstream(source.tt/"StnLinks.cfg",std::ios::app)
+        << "[stnlink]\n40\n43\n42\n1\n1\n15\n55\n0\n-2\n[stnlink_entry]\n41\n0\n0\n60\n";
+    options.export_map=output.root/"gap.json";
+    app::export_network_map(Content(source.root),options);
+    std::ifstream partial(options.export_map);
+    std::string gap{std::istreambuf_iterator<char>(partial),{}};
+    CHECK(gap.contains("Outbound") && gap.contains("\"paths\":[[["));
+    CHECK(gap.find("\"name\":\"West\"")!=gap.rfind("\"name\":\"West\""));
+    write(source.tt/"StnLinks.cfg",
+          "[stnlink]\n40\n42\n43\n1\n1\n15\n55\n0\n1\n"
+          "[stnlink_entry]\n41\n0\n0\n60\n[stnlink_entry]\n41\n0\n-1\n60\n"
+          "[stnlink]\n40\n43\n42\n1\n1\n15\n55\n0\n-2\n[stnlink_entry]\n41\n0\n0\n60\n");
+    options.export_map=output.root/"missing-tile.json";
+    app::export_network_map(Content(source.root),options);
+    std::ifstream missing(options.export_map);
+    std::string bad_tile{std::istreambuf_iterator<char>(missing),{}};
+    CHECK(bad_tile.contains("Outbound") && bad_tile.contains("\"paths\":[]"));
+}
 
 void scheduled_deadlock() {
     Fixture f;
@@ -840,6 +877,7 @@ void test() {
 
 int main() {
     try {
+        export_vectors();
         test(); calendar(); berth_approach(); corner_clearance(); lane_change(); legacy_track(); timetable_layers(); updated_junction(); recover_stale_track();
         common_projection(); platform_start(); short_approach(); joined_tour(); rail_offsets(); duty_search(); scheduled_deadlock();
     }

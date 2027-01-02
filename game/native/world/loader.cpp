@@ -203,7 +203,10 @@ struct Loader::Data {
     return false;
   }
 
-  std::optional<Tile> load(std::size_t index, bool services_only = false) {
+  enum class Purpose { scene, services, vectors };
+  std::optional<Tile> load(std::size_t index,
+                           Purpose purpose = Purpose::scene) {
+    const bool services_only = purpose == Purpose::services;
     const auto &location = map.tiles.at(index);
     Tile tile;
     tile.index = index;
@@ -266,6 +269,8 @@ struct Loader::Data {
         const auto &definition = spline(s.file);
         s.half_cant_width = definition.half_cant_width;
         s.editor_only = definition.editor_only;
+        if (purpose == Purpose::vectors && definition.paths.empty())
+          continue;
         for (auto &tex : definition.textures)
           if (tex.material.texture.empty())
             warn("Missing spline texture " + tex.material.name);
@@ -278,6 +283,11 @@ struct Loader::Data {
     Links parents;
     std::vector<JunctionSite> marked, fixed;
     std::vector<std::size_t> routing_lanes;
+    std::unordered_set<Id> attachment_parents;
+    if (purpose == Purpose::vectors)
+      for (const auto &p : layout.placements)
+        if (p.type == Placement::Type::child)
+          attachment_parents.insert(p.object.parent_id);
     for (auto &p : layout.placements) {
       auto &obj = p.object;
       auto resolved = resolve(obj.file);
@@ -293,6 +303,12 @@ struct Loader::Data {
         warn(e.what());
         continue;
       }
+      // Excessive decorative repeats must not discard a tile's roads. Keep
+      // parents even when only their children contribute paths or stops.
+      if (purpose == Purpose::vectors && p.type == Placement::Type::spline &&
+          definition->paths.empty() && definition->approaches.empty() &&
+          !definition->stop && !attachment_parents.contains(obj.id))
+        continue;
       if (!definition->waiting_warning.empty())
         warn(definition->waiting_warning);
       obj.surface = definition->surface;
@@ -404,7 +420,7 @@ struct Loader::Data {
     // Some maps separate an elevated carriageway's visible strips
     // and all of its traffic paths into different files. Only the
     // absolute-height helper lanes identify these independent decks.
-    if (!routing_lanes.empty()) {
+    if (purpose != Purpose::vectors && !routing_lanes.empty()) {
       std::vector<const Path *> lanes;
       for (const auto i : routing_lanes)
         lanes.push_back(&tile.paths[i]);
@@ -433,7 +449,10 @@ Tile Loader::load(std::size_t tile_index) {
   return data->load(tile_index).value();
 }
 std::optional<Tile> Loader::service_tile(std::size_t index) {
-  return data->load(index, true);
+  return data->load(index, Data::Purpose::services);
+}
+Tile Loader::vector_tile(std::size_t index) {
+  return data->load(index, Data::Purpose::vectors).value();
 }
 
 } // namespace openbus::world

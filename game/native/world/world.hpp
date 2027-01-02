@@ -175,6 +175,8 @@ public:
     Loader(Loader&&) noexcept;
     Loader& operator=(Loader&&) noexcept;
     Tile load(std::size_t tile_index);
+    // For road and stop export only. Omits decorative spline placements.
+    Tile vector_tile(std::size_t tile_index);
     // Service-site scans apply Chrono first, then skip terrain, lane and
     // water work for unmarked tiles. A returned tile matches load() exactly.
     std::optional<Tile> service_tile(std::size_t tile_index);

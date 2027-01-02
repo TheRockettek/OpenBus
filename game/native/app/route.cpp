@@ -61,7 +61,8 @@ void reconcile(StationLink &before, Segments &a, StationLink &after,
 // StnLink entries enumerate a physical path in a map object or spline. This
 // information is distinct from the accumulated distances in the timetable.
 std::vector<Segments> entries(const Schedule &schedule, const fs::path &source,
-                              std::vector<StationLink> &links) {
+                              std::vector<StationLink> &links,
+                              unsigned *skipped_links) {
   std::vector<Segments> legs(schedule.stops.size());
   links.assign(legs.size(), {});
   if (legs.size() < 2)
@@ -111,6 +112,23 @@ std::vector<Segments> entries(const Schedule &schedule, const fs::path &source,
   const auto read_links = [&](const fs::path &file) {
     data::Reader reader(file);
     Link *current = nullptr;
+    // Export can leave an unresolved link blank without losing the trip.
+    // Never join the pieces on either side of an invalid tile reference.
+    const auto index = [&]() -> std::size_t {
+      if (!skipped_links)
+        return reader.integer();
+      const auto value = reader.integer<std::int64_t>();
+      if (value > std::numeric_limits<std::uint32_t>::max())
+        reader.fail("station link index too large");
+      if (value >= 0)
+        return static_cast<std::size_t>(value);
+      if (current) {
+        ++*skipped_links;
+        current->entries.clear();
+        current = nullptr;
+      }
+      return 0;
+    };
     std::string tag;
     while (reader.tag(tag)) {
       if (tag == "[stnlink]") {
@@ -122,15 +140,20 @@ std::vector<Segments> entries(const Schedule &schedule, const fs::path &source,
         if (current) {
           // TTTStnLink (0072a4c0). A stop may lie partway along a
           // shared path, even inside a link with several track entries.
-          current->info = {length,          reader.number(), reader.number(),
-                           reader.number(), reader.number(), reader.integer(),
-                           reader.integer()};
+          const StationLink info{length,          reader.number(),
+                                 reader.number(), reader.number(),
+                                 reader.number(), index(),
+                                 index()};
+          if (current)
+            current->info = info;
         }
       } else if (current && tag == "[stnlink_entry]") {
         if (current->entries.size() >= 100000)
           reader.fail("excessive station path count");
-        current->entries.push_back({reader.integer(), reader.integer<int>(),
-                                    reader.integer(), reader.number()});
+        const LegPath entry{reader.integer(), reader.integer<int>(), index(),
+                            reader.number()};
+        if (current)
+          current->entries.push_back(entry);
       }
     }
   };
@@ -1018,7 +1041,8 @@ std::shared_ptr<const Schedule> Route::join(const Content &content,
   return joined;
 }
 
-void Route::prepare(const Schedule &schedule, const fs::path &file) {
+void Route::prepare(const Schedule &schedule, const fs::path &file,
+                    unsigned *skipped_links) {
   stands.assign(schedule.stops.size(), {});
   pass.resize(schedule.stops.size());
   last_call = 0;
@@ -1027,7 +1051,7 @@ void Route::prepare(const Schedule &schedule, const fs::path &file) {
     if (!pass[i])
       last_call = i;
   }
-  legs = entries(schedule, file, links);
+  legs = entries(schedule, file, links, skipped_links);
   ++line_revision;
   lines.assign(legs.size(), {});
   guides.assign(legs.size(), {});

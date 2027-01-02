@@ -1,0 +1,8 @@
+/maps/
+/.env
+/web/node_modules/
+/web/dist/
+/multiplayer
+/multiplayer.exe
+/server
+/server.exe

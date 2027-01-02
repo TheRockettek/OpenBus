@@ -195,6 +195,16 @@ bool setup_event(Setup &chooser, const SDL_Event &e, SDL_Window *window,
   return cancelled;
 }
 
+void sync_name_input(SDL_Window *window, bool before,
+                     const SettingsPanel &panel) {
+  if (before != panel.editing_name()) {
+    if (before)
+      SDL_StopTextInput(window);
+    else
+      SDL_StartTextInput(window);
+  }
+}
+
 void settings_event(SettingsPanel &panel, const MenuContext &context,
                     SDL_Window *window, const SDL_Event &e) {
   if (hud_editor_event(panel, context, window, e))
@@ -393,6 +403,7 @@ struct Ride {
   Presentation &scene;
   Interface ui;
   Input input;
+  std::unique_ptr<Multiplayer> multiplayer;
   std::unique_ptr<audio::Player> sound;
   SceneryAudio scenery;
   int last_profile_scan = -1;
@@ -543,6 +554,17 @@ struct Ride {
       return;
     }
     if (!chooser) {
+      if (!ui.frozen() && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+          e.button.button == SDL_BUTTON_LEFT && !ui.minimap.hits.empty()) {
+        const float density = SDL_GetWindowPixelDensity(window);
+        const auto id =
+            ui.minimap.pick(e.button.x * density, e.button.y * density);
+        if (const auto peer = std::ranges::find(sim.peers, id, &RemoteBus::id);
+            peer != sim.peers.end()) {
+          sim.message(peer->details());
+          return;
+        }
+      }
       input.event(e);
       input.settings_controls();
       if (ui.saves.pending())
@@ -608,6 +630,11 @@ struct Ride {
       return;
     auto controls = interactive ? input.controls(tick) : vehicle::Controls{};
     journey.step(ui.autodrive, controls);
+    if (interactive && sim.options.share_drive() && !sim.scripted_drive()) {
+      if (!multiplayer)
+        multiplayer = std::make_unique<Multiplayer>(sim);
+      multiplayer->update(sim);
+    }
     ui.driver_status = ui.autodrive ? journey.driver.status() : "";
   }
   void render_frame(render::Device &device, bool final,
@@ -954,7 +981,9 @@ std::unique_ptr<Ride> startup_menu(Options &options, const Content &content,
       if (!drivers.open())
         chooser.driver(options);
     } else if (settings.open()) {
+      const bool editing_name = settings.editing_name();
       settings_event(settings, context, window, e);
+      sync_name_input(window, editing_name, settings);
       if (settings.take_controls_request()) {
         try {
           controls_devices =
@@ -1359,7 +1388,14 @@ int desktop(Options options) {
         const bool chooser_only = ride->chooser && !ride->ui.drivers.open() &&
                                   !ride->ui.settings.open();
         const bool home = chooser_only && ride->chooser->home();
+        const bool editing_name = ride->ui.settings.editing_name();
         ride->event(event);
+        sync_name_input(window.get(), editing_name, ride->ui.settings);
+        if (ride->multiplayer && !ride->sim.options.online) {
+          ride->multiplayer.reset();
+          ride->sim.peers.clear();
+          ride->ui.minimap.hits.clear();
+        }
         const bool changed =
             menu_redraw(event) || was_frozen != ride->ui.frozen();
         redraw = redraw || changed;

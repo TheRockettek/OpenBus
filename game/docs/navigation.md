@@ -2,6 +2,20 @@
 
 The player route, timetable catalog and automatic driver are CPU-side C++23 components. The driver is a test operator for a simulated bus. It follows station-link geometry through the same throttle, brake, steering, gear and button interfaces as an interactive operator. The vehicle still runs its installed scripts, generates wheel forces, negotiates the suspension and samples the current road. This controller has no application to a real vehicle.
 
+## Multiplayer maps
+
+Fresh interactive desktop drives default to **Online Mode** on the [OpenBus minimap](https://minimap.openbus.gg). Open **Settings → Network** to choose **Offline Mode** or edit your public display name. The default name is `Driver`. Apply saves both choices. To start offline from the command line, use `--offline`.
+
+Use `--multiplayer https://your-server.example` to select another server for a launch or `--multiplayer http://127.0.0.1:8080` for local testing. The game posts updates over HTTPS and the browser subscribes over secure WebSockets. Windows uses WinHTTP and Linux needs a build with libcurl.
+
+Anyone with access to the viewer can see your alias, simulated position, heading, bus, line, horn, speed, passenger count and trip progress. The progress counter excludes waypoints and starts again on the next trip. On the driving minimap, click a teal player marker for details. Amber indicates a horn. Add `--remote-buses` for visual models. A missing bus uses a stable random AI model from the map when stand-ins are enabled and available. Remote buses have no effect on local collisions or traffic.
+
+To export all installed maps, build OpenBus and run `python tools/export_vectors.py` from `game/` with Python 3.10 or later. This writes a JSON file per map to `build/vectors/`. Use `--binary PATH` for a custom build, `--game-dir DIR` for a specific installation, `--output DIR` for another destination or `--jobs 1` to process maps sequentially. For one map, create the output directory first and run `omsi-native --map Grundorf --export-map build/vectors/Grundorf.json`.
+
+Check the summary before publishing. Partial files have no road geometry or have gaps where tiles, routes or station links were skipped. The batch continues after errors and returns a nonzero exit code for incomplete exports. It leaves older files for removed maps in place. Start the service with `-maps` pointing at the approved export directory. Repeated departures share one route entry. The web map can display all available variants or highlight a selected one with its stops. A grid remains available without published geometry.
+
+If incompatible editions share a folder name and tile layout, set the same `--map-revision NAME` on the export and all matching clients. Only publish geometry and timetable information you have permission to share.
+
 ## Running a complete service
 
 A local installation supplies the vehicle, map, depot, fonts, schedule, scripts and tickets. The following commands build the simulation-only executable from the simulator root (`game/`). A desktop build can run the same controls in a window by enabling the desktop target and omitting `--headless`.

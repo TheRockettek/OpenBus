@@ -8,6 +8,8 @@ Owns native/world/ and its unlisted descendants.
 
 ## Local Contracts
 
+- Only vector tile loading may omit pathless spline meshes and decorative repetitions. Retain stops, path definitions, junction approaches and parents of attached objects. Scene and service loading keep the original placement validation.
+
 Preserve tile-local coordinates, path indices and seeded traffic. Test seams and missing definitions. Decode map, Chrono and object references as UTF-8 before constructing native filesystem paths. Resolve spline textures in their authored local folders first, then installation-relative paths, with a whitespace-trimmed fallback only on a miss. Focused tracing aggregates individual junction polygon cuts and emissions under junction generation while retaining field sweeps and junction-level timings.
 
 - Sweep bounded junction grid rectangles using stable indices. Compute lane distances with a double-precision square root within the validated local extent, preserving the field height and clipping rules.

@@ -6,6 +6,8 @@ The engine runs natively on Linux and 64-bit Windows with SDL3 and Diligent Engi
 
 ## Features
 
+- **Optional multiplayer** — [share a drive](docs/navigation.md#multiplayer-maps), inspect nearby players on the minimap and export route vectors for the web directory.
+
 - **Bus driving** — automatic and manual transmissions, articulated vehicles, steering, suspension, braking, collision detection and vehicle maintenance.
 - **Optional driving realism** — adjust [tyre grip, suspension, passenger balance, junction slopes and AUTO clearance](docs/preferences.md#driving-realism) independently for the next journey. All five default to Vanilla.
 - **Interactive cabins** — doors, dashboard instruments, mirrors, heating, ventilation, wipers, destination displays and route computers.

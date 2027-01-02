@@ -8,6 +8,12 @@ Owns native/app/ and its unlisted descendants.
 
 ## Local Contracts
 
+- Default fresh interactive drives to Online Mode on `https://minimap.openbus.gg` with display name `Driver`. Persist the mode and public UTF-8 alias through Settings → Network. Keep manual server overrides launch-only. Offline Mode disconnects and clears peers. Exclude resumed, scripted, demo, hidden, headless and benchmark workloads.
+- Keep transport on a worker with bounded latest snapshots. Count passenger stops on the active trip, exclude waypoints and keep peers out of simulation, collisions and saves.
+- Use tile zero as the shared origin for presence and operator-requested vector exports. Keep revisions isolated. Export each available line and trip variant once, preserving gaps and using guarded user files. Never upload layers automatically.
+- In vector exports omit and report station links with negative endpoint or tile indices while retaining the rest of the trip. Keep driving route validation strict and use complete tile loads for editor projects.
+- Keep remote minimap hits aligned with the scaled HUD and clear them on redraw. Show driver details on click and limit optional 3D peers to nearby visible models.
+
 - After static tile assembly, give flat scenery paint close to the road or terrain the ground lighting path without shadow casting. Preserve scenery identity, complexity, `[nomaplighting]` and the physical surface index.
 
 Keep simulation ticks independent of render time. Document option defaults in help and preserve old journey readers.
@@ -78,6 +84,7 @@ Keep simulation ticks independent of render time. Document option defaults in he
 
 - When a Hanover full-size 512?512 destination atlas is selected for a legacy 675?136 rollband material, map its authored front and rear UV regions into the legacy horizontal layout. Share the converted immutable image by canonical source file, retain UV animation and lamp bindings, and preserve full-size artwork for native full-atlas models.
 - Use the cabin's authored exit availability to credit passenger departures. Resolve scheduled AI depot rosters, including indexed legacy lists, and their HOF destinations. Cache one isolated authored sign-script result per assigned vehicle and trip, including generated textures. Preserve the timetable driver as the authority for motion.
+- For remote players prefer a trusted local match. With stand-ins enabled, pick a stable random usable rigid bus per player from distinct active map AI depot and weighted models, even with scheduled buses disabled. Use the local seed independently of simulation randomness. Keep marker-only presentation if unavailable. Never accept network paths or change scheduled assignments.
 
 - Submit civilian traffic after player physics and terrain streaming, overlapping route service, ticketing and cabin updates. Capture the player footprint and guided road observation before passenger service changes them. Synchronize before the scheduled-service commit, road monitor, reporting and presentation. Scheduled services share the terrain reader and consume completed civilian positions.
 - After ten seconds of stationary blocking in a closed scheduled-bus wait chain, let the lowest service ID pass its blocker without retiring either bus. Expire an unused pass after twenty seconds and restore normal checks on separation. If the passing bus reaches a platform mid-overlap, let the other clear it. Preserve signals, calls and all unrelated collision checks.

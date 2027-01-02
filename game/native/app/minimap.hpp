@@ -46,6 +46,9 @@ class Minimap {
   void select_tile(Point3 position);
 
 public:
+  struct PeerHit { float x,y; std::string id; };
+  std::vector<PeerHit> hits;
+  std::string pick(float x, float y) const;
   OPENBUS_TRACE_BOUNDARY void draw(render::Frame &, const Session &,
                                    const Presentation &, float width = 224,
                                    float height = 160);

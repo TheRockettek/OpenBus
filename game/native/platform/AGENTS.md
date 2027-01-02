@@ -8,6 +8,8 @@ Owns native/platform/ and platform-specific filesystem, environment, process arg
 
 ## Local Contracts
 
+- Keep the blocking multiplayer exchange on the caller's network worker. Use WinHTTP or optional libcurl, timeouts, no redirects and bounded replies. Never log the private session token.
+
 Keep Windows and Linux semantics aligned for root containment, temporary files, exclusive publication, file locks and Unicode paths. Resolve existing Windows paths through the underlying file or directory handle before containment checks, including symbolic links and junctions. Preserve the original file when validation or publication fails.
 
 - Resolve common Windows paths with a single handle-name query into a stack buffer and fall back to the required-length allocation for long paths.

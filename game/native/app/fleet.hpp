@@ -35,6 +35,12 @@ public:
         std::map<fs::path,std::shared_ptr<const Image>> images;
     };
     explicit Fleet(Session&);
+    std::shared_ptr<const assets::Model> remote_model(const RemoteBus&);
+    // Resolve once when a remote vehicle appears or changes. The caller
+    // supplies a trusted local match and retains the result until departure.
+    // A null result leaves only the marker.
+    std::shared_ptr<const assets::Model> remote_model(
+        std::string_view player_id, std::shared_ptr<const assets::Model> local_match = {});
     Unit& update(const ScheduledBus&,float dt,bool night);
     fs::path source(std::uint32_t id) const {
         const auto unit=units.find(id);
@@ -55,6 +61,10 @@ private:
         std::optional<passengers::Seat> driver;
     };
     Session& sim;
+    bool roster_loaded=false;
+    void load_roster();
+    std::optional<std::vector<fs::path>> remote_candidates;
+    std::optional<std::map<std::string,fs::path>> local_models;
     std::vector<FleetRecord> records;
     std::map<fs::path,Type> types;
     std::map<std::uint32_t,Unit> units;

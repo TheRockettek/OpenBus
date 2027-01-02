@@ -9,9 +9,11 @@ namespace openbus::app {
 namespace {
 using dialog::Rect;
 constexpr int width = 960, height = 582;
-constexpr std::array names{"General",  "Controls", "Interface",
-                           "Graphics", "Mirrors",  "Sound",
-                           "Traffic",  "Effects",  "Post FX"};
+constexpr std::array names{"General", "Controls", "Interface", "Graphics",
+                           "Mirrors", "Sound",    "Traffic",   "Effects",
+                           "Post FX", "Network"};
+constexpr Rect online_mode{20, 104, 448, 44}, offline_mode{492, 104, 448, 44};
+constexpr Rect name_box{244, 188, 696, 42};
 constexpr Rect edit_overlay{492, 385, 448, 42};
 constexpr Rect edit_controls{20, 60, 448, 42};
 constexpr auto tab_count = static_cast<int>(names.size());
@@ -71,7 +73,8 @@ bool slider(const Preference &field) {
          field.name == "particle-limit";
 }
 Rect tab(std::size_t index) {
-  return {20 + 102 * static_cast<float>(index), 2, 101, 42};
+  constexpr float pitch = 920.f / tab_count;
+  return {20 + pitch * static_cast<float>(index), 2, pitch - 1, 42};
 }
 std::size_t column_rows(SettingsTab page, std::size_t count) {
   if (page == SettingsTab::General || page == SettingsTab::Effects ||
@@ -113,6 +116,33 @@ void SettingsPanel::select(SettingsTab index) {
       rows.push_back(&f);
 }
 
+void SettingsPanel::name_text(std::string_view text) {
+  if (!editing_name())
+    return;
+  status.clear();
+  auto &name = draft.values.player_name;
+  if (text == "\b") {
+    if (replace_name)
+      name.clear();
+    else if (!name.empty()) {
+      auto end = name.size() - 1;
+      while (end && (static_cast<unsigned char>(name[end]) & 0xc0) == 0x80)
+        --end;
+      name.resize(end);
+    }
+  } else {
+    auto candidate = (replace_name ? std::string{} : name) + std::string(text);
+    try {
+      Options::validate_player_name(candidate);
+    } catch (const std::exception &ex) {
+      status = ex.what();
+      return;
+    }
+    name = std::move(candidate);
+  }
+  replace_name = false;
+}
+
 void SettingsPanel::apply_next(Options &o) const {
   if (next)
     next->copy_page(o, Page::Simulation);
@@ -141,8 +171,11 @@ void SettingsPanel::load(const MenuContext &s, int index) {
     apply_next(draft.values);
     status = "Restored current values.";
   } else {
-    draft = Preferences::preset(s.content,
-                                files[static_cast<std::size_t>(slot - 1)]);
+    auto preset_values = Preferences::preset(
+        s.content, files[static_cast<std::size_t>(slot - 1)]);
+    preset_values.values.online = draft.values.online;
+    preset_values.values.player_name = draft.values.player_name;
+    draft = std::move(preset_values);
     status = std::to_string(draft.imported) + " records mapped. " +
              std::to_string(draft.omitted) +
              " original settings skipped. Use --inspect-settings for details.";
@@ -165,6 +198,19 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
       editor_move(k == Key::Left ? -1 : 1, 0);
     return;
   }
+  if (page == SettingsTab::Network) {
+    if (k == Key::Down || k == Key::Up) {
+      selected = 1 - selected;
+      replace_name = true;
+      status.clear();
+      return;
+    }
+    if (k == Key::Left || k == Key::Right) {
+      if (!editing_name())
+        draft.values.online = k == Key::Left;
+      return;
+    }
+  }
   const int count = static_cast<int>(rows.size());
   if (k == Key::Confirm) {
     if (page == SettingsTab::Controls) {
@@ -178,6 +224,11 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
     return;
   status.clear();
   try {
+    if (k == Key::Save || k == Key::Accept) {
+      if (draft.values.player_name.empty() && !draft.values.online)
+        draft.values.player_name = "Driver";
+      Options::validate_player_name(draft.values.player_name);
+    }
     switch (k) {
     case Key::EditOverlay:
       if (page == SettingsTab::Interface)
@@ -286,6 +337,14 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
       status.clear();
       return;
     }
+  if (page == SettingsTab::Network) {
+    if (hit(online_mode) || hit(offline_mode))
+      draft.values.online = hit(online_mode);
+    selected = hit(name_box) || hit({20, 188, 224, 42}) ? 1 : 0;
+    replace_name = true;
+    status.clear();
+    return;
+  }
   if (page == SettingsTab::Interface && hit(edit_overlay)) {
     open_editor();
     return;
@@ -358,6 +417,31 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   const bool columns = rows.size() > rows_per_column;
   if (columns)
     form.fill({479, 60, 1, 398}, theme::line);
+  if (page == SettingsTab::Network) {
+    const auto &values = draft.values;
+    form.label(20, 65, "Multiplayer", 920, theme::text, 20);
+    form.button(online_mode, "Online Mode", values.online);
+    form.button(offline_mode, "Offline Mode", !values.online);
+    form.label(20, 201, "Display name", 215);
+    form.frame(name_box, editing_name() ? theme::accent : theme::line,
+               editing_name() && replace_name ? theme::active : theme::well);
+    form.label(
+        256, 201,
+        values.player_name + (editing_name() && !replace_name ? "|" : ""), 670);
+    form.label(20, 261, "Minimap server", 215);
+    form.label(256, 261, s.options.multiplayer, 670, theme::muted);
+    form.label(20, 313,
+               "Use --multiplayer ORIGIN at launch to override the server.",
+               920, theme::muted);
+    form.fill({20, 358, 920, 1}, theme::line);
+    form.label(20, 382,
+               "Online Mode shares your display name, bus, map position, "
+               "speed, horn and trip details",
+               920);
+    form.label(20, 410,
+               "including passenger count with everyone viewing the minimap.",
+               920);
+  }
   if (page == SettingsTab::Controls) {
     form.button(edit_controls, "Enter    Edit keybindings and controllers",
                 true);
@@ -428,6 +512,13 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   form.fill({20, 469, 920, 43}, theme::well);
   if (!status.empty())
     form.label(32, 481, status, 893);
+  else if (page == SettingsTab::Network)
+    form.label(32, 481,
+               editing_name() ? "Type to replace your name. Ctrl + A selects "
+                                "all. Use up to 48 UTF-8 bytes."
+                              : "Use left or right to choose a mode and down "
+                                "to edit your display name.",
+               893, theme::muted);
   else if (rows.empty())
     form.label(32, 481, "Open the input editor to change or import controls.",
                893, theme::muted);

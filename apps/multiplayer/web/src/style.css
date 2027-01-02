@@ -1,0 +1,62 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #f5f6f2; color: #142e31; font: 16px/1.45 system-ui,sans-serif }
+header { display: flex; align-items: center; gap: 12px; padding: 18px max(4vw, (100vw - 1160px)/2); background: #132e31; color: white }
+strong { font-size: 22px; letter-spacing: -.8px }
+header span { color: #b5cac9; border-left: 1px solid #597271; padding-left: 14px }
+header small { margin-left: auto; color: #baf778; font-weight: 600 }
+main { width: min(92%,1160px); margin: 6vh auto }
+h1 { font-size: clamp(32px,4vw,48px); margin: 0; letter-spacing: -1.8px }
+p, small { color: #506965; margin: 4px 0; display: block }
+nav { display: flex; flex-wrap: wrap; gap: 10px; margin: 28px 0 18px }
+button { cursor: pointer; border-radius: 9px; padding: 10px 14px; font: inherit; font-weight: 600; color: inherit; background: white; border: 1px solid #d6dfdc }
+button:hover { border-color: #117363 }
+button:focus-visible { outline: 3px solid #276ac9; outline-offset: 3px }
+nav button[aria-pressed=true] { background: #132e31; color: white }
+nav b { margin-left: 6px; opacity: .72 }
+section { display: grid; grid-template-columns: minmax(0,1fr) 310px; background: white; border-radius: 16px; overflow: hidden; border: 1px solid #d6dfdc }
+.plot { position: relative; background: radial-gradient(#afc8bb 1px,transparent 1px) 0 0/22px 22px,#dfeae2; aspect-ratio: 100/68; overflow: hidden; touch-action: none; cursor: grab }
+.plot svg { display: block; height: 100%; width: 100% }
+.caption { position: absolute; bottom: 8px; left: 12px; font-size: 12px; background: #ffffffdf; padding: 3px 7px; border-radius: 5px }
+.marker { position: absolute; transform: translate(-50%,-50%); border: 2px solid white; border-radius: 50%; background: #132e31; color: white; width: 44px; height: 44px; padding: 0; font-size: 15px; box-shadow: 0 2px 6px #132e3140 }
+.marker i { transform: rotate(var(--angle)); position: absolute; inset: -11px; pointer-events: none }
+.marker i::before { content: ''; position: absolute; top: -2px; left: calc(50% - 6px); border: 6px solid transparent; border-top: 0; border-bottom: 9px solid #132e31 }
+.marker[aria-pressed=true] { outline: 4px solid #137860; background: #baf778; color: #132e31; z-index: 1 }
+em { background: #ffdf92; border-radius: 6px; color: #653e00; padding: 3px 7px; font: 600 12px system-ui; margin-left: auto }
+.marker em { position: absolute; top: -12px; left: 85% }
+aside { padding: 20px; min-width: 0; overflow-wrap: anywhere }
+.map { align-self: center; min-width: 0 }
+.plot:active { cursor: grabbing }
+.zoom { position: absolute; top: 12px; right: 12px; display: grid; gap: 3px; z-index: 2 }
+.zoom button { padding: 6px 10px; box-shadow: 0 1px 4px #132e311a }
+.legend, .tabs, .stats { display: flex; align-items: center; gap: 10px; justify-content: space-between }
+.legend { padding: 12px 16px; font-size: 13px; color: #506965; flex-wrap: wrap }
+.legend strong { font-size: 17px; letter-spacing: -.3px; color: #142e31 }
+.legend button { padding: 5px 10px }
+.tabs button { flex: 1; padding: 8px; font-size: 14px }
+.tabs [aria-pressed=true] { background: #132e31; color: white }
+article { background: #eff5f1; padding: 12px 16px; margin: 12px 0; border-radius: 12px }
+h3 { margin: 4px 0 10px; line-height: 1.2 }
+.stats b { font-size: 20px; font-variant-numeric: tabular-nums }
+progress { width: 100%; accent-color: #117363; height: 12px }
+input { width: 100%; font: inherit; font-size: 14px; border: 1px solid #bdcdc7; padding: 9px; border-radius: 8px; margin: 14px 0 }
+.list { overflow-y: auto; max-height: 222px }
+.routes { max-height: 410px }
+.marker { white-space: nowrap; max-width: 90px; width: auto; min-width: 42px; padding: 0 4px }
+.row span { min-width: 0 }
+h2 { margin: 0 0 18px; letter-spacing: -.7px }
+.row { display: flex; width: 100%; align-items: center; text-align: left; gap: 12px; margin-bottom: 6px; border-color: transparent; padding: 9px }
+.row[aria-pressed=true] { background: #e6f4e6 }
+.row b { background: #163b3a; color: white; min-width: 42px; text-align: center; padding: 5px; border-radius: 6px; font-size: 14px }
+.row small { font-weight: 400; margin: 0 }
+aside p { font-size: 13px; margin-top: 22px }
+@media (max-width: 950px) {
+  section { grid-template-columns: minmax(0,1fr) }
+  main { margin-top: 28px }
+}
+@media (max-width: 540px) {
+  header span { display: none }
+  .marker { min-width: 32px; height: 32px; font-size: 12px }
+  .caption { font-size: 10px; bottom: 2px; left: 2px }
+  nav button { font-size: 14px; padding: 8px }
+  nav { gap: 5px }
+}

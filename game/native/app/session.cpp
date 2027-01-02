@@ -736,6 +736,10 @@ bool Session::action(Action a) {
         break;
       }
   const bool ok = bus->command(a);
+  if (ok && a == Action::HornOn)
+    horn_tap = horn_down = true;
+  if (a == Action::HornOff)
+    horn_down = false;
   if (!ok)
     message("Control unavailable");
   return ok;

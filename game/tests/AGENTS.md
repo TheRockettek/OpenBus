@@ -8,9 +8,16 @@ Owns tests/ and its unlisted descendants.
 
 ## Local Contracts
 
+- Exercise Network settings offline in the host fixture. Verify default mode and origin, UTF-8 alias editing, Apply and Cancel, saved offline choices, CLI precedence and noninteractive exclusions.
+
+- Exercise the all-map export script through CTest with synthetic Unicode map names, decorative repeats, a protected installation and a failed output followed by a successful export. Keep catalog coverage for missing station-link indices and tile references.
+
+- Cover multiplayer pose validation, origin conversion, driver details and minimap selection and removal in the host fixture. Verify vector export against synthetic roads, stops, repeated departures and missing trips in the navigation catalog test. Keep native regressions independent of a running relay.
+
 Keep default CTest offline with synthetic fixtures. Verify resolved symbolic links that leave and stay within a data directory when link creation is supported. Gate installation tests on explicit local content. Use temporary output directories. Construct Unicode filesystem test paths with UTF-8 literals or platform::path. Python test verdicts must remain active with optimization enabled, or the test must explicitly reject optimized execution.
 
 - Host text display coverage includes the London E200MMC's wide scrolling texture and fallback to authored materials for invalid text dimensions.
+- Check remote model selection with no scheduled traffic, legacy and modern depots, weighted groups, duplicate, expired and unusable entries, stable per-player choices, exact matches, disabled stand-ins and an empty list.
 - In `catalog`, verify opposing scheduled tours wait behind the player, then on a fresh run recover from a ten-second mutual wait one bus at a time, retain both IDs and serve both stops even when the first bus stops mid-overlap.
 - Exercise AUTO departure from Neutral with the parking brake initially set and released. Check the completed full brake input before Drive, zero throttle during selection and release only after engagement.
 

@@ -249,9 +249,23 @@ void Minimap::select_tile(Point3 position) {
   next_tile = make_tile(next, true);
 }
 
+std::string Minimap::pick(float x, float y) const {
+  float closest = 14;
+  std::string result;
+  for (const auto &hit : hits) {
+    const float distance = std::hypot(x - hit.x, y - hit.y);
+    if (distance < closest) {
+      closest = distance;
+      result = hit.id;
+    }
+  }
+  return result;
+}
+
 void Minimap::draw(render::Frame &frame, const Session &sim,
                    const Presentation &scene, float width, float height) {
   Canvas c(frame, true);
+  hits.clear();
   if (revision != sim.landscape.revision)
     prepare(sim);
   const auto &state = sim.state();
@@ -633,6 +647,19 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
   for (const auto &bus : sim.scheduled.buses())
     if (inside(project(bus.transform.point({}))))
       marker(bus.transform, bus.line, scene.service_color(bus.id), false);
+  for (const auto &peer : sim.peers) {
+    const auto p = project(peer.position);
+    if (!inside(p) ||
+        (perspective &&
+         direction(peer.position - state.position).z >= near_plane))
+      continue;
+    const auto color = peer.horn ? rgb(0xffbd32) : rgb(0x009b86);
+    marker(peer.pose(), peer.line, color, false);
+    const float x = m + p.x, y = n + p.z;
+    c.box(x - 5, y - 5, 10, 10, ink, 5);
+    c.box(x - 4, y - 4, 8, 8, color, 4);
+    hits.push_back({x / width, y / height, peer.id});
+  }
   marker(state.transform(), state.line, scene.player_color(), true);
   if (perspective)
     return;

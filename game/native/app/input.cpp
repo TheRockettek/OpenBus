@@ -1269,6 +1269,37 @@ bool Input::mouse_event(const SDL_Event &e) {
 bool hud_editor_event(SettingsPanel &panel, const MenuContext &context,
                       SDL_Window *window, const SDL_Event &e) {
   using Key = SettingsPanel::Key;
+  if (panel.editing_name()) {
+    if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text) {
+      panel.name_text(e.text.text);
+      return true;
+    }
+    if (e.type == SDL_EVENT_KEY_DOWN) {
+      const auto code = e.key.scancode;
+      const bool ctrl = (e.key.mod & SDL_KMOD_CTRL) != 0;
+      if (code == SDL_SCANCODE_BACKSPACE)
+        panel.name_text("\b");
+      else if (ctrl && code == SDL_SCANCODE_A)
+        panel.select_name();
+      else if (ctrl && code == SDL_SCANCODE_V) {
+        if (auto *clipboard = SDL_GetClipboardText()) {
+          panel.name_text(clipboard);
+          SDL_free(clipboard);
+        }
+      } else if (code == SDL_SCANCODE_ESCAPE)
+        panel.action(context, Key::Cancel);
+      else if (code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_KP_ENTER)
+        panel.action(context, Key::Confirm);
+      else if (code == SDL_SCANCODE_UP || code == SDL_SCANCODE_DOWN)
+        panel.action(context, Key::Up);
+      else if (code == SDL_SCANCODE_TAB)
+        panel.action(context, Key::Next);
+      else if (ctrl && (code == SDL_SCANCODE_S || code == SDL_SCANCODE_L))
+        return false;
+      return true;
+    }
+    return false;
+  }
   if (!panel.editor()) {
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_E &&
         !e.key.repeat)

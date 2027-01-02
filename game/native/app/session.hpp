@@ -1,6 +1,7 @@
 #pragma once
 
 #include "route.hpp"
+#include "multiplayer.hpp"
 #include "drivers.hpp"
 #include "atmosphere.hpp"
 #include "render/sky.hpp"
@@ -38,6 +39,8 @@ public:
     Route route;
     DrivingReport report;
     ScheduledTraffic scheduled;
+    std::vector<RemoteBus> peers;
+    bool horn_down=false,horn_tap=false;
     std::size_t peak_services=0;
     std::unique_ptr<ticketing::Desk> desk;
     vehicle::EventSink audio;

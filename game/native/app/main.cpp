@@ -1,6 +1,7 @@
 #include "benchmark.hpp"
 #include "input/profile.hpp"
 #include "log.hpp"
+#include "multiplayer.hpp"
 #include "platform/platform.hpp"
 #include "ui_scale.hpp"
 #ifdef OPENBUS_DESKTOP
@@ -135,6 +136,16 @@ bool passed(const Session &s) {
 } // namespace
 
 int run(Options options) {
+  if (!options.help && !options.export_map.empty()) {
+    const Content content(options.root.empty() ? discover_game()
+                                               : options.root);
+    prepare_timetable(content, options);
+    load_project(content, options,
+                 !options.specified.contains("--map") &&
+                     options.timetable_project.empty());
+    export_network_map(content, options);
+    return 0;
+  }
   if (!options.help && options.list_layers) {
     std::cout << "key\tlayer\tdescription\n";
     for (const auto &item : render::layers)

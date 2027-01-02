@@ -91,7 +91,9 @@ struct Route {
     std::shared_ptr<const Schedule> join(const Content&,const fs::path& line,ScheduleSelection,
                                          unsigned count,TimetableData::Date date);
     // Pure path assembly is shared by the player and scheduled services.
-    void prepare(const Schedule&,const fs::path& timetable);
+    // Vector export can omit links with negative endpoint or tile indices. Live
+    // routes keep strict validation when no skipped-link counter is supplied.
+    void prepare(const Schedule&,const fs::path& timetable,unsigned* skipped_links=nullptr);
     void bind(const std::map<std::size_t,Region>& regions,const Schedule&,const TerrainMap* map=nullptr);
     void start(Landscape&,vehicle::Bus&,const fs::path& timetable);
     void seek(vehicle::Bus&,std::size_t stop);

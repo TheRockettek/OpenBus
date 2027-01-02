@@ -7,6 +7,7 @@
 
 #include "data_reader.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -110,6 +111,15 @@ fs::path discover_game() {
   }
   throw std::runtime_error(
       "no content installation found, set OPENBUS_DIR or use --game-dir DIR");
+}
+
+void Options::validate_player_name(std::string_view name) {
+  const auto text = from_utf8(name);
+  if (name.size() > 48 || name.find_first_not_of(' ') == name.npos ||
+      std::ranges::any_of(
+          text, [](auto c) { return c < 32 || (c >= 127 && c <= 159); }))
+    throw std::invalid_argument(
+        "Display name must be 1-48 bytes without control characters.");
 }
 
 Options Options::parse(std::span<const std::string_view> args) {
@@ -299,6 +309,7 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--hidden",
         "--no-audio",
         "--no-ui",
+        "--offline",
         "--driving-aids",
         "--no-driving-aids",
         "--route-markers",
@@ -342,6 +353,18 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.root = platform::path(next());
     else if (k == "--map")
       o.map = next();
+    else if (k == "--multiplayer")
+      o.multiplayer = next();
+    else if (k == "--online" || k == "--offline")
+      o.online = k == "--online";
+    else if (k == "--player-name")
+      o.player_name = next();
+    else if (k == "--map-revision")
+      o.map_revision = next();
+    else if (k == "--remote-buses")
+      o.remote_buses = true;
+    else if (k == "--export-map")
+      o.export_map = platform::path(next());
     else if (k == "--tutorial")
       o.tutorial = parse_number(k, next(), 1u, 4u);
     else if (k == "--list-tutorials")
@@ -867,10 +890,12 @@ Options Options::parse(std::span<const std::string_view> args) {
                sheet == "settings-controls" || sheet == "settings-interface" ||
                sheet == "settings-mirrors" || sheet == "settings-sound" ||
                sheet == "settings-traffic" || sheet == "settings-effects" ||
+               sheet == "settings-network" ||
                sheet == "settings-post-effects") {
         o.sheet = Sheet::Settings;
         o.settings_tab =
             sheet == "settings-general"        ? SettingsTab::General
+            : sheet == "settings-network"      ? SettingsTab::Network
             : sheet == "settings-controls"     ? SettingsTab::Controls
             : sheet == "settings-interface"    ? SettingsTab::Interface
             : sheet == "settings-mirrors"      ? SettingsTab::Mirrors
@@ -899,7 +924,8 @@ Options Options::parse(std::span<const std::string_view> args) {
             "climate, weather, maintenance, settings, settings-general, "
             "settings-controls, settings-interface, settings-mirrors, "
             "settings-sound, settings-traffic, "
-            "settings-effects, settings-post-effects, save, load, "
+            "settings-effects, settings-post-effects, settings-network, save, "
+            "load, "
             "drivers, "
             "duties, inspector, wheels, actions, labels or pause");
     } else if (k == "--size") {
@@ -1040,6 +1066,32 @@ Options Options::parse(std::span<const std::string_view> args) {
   }
   if (o.help)
     return o;
+  if (o.specified.contains("--export-map") &&
+      o.export_map.extension() != ".json")
+    throw std::invalid_argument("--export-map requires an output .json file");
+  if (o.specified.contains("--player-name"))
+    validate_player_name(o.player_name);
+  if (o.specified.contains("--multiplayer")) {
+    const auto &url = o.multiplayer;
+    const bool local = url.starts_with("http://127.0.0.1:") ||
+                       url.starts_with("http://localhost:");
+    const auto host = std::string_view(url).substr(
+        local ? 7 : std::min<std::size_t>(8, url.size()));
+    if ((!local && !url.starts_with("https://")) || host.empty() ||
+        host.front() == ':' ||
+        host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTU"
+                               "VWXYZ0123456789.-:") != host.npos ||
+        host.find(':') != host.rfind(':') || host.ends_with(':'))
+      throw std::invalid_argument(
+          "--multiplayer expects https://HOST[:PORT] or http://127.0.0.1:PORT");
+    if (const auto port = host.find(':'); port != host.npos)
+      parse_number("--multiplayer port", host.substr(port + 1), 1u, 65535u);
+    if (o.headless || o.frames || o.benchmark.samples ||
+        o.benchmark.sweep_seconds || !o.resume.empty() ||
+        !o.load_slot.empty() || !o.export_map.empty())
+      throw std::invalid_argument(
+          "multiplayer requires a fresh interactive desktop journey");
+  }
   if ((o.specified.contains("--save-slot") &&
        (o.save_slot.empty() || o.specified.contains("--save"))) ||
       (o.specified.contains("--save") && o.save.empty()))
@@ -1513,6 +1565,12 @@ Usage: omsi-native [options]
 Content
   --game-dir DIR             Content root, also OPENBUS_DIR or local Steam libraries
   --map NAME                 Map directory or name (Grundorf)
+  --online / --offline       Share fresh interactive drives (default online) or stay offline
+  --multiplayer ORIGIN       Override https://minimap.openbus.gg for this launch
+  --player-name ALIAS        Public display name (default Driver, 1-48 UTF-8 bytes)
+  --remote-buses             Also draw non-colliding online buses in 3D
+  --map-revision NAME        Separate incompatible map versions in multiplayer
+  --export-map OUT.json      Write local roads and timetable route vectors and exit
   --project FILE             Apply an external native map project to its installed map
   --timetable-project FILE   Use an external .omt timetable and its map and date
   --list-situation-vehicles  List saved vehicle blocks in a selected situation
@@ -1609,7 +1667,7 @@ Presentation
                              climate, weather, metar, new-driver, maintenance, settings (graphics),
                              settings-general, settings-controls, settings-interface,
                              settings-mirrors, settings-sound,
-                             settings-traffic, settings-effects, settings-post-effects, save,
+                             settings-traffic, settings-effects, settings-post-effects, settings-network, save,
                              load, drivers, duties, inspector, wheels, actions, labels or pause
   --terminal                 Show the live IBIS or EFAD console and printer
   --list-inputs              Enumerate SDL devices without opening a map

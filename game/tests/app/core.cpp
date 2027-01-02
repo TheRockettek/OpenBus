@@ -9,6 +9,7 @@
 #include "app/interface.hpp"
 #include "app/canvas.hpp"
 #include "app/fleet.hpp"
+#include "app/multiplayer.hpp"
 #include "app/body.hpp"
 #include "assets/instruments.hpp"
 #include "app/setup.hpp"
@@ -428,6 +429,33 @@ void startup_menu() {
           "interface scale honors drawable fit");
     SettingsPanel settings;
     MenuContext context(content,options,report);
+    check(options.share_drive() && options.player_name=="Driver" &&
+          options.multiplayer=="https://minimap.openbus.gg","online defaults");
+    settings.show(context,SettingsTab::Network);
+    settings.action(context,SettingsPanel::Key::Right);
+    settings.action(context,SettingsPanel::Key::Down);
+    settings.name_text("Maya B\xC3\xA9");
+    settings.name_text("\b");
+    settings.action(context,SettingsPanel::Key::Accept);
+    Options restored_network;
+    check(!resolve_preferences(content,restored_network) && !restored_network.online &&
+          !options.share_drive() && restored_network.player_name=="Maya B",
+          "offline mode and UTF-8 display name survive restart");
+    auto local=Options::parse(std::to_array<std::string_view>(
+        {"--multiplayer","http://127.0.0.1:8080","--player-name","Local"}));
+    check(!resolve_preferences(content,local) && local.share_drive() &&
+          local.multiplayer=="http://127.0.0.1:8080" && local.player_name=="Local",
+          "explicit multiplayer settings override saved values");
+    settings.show(context,SettingsTab::Network);
+    settings.action(context,SettingsPanel::Key::Left);
+    settings.action(context,SettingsPanel::Key::Down);
+    settings.name_text("\b");
+    settings.action(context,SettingsPanel::Key::Accept);
+    check(settings.open() && !options.online,"online requires a name");
+    settings.name_text("Maya");
+    settings.action(context,SettingsPanel::Key::Accept);
+    check(!settings.open() && options.share_drive() && options.player_name=="Maya",
+          "apply online mode");
     settings.show(context);
     const auto before=options.max_fps;
     settings.action(context,SettingsPanel::Key::Right);
@@ -520,6 +548,14 @@ void startup_menu() {
             draw();
         };
         draw();
+        click("Network");
+        click("Offline Mode");
+        click("Display name");
+        settings.name_text("Unsaved");
+        draw();
+        locate(f,"Unsaved|");
+        click("Online Mode");
+        click("Graphics");
         click("VSync");
         click("Interface");
         click("Top-down roads");
@@ -547,7 +583,7 @@ void startup_menu() {
         // repeats the selected label alongside current and default values.
         std::vector<std::string> labels;
         const dialog::Layout form(width,height,960,582);
-        for (int page=0;page<=static_cast<int>(SettingsTab::PostEffects);++page) {
+        for (int page=0;page<=static_cast<int>(SettingsTab::Network);++page) {
             std::vector<std::pair<float,float>> row_positions;
             for (const auto& op:f.ui.items) {
                 if (op.kind!=render::Overlay::Kind::Text ||
@@ -567,7 +603,8 @@ void startup_menu() {
             check(std::ranges::count(labels,field.label)==1,
                   "expected one editable row for "+std::string(field.label));
         click("Esc    Cancel");
-        check(!settings.open() && !options.adaptive_traffic && !options.baked_minimap,
+        check(!settings.open() && !options.adaptive_traffic && !options.baked_minimap &&
+              options.player_name=="Maya" && options.online,
               "do not publish cancelled choices");
     }
     options.driver="Fixture driver";
@@ -1240,6 +1277,13 @@ void parsing() {
     fails([&]{parse({"--weather","in.owt","--user-weather","alt.owt"});},"competing presets");
     fails([&]{parse({"--wind-speed","81"});},"wind bound");
     check(parse({"--sheet","settings"}).sheet==Sheet::Settings,"preferences panel");
+    check(parse({"--sheet","settings-network"}).settings_tab==SettingsTab::Network &&
+          !parse({"--offline"}).share_drive() && parse({"--online"}).share_drive() &&
+          !parse({"--headless"}).share_drive() && !parse({"--frames","10"}).share_drive(),
+          "network settings and interactive-only sharing");
+    fails([&]{parse({"--player-name","   "});},"blank display name");
+    fails([&]{parse({"--player-name","bad\tname"});},"invalid name separator");
+    fails([&]{parse({"--multiplayer","ws://localhost:8080"});},"websocket driver URL");
     check(parse({"--sheet","settings-traffic"}).settings_tab==SettingsTab::Traffic &&
           parse({"--sheet","settings-mirrors"}).settings_tab==SettingsTab::Mirrors &&
           parse({"--sheet","settings-sound"}).settings_tab==SettingsTab::Sound &&
@@ -1723,6 +1767,49 @@ void scenery_frusta() {
           "unbounded animations reach renderer");
 }
 
+void remote_bus_models(Session& sim, const fs::path& map, const fs::path& vehicles) {
+    check(sim.options.buses==0,"remote models independent of scheduled traffic");
+    Fleet empty(sim);
+    check(!empty.remote_model("peer"),"no AI buses leaves marker only");
+    fs::create_directories(vehicles/"model");
+    std::ofstream(vehicles/"model/body.x") << R"(xof 0302txt 0032
+        Mesh body {3;0;0;0;,1;0;0;,0;1;0;;1;3;0,1,2;;}
+    )";
+    std::ofstream(vehicles/"remote.cfg") << "[mesh]\nmodel/body.x\n";
+    auto spec=read_text(vehicles/"test.bus");
+    spec.resize(spec.find("[model]"));
+    for(const auto name:{"Metro.bus","Town.bus","Express.bus","Expired.bus"})
+        std::ofstream(vehicles/name,std::ios::binary) << spec
+            << "\n[boundingbox]\n2.5\n12\n3\n0\n0\n1.5\n[model]\nremote.cfg\n";
+    std::ofstream(map/"ailists.cfg")
+        << "[ailist]\n0\n-1\n1\nVehicles\\Town.bus\n"
+           "[aigroup_depot]\nOld\nTown\n[aigroup_depot_typgroup]\n0\n17\nPlate\n[end]\n"
+           "[aigroup_depot]\nNew\nMetro\n"
+           "[aigroup_depot_typgroup_2]\nVehicles\\Metro.bus\n1\n2\n[end]\n"
+           "[aigroup_depot_typgroup_2]\nVehicles\\test.bus\n3\n[end]\n"
+           "[aigroup_depot_typgroup_2]\nVehicles\\Expired.bus\n4\t\t\t\t19000101\n[end]\n"
+           "[aigroup_2]\nExtra\n\nVehicles\\Express.bus\t2\nVehicles\\Missing.bus\t1\n[end]\n";
+    Fleet fleet(sim);
+    bool town=false,metro=false,express=false;
+    for(int i=0;i<32;++i) {
+        const auto id="peer-"+std::to_string(i);
+        const auto model=fleet.remote_model(id);
+        check(model && fleet.remote_model(id)==model,"stable random AI bus for remote player");
+        const auto file=model->info().source.filename();
+        check(file=="Town.bus" || file=="Metro.bus" || file=="Express.bus","only usable current AI buses");
+        town |= file=="Town.bus";
+        metro |= file=="Metro.bus";
+        express |= file=="Express.bus";
+    }
+    check(town && metro && express,"remote players use both depot formats and weighted AI groups");
+    const auto match=fleet.remote_model("known");
+    check(fleet.remote_model("peer-1",match)==match,"installed model takes priority");
+    sim.options.standins=false;
+    check(!fleet.remote_model("missing") && fleet.remote_model("known",match)==match,
+          "disabled substitutions preserve exact models only");
+    sim.options.standins=true;
+}
+
 void automatic_contacts() {
     Workspace w;
     const auto map=w.root/"Maps/Test";
@@ -1794,7 +1881,47 @@ void automatic_contacts() {
         auto visual=options;
         visual.inspect_frame=true;
         Session guidance(visual);
+        remote_bus_models(guidance,map,vehicles);
         Presentation presentation(guidance);
+        {
+            const auto pose=presence_pose(guidance,"town","Town",{},true);
+            check(std::ranges::count(pose,'\t')==15,"presence upload fields");
+            auto saved_route=std::move(guidance.route);
+            guidance.route=openbus::app::Route{};
+            auto& trip=guidance.route;
+            trip.stands.resize(6);
+            trip.services.resize(2);
+            trip.services[0].last=2;
+            trip.services[1].first=2;
+            trip.services[1].last=5;
+            trip.service=1;
+            trip.index=3;
+            trip.served=true;
+            trip.onboard=14;
+            trip.stands[4].stop.name="Pier";
+            check(presence_pose(guidance,"town","Town",{},true).contains("\tPier\t") &&
+                  presence_pose(guidance,"town","Town",{},true).contains("\t14\t2\t4\t1\t"),
+                  "progress and next stop use the active trip");
+            guidance.route=std::move(saved_route);
+            guidance.peers=parse_peers(
+                "0123456789abcdef01234567\tMaya\tCitybus\t8P\tPier\t100\t1\t130\t90\t9\t34\t2\t6\ttrue\tmodel\n"
+                "0123456789abcdef01234568\tBob\tCitybus\t8P\tPier\tnan\t1\t130\t90\t9\t34\t2\t6\ttrue\tmodel\n",
+                {100,0,100});
+            check(guidance.peers.size()==1 && guidance.peers.front().position.z==30 &&
+                  guidance.peers.front().details()=="Maya | Citybus | 32 km/h | 34 pax | 8P 2/6 Pier | Horn",
+                  "remote coordinates and route details");
+            guidance.peers.front().position=guidance.state().transform().point({0,0,30});
+            Minimap minimap;
+            render::Frame frame;
+            frame.width=1280; frame.height=720;
+            minimap.draw(frame,guidance,presentation);
+            check(minimap.hits.size()==1 &&
+                  minimap.pick(minimap.hits.front().x,minimap.hits.front().y)==guidance.peers.front().id,
+                  "online minimap selection");
+            guidance.peers.clear();
+            minimap.draw(frame,guidance,presentation);
+            check(minimap.hits.empty(),"online minimap disconnect");
+        }
         for(const auto& widget:hud_templates()) {
             const auto text=hud_text(widget.pattern,&guidance);
             check(!text.contains('{'),"all overlay templates resolve");

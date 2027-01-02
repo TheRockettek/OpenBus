@@ -18,6 +18,11 @@ class Presentation {
     Displays displays, scenery_displays;
     navigation::Calendar calendar;
     Fleet fleet;
+    struct PeerVisual {
+        std::string model_id;
+        std::shared_ptr<const assets::Model> model;
+    };
+    std::map<std::string,PeerVisual> peer_models;
     assets::LiveryCache paint_cache, car_paint;
     assets::ParticleSystem particles;
     std::shared_ptr<const assets::Model> vehicle;

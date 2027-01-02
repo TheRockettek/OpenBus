@@ -18,7 +18,7 @@ class SettingsPanel {
     std::vector<const Preference*> rows;
     std::string status;
     int selected{},profile{};
-    bool visible=false, controls_requested=false;
+    bool visible=false, controls_requested=false, replace_name=false;
     void select(SettingsTab);
     void load(const MenuContext&,int);
 public:
@@ -26,7 +26,10 @@ public:
     bool open() const {return visible;}
     void open_editor(bool preview = false){overlay.open(preview);}
     bool editor() const {return visible && overlay.active();}
-    bool entering_text() const {return editor() && overlay.entering_text();}
+    bool editing_name() const {return visible && page==SettingsTab::Network && selected==1;}
+    bool entering_text() const {return editing_name() || (editor() && overlay.entering_text());}
+    void name_text(std::string_view);
+    void select_name(){replace_name=true;}
     const Options* overlay_preview() const {
         return editor() && overlay.previewing() ? &draft.values : nullptr;
     }

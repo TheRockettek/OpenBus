@@ -18,7 +18,7 @@ namespace openbus::app {
 namespace fs=std::filesystem;
 enum class View { Cab, Exterior, Passenger, Map, Free };
 enum class Sheet { None, Timetable, Destination, Equipment, Report, Climate, Doors, Weather, Metar, NewDriver, Maintenance, Settings, Save, Load, Drivers, Duties, Inspector, Actions, Labels, Pause, Wheels };
-enum class SettingsTab { General, Controls, Interface, Graphics, Mirrors, Sound, Traffic, Effects, PostEffects };
+enum class SettingsTab { General, Controls, Interface, Graphics, Mirrors, Sound, Traffic, Effects, PostEffects, Network };
 enum class SetupPage { Service,Conditions,Situations,Tutorials,Daytime };
 
 struct SavedPose {
@@ -54,6 +54,16 @@ struct BenchmarkOptions {
 struct Checkpoint;
 struct DriverCard;
 struct Options {
+    std::string multiplayer="https://minimap.openbus.gg",player_name="Driver",map_revision;
+    bool online=true;
+    bool share_drive() const {
+        return online && !headless && !hidden && !frames && !benchmark.samples &&
+               !benchmark.sweep_seconds && !demo && drive.empty() &&
+               resume.empty() && !checkpoint && load_slot.empty();
+    }
+    static void validate_player_name(std::string_view);
+    fs::path export_map;
+    bool remote_buses=false;
     fs::path root;
     fs::path controls,check_controls;
     fs::path preset,settings_file,export_settings;

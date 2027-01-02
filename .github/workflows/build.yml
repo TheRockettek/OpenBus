@@ -1,7 +1,9 @@
 name: Build and test
 on:
   push:
+    paths-ignore: ['apps/**', '.github/workflows/multiplayer.yml']
   pull_request:
+    paths-ignore: ['apps/**', '.github/workflows/multiplayer.yml']
   workflow_dispatch:
 
 defaults:

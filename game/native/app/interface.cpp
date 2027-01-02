@@ -432,6 +432,14 @@ void gauges(render::Frame &frame, Minimap &map, const ControlHints &k,
       speed_sign(7, 7);
     place_hud(frame, layout_options, glass, "minimap", start,
               {0, 0, width, height});
+    if (!map.hits.empty()) {
+      const auto box = hud_bounds(layout_options, *map_item, frame.width,
+                                  frame.height, glass, width, height);
+      for (auto &hit : map.hits) {
+        hit.x = box.x + hit.x * box.w;
+        hit.y = box.y + hit.y * box.h;
+      }
+    }
   }
   draw_labels(frame, sim, layout_options, glass);
   std::string hint;
@@ -971,6 +979,7 @@ void draw_sale(Canvas c, const Session &s, const Interface &ui) {
 
 void Interface::draw(render::Frame &f, const Session &s,
                      const Presentation &scene, bool external_debug) const {
+  minimap.hits.clear();
   Canvas c(f);
   if (commands.open()) {
     commands.draw(f, s, *this);

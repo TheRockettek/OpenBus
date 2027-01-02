@@ -190,7 +190,7 @@ if(NOT OPENBUS_PGO STREQUAL "OFF")
     endforeach()
 endif()
 
-add_library(openbus_platform native/platform/platform.cpp native/platform/metar.cpp)
+add_library(openbus_platform native/platform/platform.cpp native/platform/metar.cpp native/platform/multiplayer.cpp)
 target_compile_features(openbus_platform PUBLIC cxx_std_23)
 target_include_directories(openbus_platform PUBLIC native)
 if(WIN32)
@@ -279,6 +279,7 @@ target_link_libraries(omsi_tutorial PUBLIC omsi_script)
 add_library(omsi_driver native/driver/records.cpp)
 target_link_libraries(omsi_driver PUBLIC omsi_script)
 add_library(omsi_session
+    native/app/multiplayer.cpp native/app/network_map.cpp
     native/app/options.cpp native/app/preferences.cpp native/app/landscape.cpp native/app/route.cpp native/app/session.cpp
     native/app/route_audit.cpp
     native/navigation/catalog.cpp native/app/inspect.cpp native/app/import.cpp)
@@ -460,6 +461,8 @@ if(BUILD_TESTING)
     if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
         add_test(NAME route-audit COMMAND "${Python3_EXECUTABLE}" -O
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/app/route_audit.py" $<TARGET_FILE:omsi-native>)
+        add_test(NAME export-vectors COMMAND "${Python3_EXECUTABLE}" -O
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/app/export_vectors.py" $<TARGET_FILE:omsi-native>)
     endif()
     add_executable(tutorial-test tests/tutorial/course.cpp)
     target_link_libraries(tutorial-test PRIVATE omsi_tutorial)

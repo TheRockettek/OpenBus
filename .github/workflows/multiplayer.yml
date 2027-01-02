@@ -1,0 +1,58 @@
+name: Multiplayer
+on:
+  push:
+    paths: ['apps/multiplayer/**', '.github/workflows/multiplayer.yml']
+  pull_request:
+    paths: ['apps/multiplayer/**', '.github/workflows/multiplayer.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/multiplayer
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - run: docker compose up --build -d --wait --wait-timeout 60
+      - name: Check the viewer and live directory
+        run: |
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'OpenBus'
+          curl -fsS http://127.0.0.1:8080/api/v1/maps | jq -e '.demo == false and .maps == []'
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down
+  go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/multiplayer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: go test ./...
+      - run: go vet ./...
+      - run: go build ./...
+  vue:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/multiplayer/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/multiplayer/web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test

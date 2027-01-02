@@ -605,6 +605,8 @@ std::vector<fs::path> installed_presets(const Content &content) {
 Preferences Preferences::current(const Options &o) {
   Preferences result;
   result.values.hud = o.hud;
+  result.values.online = o.online;
+  result.values.player_name = o.player_name;
   for (const auto &f : fields)
     f.set(result.values, f.get(o));
   return result;
@@ -612,6 +614,9 @@ Preferences Preferences::current(const Options &o) {
 std::string Preferences::encode() const {
   std::ostringstream out;
   out << signature << '\n' << std::setprecision(9);
+  Options::validate_player_name(values.player_name);
+  out << "online " << values.online << '\n'
+      << "player-name " << std::quoted(values.player_name) << '\n';
   for (const auto &f : fields) {
     const auto value = f.get(values);
     // Older readers reject unknown names. An absent response is Vanilla.
@@ -653,6 +658,20 @@ Preferences Preferences::read(const fs::path &path) {
     std::string name, value, extra;
     if (!(in >> name) || name.starts_with('#'))
       continue;
+    if (name == "online" || name == "player-name") {
+      if (!seen.insert(name).second || !(in >> std::quoted(value)) ||
+          in >> extra)
+        throw std::invalid_argument("Invalid network preference");
+      if (name == "online") {
+        if (value != "0" && value != "1")
+          throw std::invalid_argument("Invalid online mode");
+        result.values.online = value == "1";
+      } else {
+        Options::validate_player_name(value);
+        result.values.player_name = value;
+      }
+      continue;
+    }
     if (name == "hud-layout") {
       if (expected >= 0 || !(in >> expected) || expected < 0 ||
           expected > hud_limit || in >> extra)
@@ -722,14 +741,24 @@ Preferences Preferences::read(const fs::path &path) {
   return result;
 }
 void Preferences::copy_page(Options &o, Page page) const {
-  if (page == Page::Display)
+  if (page == Page::Display) {
     o.hud = values.hud;
+    o.online = values.online;
+    o.player_name = values.player_name;
+  }
   for (const auto &f : fields)
     if (f.page == page)
       f.set(o, f.get(values));
 }
 void Preferences::apply(Options &o, bool respect_cli) const {
   o.hud = values.hud;
+  if (!respect_cli || (!o.specified.contains("--online") &&
+                       !o.specified.contains("--offline"))) {
+    o.online =
+        (respect_cli && o.specified.contains("--multiplayer")) || values.online;
+  }
+  if (!respect_cli || !o.specified.contains("--player-name"))
+    o.player_name = values.player_name;
   for (const auto &f : fields)
     if (!respect_cli || !f.explicit_value(o))
       f.set(o, f.get(values));
@@ -899,6 +928,8 @@ bool resolve_preferences(const Content &content, Options &o) {
         std::cout << note << '\n';
     }
     std::cout << "Effective native settings\n";
+    std::cout << "online=" << o.online << "\nplayer-name=" << o.player_name
+              << "\nmultiplayer=" << o.multiplayer << '\n';
     for (const auto &f : fields)
       std::cout << f.name << '=' << f.get(o)
                 << (f.explicit_value(o) ? " (command line)" : "") << '\n';
