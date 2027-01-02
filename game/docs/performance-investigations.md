@@ -336,3 +336,18 @@ python tests/quality/run.py benchmark-compare --binary $exe --baseline build/qua
 ```
 
 Create `ui-reference` first with the same command and reference executable. Use the [frame timing guide](profiling.md) for trace collection and SQL. Enable `OPENBUS_VULKAN_STATS=1` only for diagnosis. Use untraced Release builds for timing decisions, and keep diagnostic counters, CPU affinity, driver, camera, weather and content versions in the run notes. Recheck on Linux Vulkan and a second GPU before treating these figures as portable.
+
+## Advanced Graphics defaults
+
+Windows Clang Release, Ryzen 9 7900X3D and RTX 3080 Ti on Diligent Vulkan. The offline cab runs used 1280 × 720, a 500 m range, automatic driving, HUD, no audio, uncapped mirrors every frame and four simulation ticks per frame. The routes were Grundorf's default service and HK West Kowloon 8A, tour 1, trip 14 at 13:20 from entry 6 with Replay paint. The comparison used the same executable and explicitly set all eight performance switches. Scenery batching and wall occlusion stayed off because they can change visibility or equal-depth ordering.
+
+After screening individual switches, compare all eight off with just `--persistent-commands --mirror-hierarchy` enabled. Each pass measured 450 synchronized frames after 50 warmups. Pass 1 measured the pair before the reference and pass 2 reversed the order. Values are host and GPU median / p95 milliseconds. Raw CSVs, launch arguments and captures are in local `build/advanced/` (passes d and e, suffix x for reference and pm for the pair).
+
+| Drive | Pass | Reference FPS | Pair FPS | Reference host | Pair host | Reference GPU | Pair GPU |
+|---|---:|---:|---:|---|---|---|---|
+| Kowloon | 1 | 640.5 | 676.8 | 1.472 / 2.162 | 1.396 / 2.011 | 0.734 / 1.323 | 0.659 / 0.961 |
+| Kowloon | 2 | 669.3 | 676.1 | 1.432 / 2.021 | 1.411 / 2.026 | 0.665 / 1.122 | 0.656 / 0.858 |
+| Grundorf | 1 | 877.6 | 869.3 | 1.042 / 1.553 | 1.058 / 1.491 | 0.310 / 0.376 | 0.329 / 0.397 |
+| Grundorf | 2 | 876.3 | 891.6 | 1.040 / 1.508 | 1.013 / 1.575 | 0.342 / 0.418 | 0.328 / 0.375 |
+
+All paired frames matched tick, primary and mirror triangle counts, planned calls, lights, particles and overlays. The last Kowloon frame had 2,051 calls and 977,835 mirror triangles. Grundorf had 613 calls and 109,509 mirror triangles. Separate frame 40 PNGs were byte-identical on each map. The pair improved Kowloon throughput in both orders. Grundorf varied by about -1% to +2%. The result is hardware and scene dependent. Other switches showed no consistent additional gain across the two maps. Terrain caching writes to disk and extended streaming changes lookahead, so both remain opt-in.

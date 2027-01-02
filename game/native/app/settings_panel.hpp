@@ -1,6 +1,7 @@
 #pragma once
 
 #include "preferences.hpp"
+#include "dialog.hpp"
 #include "session.hpp"
 #include "render/frame.hpp"
 #include "menu_context.hpp"
@@ -15,8 +16,25 @@ class SettingsPanel {
     std::optional<Preferences> next;
     SettingsTab page=SettingsTab::Graphics;
     std::vector<fs::path> files;
-    std::vector<const Preference*> rows;
+    struct Row {
+        const Preference* field;
+        dialog::Rect bounds;
+        std::string_view heading;
+    };
+    std::vector<Row> rows;
+    std::optional<std::size_t> dragging, hovered;
+    struct Choice {
+        std::vector<double> values;
+        std::size_t cursor;
+        dialog::Rect bounds;
+    };
+    std::optional<Choice> choice;
+    void open_choice();
+    void set_slider(std::size_t,float,const dialog::Layout&);
     std::string status;
+    std::size_t advanced_row{};
+    bool expanded=false;
+    void expand_graphics(bool);
     int selected{},profile{};
     bool visible=false, controls_requested=false, replace_name=false;
     void select(SettingsTab);
@@ -43,6 +61,8 @@ public:
     void action(const MenuContext&,Key);
     void apply_next(Options&) const;
     void draw(render::Frame&,const MenuContext&) const;
+    void motion(float x,float y,int width,int height);
+    void release(){dragging.reset();}
     void pointer(const MenuContext&,float x,float y,int width,int height,bool down);
 };
 } // namespace openbus::app

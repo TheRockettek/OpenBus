@@ -90,34 +90,51 @@ Enable **Use nearest METAR** for [NOAA weather](conditions.md) on new journeys. 
 
 The assists use installed vehicle controls, so available functions depend on the vehicle. AUTO continues to manage doors as part of automatic driving. Prefix the CLI switches with `--no-` to override an enabled saved preference.
 
+### Compare graphics options
+
+Use [the comparison tool](../tools/settings_preview.py) with the desktop build and an installation containing Grundorf. Run this example from the game source directory in PowerShell, with `OPENBUS_DIR` pointing to the installation.
+
+```powershell
+python tools/settings_preview.py build/windows-clang-desktop/omsi-native.exe "$env:OPENBUS_DIR" build/settings-gallery
+```
+
+Choose a new output directory each time. Open its `index.html` locally and drag the divider to compare the same frame with different settings. The tool runs offline, reuses identical reference views and skips effects that produce identical images. Keep the screenshots private with your build output.
+
 ### Panel controls
 
-Options has seven tabs. The footer describes the selected control and shows when changes take effect.
+Settings groups related controls under headings on each tab. Hover over a setting or select it with the keyboard to see its effect, when it takes effect, and the current and default values. The control shows your draft value.
+
+Click a switch to turn a feature on or off. Click a dropdown to see named choices. Click or drag along a slider to set an amount. For fine adjustments, use the arrow keys.
 
 | Tab | Controls |
 |---|---|
 | General | Profiles, cold or service-ready starts, ticket sales, wear, collisions and driving assists |
-| Graphics | Frame rate, VSync, world resolution, Panini widescreen projection, anti-aliasing, anisotropic filtering, interface size, main view detail, scenery rendering, lighting, particles and the navigation map |
+| Controls | Keyboard and controller bindings |
+| Interface | Interface scale, driving overlay, navigation map, camera settings and Panini projection |
+| Graphics | Frame rate, VSync, world resolution, anti-aliasing, filtering, main view detail, shadows, particles, upscaling and Advanced Graphics |
 | Mirrors | Reflected distance, size, detail, update rate and staggering |
 | Sound | Volume, ambient sources, script rates and near ranges |
 | Traffic | Car following, seamless car spawning, civilian update interval, vehicle and pedestrian counts, parking and boarding |
 | Effects | HDR and bloom, cascaded shadows, surface wetness, atmospheric scattering, height fog and snowfall |
 | Post FX | SMAA, temporal AA, ambient occlusion, screen-space wetness, diffuse GI and automatic exposure |
+| Network | Online mode, display name and online buses |
+
+Choose **Graphics → Advanced Graphics** to show the [rendering and performance controls](rendering.md#map-performance-controls). Click the heading again to collapse the list. On the highlighted heading, **Enter** toggles the list and **Right / Left** expands or collapses it. Closing the list keeps your draft changes. Apply saves them even when the list is hidden.
 
 | Input | Effect |
 |---|---|
 | Tab or Page Down | Move to the next page. Page Up moves back |
-| Up and Down or mouse wheel | Change the selected control |
-| Left and Right | Adjust the selected value. With a pointer use its slider, checkbox or arrows |
+| Up and Down or mouse wheel | Move between controls or browse an open list |
+| Left and Right | Adjust the selected value one step at a time |
 | [ and ] | Cycle the current values and installed profiles. The profile strip can also be clicked on the left or right |
-| Home | Preview native defaults on all seven tabs |
+| Home | Preview native defaults on all tabs |
 | Ctrl + L | Preview the locally saved profile |
 | Ctrl + S | Write the preview to the local profile. Esc afterwards cancels the live changes while keeping that file |
-| Enter | Save the preview, apply display and sound values, and retain simulation changes for F10 |
-| Esc | Discard unapplied changes and close |
+| Enter | Open a selected dropdown, confirm a choice or toggle Advanced Graphics. On ordinary rows, save and apply the draft |
+| Esc | Close an open list without changing the value. Otherwise discard unapplied changes and close Settings |
 | Controller | D-pad to select and adjust, shoulder buttons for pages, South to apply and East to cancel |
 
-Changing profiles replaces the entire preview. To keep a hand adjustment, apply it after choosing the profile. The **Current drive** entry restores the active display and sound values and any pending next-service choices.
+Use **Apply settings** to save the draft while a dropdown row is selected. Display and sound changes apply now. Simulation changes apply on the next journey. Changing profiles replaces the entire preview. To keep a hand adjustment, apply it after choosing the profile. The **Current drive** entry restores the active display and sound values and any pending next-service choices.
 
 Display and sound settings take effect when you apply. A drive launched with `--no-audio` keeps its audio device closed. Simulation changes are staged. Open F10 to inspect the new service settings and start it. Choices in F10 can change the staged values again, especially a named traffic density level. A fresh drive constructs its own route, traffic pools, vehicle scripts, ticket controller and terrain cache. That separation prevents changing the passenger count midway through an existing sale. Resuming a journey follows its own initial simulation choices.
 
@@ -144,19 +161,19 @@ Display and sound settings take effect when you apply. A drive launched with `--
 | `--stagger-mirrors`, `--no-stagger-mirrors` | Enabled by default | Alternate eligible updates across frames at any frame rate with a multi-frame interval. First use always renders the target |
 | `--anisotropy N` | 1–16, default 8 | Sets maximum anisotropic filtering for mipmapped world textures, capped by the adapter. 1 selects trilinear filtering |
 | `--render-scale N` | 50–200%, default 100 | Changes primary world resolution and uses linear scaling when it differs from output. Mirror targets and UI retain their own dimensions |
-| `--panini N` | 0-1, default 0 | **Graphics: Panini projection** compresses perspective stretching towards the screen edges while retaining the horizontal field of view. Zero selects Vanilla perspective |
-| `--panini-squeeze N` | 0-1, default 0.5 | **Graphics: Panini vertical squeeze** reduces vertical cropping and curved horizontal lines. 1 preserves the original vertical framing |
+| `--panini N` | 0-1, default 0 | **Interface → Panini projection** compresses perspective stretching towards the screen edges while retaining the horizontal field of view. Zero selects Vanilla perspective |
+| `--panini-squeeze N` | 0-1, default 0.5 | **Interface → Panini vertical squeeze** reduces vertical cropping and curved horizontal lines. 1 preserves the original vertical framing |
 | `--supersampling`, `--no-supersampling` | Off by default | Doubles the selected world scale up to 200%, resolving to output pixels for spatial anti-aliasing |
 | `--edge-aa`, `--no-edge-aa` | Off by default | Optional spatial edge smoothing blends high-contrast edges along their local tangent before UI. Can be combined with render scale and supersampling |
-| `--fsr1`, `--no-fsr1` | Linear/Vanilla by default | **Graphics → Spatial upscaler → AMD FSR 1** runs the official edge-adaptive upscale and sharpening passes when effective world resolution is below native. This replaces the linear and edge-smoothing resolve |
-| `--dlss`, `--fsr3`, `--xess` | Vanilla by default | **Graphics / Temporal upscaler** selects one of the optional vendor Vulkan SDKs. Render scale selects the SDK input quality or dimensions. The matching `--no-dlss`, `--no-fsr3`, `--no-xess` flags select Vanilla |
+| `--fsr1`, `--no-fsr1` | Linear by default | **Graphics → Spatial upscaler → AMD FSR 1** runs the official edge-adaptive upscale and sharpening passes when effective world resolution is below native. This replaces the linear and edge-smoothing resolve |
+| `--dlss`, `--fsr3`, `--xess` | Off by default | **Graphics / Temporal upscaler** selects one of the optional vendor Vulkan SDKs. Render scale selects the SDK input quality or dimensions. The matching `--no-dlss`, `--no-fsr3`, `--no-xess` flags select Off |
 | `--frame-generation`, `--dlss-frame-generation` | Off by default | **Graphics / Frame generation** selects FSR 3 or DLSS. Requires a compatible SDK/device. The matching `--no-` flag disables it. FSR 3 can run with any of the temporal upscalers |
 | `--motion-vectors`, `--no-motion-vectors` | Off by default | Display current-to-previous pixel motion (red and green channels), with purple marking invalid history. Suspends temporal upscaling and generation |
 | `--ui-scale N` | 75–150%, default 100 | Adjusts modal size within drawable bounds, and scales the anchored driving-aids header, speed gauge and minimap. Fixed canvas layouts can shrink to fit |
 | `--mipmaps`, `--no-mipmaps` | Enabled by default | Generate and sample mipmaps for ordinary textures. Live changes update resident texture and sampler state |
-| `--baked-minimap`, `--no-baked-minimap` | Vanilla by default | **Interface → Top-down roads → Baked** draws a cached road tile behind live stops, routes and vehicles. Road edges may appear softer. Perspective mode uses its own projection |
-| `--static-occlusion`, `--no-static-occlusion` | Vanilla by default | **Graphics → Scenery occlusion → Opaque walls** uses nearby solid walls to skip hidden static objects. Savings depend on the view. Use Vanilla to check for missing geometry |
-| `--batch-opaque-scenery`, `--no-batch-opaque-scenery` | Vanilla by default | Select Batched opaque in **Graphics → Scenery renderer** to group depth-writing road and scenery primitives within their existing render priorities. This reduces indexed draw submissions. Overlapping equal-depth surfaces can differ slightly |
+| `--baked-minimap`, `--no-baked-minimap` | Live by default | **Interface → Top-down roads → Baked** draws a cached road tile behind live stops, routes and vehicles. Road edges may appear softer. Perspective mode uses its own projection |
+| `--static-occlusion`, `--no-static-occlusion` | Vanilla by default | **Graphics → Advanced Graphics → Scenery occlusion → Opaque walls** uses nearby solid walls to skip hidden static objects. Savings depend on the view. Use Vanilla to check for missing geometry |
+| `--batch-opaque-scenery`, `--no-batch-opaque-scenery` | Vanilla by default | Select Batched opaque in **Graphics → Advanced Graphics → Scenery renderer** to group depth-writing road and scenery primitives within their existing render priorities. This reduces indexed draw submissions. Overlapping equal-depth surfaces can differ slightly |
 | `--shadows`, `--no-shadows` | Enabled by default | Controls the shadow pass and nearby contact patches. Map view has separate lighting rules |
 | `--particle-limit N` | 0–2,048. Default 2,048 | Submission cap for billboard particles such as exhaust. Zero hides these draws. Emission simulation, rain and snowfall have separate controls |
 | `--volume FRACTION` | 0–1. Default 0.7 | Master gain. Zero keeps the mixer running. `--no-audio` disables audio initialization |

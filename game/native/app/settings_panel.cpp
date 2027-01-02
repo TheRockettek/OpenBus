@@ -14,96 +14,42 @@ constexpr std::array names{"General", "Controls", "Interface", "Graphics",
                            "Post FX", "Network"};
 constexpr Rect online_mode{20, 104, 448, 44}, offline_mode{492, 104, 448, 44};
 constexpr Rect name_box{244, 188, 696, 42};
-constexpr Rect edit_overlay{492, 385, 448, 42};
+constexpr Rect edit_overlay{20, 385, 448, 42};
 constexpr Rect edit_controls{20, 60, 448, 42};
 constexpr auto tab_count = static_cast<int>(names.size());
 constexpr Rect ok{772, 528, 168, 38}, cancel{644, 528, 118, 38},
     defaults{20, 528, 145, 38};
-constexpr Rect preset{20, 329, 448, 36}, load_saved{492, 329, 219, 36},
-    save_profile{721, 329, 219, 36};
-constexpr std::size_t per_column = 11;
+constexpr Rect preset{20, 358, 448, 36}, load_saved{492, 358, 219, 36},
+    save_profile{721, 358, 219, 36};
 constexpr float arrow_width = 32;
-
-SettingsTab tab_for(const Preference &field) {
-  if (field.name == "remote-buses")
-    return SettingsTab::Network;
-  constexpr std::array post{
-      "smaa", "smaa-threshold", "smaa-steps",     "taa",
-      "ao",   "ao-radius",      "screen-wetness", "reflection-range",
-      "gi",   "gi-radius",      "auto-exposure",  "exposure-speed"};
-  if (std::ranges::find(post, field.name) != post.end())
-    return SettingsTab::PostEffects;
-  constexpr std::array effects{
-      "cascades",   "cascade-extent",  "hdr",          "exposure",
-      "bloom",      "bloom-threshold", "bloom-radius", "surface-wetness",
-      "scattering", "height-fog",      "fog-height",   "snow-effect",
-      "snow-size"};
-  if (std::ranges::find(effects, field.name) != effects.end())
-    return SettingsTab::Effects;
-  constexpr std::array interface_fields{
-      "driving-aids",      "hud-padding-x",    "hud-padding-y",
-      "hud-avoid-mirrors", "ui-scale",         "minimap-3d",
-      "minimap-buildings", "baked-minimap",    "panini",
-      "panini-squeeze",    "route-markers",    "speed-units",
-      "camera-transition", "free-camera-speed", "player-driver"};
-  if (std::ranges::find(interface_fields, field.name) != interface_fields.end())
-    return SettingsTab::Interface;
-  if (field.name.contains("mirror"))
-    return SettingsTab::Mirrors;
-  // Streaming distance is a graphics control that applies on the next drive.
-  if (field.page == Page::Display || field.name == "range")
-    return SettingsTab::Graphics;
-  if (field.page == Page::Sound)
-    return SettingsTab::Sound;
-  if (field.name == "collisions" || field.name == "ticket-mode" ||
-      field.name == "wear" || field.name == "auto-start-bus" ||
-      field.name == "auto-indicators" || field.name == "auto-heating" ||
-      field.name == "auto-metar" || field.name == "auto-lights" ||
-      field.name == "auto-interior-lights" || field.name == "auto-doors" ||
-      field.driving_response() || field.name == "junction-grades" ||
-      field.name == "auto-clearance")
-    return SettingsTab::General;
-  return SettingsTab::Traffic;
+constexpr Rect remote_row{20, 248, 920, 40};
+constexpr float choice_height = 29;
+bool toggle(const Preference &f) {
+  return std::holds_alternative<bool Options::*>(f.member);
 }
-bool slider(const Preference &field) {
-  return field.driving_response() || field.name == "volume" ||
-         field.name == "range" || field.name == "parking" ||
-         field.name == "passenger-factor" || field.name == "cars" ||
-         field.name == "walkers" || field.name == "buses" ||
-         field.name == "trains" || field.name == "max-fps" ||
-         field.name == "mirror-fps" || field.name == "mirror-range" ||
-         field.name == "particle-limit";
+bool menu(const Preference &f) {
+  constexpr std::array modes{"ticket-mode",        "wear",
+                             "speed-units",        "scenery-lod",
+                             "temporal-upscaler",  "frame-generation",
+                             "traffic-interval",   "mirror-interval",
+                             "ai-script-interval", "scenery-script-interval",
+                             "anisotropy",         "mirror-size",
+                             "max-complexity"};
+  return std::ranges::find(modes, f.name) != modes.end();
 }
 Rect tab(std::size_t index) {
   constexpr float pitch = 920.f / tab_count;
   return {20 + pitch * static_cast<float>(index), 2, pitch - 1, 42};
 }
-std::size_t column_rows(SettingsTab page, std::size_t count) {
-  if (page == SettingsTab::General || page == SettingsTab::Effects ||
-      page == SettingsTab::PostEffects)
-    return (count + 1) / 2;
-  return std::max(per_column, (count + 1) / 2);
+Rect value_bounds(Rect row) {
+  return {row.x + 218, row.y + 2, row.w - 222, row.h - 4};
 }
-Rect row_bounds(std::size_t index, std::size_t rows_per_column,
-                SettingsTab page) {
-  if (page == SettingsTab::Network)
-    return {20, 248, 920, 40};
-  // General also hosts the preset chooser below the preference rows.
-  const float available = page == SettingsTab::General ? 222.f : 398.f;
-  const float pitch =
-      std::min(37.f, available / static_cast<float>(rows_per_column));
-  return {index >= rows_per_column ? 492.f : 20.f,
-          60 + pitch * static_cast<float>(index % rows_per_column), 448,
-          pitch - 1};
+Rect track_bounds(Rect value) {
+  return {value.x + 6, value.y, value.w - 100, value.h};
 }
-Rect value_bounds(Rect row) { return {row.x + 224, row.y + 2, 222, row.h - 4}; }
 void arrows(const dialog::Form &form, Rect r, std::string label,
-            render::Color color, float fraction = -1) {
+            render::Color color) {
   form.fill(r, theme::well);
-  if (fraction >= 0)
-    form.fill({r.x + arrow_width, r.y + r.h - 3,
-               fraction * (r.w - 2 * arrow_width), 3},
-              theme::accent);
   form.button({r.x, r.y, arrow_width, r.h}, "−");
   form.button({r.x + r.w - arrow_width, r.y, arrow_width, r.h}, "+");
   form.center({r.x + arrow_width, r.y, r.w - 2 * arrow_width, r.h},
@@ -114,10 +60,158 @@ void arrows(const dialog::Form &form, Rect r, std::string label,
 void SettingsPanel::select(SettingsTab index) {
   page = index;
   selected = 0;
+  hovered.reset();
+  dragging.reset();
+  choice.reset();
   rows.clear();
-  for (const auto &f : preferences())
-    if (tab_for(f) == page)
-      rows.push_back(&f);
+  // Declare each group in keyboard order. Store one layout for input and
+  // drawing.
+  const auto group = [&](bool right, std::string_view title,
+                         std::initializer_list<std::string_view> keys) {
+    for (auto key : keys) {
+      const auto fields = preferences();
+      auto it = std::ranges::find(fields, key, &Preference::name);
+      if (it == fields.end())
+        throw std::logic_error("Unknown setting: " + std::string(key));
+      rows.push_back({&*it, {right ? 492.f : 20.f, 0, 448, 0}, title});
+      title = {};
+    }
+  };
+  switch (page) {
+  case SettingsTab::General:
+    group(false, "Driving and tickets",
+          {"auto-start-bus", "ticket-mode", "collisions", "wear"});
+    group(false, "Vehicle handling",
+          {"tyre-response", "suspension-response", "passenger-balance",
+           "junction-grades"});
+    group(true, "Driver assistance",
+          {"auto-indicators", "auto-doors", "auto-clearance", "auto-lights",
+           "auto-interior-lights"});
+    group(true, "Weather and comfort", {"auto-metar", "auto-heating"});
+    break;
+  case SettingsTab::Interface:
+    group(false, "Overlay and units",
+          {"ui-scale", "driving-aids", "speed-units", "hud-avoid-mirrors",
+           "hud-padding-x", "hud-padding-y"});
+    group(
+        true, "Navigation",
+        {"minimap-3d", "minimap-buildings", "baked-minimap", "route-markers"});
+    group(true, "Camera",
+          {"player-driver", "camera-transition", "free-camera-speed", "panini",
+           "panini-squeeze"});
+    break;
+  case SettingsTab::Graphics:
+    group(false, "Display and resolution",
+          {"max-fps", "vsync", "render-scale", "temporal-upscaler",
+           "frame-generation"});
+    group(false, "Scenery",
+          {"range", "max-complexity", "min-object-size", "scenery-lod"});
+    group(true, "Image quality",
+          {"anisotropy", "mipmaps", "supersampling", "edge-aa", "fsr1"});
+    group(true, "World and diagnostics",
+          {"shadows", "particle-limit", "motion-vectors"});
+    break;
+  case SettingsTab::Mirrors:
+    group(false, "Mirror quality",
+          {"mirrors", "mirror-size", "dynamic-mirrors", "mirror-min-pixels",
+           "min-mirror-object-size", "mirror-range"});
+    group(true, "Refresh rate",
+          {"mirror-fps", "mirror-interval", "stagger-mirrors"});
+    break;
+  case SettingsTab::Sound:
+    group(false, "Mix",
+          {"volume", "sound-doppler", "traffic-audio", "scenery-audio"});
+    group(true, "Vehicle audio", {"ai-script-near", "ai-script-interval"});
+    group(true, "Scenery audio",
+          {"scenery-script-near", "scenery-script-interval"});
+    break;
+  case SettingsTab::Traffic:
+    group(false, "Vehicles and pedestrians",
+          {"cars", "buses", "trains", "parking", "walkers"});
+    group(true, "Road behaviour",
+          {"traffic-model", "traffic-interval", "seamless-traffic"});
+    group(true, "Passenger arrivals", {"map-demand", "passenger-factor"});
+    break;
+  case SettingsTab::Effects:
+    group(false, "Lighting and contrast",
+          {"hdr", "exposure", "cascades", "cascade-extent"});
+    group(false, "Bloom", {"bloom", "bloom-threshold", "bloom-radius"});
+    group(true, "Atmosphere", {"scattering", "height-fog", "fog-height"});
+    group(true, "Rain and snow",
+          {"surface-wetness", "snow-effect", "snow-size"});
+    break;
+  case SettingsTab::PostEffects:
+    group(false, "Anti-aliasing",
+          {"smaa", "smaa-threshold", "smaa-steps", "taa"});
+    group(false, "Automatic exposure", {"auto-exposure", "exposure-speed"});
+    group(true, "Contact shadows", {"ao", "ao-radius"});
+    group(true, "Reflections", {"screen-wetness", "reflection-range"});
+    group(true, "Indirect lighting", {"gi", "gi-radius"});
+    break;
+  case SettingsTab::Network:
+    group(false, {}, {"remote-buses"});
+    rows.front().bounds = remote_row;
+    return;
+  case SettingsTab::Controls:
+    return;
+  }
+
+  const bool graphics = page == SettingsTab::Graphics;
+  const float bottom = page == SettingsTab::General ? 318.f
+                       : graphics                   ? (expanded ? 302.f : 416.f)
+                                                    : 458.f;
+  const float heading = graphics && expanded ? 22.f : 26.f;
+  float pitch = 43;
+  for (float x : {20.f, 492.f}) {
+    float space = bottom - 53;
+    int count = 0;
+    for (const auto &row : rows)
+      if (row.bounds.x == x) {
+        ++count;
+        if (!row.heading.empty())
+          space -= heading;
+      }
+    if (count)
+      pitch = std::min(pitch, space / static_cast<float>(count));
+  }
+  float y = 53;
+  bool right_column = false;
+  for (auto &row : rows) {
+    if (row.bounds.x == 492 && !right_column) {
+      y = 53;
+      right_column = true;
+    }
+    if (!row.heading.empty())
+      y += heading;
+    row.bounds.y = y;
+    row.bounds.h = pitch - 1;
+    y += pitch;
+  }
+  if (graphics) {
+    advanced_row = rows.size();
+    rows.push_back({nullptr, {20, bottom + 3, 920, 32}, {}});
+    if (expanded) {
+      group(false, {},
+            {"batch-opaque-scenery", "persistent-commands", "ordered-instances",
+             "gpu-commands", "static-occlusion"});
+      group(true, {},
+            {"spatial-culling", "mirror-hierarchy", "tile-lookahead",
+             "terrain-cache", "traffic-bounds"});
+      for (auto i = advanced_row + 1; i < rows.size(); ++i) {
+        rows[i].bounds.y =
+            bottom + 39 +
+            static_cast<float>((i - advanced_row - 1) % 5) * 23.5f;
+        rows[i].bounds.h = 22.5f;
+      }
+    }
+  }
+}
+
+void SettingsPanel::expand_graphics(bool open) {
+  expanded = open;
+  select(SettingsTab::Graphics);
+  selected = static_cast<int>(advanced_row);
+  status.clear();
 }
 
 void SettingsPanel::name_text(std::string_view text) {
@@ -158,6 +252,7 @@ void SettingsPanel::show(const MenuContext &s, SettingsTab initial) {
   overlay.close();
   files.clear();
   profile = 0;
+  expanded = false;
   select(initial);
   draft = Preferences::current(s.options);
   apply_next(draft.values);
@@ -188,6 +283,70 @@ void SettingsPanel::load(const MenuContext &s, int index) {
   profile = slot;
 }
 
+void SettingsPanel::open_choice() {
+  const auto &row = rows.at(static_cast<std::size_t>(selected));
+  const auto &field = *row.field;
+  Choice list{};
+  for (double value = field.minimum; value <= field.maximum;) {
+    if (field.get(draft.values) == value)
+      list.cursor = list.values.size();
+    list.values.push_back(value);
+    if (field.name == "mirror-size" || field.name == "anisotropy")
+      value *= 2;
+    else
+      value += field.step;
+  }
+  // A saved anisotropy value can be between the common powers of two.
+  if (list.values[list.cursor] != field.get(draft.values)) {
+    const auto current = field.get(draft.values);
+    const auto it = std::ranges::lower_bound(list.values, current);
+    list.cursor = static_cast<std::size_t>(it - list.values.begin());
+    list.values.insert(it, current);
+  }
+  auto r = value_bounds(row.bounds);
+  const float size = choice_height * static_cast<float>(list.values.size());
+  list.bounds = {r.x, r.y + r.h + size <= 462 ? r.y + r.h : r.y - size, r.w,
+                 size};
+  choice = std::move(list);
+}
+
+void SettingsPanel::set_slider(std::size_t i, float x,
+                               const dialog::Layout &layout) {
+  const auto &field = *rows[i].field;
+  const auto track = track_bounds(value_bounds(rows[i].bounds));
+  const auto left = layout.left(track.x),
+             right = layout.left(track.x + track.w);
+  const double fraction =
+      std::clamp((x - left) / std::max(1.f, right - left - 1), 0.f, 1.f);
+  const double steps =
+      std::round(fraction * (field.maximum - field.minimum) / field.step);
+  const double value =
+      fraction == 1 ? field.maximum : field.minimum + steps * field.step;
+  field.set(draft.values, std::clamp(value, field.minimum, field.maximum));
+}
+
+void SettingsPanel::motion(float x, float y, int w, int h) {
+  const dialog::Layout layout(w, h, width, height);
+  hovered.reset();
+  if (dragging) {
+    set_slider(*dragging, x, layout);
+    return;
+  }
+  if (choice) {
+    auto r = choice->bounds;
+    r.h = choice_height;
+    for (std::size_t i = 0; i < choice->values.size(); ++i) {
+      if (layout.inside(r, x, y))
+        choice->cursor = i;
+      r.y += r.h;
+    }
+  } else if (page != SettingsTab::Network) {
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      if (layout.inside(rows[i].bounds, x, y))
+        hovered = i;
+  }
+}
+
 void SettingsPanel::action(const MenuContext &s, Key k) {
   if (!visible)
     return;
@@ -201,6 +360,22 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
       editor_command(k == Key::Up ? Command::Previous : Command::Next);
     else if (k == Key::Left || k == Key::Right)
       editor_move(k == Key::Left ? -1 : 1, 0);
+    return;
+  }
+  dragging.reset();
+  hovered.reset();
+  if (choice) {
+    const auto n = choice->values.size();
+    if (k == Key::Down || k == Key::Right || k == Key::Up || k == Key::Left)
+      choice->cursor =
+          (choice->cursor + (k == Key::Down || k == Key::Right ? 1 : n - 1)) %
+          n;
+    else {
+      if (k == Key::Confirm || k == Key::Accept)
+        rows.at(static_cast<std::size_t>(selected))
+            .field->set(draft.values, choice->values[choice->cursor]);
+      choice.reset();
+    }
     return;
   }
   if (page == SettingsTab::Network) {
@@ -219,9 +394,20 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
     }
   }
   const int count = static_cast<int>(rows.size());
+  if (page == SettingsTab::Graphics &&
+      selected == static_cast<int>(advanced_row) &&
+      (k == Key::Confirm || k == Key::Left || k == Key::Right)) {
+    expand_graphics(k == Key::Confirm ? !expanded : k == Key::Right);
+    return;
+  }
   if (k == Key::Confirm) {
     if (page == SettingsTab::Controls) {
       controls_requested = true;
+      return;
+    }
+    if (page != SettingsTab::Network && count &&
+        menu(*rows.at(static_cast<std::size_t>(selected)).field)) {
+      open_choice();
       return;
     }
     k = Key::Accept;
@@ -250,7 +436,7 @@ void SettingsPanel::action(const MenuContext &s, Key k) {
     case Key::Left:
     case Key::Right:
       rows.at(static_cast<std::size_t>(selected))
-          ->change(draft.values, k == Key::Left ? -1 : 1);
+          .field->change(draft.values, k == Key::Left ? -1 : 1);
       break;
     case Key::Previous:
       select(static_cast<SettingsTab>((static_cast<int>(page) + tab_count - 1) %
@@ -322,10 +508,30 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
     overlay.pointer(draft.values, x, y, w, h, down);
     return;
   }
+  dragging.reset();
+  hovered.reset();
   if (!down)
     return;
   const dialog::Layout form(w, h, width, height);
   auto hit = [&](Rect r) { return form.inside(r, x, y); };
+  if (choice) {
+    if (hit(ok)) {
+      action(s, Key::Confirm);
+      return;
+    }
+    auto r = choice->bounds;
+    r.h = choice_height;
+    for (std::size_t i = 0; i < choice->values.size(); ++i) {
+      if (hit(r)) {
+        choice->cursor = i;
+        action(s, Key::Confirm);
+        return;
+      }
+      r.y += choice_height;
+    }
+    choice.reset();
+    return;
+  }
   if (hit(form.close_box()) || hit(cancel)) {
     action(s, Key::Cancel);
     return;
@@ -345,7 +551,7 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
       return;
     }
   if (page == SettingsTab::Network) {
-    if (hit(row_bounds(0, 1, page))) {
+    if (hit(remote_row)) {
       selected = 2;
       action(s, Key::Right);
       return;
@@ -381,33 +587,23 @@ void SettingsPanel::pointer(const MenuContext &s, float x, float y, int w,
     }
   }
   for (std::size_t i = 0; i < rows.size(); ++i) {
-    const auto row = row_bounds(i, column_rows(page, rows.size()), page);
+    const auto row = rows[i].bounds;
     if (!hit(row))
       continue;
     selected = static_cast<int>(i);
     status.clear();
-    const auto &field = *rows[i];
-    if (std::holds_alternative<bool Options::*>(field.member)) {
-      action(s, Key::Right);
-      break;
+    if (!rows[i].field) {
+      expand_graphics(!expanded);
+      return;
     }
-    const auto r = value_bounds(row);
-    if (!hit(r))
-      break;
-    const auto left = form.left(r.x + arrow_width);
-    const auto right = form.left(r.x + r.w - arrow_width);
-    if (x < left || x >= right) {
-      action(s, x < left ? Key::Left : Key::Right);
-    } else if (slider(field)) {
-      // Endpoints may not be integer multiples of the step size.
-      const double fraction = (x - left) / std::max(1.f, right - left - 1);
-      double value = std::lerp(field.minimum, field.maximum, fraction);
-      value = std::round(value / field.step) * field.step;
-      if (fraction <= 0)
-        value = field.minimum;
-      if (fraction >= 1)
-        value = field.maximum;
-      field.set(draft.values, std::clamp(value, field.minimum, field.maximum));
+    const auto &field = *rows[i].field;
+    if (toggle(field))
+      action(s, Key::Right);
+    else if (menu(field))
+      open_choice();
+    else if (hit(track_bounds(value_bounds(row)))) {
+      dragging = i;
+      set_slider(i, x, form);
     }
     break;
   }
@@ -425,10 +621,6 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   form.fill({20, 43, 920, 1}, theme::line);
   for (std::size_t i = 0; i < names.size(); ++i)
     form.tabs(tab(i), names[i], static_cast<SettingsTab>(i) == page);
-  const auto rows_per_column = column_rows(page, rows.size());
-  const bool columns = rows.size() > rows_per_column;
-  if (columns)
-    form.fill({479, 60, 1, 398}, theme::line);
   if (page == SettingsTab::Network) {
     const auto &values = draft.values;
     form.label(20, 65, "Multiplayer", 920, theme::text, 20);
@@ -467,44 +659,80 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   }
 
   for (std::size_t i = 0; i < rows.size(); ++i) {
-    const auto &field = *rows[i];
-    auto row = row_bounds(i, rows_per_column, page);
+    const auto row = rows[i].bounds;
+    if (!rows[i].heading.empty()) {
+      form.label(row.x + 3, row.y - 20, std::string(rows[i].heading), 442,
+                 theme::accent, 15);
+    }
+    if (!rows[i].field) {
+      const bool focus = static_cast<int>(i) == selected;
+      form.fill(row, focus ? theme::active : theme::control);
+      if (focus)
+        form.fill({row.x, row.y, 3, row.h}, theme::accent);
+      form.label(row.x + 12, row.y + 7, expanded ? "−" : "+", 20, theme::accent,
+                 17);
+      form.label(row.x + 38, row.y + 8, "Advanced Graphics", 300, theme::text);
+      form.label(row.x + 500, row.y + 8,
+                 expanded ? "Collapse" : "Show performance settings", 405,
+                 theme::accent, 14, dialog::Align::Right);
+      continue;
+    }
+    const auto &field = *rows[i].field;
     const auto r = value_bounds(row);
     const bool active =
         static_cast<int>(i) + (page == SettingsTab::Network ? 2 : 0) ==
         selected;
     const bool changed = field.get(s.options) != field.get(draft.values);
-    if (!columns)
-      row.w = 920;
-    if (active || i % 2 == 0)
-      form.fill(row, active ? theme::active : theme::row);
+    if (active || hovered == i || i % 2 == 0)
+      form.fill(row, active         ? theme::active
+                     : hovered == i ? theme::control
+                                    : theme::row);
     if (active)
       form.fill({row.x, row.y, 3, row.h}, theme::accent);
-    const auto inset = page == SettingsTab::General ? (row.h - 17) / 2 : 10.f;
-    form.label(row.x + 12, row.y + inset, std::string(field.label), 207);
-    auto value = field.display(draft.values);
+    const auto inset = (row.h - 17) / 2;
+    form.label(row.x + 10, row.y + inset, std::string(field.label), 203);
+    const auto value = field.display(draft.values);
     const auto color = changed ? theme::accent : theme::text;
-    if (std::holds_alternative<bool Options::*>(field.member)) {
+    const float end = r.x + r.w - 6, mid = r.y + r.h / 2;
+    if (toggle(field)) {
+      const bool enabled = field.get(draft.values) > 0;
+      const float x = end - 39;
+      form.label(x - 160, row.y + inset, value, 151, color, 15,
+                 dialog::Align::Right);
+      const auto pill = [&](float left, float w, float h, render::Color fill) {
+        form.ui.box(form.left(left), form.top(mid - h / 2), w * form.scale,
+                    h * form.scale, fill, h * form.scale / 2);
+      };
+      pill(x, 39, 16, enabled ? theme::accent : theme::line);
+      pill(x + (enabled ? 25 : 2), 12, 12, enabled ? theme::ink : theme::text);
+    } else if (menu(field)) {
       form.fill(r, theme::control);
-      form.center(r, std::move(value), color);
+      form.label(r.x + 9, row.y + inset, value, r.w - 36, color);
+      for (float offset : {-4.f, 4.f})
+        form.ui.line(form.left(end - 9 + offset), form.top(mid - 2),
+                     form.left(end - 9), form.top(mid + 2), theme::accent,
+                     1.7f * form.scale);
     } else {
-      const auto t =
-          slider(field)
-              ? static_cast<float>((field.get(draft.values) - field.minimum) /
-                                   (field.maximum - field.minimum))
-              : -1.f;
-      arrows(form, r, std::move(value), color, t);
+      const auto track = track_bounds(r);
+      const float t =
+          static_cast<float>((field.get(draft.values) - field.minimum) /
+                             (field.maximum - field.minimum));
+      const float thumb = track.x + t * track.w;
+      form.fill({track.x, mid - 2, track.w, 4}, theme::line);
+      if (t > 0)
+        form.fill({track.x, mid - 2, t * track.w, 4}, theme::accent);
+      form.fill({thumb - 3, mid - 7, 6, 14},
+                active ? theme::text : theme::accent);
+      form.label(end - 85, row.y + inset, value, 85, color, 15,
+                 dialog::Align::Right);
     }
-    if (!columns)
-      form.label(492, row.y + 11, std::string(field.hint), 435, theme::muted,
-                 13);
   }
 
   if (page == SettingsTab::Interface)
     form.button(edit_overlay, "E    Edit driving overlay", true);
   if (page == SettingsTab::General) {
-    form.label(20, 288, "Preferences", 250, theme::text, 19);
-    form.fill({20, 315, 920, 1}, theme::line);
+    form.label(20, 328, "Saved preferences", 250, theme::text, 19);
+    form.fill({20, 321, 920, 1}, theme::line);
     const auto source =
         profile == -2   ? "Saved preferences"
         : profile == -1 ? "OpenBus defaults"
@@ -515,11 +743,12 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
     arrows(form, preset, source, theme::text);
     form.button(load_saved, "Ctrl + L    Load saved");
     form.button(save_profile, "Ctrl + S    Save preview");
-    form.label(20, 380,
+    form.label(20, 404,
                "Use [ and ] to preview installed presets. Saving a preview "
                "keeps the current drive unchanged.",
                918, theme::muted);
   }
+  const auto inspected = hovered.value_or(static_cast<std::size_t>(selected));
   form.fill({20, 469, 920, 43}, theme::well);
   if (!status.empty())
     form.label(32, 481, status, 893);
@@ -538,24 +767,57 @@ void SettingsPanel::draw(render::Frame &f, const MenuContext &s) const {
   else if (rows.empty())
     form.label(32, 481, "Open the input editor to change or import controls.",
                893, theme::muted);
-  else if (columns)
+  else if (page == SettingsTab::Graphics && inspected == advanced_row)
     form.label(32, 481,
-               std::string(rows.at(static_cast<std::size_t>(selected))->hint),
+               "Enter    Expand or collapse rendering, streaming and traffic "
+               "performance settings.",
                893, theme::muted);
   else {
-    const auto &field = *rows.at(static_cast<std::size_t>(selected));
-    form.label(32, 481, std::string(field.label), 212);
-    form.label(255, 481, "Current    " + field.display(s.options), 315,
-               theme::muted);
-    form.label(584, 481, "Default    " + field.display(Options{}), 340,
-               theme::muted);
+    const auto &field = *rows.at(inspected).field;
+    form.label(32, 474, std::string(field.hint), 895, theme::text, 14);
+    const auto when =
+        field.page == Page::Simulation ? "Next journey" : "On apply";
+    form.label(32, 494,
+               std::string(when) + "     /     Current   " +
+                   field.display(s.options) + "     /     Default   " +
+                   field.display(Options{}),
+               895, theme::muted, 13);
   }
   form.button(defaults, "Home    Defaults");
-  form.label(185, 538, "Tab    Page       ↑ ↓    Select       ← →    Adjust",
-             435, theme::muted, 14);
-  form.button(cancel, "Esc    Cancel");
-  form.button(
-      ok, page == SettingsTab::Controls ? "Apply settings" : "Enter    Apply",
-      true);
+  const bool enter_opens =
+      page == SettingsTab::Controls ||
+      (page != SettingsTab::Network && !rows.empty() &&
+       (!rows.at(static_cast<std::size_t>(selected)).field ||
+        menu(*rows.at(static_cast<std::size_t>(selected)).field)));
+  const auto hint =
+      choice ? "Up / Down    Browse      Enter    Choose"
+      : page == SettingsTab::Controls
+          ? "Tab    Page      Enter    Edit controls"
+      : enter_opens
+          ? "Tab    Page      ↑ ↓    Select      Enter    Open / close"
+          : "Tab    Page       ↑ ↓    Select       ← →    Adjust";
+  form.label(185, 538, hint, 435, theme::muted, 14);
+  form.button(cancel, choice ? "Esc    Back" : "Esc    Cancel");
+  form.button(ok,
+              choice        ? "Enter    Choose"
+              : enter_opens ? "Apply settings"
+                            : "Enter    Apply",
+              true);
+  if (choice) {
+    const auto &field = *rows.at(static_cast<std::size_t>(selected)).field;
+    auto r = choice->bounds;
+    form.fill({r.x - 2, r.y - 2, r.w + 4, r.h + 4}, theme::line);
+    r.h = choice_height;
+    Options preview = draft.values;
+    for (std::size_t i = 0; i < choice->values.size(); ++i) {
+      field.set(preview, choice->values[i]);
+      form.fill(r, i == choice->cursor ? theme::active : theme::well);
+      if (choice->values[i] == field.get(draft.values))
+        form.fill({r.x, r.y, 3, r.h}, theme::accent);
+      form.label(r.x + 10, r.y + 6, field.display(preview), r.w - 18,
+                 i == choice->cursor ? theme::accent : theme::text);
+      r.y += r.h;
+    }
+  }
 }
 } // namespace openbus::app

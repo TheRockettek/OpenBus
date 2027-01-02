@@ -185,7 +185,9 @@ On capable Vulkan adapters, the [indirect path](../native/render/diligent/indire
 
 `draw_calls` and benchmark `calls` count planned packets on both paths. `OPENBUS_VULKAN_STATS=1` logs packets, indexed draws, submissions, retained records, repeated commands, pipeline changes and occlusion counts per view. The planning counters report the immutable draws tested during recollection (`candidates`), distance groups and collection partitions. `visibility_reused`, `order_reused` and `packets_copied` flag successively more reuse of static work. `repeated` counts packets in matching Vulkan argument blocks, with up to 1,024 retained runs of 8–128 packets each. The extra diagnostic walks affect CPU measurements.
 
-The following map controls default to off. Each accepts a matching `--no-` flag. The mirror control appears under Mirrors and the others appear under Graphics. Existing profiles use Vanilla defaults for missing keys.
+### Map performance controls
+
+Open **Graphics → Advanced Graphics** to adjust these settings. Each accepts a matching `--no-` flag. Persistent draws and Mirror hierarchy default to On. The other eight controls default to Off or Vanilla. Saved settings keep their values and missing keys inherit the current defaults. See the [timing comparison](performance-investigations.md#advanced-graphics-defaults).
 
 | Setting | Command line | Work affected |
 | --- | --- | --- |
@@ -413,7 +415,7 @@ Disable depth testing for the overlay and use straight-alpha blending. Capture c
 
 The main world color target can use a different resolution from the output drawable. `--render-scale` selects the percentage and `--supersampling` doubles it up to 200%. The provider allocates matching depth for the scaled world, resolves the upward rows with a linear filter, and paints ordinary and indexed UI at output resolution. A native-sized target retains the integer texel resolve when edge smoothing is disabled. Optional `--edge-aa` estimates a local luminance gradient and filters contrasting edges along its tangent with no temporal history. Mirror and sun-shadow targets remain independent.
 
-The optional **Panini projection** in Graphics compresses the edges of wide primary views. It inverse-samples the resolved perspective image with an edge-fitted Panini lens, keeping the horizontal field of view and straight vertical lines. Vertical squeeze blends the vertical coordinate towards the original framing to retain the dashboard. Try `--panini 0.7 --panini-squeeze 0.5`; both settings can be adjusted during a drive. It operates after spatial or temporal reconstruction and before native UI composition. Cab picking inverts the same mapping, and the driving aids use the displayed mirror glass bounds. Shadow and mirror cameras retain their original projections. Motion-vector diagnostics bypass the lens.
+The optional **Panini projection** in Interface compresses the edges of wide primary views. It inverse-samples the resolved perspective image with an edge-fitted Panini lens, keeping the horizontal field of view and straight vertical lines. Vertical squeeze blends the vertical coordinate towards the original framing to retain the dashboard. Try `--panini 0.7 --panini-squeeze 0.5`; both settings can be adjusted during a drive. It operates after spatial or temporal reconstruction and before native UI composition. Cab picking inverts the same mapping, and the driving aids use the displayed mirror glass bounds. Shadow and mirror cameras retain their original projections. Motion-vector diagnostics bypass the lens.
 
 The **Effects** and **Post FX** settings tabs expose independently adjustable, opt-in graphics enhancements. Every enhancement is disabled in a new profile. The native UI stays in display space and preserves its output resolution.
 

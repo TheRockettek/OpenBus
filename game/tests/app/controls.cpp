@@ -672,6 +672,14 @@ struct Tester:Rig {
         open();advance(10);
         check(ui.frozen() && ui.settings.open() && sim.frame==frame && draw().ui.items.size()>40,
               "preferences pause");
+        key(SDL_SCANCODE_UP);
+        key(SDL_SCANCODE_RETURN);
+        const auto expanded=draw();
+        check(ui.settings.open() && std::ranges::any_of(expanded.ui.items,[](const auto& item){
+            return item.text=="Mirror hierarchy";
+        }),"Enter expands Advanced Graphics without applying");
+        key(SDL_SCANCODE_RETURN);
+        key(SDL_SCANCODE_DOWN);
         key(SDL_SCANCODE_RIGHT);
         key(SDL_SCANCODE_TAB);
         key(SDL_SCANCODE_TAB);
@@ -685,7 +693,7 @@ struct Tester:Rig {
         key(SDL_SCANCODE_TAB);
         key(SDL_SCANCODE_DOWN); // Maximum mirror resolution
         key(SDL_SCANCODE_RIGHT);
-        key(SDL_SCANCODE_UP);key(SDL_SCANCODE_UP);key(SDL_SCANCODE_UP); // Mirror distance
+        for(int row=0;row<4;++row) key(SDL_SCANCODE_DOWN); // Mirror distance
         key(SDL_SCANCODE_RIGHT);
         key(SDL_SCANCODE_TAB); // Sound
         key(SDL_SCANCODE_LEFT);
@@ -706,7 +714,8 @@ struct Tester:Rig {
         ui.settings.apply_next(next);
         check(next.range==1000 && next.volume==initial && !next.max_fps &&
               next.traffic_interval==1 && next.mirror_interval==2 && next.mirror_fps==60 &&
-              !next.mirror_range && next.stagger_mirrors,"restore native defaults");
+              !next.mirror_range && next.stagger_mirrors && next.persistent_commands &&
+              next.mirror_hierarchy,"restore native defaults");
     }
     void weather() {
         auto open=[&] {

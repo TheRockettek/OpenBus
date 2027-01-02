@@ -102,10 +102,10 @@ struct Options {
     }
     bool batch_opaque_scenery=false;
     bool static_occlusion=false;
-    bool persistent_commands=false;
+    bool persistent_commands=true;
     bool spatial_culling=false;
     bool ordered_instances=false;
-    bool mirror_hierarchy=false;
+    bool mirror_hierarchy=true;
     bool gpu_commands=false;
     bool tile_lookahead=false;
     bool terrain_cache=false;

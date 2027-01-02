@@ -540,8 +540,11 @@ void startup_menu() {
             f.ui.items.clear();
             settings.draw(f,context);
             for(const auto& op:f.ui.items) {
-                check(op.x>=0 && op.y>=0 && op.x+op.w<=static_cast<float>(width)+1 &&
-                      op.y+op.h<=static_cast<float>(height)+1,"settings fit viewport");
+                const bool line=op.kind==render::Overlay::Kind::Line;
+                const auto right=line ? op.w : op.x+op.w, bottom=line ? op.h : op.y+op.h;
+                check(op.x>=0 && op.y>=0 && op.x<=static_cast<float>(width) && op.y<=static_cast<float>(height) &&
+                      right>=0 && bottom>=0 && right<=static_cast<float>(width)+1 &&
+                      bottom<=static_cast<float>(height)+1,"settings fit viewport");
             }
         };
         const auto click=[&](std::string_view title) {
@@ -564,15 +567,55 @@ void startup_menu() {
         click("Top-down roads");
         locate(f,"Baked");
         click("Graphics");
+        const auto hidden=[&](std::string_view title) {
+            return std::ranges::none_of(f.ui.items,[&](const auto& item){return item.text==title;});
+        };
+        check(hidden("Persistent draws") && hidden("Mirror hierarchy"),"advanced settings start collapsed");
+        settings.action(context,SettingsPanel::Key::Up);
+        settings.action(context,SettingsPanel::Key::Confirm);
+        draw();
+        locate(f,"Persistent draws");
+        locate(f,"Mirror hierarchy");
         click("Scenery occlusion");
+        locate(f,"Opaque walls");
+        click("Advanced Graphics");
+        check(hidden("Scenery occlusion"),"collapse hides performance controls");
+        settings.action(context,SettingsPanel::Key::Right);
+        draw();
+        locate(f,"Opaque walls");
+        settings.action(context,SettingsPanel::Key::Left);
+        draw();
+        check(hidden("Opaque walls"),"keyboard closes advanced graphics");
+        click("Advanced Graphics");
         locate(f,"Opaque walls");
         click("Mirrors");
         locate(f,"Mirror distance");
+        click("Maximum mirror resolution");
+        locate(f,"1024 px");
+        settings.action(context,SettingsPanel::Key::Cancel);
+        draw();
+        check(settings.open() && hidden("1024 px"),"cancel dismisses choices only");
+        click("Maximum mirror resolution");
+        click("512 px");
+        locate(f,"512 px");
+        click("Mirror update interval");
+        settings.action(context,SettingsPanel::Key::Down);
+        settings.action(context,SettingsPanel::Key::Confirm);
+        draw();
+        locate(f,"Every 3 frames");
+        check(hidden("Mirror hierarchy"),"mirror optimization belongs to advanced graphics");
         click("Traffic");
         click("Car following");
         locate(f,"Adaptive (IDM)");
         click("Sound");
-        locate(f,"Master volume");
+        const auto [volume_x,volume_y]=locate(f,"Master volume");
+        const dialog::Layout scale(width,height,960,582);
+        settings.pointer(context,scale.left(300),volume_y,width,height,true);
+        settings.motion(0,0,width,height);
+        settings.release();
+        settings.motion(volume_x,volume_y,width,height);
+        draw();
+        locate(f,"0 %");
         click("Controls");
         click("Enter    Edit keybindings and controllers");
         check(settings.take_controls_request() && settings.open(), "controls editor request preserves preferences draft");
@@ -610,6 +653,18 @@ void startup_menu() {
               options.player_name=="Maya" && options.online && !options.remote_buses,
               "do not publish cancelled choices");
     }
+    settings.show(context);
+    settings.action(context,SettingsPanel::Key::Up);
+    settings.action(context,SettingsPanel::Key::Confirm);
+    settings.action(context,SettingsPanel::Key::Down);
+    settings.action(context,SettingsPanel::Key::Down);
+    settings.action(context,SettingsPanel::Key::Right);
+    settings.action(context,SettingsPanel::Key::Up);
+    settings.action(context,SettingsPanel::Key::Up);
+    settings.action(context,SettingsPanel::Key::Left);
+    settings.action(context,SettingsPanel::Key::Accept);
+    check(!settings.open() && !options.persistent_commands && options.mirror_hierarchy,
+          "apply includes changes in collapsed advanced graphics");
     options.driver="Fixture driver";
     report.preview(content,options);
     DriverPanel drivers;
@@ -801,8 +856,16 @@ void setting_profiles() {
         "--mirror-hierarchy","--terrain-cache","--tile-lookahead","--traffic-bounds"}));
     Preferences::current(map_options).save(content,saved);
     const auto maps=Preferences::read(saved).values;
-    for(auto field : {&Options::persistent_commands,&Options::ordered_instances,
-                      &Options::gpu_commands,&Options::spatial_culling,&Options::mirror_hierarchy,
+    auto unoptimized=Options::parse(std::to_array<std::string_view>({
+        "--no-persistent-commands","--no-mirror-hierarchy"}));
+    Preferences::read(saved).apply(unoptimized);
+    Preferences::current(unoptimized).save(content,saved);
+    const auto disabled_maps=Preferences::read(saved).values;
+    for(auto field : {&Options::persistent_commands,&Options::mirror_hierarchy})
+        check(Options{}.*field && maps.*field && !(disabled_maps.*field),
+              "advanced graphics defaults respect explicit and saved opt-outs");
+    for(auto field : {&Options::ordered_instances,
+                      &Options::gpu_commands,&Options::spatial_culling,
                       &Options::terrain_cache,&Options::tile_lookahead,&Options::traffic_bounds})
         check(!(Options{}.*field) && maps.*field,"map optimization opt-in round trip");
     const auto vanilla_effects=Options{}.graphics_effects();

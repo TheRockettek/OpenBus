@@ -16,48 +16,56 @@ constexpr std::string_view signature = "OMSI_NATIVE_SETTINGS 1";
 constexpr auto display = Page::Display, sound = Page::Sound,
                simulation = Page::Simulation;
 constexpr Preference fields[] = {
-    {"max-fps", "Frame rate",
-     "Limit interactive drawing. Zero leaves pacing to the display and "
-     "renderer.",
+    {"max-fps", "Frame rate limit",
+     "Cap frames per second to reduce GPU load and heat. Unlimited lets the "
+     "renderer run as fast as possible.",
      display, &O::max_fps, 0, 500, 5},
     {"vsync", "VSync",
-     "Synchronize presentation with the display refresh. Applies immediately.",
+     "Match the display refresh to reduce tearing. This can limit frame rate "
+     "and add input delay.",
      display, &O::vsync, 0, 1, 1},
     {"mirrors", "Live mirrors",
-     "Render the vehicle's mirror cameras when looking through the cab.",
+     "Show live reflections in the cab. Turning this off saves the work of "
+     "drawing each reflected view.",
      display, &O::mirrors, 0, 1, 1},
     {"mirror-size", "Maximum mirror resolution",
-     "Maximum square mirror target. Larger textures cost more.", display,
-     &O::mirror_size, 64, 1024, 1},
+     "Higher resolutions sharpen distant details in mirrors but require more "
+     "GPU work.",
+     display, &O::mirror_size, 64, 1024, 1},
     {"mirror-interval", "Mirror update interval",
-     "Update each mirror every one to four drawn frames.", display,
-     &O::mirror_interval, 1, 4, 1},
+     "Refresh mirrors less often to save rendering time. Reflected traffic may "
+     "move less smoothly.",
+     display, &O::mirror_interval, 1, 4, 1},
     {"mirror-fps", "Mirror FPS limit",
-     "Absolute refresh cap per mirror. Zero is unlimited.", display,
-     &O::mirror_fps, 0, 500, 1},
+     "Limit how many times each mirror refreshes per second, independently of "
+     "the main view.",
+     display, &O::mirror_fps, 0, 500, 1},
     {"dynamic-mirrors", "Dynamic mirror resolution",
-     "Reduce mirror resolution when the glass covers fewer pixels.", display,
+     "Lower the resolution of mirrors that occupy less screen space.", display,
      &O::dynamic_mirrors, 0, 1, 1},
     {"stagger-mirrors", "Stagger mirror updates",
-     "Alternate eligible updates across frames when using a multi-frame "
-     "interval.",
+     "Spread mirror updates across frames when the refresh interval is longer "
+     "than one frame.",
      display, &O::stagger_mirrors, 0, 1, 1},
     {"mipmaps", "Texture mipmaps",
-     "Generate and sample reduced-resolution texture levels.", display,
-     &O::mipmaps, 0, 1, 1},
+     "Use smaller textures in the distance to reduce shimmer on roads and "
+     "buildings.",
+     display, &O::mipmaps, 0, 1, 1},
     {"shadows", "Shadows",
-     "Directional shadows and nearby contact patches under vehicles and "
-     "people.",
+     "Show sun shadows and soft contact shadows beneath vehicles and people.",
      display, &O::shadows, 0, 1, 1},
-    {"particle-limit", "Smoke and spray",
-     "Maximum number of particles submitted for drawing. Zero hides them.",
+    {"particle-limit", "Smoke and spray limit",
+     "Limit smoke and spray on screen. Lower values reduce clutter and GPU "
+     "work. Zero hides both.",
      display, &O::particle_limit, 0, 2048, 100},
     {"volume", "Master volume",
-     "Change master output. No sound is opened when starting with --no-audio.",
+     "Adjust all game sounds together. If you started without audio, restart "
+     "with audio enabled.",
      sound, &O::volume, 0, 1, .05},
     {"sound-doppler", "Doppler effect",
-     "Shift nearby moving vehicle sound pitch with relative speed.", sound,
-     &O::sound_doppler, 0, 1, 1},
+     "Change the pitch of passing sounds as their source approaches or moves "
+     "away.",
+     sound, &O::sound_doppler, 0, 1, 1},
     {"traffic-audio", "Vehicle sounds",
      "Include nearby road vehicles, buses and trains in the sound mix.", sound,
      &O::traffic_audio, 0, 1, 1},
@@ -65,55 +73,67 @@ constexpr Preference fields[] = {
      "Include scripted map emitters such as birds, crossings and public "
      "places.",
      sound, &O::scenery_audio, 0, 1, 1},
-    {"ai-script-interval", "Vehicle script rate",
-     "Update rate for distant vehicle audio scripts.", sound,
-     &O::ai_script_interval, 1, 5, 1},
-    {"ai-script-near", "Vehicle script near range",
-     "Run nearby vehicle audio at 50 Hz within this range.", sound,
-     &O::ai_script_near, 0, 65, 5},
-    {"scenery-script-interval", "Scenery script rate",
-     "Update rate for distant scenery audio scripts.", sound,
-     &O::scenery_script_interval, 1, 5, 1},
-    {"scenery-script-near", "Scenery script near range",
-     "Run nearby scenery audio at 50 Hz within this range.", sound,
-     &O::scenery_script_near, 0, 360, 5},
+    {"ai-script-interval", "Vehicle update rate",
+     "Update distant vehicle sounds less often to save CPU time. Lower rates "
+     "can make changes sound abrupt.",
+     sound, &O::ai_script_interval, 1, 5, 1},
+    {"ai-script-near", "Full-rate vehicle range",
+     "Keep vehicle sounds within this distance at 50 Hz. Off uses the selected "
+     "update rate everywhere.",
+     sound, &O::ai_script_near, 0, 65, 5},
+    {"scenery-script-interval", "Scenery update rate",
+     "Choose how often distant scenery sounds update. A lower rate saves CPU "
+     "time.",
+     sound, &O::scenery_script_interval, 1, 5, 1},
+    {"scenery-script-near", "Full-rate scenery range",
+     "Keep nearby scenery sounds at 50 Hz. Off uses the selected update rate "
+     "everywhere.",
+     sound, &O::scenery_script_near, 0, 360, 5},
     {"range", "View distance",
-     "Distance for streaming terrain and scenery. Larger values use more "
-     "memory.",
+     "Load terrain and scenery farther ahead. Longer distances increase memory "
+     "use and loading time.",
      simulation, &O::range, 80, 1200, 50},
     {"min-object-size", "Minimum object size",
-     "Fade small objects before culling at their diameter-to-distance ratio.",
+     "Fade and hide objects that look small from your viewpoint. Zero keeps "
+     "all sizes visible.",
      display, &O::min_object_size, 0, .2f, .002},
     {"min-mirror-object-size", "Minimum mirror object size",
-     "Fade and cull small reflected objects independently of the main view.",
+     "Fade small objects sooner in reflections. Zero disables this size "
+     "filter.",
      display, &O::min_mirror_object_size, 0, .2f, .002},
     {"max-complexity", "Scenery complexity",
-     "Show authored scenery up to this level. Level 5 shows everything.",
+     "Lower levels hide optional scenery placed by the map author. All shows "
+     "every level.",
      display, &O::max_complexity, 0, 5, 1},
-    {"mirror-min-pixels", "Mirror pixel culling",
-     "Fade towards this reflected pixel diameter, then omit smaller objects.",
+    {"mirror-min-pixels", "Mirror pixel threshold",
+     "Fade objects smaller than this many pixels in mirrors. Zero disables the "
+     "pixel filter.",
      display, &O::mirror_min_pixels, 0, 8, 1},
     {"mirror-range", "Mirror distance",
-     "Limit how far you can see in mirrors. Shorter distances reduce rendering "
-     "work.",
+     "Limit how far mirrors can see. Full distance uses the main view "
+     "distance.",
      display, &O::mirror_range, 0, 1500, 50},
     {"cars", "Road traffic",
-     "Target number of moving cars near the player. Requires suitable lanes.",
+     "Set the target number of moving road vehicles. More traffic increases "
+     "simulation work.",
      simulation, &O::cars, 0, 500, 5},
     {"walkers", "Pedestrians",
      "Target number of walkers on the map. Cabin passengers are separate.",
      simulation, &O::walkers, 0, 500, 5},
     {"buses", "Scheduled buses",
-     "Upper limit for road services selected from the active timetable.",
+     "Limit the number of scheduled buses running nearby. Available services "
+     "depend on the timetable.",
      simulation, &O::buses, 0, 100, 2},
     {"traffic-interval", "Traffic update interval",
-     "Choose 50 Hz or 25 Hz with motion interpolation.", simulation,
-     &O::traffic_interval, 1, 2, 1},
+     "At 25 Hz, cars update less often and their motion is smoothed between "
+     "updates. 50 Hz uses more CPU time.",
+     simulation, &O::traffic_interval, 1, 2, 1},
     {"traffic-model", "Car following",
      "Adaptive cars vary their spacing, braking and reaction time.", simulation,
      &O::adaptive_traffic, 0, 1, 1},
     {"seamless-traffic", "Seamless car spawning",
-     "Replenish cars far from the player with cruising speed and safe gaps.",
+     "Introduce new cars away from your bus at cruising speed with space to "
+     "merge.",
      simulation, &O::seamless_traffic, 0, 1, 1},
     {"trains", "Train formations",
      "Maximum number of active scheduled formations, including freight.",
@@ -121,28 +141,28 @@ constexpr Preference fields[] = {
     {"parking", "Parked cars",
      "Share of eligible parking positions that should have a vehicle.",
      simulation, &O::parking, 0, 1, .05},
-    {"collisions", "Solid contacts",
-     "Manual driving sweeps against eligible scenery and traffic. AUTO "
-     "bypasses "
-     "body contacts. Road surfaces stay active.",
+    {"collisions", "Collisions",
+     "Detect impacts with traffic and solid scenery during manual driving. "
+     "AUTO can still pass through obstacles.",
      simulation, &O::collisions, 0, 1, 1},
     {"ticket-mode", "Ticket selling",
-     "Easy returns change for you. Advanced requires change. AUTO handles "
-     "both.",
+     "Easy gives change automatically. Advanced asks you to count it out. AUTO "
+     "handles both.",
      simulation, &O::ticket_mode, 0, 2, 1},
     {"map-demand", "Demand by time",
-     "Use this map's passenger density curve when evaluating arrivals.",
+     "Vary passenger arrivals by time of day using the map's demand curve.",
      simulation, &O::map_demand, 0, 1, 1},
     {"passenger-factor", "Passenger demand",
      "Percentage of normal demand at stations. The bus capacity stays the "
      "same.",
      simulation, &O::passenger_factor, 0, 500, 10},
     {"wear", "Vehicle lifetime",
-     "Controls the wear factor passed to the vehicle's own scripts.",
+     "Scale the vehicle lifetime used by its scripts. The effect depends on "
+     "the bus.",
      simulation, &O::wear_lifespan, 0, 4, 1},
     {"auto-start-bus", "Start new buses",
-     "Prepare the engine and driver light for a new journey.", simulation,
-     &O::auto_start_bus, 0, 1, 1},
+     "Start a new journey with the engine running and the driver light on.",
+     simulation, &O::auto_start_bus, 0, 1, 1},
     {"auto-indicators", "Indicator cancellation",
      "Cancel after a turn and steering return. Applies to the next journey.",
      simulation, &O::auto_indicators, 0, 1, 1},
@@ -176,171 +196,207 @@ constexpr Preference fields[] = {
      "Match marked junctions to the height of connecting roads. Next journey.",
      simulation, &O::junction_grades, 0, 1, 1},
     {"auto-clearance", "AUTO clearance",
-     "Let rigid buses steer around tight corners near fixed obstacles. Next "
-     "journey.",
+     "Help AUTO steer rigid buses around fixed obstacles on tight corners.",
      simulation, &O::auto_clearance, 0, 1, 1},
     {"remote-buses", "Show online buses in 3D",
      "Turn off to keep only the minimap markers.", display, &O::remote_buses, 0,
      1, 1},
     {"minimap-3d", "Perspective minimap",
-     "Show the road ahead towards the horizon.", display, &O::minimap_3d, 0, 1,
-     1},
+     "Tilt the map towards the horizon to see more road ahead. Turn off for a "
+     "top-down view.",
+     display, &O::minimap_3d, 0, 1, 1},
     {"minimap-buildings", "Minimap buildings",
-     "Show simplified blocks for classified buildings in perspective mode.",
+     "Show simplified buildings on the perspective map to help you recognise "
+     "junctions.",
      display, &O::minimap_buildings, 0, 1, 1},
     {"baked-minimap", "Top-down roads",
-     "Cache roads in a rotating map tile. Edges may look softer. Routes and "
-     "stops stay live.",
+     "Reuse a cached road image on the top-down map. Edges may look softer. "
+     "Vehicles and routes still update live.",
      display, &O::baked_minimap, 0, 1, 1},
     {"batch-opaque-scenery", "Scenery renderer",
-     "Batch opaque geometry. Overlapping equal-depth surfaces may change.",
+     "Group scenery draws to reduce CPU work. Overlapping surfaces at the same "
+     "depth may look different.",
      display, &O::batch_opaque_scenery, 0, 1, 1},
     {"persistent-commands", "Persistent draws",
-     "Reuse identical Vulkan argument ranges between frames.", display,
-     &O::persistent_commands, 0, 1, 1},
+     "Reuse unchanged Vulkan draw commands to reduce CPU work between frames.",
+     display, &O::persistent_commands, 0, 1, 1},
     {"spatial-culling", "Map hierarchy",
-     "Reject groups of static objects outside the main view.", display,
-     &O::spatial_culling, 0, 1, 1},
+     "Skip groups of scenery outside the camera view. The benefit depends on "
+     "the map and shadows.",
+     display, &O::spatial_culling, 0, 1, 1},
     {"ordered-instances", "Ordered instances",
-     "Instance adjacent opaque road and scenery parts in source order.",
+     "Draw matching road and scenery pieces together while keeping their "
+     "original order.",
      display, &O::ordered_instances, 0, 1, 1},
     {"mirror-hierarchy", "Mirror hierarchy",
-     "Share the map hierarchy across independent mirror views.", display,
-     &O::mirror_hierarchy, 0, 1, 1},
+     "Check scenery in groups for each mirror so the renderer can skip areas "
+     "outside its view.",
+     display, &O::mirror_hierarchy, 0, 1, 1},
     {"gpu-commands", "GPU draw assembly",
-     "Generate indexed draws with Vulkan compute on supported hardware.",
+     "Build draw commands on supported Vulkan GPUs. This can help when the CPU "
+     "limits frame rate.",
      display, &O::gpu_commands, 0, 1, 1},
     {"tile-lookahead", "Extended streaming",
-     "Prepare tiles 192 m ahead and refresh lighting near changed tiles.",
+     "Prepare scenery up to 192 m ahead instead of 96 m. This can reduce "
+     "loading pauses at higher speeds.",
      display, &O::tile_lookahead, 0, 1, 1},
     {"terrain-cache", "Terrain cache",
-     "Cache compiled ground vertices on disk for future tile loads.", display,
-     &O::terrain_cache, 0, 1, 1},
+     "Save prepared terrain to disk for future journeys. This uses extra "
+     "storage and skips map editor projects.",
+     display, &O::terrain_cache, 0, 1, 1},
     {"traffic-bounds", "Traffic bounds",
-     "Tighten scheduled vehicle searches while retaining exact contact tests.",
+     "Check fewer nearby cars when testing scheduled bus movements. The final "
+     "contact checks stay the same.",
      display, &O::traffic_bounds, 0, 1, 1},
     {"static-occlusion", "Scenery occlusion",
-     "Use nearby solid walls to skip hidden scenery. Performance varies by "
-     "map.",
+     "Skip scenery behind solid walls. Turn this off if objects disappear "
+     "through gaps or windows.",
      display, &O::static_occlusion, 0, 1, 1},
     {"anisotropy", "Anisotropic filtering",
-     "Maximum texture anisotropy, limited by the GPU. 1 uses trilinear "
-     "filtering.",
+     "Keep road markings and other textures sharp when viewed at a shallow "
+     "angle.",
      display, &O::anisotropy, 1, 16, 1},
     {"scenery-lod", "Scenery level of detail",
-     "Simplify eligible distant rigid scenery with meshoptimizer. Vanilla "
-     "preserves authored geometry. Requires optional meshoptimizer support.",
+     "Simplify distant scenery to reduce geometry. Stronger levels can change "
+     "silhouettes. Requires meshoptimizer.",
      display, &O::scenery_lod, 0, 3, 1},
     {"render-scale", "World render scale",
-     "Scale world resolution. Above 100% provides supersampling; UI stays "
-     "native.",
+     "Below 100% renders fewer pixels for more speed. Above 100% sharpens the "
+     "world. Menus stay at native resolution.",
      display, &O::render_scale, 50, 200, 10},
     {"panini", "Panini projection",
-     "Compress wide-angle edge stretching. Preserves horizontal field of view. "
-     "Vanilla at 0%.",
+     "Reduce stretching near the edges of wide views. Stronger correction can "
+     "crop the top and bottom.",
      display, &O::panini, 0, 1, .1},
     {"panini-squeeze", "Panini vertical squeeze",
-     "Reduce vertical cropping of the dashboard and curved horizontal lines. "
-     "100% retains original vertical framing.",
+     "Preserve more of the vertical view when Panini projection is active. "
+     "Higher values can bend horizontal lines.",
      display, &O::panini_squeeze, 0, 1, .1},
-    {"supersampling", "Anti-aliasing",
-     "Render with twice the selected world resolution (up to 200%) and resolve "
-     "to native pixels.",
+    {"supersampling", "Supersampling",
+     "Double the selected render scale up to 200% to smooth edges. This can "
+     "greatly increase GPU load.",
      display, &O::supersampling, 0, 1, 1},
     {"edge-aa", "Spatial edge smoothing",
-     "Apply a screen-space edge filter to the world before composing native "
-     "UI.",
+     "Soften jagged edges in the world image without changing menu text.",
      display, &O::edge_aa, 0, 1, 1},
     {"temporal-upscaler", "Temporal upscaler",
-     "Optional Vulkan SDKs; quality follows render scale. Falls back when "
-     "unavailable.",
+     "Reconstruct detail from earlier frames. Choose a supported GPU "
+     "technology and lower the render scale for speed.",
      display, &O::temporal_upscaler, 0, 3, 1},
     {"frame-generation", "Frame generation",
-     "Optional vendor frame interpolation with native UI composition; requires "
-     "supported SDK and device.",
+     "Insert extra frames on supported GPUs for smoother motion. This does not "
+     "increase the simulation rate.",
      display, &O::frame_generation, 0, 2, 1},
     {"motion-vectors", "Motion vector debug",
-     "Visualize previous-frame pixel displacement and invalid history.",
+     "Show how pixels move between frames to diagnose ghosting. Turn off for "
+     "normal driving.",
      display, &O::motion_vectors, 0, 1, 1},
     {"fsr1", "Spatial upscaler",
-     "AMD FSR 1 (EASU + RCAS) for effective world scales below 100%. Replaces "
-     "linear resolve and edge smoothing.",
+     "Sharpen the world below 100% render scale using AMD FSR 1. This replaces "
+     "linear scaling and edge smoothing.",
      display, &O::fsr1, 0, 1, 1},
     {"cascades", "Cascaded shadows",
-     "Two nested directional shadow maps with a blended transition.", display,
-     &O::cascades, 0, 1, 1},
-    {"cascade-extent", "Near cascade radius (m)",
-     "Smaller radii increase nearby shadow detail.", display,
-     &O::cascade_extent, 8, 48, 2},
-    {"smaa", "SMAA 1x", "Reference subpixel morphological antialiasing.",
+     "Use a second shadow map to sharpen nearby shadows. Requires shadows and "
+     "adds GPU work.",
+     display, &O::cascades, 0, 1, 1},
+    {"cascade-extent", "Near cascade radius",
+     "Choose the area covered by the near shadow map. A smaller area gives "
+     "sharper shadows close to the bus.",
+     display, &O::cascade_extent, 8, 48, 2},
+    {"smaa", "SMAA 1x",
+     "Smooth jagged outlines by detecting edge patterns in the current frame.",
      display, &O::smaa, 0, 1, 1},
     {"smaa-threshold", "SMAA edge threshold",
-     "Lower values detect weaker edges.", display, &O::smaa_threshold, .05, .25,
-     .025},
+     "Lower values detect more edges for SMAA, including fine texture details.",
+     display, &O::smaa_threshold, .05, .25, .025},
     {"smaa-steps", "SMAA search steps",
-     "Maximum horizontal and vertical pattern search steps.", display,
-     &O::smaa_steps, 4, 32, 4},
+     "Allow SMAA to follow longer edges. More steps can smooth long diagonals "
+     "at higher GPU cost.",
+     display, &O::smaa_steps, 4, 32, 4},
     {"taa", "Temporal AA history",
-     "Jittered world samples with motion reprojection. Zero disables.", display,
-     &O::taa, 0, .95, .05},
+     "Blend earlier frames to reduce shimmer in motion. Stronger blending can "
+     "leave trails behind moving objects.",
+     display, &O::taa, 0, .95, .05},
     {"ao", "Ambient occlusion",
-     "Screen-space contact occlusion. Zero disables.", display, &O::ao, 0, 1,
-     .05},
-    {"ao-radius", "AO radius (m)", "Occlusion sampling radius in metres.",
+     "Darken corners and gaps where nearby surfaces block light. Only visible "
+     "geometry contributes.",
+     display, &O::ao, 0, 1, .05},
+    {"ao-radius", "Shadow radius",
+     "Set how far ambient occlusion looks for surfaces that shade each other.",
      display, &O::ao_radius, .25, 5, .25},
     {"screen-wetness", "Screen-space wetness",
-     "Ray-marched reflections on wet ground. Zero disables.", display,
-     &O::screen_wetness, 0, 1, .05},
-    {"reflection-range", "Reflection range (m)",
-     "Maximum screen-space ray length.", display, &O::reflection_range, 4, 40,
-     2},
-    {"gi", "Screen-space GI",
-     "Dynamic nearby diffuse colour bounce. Zero disables.", display, &O::gi, 0,
-     1, .05},
-    {"gi-radius", "GI radius (m)", "Diffuse bounce sampling radius in metres.",
+     "Reflect visible scenery on wet ground. Objects outside the screen cannot "
+     "appear in these reflections.",
+     display, &O::screen_wetness, 0, 1, .05},
+    {"reflection-range", "Reflection range",
+     "Trace wet reflections farther across the scene. Longer searches can cost "
+     "more GPU time.",
+     display, &O::reflection_range, 4, 40, 2},
+    {"gi", "Indirect light strength",
+     "Bounce colour between nearby visible surfaces to simulate indirect "
+     "light.",
+     display, &O::gi, 0, 1, .05},
+    {"gi-radius", "Light bounce radius",
+     "Choose how far nearby surfaces can spread indirect light and colour.",
      display, &O::gi_radius, .5, 8, .5},
     {"auto-exposure", "Auto exposure",
-     "Adapt to metered scene luminance. Zero disables.", display,
-     &O::auto_exposure, 0, 1, .05},
-    {"exposure-speed", "Exposure speed", "Adaptation rate per second.", display,
-     &O::exposure_speed, .25, 4, .25},
+     "Adjust brightness as you drive between light and dark areas, such as "
+     "entering a tunnel.",
+     display, &O::auto_exposure, 0, 1, .05},
+    {"exposure-speed", "Exposure speed",
+     "Higher values adapt faster to changing light when automatic exposure is "
+     "enabled.",
+     display, &O::exposure_speed, .25, 4, .25},
     {"hdr", "HDR tone mapping",
-     "Floating-point world colour and filmic SDR output. Spatial resolve.",
+     "Compress bright highlights and dark shadows into the display range. "
+     "Output stays SDR.",
      display, &O::hdr, 0, 1, 1},
-    {"exposure", "HDR exposure (EV)", "Manual exposure compensation in stops.",
+    {"exposure", "HDR exposure",
+     "Brighten or darken the scene with HDR tone mapping enabled. One extra "
+     "stop doubles exposure.",
      display, &O::exposure, -4, 4, .25},
-    {"bloom", "Bloom strength", "Highlight diffusion. Zero disables bloom.",
-     display, &O::bloom, 0, 1, .05},
-    {"bloom-threshold", "Bloom threshold", "Linear highlight threshold.",
-     display, &O::bloom_threshold, 0, 4, .1},
-    {"bloom-radius", "Bloom radius (px)", "Radius in world render pixels.",
-     display, &O::bloom_radius, 1, 16, 1},
+    {"bloom", "Bloom strength",
+     "Add a soft glow around headlights and bright surfaces.", display,
+     &O::bloom, 0, 1, .05},
+    {"bloom-threshold", "Bloom threshold",
+     "Raise the threshold to restrict bloom to brighter highlights.", display,
+     &O::bloom_threshold, 0, 4, .1},
+    {"bloom-radius", "Bloom radius",
+     "Increase the distance that glow spreads around bright areas.", display,
+     &O::bloom_radius, 1, 16, 1},
     {"surface-wetness", "Surface wetness",
-     "Weather-driven ground darkening and water sheen. Zero disables.", display,
-     &O::wetness, 0, 1, .05},
+     "Darken wet ground and add a sheen when the weather makes roads wet.",
+     display, &O::wetness, 0, 1, .05},
     {"scattering", "Atmospheric scattering",
-     "Directional molecular and aerosol light scattering. Zero disables.",
+     "Simulate sunlight scattered by the atmosphere to change sky colour and "
+     "distant haze.",
      display, &O::scattering, 0, 1, .05},
     {"height-fog", "Height fog",
-     "Density of analytically integrated ground fog. Zero disables.", display,
-     &O::height_fog, 0, 1, .05},
-    {"fog-height", "Fog height (m)", "Vertical density scale in metres.",
+     "Add low-lying fog that fades distant scenery. Higher values make the fog "
+     "denser.",
+     display, &O::height_fog, 0, 1, .05},
+    {"fog-height", "Fog height",
+     "Control how far fog extends upwards. Lower values concentrate fog near "
+     "the ground.",
      display, &O::fog_height, 5, 100, 5},
     {"snow-effect", "Enhanced snowfall",
-     "Variable flake size and turbulence. Zero disables.", display,
-     &O::snow_effect, 0, 1, .05},
-    {"snow-size", "Snowflake size", "Size multiplier for enhanced snowfall.",
-     display, &O::snow_size, .5, 2, .1},
+     "Vary the size and movement of falling flakes during snowy weather.",
+     display, &O::snow_effect, 0, 1, .05},
+    {"snow-size", "Snowflake size",
+     "Adjust the size of flakes when enhanced snowfall is active.", display,
+     &O::snow_size, .5, 2, .1},
     {"route-markers", "Route help arrows",
      "Display the map's authored route guidance arrows.", display,
      &O::route_markers, 0, 1, 1},
-    {"speed-units", "Speed units", "Auto uses authored spline speed limits.",
+    {"speed-units", "Speed units",
+     "Auto follows the map's speed limit units. Choose mph or km/h to override "
+     "it.",
      display, &O::speed_units, 0, 2, 1},
     {"free-camera-speed", "Free camera speed",
      "Travel speed in metres per second. Hold Shift to fly faster.", display,
      &O::free_camera_speed, 1, 50, 1},
     {"camera-transition", "Interior camera transition",
-     "Smoothly move between cab and passenger viewpoints. Vanilla snaps "
+     "Set how long it takes to move between interior cameras. Zero switches "
      "instantly.",
      display, &O::camera_transition_ms, 0, 1000, 100},
     {"driving-aids", "Driving overlay", "Show the driving overlay on startup.",
@@ -349,17 +405,17 @@ constexpr Preference fields[] = {
      "Move overlay elements away from visible cab mirrors.", display,
      &O::hud_avoid_mirrors, 0, 1, 1},
     {"hud-padding-x", "Horizontal padding",
-     "Inset left and right anchors in screen pixels.", display,
-     &O::hud_padding_x, 0, 4096, 16},
+     "Move overlay items in from the left and right edges of the window.",
+     display, &O::hud_padding_x, 0, 4096, 16},
     {"hud-padding-y", "Vertical padding",
-     "Inset top and bottom anchors in screen pixels.", display,
-     &O::hud_padding_y, 0, 2160, 8},
+     "Move overlay items in from the top and bottom edges of the window.",
+     display, &O::hud_padding_y, 0, 2160, 8},
     {"ui-scale", "Interface scale",
      "Adjust menu and HUD size within the available screen area.", display,
      &O::ui_scale, 75, 150, 5},
     {"player-driver", "Show player driver",
-     "Show the driver of your bus outside the cab.", display,
-     &O::player_driver, 0, 1, 1},
+     "Show the driver of your bus outside the cab.", display, &O::player_driver,
+     0, 1, 1},
 };
 const Preference &field(std::string_view name) {
   for (const auto &f : fields)
@@ -469,27 +525,26 @@ std::string Preference::display(const Options &o) const {
   if (name == "camera-transition")
     return o.camera_transition_ms
                ? std::to_string(o.camera_transition_ms) + " ms"
-               : "Vanilla";
+               : "Instant";
   if (name == "panini")
-    return o.panini == 0 ? "Vanilla"
+    return o.panini == 0 ? "Off"
                          : std::to_string(std::lround(o.panini * 100)) + " %";
   if (name == "panini-squeeze")
     return std::to_string(std::lround(o.panini_squeeze * 100)) + " %";
   if (name == "supersampling")
-    return o.supersampling ? "2x SSAA" : "Vanilla";
+    return o.supersampling ? "2x SSAA" : "Off";
   if (name == "frame-generation") {
     constexpr std::array names{"Off", "AMD FSR 3", "NVIDIA DLSS"};
     return names.at(static_cast<std::size_t>(o.frame_generation));
   }
   if (name == "temporal-upscaler") {
-    constexpr std::array names{"Vanilla", "NVIDIA DLSS", "AMD FSR 3",
-                               "Intel XeSS"};
+    constexpr std::array names{"Off", "NVIDIA DLSS", "AMD FSR 3", "Intel XeSS"};
     return names.at(static_cast<std::size_t>(o.temporal_upscaler));
   }
   if (name == "fsr1")
-    return o.fsr1 ? "AMD FSR 1" : "Linear / Vanilla";
+    return o.fsr1 ? "AMD FSR 1" : "Linear";
   if (name == "baked-minimap")
-    return o.baked_minimap ? "Baked" : "Vanilla";
+    return o.baked_minimap ? "Baked" : "Live";
   if (name == "static-occlusion")
     return o.static_occlusion ? "Opaque walls" : "Vanilla";
   if (name == "batch-opaque-scenery")
@@ -585,6 +640,8 @@ std::string Preference::display(const Options &o) const {
       out << "/s";
     return out.str();
   }
+  if (name == "hud-padding-x" || name == "hud-padding-y")
+    return std::to_string(std::lround(get(o))) + " px";
   const auto suffix = name == "range"                               ? " m"
                       : (name == "max-fps" || name == "mirror-fps") ? " fps"
                       : name == "mirror-size"                       ? " px"

@@ -1301,6 +1301,19 @@ bool hud_editor_event(SettingsPanel &panel, const MenuContext &context,
     return false;
   }
   if (!panel.editor()) {
+    if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
+        (e.type == SDL_EVENT_MOUSE_BUTTON_UP &&
+         e.button.button == SDL_BUTTON_LEFT))
+      panel.release();
+    if (e.type == SDL_EVENT_MOUSE_MOTION) {
+      if (!(e.motion.state & SDL_BUTTON_LMASK))
+        panel.release();
+      int w = 0, h = 0;
+      const float scale = SDL_GetWindowPixelDensity(window);
+      if (SDL_GetWindowSizeInPixels(window, &w, &h) && w > 0 && h > 0)
+        panel.motion(e.motion.x * scale, e.motion.y * scale, w, h);
+      return true;
+    }
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_E &&
         !e.key.repeat)
       panel.action(context, Key::EditOverlay);
