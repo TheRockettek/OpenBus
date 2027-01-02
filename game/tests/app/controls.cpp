@@ -211,6 +211,15 @@ struct Tester:Rig {
         paths.pop_back();
         ++sim.landscape.revision;
         check(roads!=draw().images.at(":map/roads"),"published roads invalidate cached tile");
+        const auto light_tile=draw().images.at(":map/roads");
+        sim.options.map_theme=2;
+        const auto oled=draw();
+        check(oled.images.at(":map/roads")!=light_tile && std::ranges::any_of(oled.ui.items,[](const auto& item){
+            return item.kind==render::Overlay::Kind::Box && item.x>880 && item.y>450 &&
+                   item.w>150 && item.h>100 && item.color==render::rgb(0);
+        }),
+              "OLED invalidates the baked roads and uses black ground");
+        sim.options.map_theme=0;
         sim.options.minimap_3d=true;
         check(filled_arrow(draw()),"perspective bus nose uses a solid white triangle");
         sim.options.minimap_buildings=true;

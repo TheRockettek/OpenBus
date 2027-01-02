@@ -118,6 +118,7 @@ struct Options {
     unsigned tyre_response=0, suspension_response=0, passenger_balance=0;
     bool junction_grades=false, auto_clearance=false;
     bool auto_start_bus=false, minimap_3d=false, minimap_buildings=false, baked_minimap=false;
+    int map_theme=0;
     int speed_units=0; // 0 auto, 1 mph, 2 km/h
     bool auto_metar=false, auto_lights=false, auto_indicators=false, auto_heating=false, auto_interior_lights=false, auto_doors=false;
     fs::path project_file;

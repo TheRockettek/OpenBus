@@ -399,6 +399,10 @@ endif()
 
 add_subdirectory(native/timetable)
 add_subdirectory(native/editor)
+if(OPENBUS_BUILD_DESKTOP)
+    add_dependencies(omsi-native omsi-editor)
+    target_compile_definitions(omsi_desktop PRIVATE OPENBUS_EDITOR_NAME="$<TARGET_FILE_NAME:omsi-editor>")
+endif()
 target_link_libraries(omsi_session PUBLIC omsi_project omsi_timetable)
 
 if(BUILD_TESTING)

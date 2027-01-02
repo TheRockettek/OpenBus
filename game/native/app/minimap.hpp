@@ -38,6 +38,7 @@ class Minimap {
   std::vector<Stretch> stretches;
   std::vector<Segment> projected;
   std::optional<std::size_t> revision, line_revision;
+  int theme_index = 0;
   struct Tile;
   std::shared_ptr<Tile> tile, next_tile;
   void prepare(const Session &);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include "options.hpp"
 #include "start_screen.hpp"
 #include "assets/assets.hpp"
@@ -24,7 +25,9 @@ public:
     void digit(int value);
     void change(int offset);
     void vehicle(int offset);
-    void draw(render::Frame&) const;
+    using Clock = std::chrono::steady_clock;
+    void draw(render::Frame&, Clock::time_point now = Clock::now()) const;
+    bool preview_animating() const;
     bool click(float x,float y,int width,int height);
     std::optional<Options> accept();
     void error(std::string message);
@@ -38,6 +41,7 @@ public:
     bool audit_pending() const;
     bool preview_pending() const;
     StartScreen::Action requested();
+    const std::string& selected_map() const;
     void driver(const Options&);
     void preferences(const Options&);
 };

@@ -207,6 +207,7 @@ Options Options::parse(std::span<const std::string_view> args) {
         "--panini",
         "--panini-squeeze",
         "--ui-scale",
+        "--map-theme",
         "--speed-units",
         "--camera-transition",
         "--free-camera-speed",
@@ -680,7 +681,12 @@ Options Options::parse(std::span<const std::string_view> args) {
       o.auto_lights = k == "--auto-lights";
     else if (k == "--auto-interior-lights" || k == "--no-auto-interior-lights")
       o.auto_interior_lights = k == "--auto-interior-lights";
-    else if (k == "--speed-units") {
+    else if (k == "--map-theme") {
+      const auto theme = key(next());
+      if (theme != "light" && theme != "dark" && theme != "oled" && theme != "ui")
+        throw std::invalid_argument("map theme must be light, dark, oled or ui");
+      o.map_theme = theme == "light" ? 0 : theme == "dark" ? 1 : theme == "oled" ? 2 : 3;
+    } else if (k == "--speed-units") {
       const auto unit = key(next());
       if (unit != "auto" && unit != "mph" && unit != "km/h" && unit != "kmh")
         throw std::invalid_argument("speed units must be auto, mph or km/h");
@@ -1799,6 +1805,7 @@ Presentation
   --auto-metar                Fetch nearest NOAA weather on new journeys (off)
   --auto-lights               Automatic dipped and full beams (default off)
   --auto-interior-lights      Switch passenger lighting at dusk and dawn
+  --map-theme light|dark|oled|ui  Driving and service maps (default light)
   --speed-units auto|mph|km/h  Speed display units (default auto)
   --auto-doors                Serve scheduled stops with automatic doors
   --no-driving-aids          Hide the default driving overlay (toggle with F8)

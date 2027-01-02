@@ -13,7 +13,7 @@ namespace openbus::app {
 // including letterboxing, before a session exists.
 class StartScreen {
 public:
-    enum class Action {None,Open,Service,Scenarios,Conditions,Lessons,Drivers,NewDriver,Settings,Quit};
+    enum class Action {None,Open,Service,Scenarios,Conditions,Lessons,Drivers,NewDriver,Settings,MapEditor,Quit};
     enum class Mode {Last,Service,Situation};
     explicit StartScreen(const Content&,const std::vector<std::string>&,std::size_t,const Options&);
     void select(std::size_t);
@@ -37,7 +37,7 @@ public:
     bool audit_pending() const { return audit_job.valid(); }
     bool audit_open() const { return audit_visible; }
 private:
-    enum class Control {Start,Tutorials,Options,Quit,Map,Audit,Latest,Fresh,Saved,Situations,Driver,Personnel,Create,Date,UseDate,Count};
+    enum class Control {Start,Tutorials,Options,Quit,Map,Audit,MapEditor,Latest,Fresh,Saved,Situations,Driver,Personnel,Create,Date,UseDate,Count};
     enum class Drop {None,Map};
     struct File {
         fs::path path;

@@ -344,6 +344,8 @@ void startup_menu() {
     errors.draw(scrolled,options,error);
     check(std::ranges::any_of(scrolled.ui.items,[](const auto &i){return i.text=="Scroll target";}),
           "startup scroll measures error text");
+    fs::create_directories(w.root/"maps/Second Map");
+    std::ofstream(w.root/"maps/Second Map/global.cfg")<<"[name]\nSecond Map\n";
     Setup chooser(content,options,false);
     render::Frame frame;
     frame.width=1000;frame.height=768;
@@ -370,7 +372,22 @@ void startup_menu() {
         check(std::ranges::none_of(f.ui.items,[](const auto &item){return item.text=="Load a saved situation";}),
               "hide unavailable situations");
         locate(f,"Check map assets");
+        const auto [ex,ey]=locate(f,"Map editor");
+        check(chooser.click(ex,ey,width,height) && !chooser.accept() &&
+              chooser.requested()==StartScreen::Action::MapEditor &&
+              chooser.selected_map()=="Grundorf" && chooser.home(),
+              "map editor targets the selected map without starting a journey");
         locate(f,"Map preview unavailable");
+    }
+    {
+        Setup keyboard(content,options,false);
+        const auto [x,y]=locate(frame,"Grundorf");
+        keyboard.click(x,y,frame.width,frame.height);
+        keyboard.move(1);
+        keyboard.accept();
+        keyboard.tab(6);
+        check(!keyboard.accept() && keyboard.requested()==StartScreen::Action::MapEditor &&
+              keyboard.selected_map()=="Second Map","keyboard editor uses the updated selection");
     }
     {
         render::Frame audit_frame;
@@ -833,11 +850,13 @@ void setting_profiles() {
     for(auto field:{&Options::auto_metar,&Options::auto_lights,&Options::auto_indicators,&Options::auto_heating,&Options::auto_interior_lights,&Options::auto_doors,&Options::auto_clearance})
         check(!(Options{}.*field) && enabled_assists.values.*field && !(disabled_assists.*field),
               "independent default-off assists and CLI precedence");
-    auto imperial=Options::parse(std::to_array<std::string_view>({"--speed-units","mph"}));
+    auto imperial=Options::parse(std::to_array<std::string_view>({"--speed-units","mph","--map-theme","oled"}));
     Preferences::current(imperial).save(content,saved);
     const auto speed_profile=Preferences::read(saved);
-    auto metric=Options::parse(std::to_array<std::string_view>({"--speed-units","km/h"}));
+    auto metric=Options::parse(std::to_array<std::string_view>({"--speed-units","km/h","--map-theme","ui"}));
     speed_profile.apply(metric);
+    check(Options{}.map_theme==0 && speed_profile.values.map_theme==2 && metric.map_theme==3,
+          "map theme preference round trip and explicit override");
     check(Options{}.speed_units==0 && speed_profile.values.speed_units==1 && metric.speed_units==2,
           "speed unit preference round trip and explicit override");
     auto smooth=Options::parse(std::to_array<std::string_view>({"--camera-transition","400","--free-camera-speed","16","--no-player-driver"}));
@@ -2479,8 +2498,13 @@ void automatic_contacts() {
         const auto adjusted=chooser.accept();
         check(adjusted && adjusted->time==std::fmod(setup_options.time+8*900.f,86400.f),
               "keyboard paging and wheel choose a time without changing tabs");
-        const auto tile=[](const render::Frame& f) {
-            return std::ranges::find(f.ui.items,fs::path(":menu/route-map"),&render::Overlay::Item::texture);
+        const auto water=[&] {
+            // Boundary strips are clipped, so measure a full interior strip.
+            const auto it=std::ranges::max_element(frame.ui.items,{},[](const auto& item){
+                return item.color==render::rgb(0x88cbe9)?item.h:0.f;
+            });
+            check(it!=frame.ui.items.end() && it->color==render::rgb(0x88cbe9),"projected water above terrain");
+            return *it;
         };
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
         do {
@@ -2489,46 +2513,51 @@ void automatic_contacts() {
             if (!chooser.preview_pending()) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         } while (std::chrono::steady_clock::now()<deadline);
-        const auto whole=tile(frame);
-        check(whole!=frame.ui.items.end() && whole->tile_uv[2]==1.f,"free drive fits baked map");
-        const auto bitmap=frame.images.at(":menu/route-map");
-        constexpr std::array<std::uint8_t,4> blue_water{115,184,219,255};
-        const auto middle=std::size_t(bitmap->height/2*bitmap->width+bitmap->width/2)*4;
-        check(std::equal(blue_water.begin(),blue_water.end(),bitmap->rgba.data()+middle),
-              "route preview includes water above terrain");
-        constexpr std::array<std::uint8_t,4> map_background{161,165,159,255};
-        check(std::equal(map_background.begin(),map_background.end(),bitmap->rgba.begin()) &&
+        const auto whole=water();
+        check(!frame.images.contains(":menu/route-map") && whole.w>390 && whole.w<395 &&
               std::ranges::find(frame.ui.items,std::string("N"),&render::Overlay::Item::text)==frame.ui.items.end(),
-              "map background matches tiles and omits the north indicator");
-        const auto x=whole->x+whole->w*.5f, y=whole->y+whole->h*.5f;
+              "free drive fits vector map without north indicator");
+        for(auto [theme,ground]:{std::pair{1,0x161d30u},{2,0u},{3,0x1b2026u},{0,0xe2e8ecu}}) {
+            setup_options.map_theme=theme;
+            chooser.preferences(setup_options);
+            redraw();
+            check(std::ranges::any_of(frame.ui.items,[&](const auto& item){
+                return item.w==440 && item.h==440 && item.color==render::rgb(ground);
+            }),"selector changes palette without loading another map");
+        }
+        const auto x=whole.x+10, y=static_cast<float>(frame.height)/2;
         chooser.zoom(2,x,y,frame.width,frame.height);
-        frame.ui.items.clear(); chooser.draw(frame);
-        const auto zoomed=tile(frame);
-        check(zoomed!=frame.ui.items.end() && zoomed->tile_uv[2]<1.f &&
-              frame.images.at(":menu/route-map")==bitmap,"wheel zoom reuses baked image");
-        const float u=zoomed->tile_uv[0];
+        redraw();
+        const auto zoomed=water();
+        check(zoomed.h>whole.h,"wheel zoom projects larger water strips");
         check(!chooser.click(x,y,frame.width,frame.height),"map click does not start journey");
-        chooser.hover(x+30,y,frame.width,frame.height);
+        chooser.hover(x-10,y,frame.width,frame.height);
         chooser.release_map();
-        frame.ui.items.clear(); chooser.draw(frame);
-        check(tile(frame)->tile_uv[0]<u,"map drag pans west");
+        redraw();
+        check(water().x<zoomed.x,"map drag pans east");
         const auto line=std::ranges::find(frame.ui.items,std::string("Line"),&render::Overlay::Item::text);
         check(line!=frame.ui.items.end(),"selectable timetable line");
-        const float zoom=tile(frame)->tile_uv[2];
+        const float zoom=water().h;
         chooser.click(line->x+300,line->y+5,frame.width,frame.height);
         frame.ui.items.clear(); chooser.draw(frame);
         const auto option=std::ranges::find(frame.ui.items,std::string("9"),&render::Overlay::Item::text);
-        check(option!=frame.ui.items.end() && tile(frame)->tile_uv[2]==zoom,
+        check(option!=frame.ui.items.end() && water().h==zoom,
               "line dropdown previews choices without committing a route");
         chooser.click(option->x+4,option->y+4,frame.width,frame.height);
-        frame.ui.items.clear(); chooser.draw(frame);
-        check(tile(frame)->tile_uv[2]<.5f && frame.images.at(":menu/route-map")==bitmap,
-              "selected route fits its stops and keeps road image");
+        const auto start=Setup::Clock::now();
+        frame.ui.items.clear(); chooser.draw(frame,start);
+        check(chooser.preview_animating() && water().h==zoom,"selection begins at the displayed zoom");
+        frame.ui.items.clear(); chooser.draw(frame,start+std::chrono::milliseconds(180));
+        check(chooser.preview_pending() && std::ranges::any_of(frame.ui.items,[](const auto& item){
+            return item.kind==render::Overlay::Kind::Line && item.color==render::rgb(0x356cf3,.5f);
+        }),"route fades in while moving");
+        frame.ui.items.clear(); chooser.draw(frame,start+std::chrono::milliseconds(400));
+        check(!chooser.preview_pending(),"selected route settles and stops requesting frames");
         check(std::ranges::find(frame.ui.items,std::string("START  West"),&render::Overlay::Item::text)!=frame.ui.items.end() &&
               std::ranges::find(frame.ui.items,std::string("END      East"),&render::Overlay::Item::text)!=frame.ui.items.end(),
               "route endpoints are labelled");
         check(std::ranges::any_of(frame.ui.items,[](const auto& item){
-            return item.kind==render::Overlay::Kind::Line && item.color==render::rgb(0x1665b5);
+            return item.kind==render::Overlay::Kind::Line && item.color==render::rgb(0x356cf3);
         }),"authored route guide is drawn");
         check(std::ranges::none_of(frame.ui.items,[](const auto& item){
             return item.text.find("a line entry already sets the time profile")!=std::string::npos;
@@ -2693,7 +2722,9 @@ void automatic_contacts() {
         chooser.move(-7);
         chooser.change(-1);
         frame.ui.items.clear(); chooser.draw(frame);
-        check(tile(frame)->tile_uv[2]==1.f,"deselecting route fits whole map again");
+        check(chooser.preview_animating(),"deselecting route starts transition");
+        frame.ui.items.clear(); chooser.draw(frame,Setup::Clock::now()+std::chrono::seconds(1));
+        check(water().w==whole.w,"deselecting route fits whole map again");
         // The next stand belongs to a separate tile while the complete
         // incoming spline is owned by the initial tile, as on BRT Berlin 626.
         write(preview_map/"global.cfg","[map]\n0\n0\nroad.map\n[map]\n0\n1\nstand.map\n[entrypoints]\n1\n"

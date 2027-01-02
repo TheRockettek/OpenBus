@@ -51,7 +51,7 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Compare repeated indirect draws with independent captures after changes to early texture permutations, night switches at the start or inside a run, batching and clipping. Verify cuts through retained opaque and transparent passes as moving groups cross static distance ties. Compare retained and fresh plans when a camera turns across a section boundary at a fixed origin. The platform fixture checks asymmetric L3 selection, fallback on constrained processors and normal scheduling outside a desktop session.
 
 - Exercise service dropdown selection, cancellation, wheel and keyboard paging. Verify local HOF stars and family ordering across map changes without changing the selected vehicle.
-- Exercise the journey setup map in the host fixture, including whole-map free drive, authored route overlay, nonzero line-entry time profiles, matching launch selection, #A1A59F base, exposed and buried water, dense and isolated trees, absent north indicator, endpoint labels, selection refitting, wheel zoom, drag and reuse of the baked image.
+- Exercise the journey setup map in the host fixture, including whole-map free drive, authored route overlay, nonzero line-entry time profiles, matching launch selection, live palette switching, exposed and buried water, dense and isolated trees, absent north indicator, endpoint labels, selection refitting, wheel zoom, drag, vector projection and timed route fades. Verify baked driving tiles refresh after theme changes.
 - Cover paused clock advances, an in-place overnight trip change, tour exhaustion and journal replay. Check that the service chooser drops preselected AI-only lines and hides AI or KI variants even with driver cameras. Verify AI-only and short route exclusions, exported departures, day masks, profile offsets and direction-specific HOF matches.
 - Verify a restarted preselected service uses its departure time while an explicitly selected standalone clock is preserved. Exercise manual closed-door departure from a directed stop with zero and positive demand, checking the next-stop cursor and completed call count independently. Bind a remote station whose owner tile is absent from the incoming path references and visible scenery.
 
@@ -135,6 +135,8 @@ Keep default CTest offline with synthetic fixtures. Verify resolved symbolic lin
 - Run native Linux and Windows presets. Include the Linux headless sanitizer preset in CI, with sanitizer errors treated as test failures. Skip only unavailable platform-specific fixtures and record the missing capability.
 
 ## Verification
+
+- Exercise the startup Map editor action by pointer at multiple sizes and by keyboard after changing maps in the host fixture.
 
 - Check first-use photo directory creation and reuse, camera mode exposure, shifted frusta, focus, collision, fractional wheel input, drag capture and release, scene zoom and view restoration. Exercise depth and velocity blur in both display paths. An optional third path on `controls-verify GAME TEMPORARY-SAVE CAMERA-PREVIEW.png` captures the installed camera panel and checks 1080p, 1440p and 4K readback plus preview restoration under a hidden desktop window. Check player driver detail at near and far distances, persistent visibility and the local camera override.
 

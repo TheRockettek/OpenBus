@@ -1,4 +1,5 @@
 #include "minimap.hpp"
+#include "map_theme.hpp"
 #include "canvas.hpp"
 #include "presentation.hpp"
 
@@ -9,10 +10,6 @@ namespace openbus::app {
 namespace {
 using render::rgb;
 constexpr auto ink = rgb(0x10202a), white = rgb(0xf5f8f3);
-constexpr std::array<unsigned, 4> colors{0xffffff, 0xfaf1d5, 0xf8d78d,
-                                         0xffb969};
-constexpr unsigned outline = 0xb3bec8, background = 0xe2e8ec;
-constexpr unsigned water_color = 0x88cbe9, park_color = 0xb9dcae;
 constexpr float tile_metres = 512;
 constexpr float tile_step = 128;
 constexpr int tile_size = 1024;
@@ -21,21 +18,6 @@ constexpr auto tile_name = ":map/roads";
 
 float road_width(std::size_t tier) {
   return 4.f + static_cast<float>(tier) * 1.2f;
-}
-
-std::size_t road_tier(const world::Path &p) {
-  float speed = 0;
-  for (const auto &rule : p.rules)
-    if (rule.type == "speedlimit" && rule.value > 0)
-      speed = rule.value;
-  // Width and spline context classify roads without an explicit limit.
-  return speed >= 80    ? 3
-         : speed >= 50  ? 2
-         : speed >= 30  ? 1
-         : speed > 0    ? 0
-         : p.width >= 5 ? 2
-         : p.spline     ? 1
-                        : 0;
 }
 
 using Pixel = std::array<std::uint8_t, 4>;
@@ -143,7 +125,7 @@ struct Minimap::Tile {
   std::future<std::shared_ptr<const Image>> pending;
 
   OPENBUS_TRACE_BOUNDARY static std::shared_ptr<const Image>
-  bake(std::span<const Stroke> lines) {
+  bake(std::span<const Stroke> lines, unsigned background) {
     auto bitmap = std::make_shared<Image>();
     bitmap->width = bitmap->height = tile_size;
     bitmap->rgba.resize(tile_size * tile_size * 4);
@@ -169,6 +151,7 @@ struct Minimap::Tile {
 
 std::shared_ptr<Minimap::Tile> Minimap::make_tile(Point3 center,
                                                   bool prepare_next) const {
+  const auto &palette = map_palettes[theme_index];
   auto result = std::make_shared<Tile>();
   result->center = center;
   result->revision = *revision;
@@ -180,13 +163,13 @@ std::shared_ptr<Minimap::Tile> Minimap::make_tile(Point3 center,
     const auto a = project(patch.lo), b = project(patch.hi);
     if (b.x > 0 && a.x < tile_size && a.z > 0 && b.z < tile_size)
       result->strokes.push_back(
-          {a, b, 0, pixel(patch.water ? water_color : park_color)});
+          {a, b, 0, pixel(patch.water ? palette.water : palette.park)});
   }
   for (std::size_t tier = 0; tier < roads.size(); ++tier)
     for (bool border : {true, false}) {
       const float width = road_width(tier) + (border ? 1.2f : 0);
       const float radius = width * pixels_per_metre / (2.f * .74f);
-      const auto color = pixel(border ? outline : colors[tier]);
+      const auto color = pixel(border ? palette.outline : palette.roads[tier]);
       for (const auto &path : roads[tier]) {
         if (path.outside(center, tile_metres * .5f + radius / pixels_per_metre))
           continue;
@@ -202,7 +185,7 @@ std::shared_ptr<Minimap::Tile> Minimap::make_tile(Point3 center,
     // The worker owns its stroke list, independent of the live landscape.
     try {
       result->pending =
-          std::async(std::launch::async, Tile::bake, result->strokes);
+          std::async(std::launch::async, Tile::bake, result->strokes, palette.ground);
     } catch (const std::system_error &) {
       // A host without spare workers can bake the tile on demand.
     }
@@ -229,7 +212,7 @@ void Minimap::select_tile(Point3 position) {
   if (tile->pending.valid())
     tile->image = tile->pending.get();
   if (!tile->image)
-    tile->image = Tile::bake(tile->strokes);
+    tile->image = Tile::bake(tile->strokes, map_palettes[theme_index].ground);
 
   // Prepare the adjacent tile while there are still 16 metres to the edge.
   const auto delta = position - center;
@@ -276,8 +259,14 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
   const float horizon = -.60f * n, player_y = .32f * n;
   constexpr float setback = 92, focal = 96, near_depth = 5,
                   near_plane = setback - near_depth;
-  constexpr auto ground = rgb(background);
-  c.box(0, 0, width, height, perspective ? rgb(0xb2d5ed) : ground, 12);
+  if (theme_index != sim.options.map_theme) {
+    theme_index = sim.options.map_theme;
+    tile.reset();
+    next_tile.reset();
+  }
+  const auto &palette = map_palettes[theme_index];
+  const auto ground = rgb(palette.ground);
+  c.box(0, 0, width, height, perspective ? rgb(palette.sky) : ground, 12);
   if (perspective) {
     c.box(0, n + horizon, width, n - horizon, ground, 12);
     c.box(0, n + horizon, width, 20, ground);
@@ -435,7 +424,7 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
       if (std::ranges::all_of(corners, [&](Point3 p) { return p.x < -rx; }) ||
           std::ranges::all_of(corners, [&](Point3 p) { return p.x > rx; }))
         continue;
-      paint(corners, rgb(patch.water ? water_color : park_color));
+      paint(corners, rgb(patch.water ? palette.water : palette.park));
     }
     for (std::size_t tier = 0; tier < roads.size(); ++tier) {
       projected.clear();
@@ -444,8 +433,8 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
           clip_path(std::span(points).subspan(path.first, path.count),
                     projected);
       // Preserve layer order. Each clipped segment is used for both strokes.
-      draw_segments(projected, rgb(outline), road_width(tier) + 1.2f);
-      draw_segments(projected, rgb(colors[tier]), road_width(tier));
+      draw_segments(projected, rgb(palette.outline), road_width(tier) + 1.2f);
+      draw_segments(projected, rgb(palette.roads[tier]), road_width(tier));
     }
   }
   if (perspective && sim.options.minimap_buildings) {
@@ -515,9 +504,9 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
           area += u.x * v.z - u.z * v.x;
         }
         if (area < 0)
-          fill_polygon(i == 4  ? rgb(0xc4c9ce)
-                       : i < 2 ? rgb(0x9daab4)
-                               : rgb(0xb0bbc4));
+          fill_polygon(i == 4  ? rgb(palette.roof)
+                       : i < 2 ? rgb(palette.shade)
+                               : rgb(palette.wall));
       }
   }
   projected.clear();
@@ -538,9 +527,9 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
     // Distant roads taper, but the route needs a legible core and casing.
     for (auto &segment : projected)
       segment.scale = std::max(.75f, segment.scale);
-    draw_segments(projected, white, 6.f);
+    draw_segments(projected, rgb(palette.halo), 6.f);
   }
-  draw_segments(projected, rgb(0x356cf3), 3.2f);
+  draw_segments(projected, rgb(palette.route), 3.2f);
   for (std::size_t i = 0; i < sim.route.stands.size(); ++i) {
     const auto &stop = sim.route.stands[i];
     if (!sim.route.active_stop(i) || sim.route.waypoint(i) || !stop.located ||
@@ -551,7 +540,7 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
     if (!inside(p))
       continue;
     const float size = &stop == sim.route.current() ? 5.f : 3.f;
-    c.box(m + p.x - size, n + p.z - size, size * 2, size * 2, rgb(0x3266d8),
+    c.box(m + p.x - size, n + p.z - size, size * 2, size * 2, rgb(palette.stop),
           size);
     c.box(m + p.x - 2, n + p.z - 2, 4, 4, white, 2);
   }
@@ -660,8 +649,8 @@ void Minimap::draw(render::Frame &frame, const Session &sim,
   const float left = std::max(8.f, width - 168);
   c.box(left, height - 34, width - left - 8, 25, ground, 4);
   c.text(left + 5, height - 28, 11, bar == 37 ? "50 m" : "100 m",
-         rgb(0x455768));
-  c.line(width - 19 - bar, height - 20, width - 19, height - 20, rgb(0x455768),
+         rgb(palette.scale));
+  c.line(width - 19 - bar, height - 20, width - 19, height - 20, rgb(palette.scale),
          1.5f);
 }
 } // namespace openbus::app

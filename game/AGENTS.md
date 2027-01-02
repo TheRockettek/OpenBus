@@ -26,6 +26,8 @@ When the user requests a durable behavior change, record it here or in the relev
 
 ## Work Guidance
 
+- Building the desktop game target also builds the map editor alongside it for launch from the main menu.
+
 - Keep METAR downloads optional. Link WinHTTP on Windows and detect libcurl via pkg-config on Linux. Preserve offline simulation and synthetic tests.
 
 - Preserve a reproducible baseline for visual and behavioral comparisons. Use data-driven regressions, targeted mutation checks and repeatable graphics and AI benchmarks for subsequent development.

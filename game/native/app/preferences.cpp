@@ -201,6 +201,9 @@ constexpr Preference fields[] = {
     {"remote-buses", "Show online buses in 3D",
      "Turn off to keep only the minimap markers.", display, &O::remote_buses, 0,
      1, 1},
+    {"map-theme", "Map theme",
+     "Set colours for both maps. OLED uses black ground. OpenBus matches the menu.",
+     display, &O::map_theme, 0, 3, 1},
     {"minimap-3d", "Perspective minimap",
      "Tilt the map towards the horizon to see more road ahead. Turn off for a "
      "top-down view.",
@@ -518,6 +521,10 @@ bool Preference::driving_response() const {
          name == "passenger-balance";
 }
 std::string Preference::display(const Options &o) const {
+  if (name == "map-theme") {
+    constexpr std::array names{"Light", "Dark", "OLED", "OpenBus"};
+    return names.at(static_cast<std::size_t>(o.map_theme));
+  }
   if (name == "speed-units")
     return o.speed_units == 1 ? "mph" : o.speed_units == 2 ? "km/h" : "Auto";
   if (name == "free-camera-speed")

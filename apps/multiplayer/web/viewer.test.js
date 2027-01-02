@@ -26,7 +26,8 @@ test('select a live driver and inspect a route without drivers', async t => {
                  1:{name:'Express', calls:[{name:'North',arrival:60,departure:60}]}},
       departures: [{time:86340,days:31,profile:0,tour:'A'}, {time:90000,days:96,profile:1,tour:'B'}],
       paths: [[[1, 2], [3, 4]]], stops: [{ x: 1, z: 2, name: 'South' }] },
-      {line:'22', name:'Park', paths:[], stops:[{x:1001,z:2,name:'Park'}]}]
+      {line:'22', name:'Park', paths:[], stops:[{x:1001,z:2,name:'Park'}]},
+      ...['N10','100','2A','N2','2','10','21'].map(line=>({line,name:'Return',paths:[],stops:[]}))]
   }
   w.fetch = async path => ({
     ok: !path.includes('other'),
@@ -78,7 +79,9 @@ test('select a live driver and inspect a route without drivers', async t => {
   assert.match(text('article'), /Theo.*27 pax.*3 \/ 7/s)
   all('.tabs button')[1].click()
   await delay(0)
-  all('.routes button')[1].click()
+  assert.deepEqual(all('.routes b').map(b=>b.textContent),
+    ['2','2A','10','21','21','22','100','N2','N10'])
+  all('.routes button')[4].click()
   await delay(0)
   assert.match(text('.legend'), /21.*Garden/)
   assert.equal(viewport()[2],472,'selected route fits independently')

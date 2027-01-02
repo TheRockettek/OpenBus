@@ -327,7 +327,8 @@ void retained_layers(Device& device) {
         }
         device.render(f);
         const auto view=device.capture();
-        check(pixel(view,160,150,0)==(lit?235:0),
+        check(pixel(view,160,150,0)==(lit?255:0) &&
+              pixel(view,160,150,1)==0 && pixel(view,160,150,2)==0,
               "retained night map follows light changes and current table slots");
         check(pixel(view,320,150,green?1:2)==255 && pixel(view,320,150,green?2:1)==0,
               "changing sign map owner is visible inside a retained prefix");
@@ -2033,6 +2034,8 @@ int main(int argc,char** argv) try {
     int loads=0;
     auto dev=backend.open(window.get(),[&](const auto& file){
         ++loads;
+        // Use exact sRGB endpoints so the night switch is independent of gamma rounding.
+        if(file=="window-light") return solid(255,0,0);
         return file=="file-stripes"?striped_texture():solid(235,40,37);
     },false);
     std::cout<<backend.name<<' '<<dev->adapter()<<'\n';

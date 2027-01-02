@@ -1,4 +1,5 @@
 #include "setup.hpp"
+#include "map_theme.hpp"
 #include "canvas.hpp"
 #include "daytime.hpp"
 #include "editor/project.hpp"
@@ -59,7 +60,6 @@ std::string label(const fs::path &name) {
 
 constexpr float service_width = 1120, preview_left = 650, preview_top = 98,
                 preview_size = 440;
-constexpr int raster_size = 2048;
 struct PreviewBounds {
   float west = INFINITY, east = -INFINITY, south = INFINITY, north = -INFINITY;
   void include(Point3 p) {
@@ -76,19 +76,24 @@ struct PreviewMap {
   std::map<Index, Region> regions;
   Point3 center{};
   float span = 1;
-  std::shared_ptr<Image> image;
+  bool ready = false;
+  std::vector<MapPatch> patches;
+  struct Road {
+    PreviewBounds bounds;
+    const world::Path *path;
+    Point3 origin;
+  };
+  // Paths live in the retained region nodes used for timetable binding.
+  std::array<std::vector<Road>, 4> roads;
   std::size_t missing{};
 };
-// Bake a north-up road image once, retaining only paths and stands for route
-// binding.
-PreviewMap bake_preview(Content content, fs::path folder, TerrainMap map,
-                        Options options, std::stop_token stop) {
+PreviewMap prepare_preview(Content content, fs::path folder, TerrainMap map,
+                           Options options, std::stop_token stop) {
   PreviewMap result;
   if (map.tiles.empty())
     return result;
   const auto origins = tile_origins(map, 0);
   PreviewBounds bounds;
-  std::vector<MapPatch> patches;
   for (Index i = 0; i < map.tiles.size(); ++i) {
     if (!map.tiles[i].available())
       continue;
@@ -117,69 +122,23 @@ PreviewMap bake_preview(Content content, fs::path folder, TerrainMap map,
       region.tile.stops = std::move(tile.stops);
       // A missing terrain grid must not discard otherwise usable routes.
       const auto land = map_patches(tile, map, origins[i]);
-      patches.insert(patches.end(), land.begin(), land.end());
+      result.patches.insert(result.patches.end(), land.begin(), land.end());
     } catch (const std::exception &) {
       ++result.missing;
     }
   }
-  auto image = std::make_shared<Image>();
-  image->width = image->height = raster_size;
-  image->rgba.resize(raster_size * raster_size * 4);
-  using Pixel = std::array<std::uint8_t, 4>;
-  const auto fill = [&](int x, int y, Pixel color) {
-    if (x >= 0 && y >= 0 && x < raster_size && y < raster_size)
-      std::copy(color.begin(), color.end(),
-                image->rgba.data() + 4 * (y * raster_size + x));
-  };
-  for (int y = 0; y < raster_size; ++y) {
-    if (stop.stop_requested())
-      return {};
-    for (int x = 0; x < raster_size; ++x)
-      fill(x, y, {161, 165, 159, 255});
-  }
-  const auto project = [&](Point3 p) {
-    return Point3{(.5f + (p.x - result.center.x) / result.span) * raster_size,
-                  0,
-                  (.5f - (p.z - result.center.z) / result.span) * raster_size};
-  };
-  for (const auto &patch : patches) {
-    const auto a = project(patch.lo), b = project(patch.hi);
-    const Pixel color =
-        patch.water ? Pixel{115, 184, 219, 255} : Pixel{116, 166, 115, 255};
-    for (int y = int(b.z); y < int(a.z); ++y)
-      for (int x = int(a.x); x < int(b.x); ++x)
-        fill(x, y, color);
-  }
-  for (bool border : {true, false})
-    for (const auto &[id, region] : result.regions)
-      for (const auto &path : region.tile.paths) {
-        if (stop.stop_requested())
-          return {};
-        if (path.kind != 0)
-          continue;
-        const float radius =
-            std::max(border ? 1.5f : .65f,
-                     (border ? 5.f : 3.f) * raster_size / result.span);
-        const auto r = static_cast<int>(std::ceil(radius));
-        for (Index j = 1; j < path.points.size(); ++j) {
-          const auto a = project(region.origin + path.points[j - 1]);
-          const auto b = project(region.origin + path.points[j]);
-          const auto delta = b - a;
-          const int n = std::max(
-              1, static_cast<int>(std::ceil(std::hypot(delta.x, delta.z))));
-          for (int k = 0; k <= n; ++k) {
-            const auto p =
-                a + delta * (static_cast<float>(k) / static_cast<float>(n));
-            for (int dy = -r; dy <= r; ++dy)
-              for (int dx = -r; dx <= r; ++dx)
-                if (static_cast<float>(dx * dx + dy * dy) <= radius * radius)
-                  fill(static_cast<int>(p.x) + dx, static_cast<int>(p.z) + dy,
-                       border ? Pixel{163, 177, 188, 255}
-                              : Pixel{255, 255, 255, 255});
-          }
-        }
-      }
-  result.image = std::move(image);
+  for (const auto &[id, region] : result.regions)
+    for (const auto &path : region.tile.paths) {
+      if (stop.stop_requested())
+        return {};
+      if (path.kind != 0 || path.points.size() < 2)
+        continue;
+      PreviewBounds extent;
+      for (auto point : path.points)
+        extent.include(region.origin + point);
+      result.roads[road_tier(path)].push_back({extent, &path, region.origin});
+    }
+  result.ready = true;
   return result;
 }
 // Clip route segments to the square viewport before publishing overlay lines.
@@ -231,6 +190,28 @@ struct Setup::Data {
   mutable std::future<PreviewMap> preview_job;
   mutable PreviewMap preview;
   mutable Route preview_route;
+  struct Transition {
+    Clock::time_point start;
+    Point3 from, to;
+    float from_span, to_span;
+    Route previous;
+  };
+  mutable std::optional<Transition> transition;
+  float advance(Clock::time_point now) const {
+    if (!transition)
+      return 1;
+    const auto &t = *transition;
+    const float u = std::clamp(
+        std::chrono::duration<float>(now - t.start).count() / .36f, 0.f, 1.f);
+    const float eased = u * u * (3 - 2 * u);
+    preview_center = t.from + (t.to - t.from) * eased;
+    preview_span = std::lerp(t.from_span, t.to_span, eased);
+    if (u == 1) {
+      preview_center = t.to;
+      transition.reset();
+    }
+    return eased;
+  }
   mutable std::optional<std::array<Index, 4>> preview_selection;
   mutable Point3 preview_center{};
   mutable float preview_span = 1;
@@ -260,7 +241,7 @@ struct Setup::Data {
     preview_center.z = std::clamp(preview_center.z, preview.center.z - limit,
                                   preview.center.z + limit);
   }
-  void update_preview() const {
+  void update_preview(Clock::time_point now) const {
     if (preview_job.valid()) {
       if (preview_job.wait_for(std::chrono::seconds(0)) !=
           std::future_status::ready)
@@ -271,18 +252,29 @@ struct Setup::Data {
         preview_error = e.what();
       }
     }
-    if (!preview.image)
+    if (!preview.ready)
       return;
     const std::array<Index, 4> selection{line, tour, trip, settings.trip_count};
     if (preview_selection == selection)
       return;
+    if (preview_selection) {
+      advance(now);
+      transition.emplace(Transition{now, preview_center, {}, preview_span, 0,
+                                    std::move(preview_route)});
+    }
     preview_selection = selection;
     preview_route = {};
     preview_error.clear();
     preview_center = preview.center;
     preview_span = preview.span;
-    if (!run() || !catalog)
-      return;
+    if (run() && catalog)
+      fit_route();
+    if (transition) {
+      transition->to = preview_center;
+      transition->to_span = preview_span;
+    }
+  }
+  void fit_route() const {
     try {
       const auto file = service()->file;
       // The line entry supplies its own profile, including for joined trips.
@@ -333,12 +325,15 @@ struct Setup::Data {
       preview_error = e.what();
     }
   }
-  void draw_preview(Canvas &c, render::Frame &frame, float x, float y) const {
-    update_preview();
+  void draw_preview(Canvas &c, Clock::time_point now, float x, float y) const {
+    update_preview(now);
+    const float progress = advance(now);
+    const auto &palette = map_palettes[settings.map_theme];
     x += preview_left;
     y += preview_top;
-    c.box(x, y, preview_size, preview_size, theme::well);
-    if (!preview.image) {
+    c.box(x, y, preview_size, preview_size,
+          preview.ready ? render::rgb(palette.ground) : theme::well);
+    if (!preview.ready) {
       c.text(x + 16, y + 18, 16,
              preview_job.valid() ? "Preparing map..."
                                  : "Map preview unavailable",
@@ -348,12 +343,6 @@ struct Setup::Data {
                preview_size - 32);
       return;
     }
-    const auto name = ":menu/route-map";
-    frame.images[name] = preview.image;
-    c.out.tile(x * c.scale, y * c.scale, preview_size * c.scale, name,
-               {.5f + (preview_center.x - preview.center.x) / preview.span,
-                .5f - (preview_center.z - preview.center.z) / preview.span,
-                preview_span / preview.span, 0});
     const auto project = [&](Point3 p) {
       return Point3{
           preview_size * (.5f + (p.x - preview_center.x) / preview_span), 0,
@@ -363,16 +352,60 @@ struct Setup::Data {
       return p.x >= pad && p.z >= pad && p.x <= preview_size - pad &&
              p.z <= preview_size - pad;
     };
-    for (Index leg = 0; leg < preview_route.lines.size(); ++leg) {
-      if (!preview_route.active_line(leg))
-        continue;
-      const auto &segment = preview_route.lines[leg];
-      for (Index i = 1; i < segment.size(); ++i) {
-        auto a = project(segment[i - 1]), b = project(segment[i]);
-        if (clip_preview(a, b))
-          c.line(x + a.x, y + a.z, x + b.x, y + b.z, render::rgb(0x1665b5), 3);
+    for (const auto &patch : preview.patches) {
+      const auto a = project(patch.lo), b = project(patch.hi);
+      const float left = std::max(0.f, a.x), top = std::max(0.f, b.z);
+      const float right = std::min(preview_size, b.x),
+                  bottom = std::min(preview_size, a.z);
+      if (right > left && bottom > top)
+        c.box(x + left, y + top, right - left, bottom - top,
+              render::rgb(patch.water ? palette.water : palette.park));
+    }
+    const auto stroke = [&](Point3 a, Point3 b, render::Color color,
+                            float thickness) {
+      if (clip_preview(a, b))
+        c.line(x + a.x, y + a.z, x + b.x, y + b.z, color, thickness);
+    };
+    const float radius = preview_span * .5f;
+    for (Index tier = 0; tier < preview.roads.size(); ++tier) {
+      const float weight =
+          std::clamp(6.f * preview_size / preview_span, 1.3f, 9.f) +
+          .45f * static_cast<float>(tier);
+      for (const auto &road : preview.roads[tier]) {
+        const auto &bounds = road.bounds;
+        if (bounds.east < preview_center.x - radius ||
+            bounds.west > preview_center.x + radius ||
+            bounds.north < preview_center.z - radius ||
+            bounds.south > preview_center.z + radius)
+          continue;
+        const auto &points = road.path->points;
+        auto a = project(road.origin + points.front());
+        for (Index i = 1; i < points.size(); ++i) {
+          const auto b = project(road.origin + points[i]);
+          // Skip subpixel samples at overview scale, retaining each path end.
+          if (i + 1 < points.size() && std::abs(b.x - a.x) < .75f &&
+              std::abs(b.z - a.z) < .75f)
+            continue;
+          stroke(a, b, render::rgb(palette.roads[tier]), weight);
+          a = b;
+        }
       }
     }
+    const auto guide = [&](const Route &route, float opacity) {
+      if (opacity <= 0)
+        return;
+      for (Index leg = 0; leg < route.lines.size(); ++leg) {
+        if (!route.active_line(leg))
+          continue;
+        const auto &segment = route.lines[leg];
+        for (Index i = 1; i < segment.size(); ++i)
+          stroke(project(segment[i - 1]), project(segment[i]),
+                 render::rgb(palette.route, opacity), 3.5f);
+      }
+    };
+    if (transition)
+      guide(transition->previous, 1 - progress);
+    guide(preview_route, progress);
     if (key(preview_bus_map) == key(maps[map]))
       for (const auto &[position, line] : preview_buses) {
         const auto p = project(position);
@@ -415,16 +448,18 @@ struct Setup::Data {
       }
       if (!inside(p, 10))
         continue;
-      const auto color = start ? render::rgb(0x17844a)
-                         : end ? render::rgb(0xc23d39)
-                               : render::rgb(0x1665b5);
-      c.box(x + p.x - 9, y + p.z - 9, 18, 18, render::rgb(0xffffff), 9);
+      const auto color = start ? render::rgb(0x17844a, progress)
+                         : end ? render::rgb(0xc23d39, progress)
+                               : render::rgb(palette.stop, progress);
+      c.box(x + p.x - 9, y + p.z - 9, 18, 18, render::rgb(0xffffff, progress),
+            9);
       c.box(x + p.x - 7, y + p.z - 7, 14, 14, color, 7);
       c.text(x + p.x - 7, y + p.z - 6, 10,
              start ? "S"
              : end ? "E"
                    : std::to_string(call),
-             render::rgb(0xffffff), 14, render::Overlay::Align::Center);
+             render::rgb(0xffffff, progress), 14,
+             render::Overlay::Align::Center);
       if (std::hypot(p.x - pointer.x, p.z - pointer.z) < 12)
         hovered += (hovered.empty() ? "" : " / ") + stands[i].stop.name;
     }
@@ -718,6 +753,8 @@ struct Setup::Data {
     preview_stop = std::stop_source{};
     preview = {};
     preview_selection.reset();
+    transition.reset();
+    preview_route = {};
     preview_error.clear();
     dragging = false;
     terrain.reset();
@@ -732,7 +769,7 @@ struct Setup::Data {
         settings.project->apply(*terrain, folder);
       try {
         preview_job =
-            std::async(std::launch::async, bake_preview, content, folder,
+            std::async(std::launch::async, prepare_preview, content, folder,
                        *terrain, settings, preview_stop.get_token());
       } catch (const std::system_error &e) {
         preview_error = e.what();
@@ -1399,7 +1436,7 @@ struct Setup::Data {
     if (action == A::None)
       return {};
     if (action == A::Drivers || action == A::NewDriver ||
-        action == A::Settings || action == A::Quit) {
+        action == A::Settings || action == A::MapEditor || action == A::Quit) {
       intent = action;
       return {};
     }
@@ -1536,9 +1573,13 @@ void Setup::wheel(int offset) {
 bool Setup::audit_pending() const {
   return home() && data->start->audit_pending();
 }
+bool Setup::preview_animating() const {
+  return !home() && data->page == SetupPage::Service && !data->daytime &&
+         data->transition.has_value();
+}
 bool Setup::preview_pending() const {
   return !home() && data->page == SetupPage::Service &&
-         data->preview_job.valid();
+         (data->preview_job.valid() || preview_animating());
 }
 void Setup::scheduled_buses(const Session &sim) {
   if (sim.landscape.origins.empty())
@@ -1565,8 +1606,9 @@ void Setup::zoom(float amount, float x, float y, int w, int h) {
       wheel(amount > 0 ? -1 : 1);
     return;
   }
-  if (!d.preview.image)
+  if (!d.preview.ready)
     return;
+  d.transition.reset();
   const float before = d.preview_span;
   d.preview_span = std::clamp(before * std::pow(.8f, amount),
                               std::min(35.f, d.preview.span), d.preview.span);
@@ -1613,6 +1655,9 @@ bool Setup::leave_page() {
 }
 StartScreen::Action Setup::requested() {
   return std::exchange(data->intent, StartScreen::Action::None);
+}
+const std::string &Setup::selected_map() const {
+  return data->maps.at(home() ? data->start->map() : data->map);
 }
 void Setup::driver(const Options &options) {
   data->settings.driver = options.driver;
@@ -1696,7 +1741,8 @@ bool Setup::click(float x, float y, int w, int h) {
   }
   if (data->on_preview(p)) {
     data->pointer = p;
-    data->dragging = data->preview.image != nullptr;
+    data->transition.reset();
+    data->dragging = data->preview.ready;
     return false;
   }
   const float scale = Canvas::factor(w, h);
@@ -1758,7 +1804,7 @@ bool Setup::click(float x, float y, int w, int h) {
   return false;
 }
 
-void Setup::draw(render::Frame &f) const {
+void Setup::draw(render::Frame &f, Clock::time_point now) const {
   const auto &d = *data;
   if (d.home) {
     d.start->draw(f, d.settings, d.feedback);
@@ -1931,7 +1977,7 @@ void Setup::draw(render::Frame &f) const {
   if (conditions)
     values = d.condition_values();
   else
-    d.draw_preview(c, f, x, y);
+    d.draw_preview(c, now, x, y);
   const float controls = conditions ? width : preview_left - 12;
   for (Index i = 0; i < row_count; ++i) {
     const auto top = y + first + step * static_cast<float>(i);

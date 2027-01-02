@@ -37,7 +37,13 @@ function serviceDays(mask) {
   if ((mask & 768)===512) terms.push('School holidays')
   return terms.join(' · ') || 'No operating days'
 }
-const matching = computed(() => routes.value.filter(r =>
+const lineOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+// Sort the directory once per layer, keeping the map's drawing order intact.
+const sortedRoutes = computed(() => [...routes.value].sort((a, b) => {
+  if (!a.line || !b.line) return Number(!!b.line) - Number(!!a.line)
+  return lineOrder.compare(a.line, b.line)
+}))
+const matching = computed(() => sortedRoutes.value.filter(r =>
   [r.line, r.name, r.from, r.to].join(' ').toLowerCase().includes(filter.value.trim().toLowerCase())))
 const kmh = p => Math.round(p.speed * 3.6)
 const progress = p => p.total ? Math.round(p.completed * 100 / p.total) : 0
