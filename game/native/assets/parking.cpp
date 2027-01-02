@@ -1,7 +1,9 @@
-#include "detail.hpp"
+#include "model.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <random>
+#include <set>
 #include <sstream>
 
 namespace openbus::assets {
@@ -20,6 +22,30 @@ unsigned list_number(std::string_view input) {
              : 0;
 }
 } // namespace
+
+std::vector<Instance> Model::parking_instances() const {
+  // Parked cars keep one layout for the entire tile lifetime. A dedicated
+  // reduced mesh usually includes its wheels, but some models reuse the
+  // exact body and glass and simply omit the wheels at a distance.
+  const auto distant = static_cast<int>(info().lod_index(0));
+  if (distant > 0) {
+    std::multiset<fs::path> near_parts, far_parts;
+    for (const auto &part : data_->parts) {
+      if (part.excluded || (part.lod != 0 && part.lod != distant))
+        continue;
+      (part.lod == 0 ? near_parts : far_parts)
+          .insert(part.folder / part.filename);
+    }
+    if (near_parts.size() > far_parts.size() &&
+        std::ranges::includes(near_parts, far_parts)) {
+      auto complete =
+          instances({}, info().lod_thresholds.front(), View::Exterior);
+      if (!complete.empty())
+        return complete;
+    }
+  }
+  return instances({}, 0, View::Exterior);
+}
 
 struct ParkingLot::Data {
   struct Vehicle {
@@ -88,9 +114,7 @@ struct ParkingLot::Data {
       return value;
     try {
       value.model = library.model(path);
-      // Parked SCO models supply their own static chassis and wheels.
-      // Ask for the last available LOD once per model across all tiles.
-      value.parts = value.model->instances({}, 0, View::Exterior);
+      value.parts = value.model->parking_instances();
       if (standins && value.parts.empty() && value.model->failed_mesh_count()) {
         if (auto mesh = detail::parking_standin(value.model->info())) {
           value.parts.emplace_back().mesh = std::move(mesh);

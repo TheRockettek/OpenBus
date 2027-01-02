@@ -2356,11 +2356,66 @@ void automatic_contacts() {
         write(tt/"Outbound.ttp","[trip]\n\nEast\n9\n[station_typ2]\n42\n[station_typ2]\n43\n[profile]\nDay\n7\n[profile]\nPeak\n10\n");
         write(tt/"9.ttl","[userallowed]\n[newtour]\nA\nTown buses\n31\n[addtrip]\nOutbound\n1\n600\n");
         write(tt/"0-AI.ttl","[newtour]\nA\nTown buses\n31\n[addtrip]\nOutbound\n1\n600\n");
+        write(family/"Preview.hof","[name]\nPreview\n");
+        write(vehicles/"Alpha"/"Other.bus","[add_camera_driver]\n");
+        write(vehicles/"Alpha"/"Test.hof","[name]\nTest\n");
         setup_options.map="Preview";
         setup_options.schedule="0-AI.ttl";
         Setup chooser(sim.content,setup_options,false);
         render::Frame frame;
         frame.width=1152; frame.height=675;
+        const auto redraw=[&] {
+            frame.ui.items.clear();
+            chooser.draw(frame);
+        };
+        const auto family_order=[&](std::string_view first,std::string_view second) {
+            redraw();
+            const auto find_last=[&](std::string_view text) {
+                return std::find_if(frame.ui.items.rbegin(),frame.ui.items.rend(),
+                                    [&](const auto& item){return item.text==text;});
+            };
+            const auto a=find_last(first), b=find_last(second);
+            check(a!=frame.ui.items.rend() && b!=frame.ui.items.rend() && a->y<b->y,
+                  "family with a matching map HOF sorts first");
+            check(std::ranges::any_of(frame.ui.items,[&](const auto& item){
+                return item.kind==render::Overlay::Kind::Triangle && item.x<a->x &&
+                       item.x>a->x-25 && std::abs(item.y-a->y-9)<1;
+            }),"star beside matching family");
+        };
+        chooser.move(2); // Start service to Vehicle family
+        chooser.accept();
+        family_order("Preview","Alpha");
+        chooser.move(1);
+        check(chooser.leave_page(),"escape cancels dropdown");
+        chooser.move(-1);
+        chooser.change(1);
+        chooser.move(1);
+        chooser.accept();
+        family_order("Alpha","Preview");
+        check(!chooser.click(0,0,1152,675),"click outside dismisses list");
+        chooser.move(-1);
+        chooser.change(-1);
+        chooser.move(2);
+        chooser.accept();
+        redraw();
+        check(std::ranges::count(frame.ui.items,std::string("test"),&render::Overlay::Item::text)==2,
+              "map changes and cancelled browsing retain the selected vehicle");
+        chooser.accept();
+        chooser.move(1);
+        chooser.accept();
+        redraw();
+        check(std::ranges::count(frame.ui.items,std::string("Standard"),&render::Overlay::Item::text)==2,
+              "paint dropdown includes the standard livery");
+        chooser.accept();
+        chooser.move(6);
+        chooser.accept();
+        chooser.page(1);
+        chooser.wheel(1);
+        chooser.accept();
+        chooser.move(2);
+        const auto adjusted=chooser.accept();
+        check(adjusted && adjusted->time==std::fmod(setup_options.time+8*900.f,86400.f),
+              "keyboard paging and wheel choose a time without changing tabs");
         const auto tile=[](const render::Frame& f) {
             return std::ranges::find(f.ui.items,fs::path(":menu/route-map"),&render::Overlay::Item::texture);
         };
@@ -2396,7 +2451,13 @@ void automatic_contacts() {
         check(tile(frame)->tile_uv[0]<u,"map drag pans west");
         const auto line=std::ranges::find(frame.ui.items,std::string("Line"),&render::Overlay::Item::text);
         check(line!=frame.ui.items.end(),"selectable timetable line");
+        const float zoom=tile(frame)->tile_uv[2];
         chooser.click(line->x+300,line->y+5,frame.width,frame.height);
+        frame.ui.items.clear(); chooser.draw(frame);
+        const auto option=std::ranges::find(frame.ui.items,std::string("9"),&render::Overlay::Item::text);
+        check(option!=frame.ui.items.end() && tile(frame)->tile_uv[2]==zoom,
+              "line dropdown previews choices without committing a route");
+        chooser.click(option->x+4,option->y+4,frame.width,frame.height);
         frame.ui.items.clear(); chooser.draw(frame);
         check(tile(frame)->tile_uv[2]<.5f && frame.images.at(":menu/route-map")==bitmap,
               "selected route fits its stops and keeps road image");

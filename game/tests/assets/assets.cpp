@@ -1170,12 +1170,20 @@ void parking(const Fixture& f) {
     f.put("Art/Short_taxi.sco","[mesh]\nprotected.o3d\n[boundingbox]\n1.51\n3.55\n1.38\n0\n0\n0.7\n");
     f.put("Art/Parked.sco","[model]\nModel\\Parked.cfg\n");
     f.put("Art/Model/Parked.cfg","[lod]\n0.2\n[mesh]\nmissing.o3d\n[lod]\n0\n[mesh]\none.o3d\n");
+    f.put("Map/parklist_p_4.txt","Art\\Separate.sco\n");
+    f.put("Art/Separate.sco","[lod]\n0.01\n[mesh]\none.o3d\n"
+          "[mesh]\nthree.o3d\n[mesh]\nthree.o3d\n[mesh]\nthree.o3d\n[mesh]\nthree.o3d\n"
+          "[lod]\n0\n[mesh]\none.o3d\n");
     f.put("Art/Second.sco","[mesh]\nthree.o3d\n");
     f.put("Art/Unavailable.sco","[mesh]\nprotected.o3d\n[boundingbox]\n1.67\n4.1\n1.4\n0\n0\n0.7\n");
     Library lib{Content(f.root)};
     ParkingLot original(lib,"Map"), substitutes(lib,"Map",true);
     check(original.instances(22,0,3,"",0).empty(), "empty parking");
     const auto first=lib.mesh("Art/Model/one.o3d"), second=lib.mesh("Art/Model/three.o3d");
+    const auto separate=original.instances(22,0,3,"4",1);
+    check(separate.size()==5 && separate.front().mesh==first &&
+          std::ranges::count(separate,second,&Instance::mesh)==4,
+          "parked body retains all four separate wheel meshes");
     unsigned weighted=0, occupied=0;
     for (int i=0; i<500; ++i) {
         const auto park=original.instances(22,i,3,"0",1).at(0).mesh;

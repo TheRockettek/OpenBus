@@ -23,6 +23,7 @@ GAME="$HOME/.local/share/Steam/steamapps/common/OMSI 2"
 PROBE=build/assets-local/native/assets/assets-installed
 "$PROBE" "$GAME"
 "$PROBE" "$GAME" --audit-berlin
+"$PROBE" "$GAME" --audit-hertfordshire
 "$PROBE" "$GAME" --audit-chrono
 "$PROBE" "$GAME" --audit-streets
 "$PROBE" "$GAME" --audit-fonts
@@ -34,7 +35,7 @@ PROBE=build/assets-local/native/assets/assets-installed
 build/assets-local/native/assets/assets-rail-test "$GAME"
 ```
 
-The ordinary probe checks mesh and material index ranges, view masks, two LODs, script visibility, door transforms, switched lamps, font metrics, model metadata, human poses, seasonal variants, parking selection and image decoding. The Berlin mode runs the scenery, parking and season checks separately on Berlin-Spandau. A failed invariant gives a nonzero exit code. `--audit-config` counts successful metadata imports for BUS, OVH, SCO and HUM files under Vehicles, Sceneryobjects and Humans. It creates a fresh library per file and leaves geometry lazy. The two extension audit modes are inventories. They scan just the matching extension in the installation's Sceneryobjects directory. They log each rejected non-protected mesh, count protected skips separately and continue to the end. Their exit status reports whether the inventory completed. The final `errors` field describes the number of rejected files.
+The ordinary probe checks mesh and material index ranges, view masks, two LODs, script visibility, door transforms, switched lamps, font metrics, model metadata, human poses, seasonal variants, parking selection and image decoding. The optional Hertfordshire check requires Hertfordshire LHD and verifies all four separate wheel meshes on each model in its parking list. The Berlin mode runs the scenery, parking and season checks separately on Berlin-Spandau. A failed invariant gives a nonzero exit code. `--audit-config` counts successful metadata imports for BUS, OVH, SCO and HUM files under Vehicles, Sceneryobjects and Humans. It creates a fresh library per file and leaves geometry lazy. The two extension audit modes are inventories. They scan just the matching extension in the installation's Sceneryobjects directory. They log each rejected non-protected mesh, count protected skips separately and continue to the end. Their exit status reports whether the inventory completed. The final `errors` field describes the number of rejected files.
 
 Five further modes make the coverage checks repeatable.
 
@@ -131,7 +132,7 @@ The caller supplies the vehicle world matrix, script state, clock and renderer. 
 | `ParticleSystem::begin(dt, eye, wind)` | Advance detached particles and retire stale source cursors. |
 | `ParticleSystem::emit(records, vars, world, source, velocity, steady)` | Sample a model's emitter records for one uniquely identified placement or vehicle. |
 | `tree_transform(info, seed)` | Stable local size and yaw for tree cards. Identity for other models. |
-| `ParkingLot::instances(id, repetition, seed, label, occupancy)` | Deterministic selection of stationary low-detail geometry and paint. Returns an empty list for a vacant marker. |
+| `ParkingLot::instances(id, repetition, seed, label, occupancy)` | Deterministic selection of parked geometry and paint. Returns an empty list for a vacant marker. |
 | `Model::failed_mesh_count()` | Number of failed component load attempts across every sampled view and LOD. Hidden geometry that has never been requested does not increment this count. |
 | `Library::warnings()` | Deduplicated warnings for optional or missing content. Returns a snapshot under the cache lock, including while a prospective tile is preparing. |
 
@@ -521,7 +522,7 @@ if (marker.carpark_p) {
 }
 ```
 
-Process `carpark_p` before skipping editor-only entries. The helper SCO is normally hidden. The default target fraction is 0.65 and the application exposes `--parking` in [0, 1]. A seeded random sequence decides occupancy, weighted model and repaint independently of camera movement or tile loading order. Marker IDs can repeat for spline placements, so include the repetition index. The lot owns an installation-scoped library handle and a cache of the lowest-detail component lists. Multiple positions share geometry. The placement returns a copy of the small instance records, allowing material overrides without mutating the cached source.
+Process `carpark_p` before skipping editor-only entries. The helper SCO is normally hidden. The default target fraction is 0.65 and the application exposes `--parking` in [0, 1]. A seeded random sequence decides occupancy, weighted model and repaint independently of camera movement or tile loading order. Marker IDs can repeat for spline placements, so include the repetition index. The lot owns an installation-scoped library handle and one cached layout per parking model. Dedicated reduced meshes remain in use. When the distant layout is a strict subset of the detailed mesh list, OpenBus uses the detailed exterior to retain separate parts such as the wheels on Hertfordshire LHD. Multiple positions share geometry. The placement returns a copy of the small instance records, allowing material overrides without mutating the cached source.
 
 With standins disabled, unavailable choices drop out of the weighted list. Two installed parked models supplied readable meshes with 597 and 712 triangles respectively. Their paint slots produced twelve distinct texture paths. Successful selections retain their meshes and can receive the declared repaint.
 
@@ -533,7 +534,7 @@ The body uses a four-level tapered hull, wheel arches, a crowned roof, pillars, 
 
 One 512 × 512, 1 MiB sRGB image, keyed by `:standin/vehicle`, supplies the wheel faces, window reflections, grille, headlamps, tail bands, plain registration panels and taxi light. It is shared across vehicle types, paints, tiles and seasons. The skyline and glazing are procedural. Reflections on parked substitutes are fixed. The helper itself supplies no AI or moving wheels. The [host](../native/app/landscape.cpp) derives parked shadow and collision boxes from the resulting vertices when those systems are enabled.
 
-An installed check using 3,395 trial IDs, repetition zero, seed one and occupancy 0.65 returned 2,204 parts across seven model choices in Grundorf. For a close side view with the ordinary installed map, use `--map Grundorf --place 0 -1 240 132 -96 --camera cab --parking 1`. The [fixture](../tests/assets/assets.cpp) checks weighting, stable choices, lower-detail selection, fitted cargo and taxi variants, the geometry envelope, wheel contact, shared atlas and the material limit.
+An installed check using 3,395 trial IDs, repetition zero, seed one and occupancy 0.65 returned 2,204 parts across seven model choices in Grundorf. For a close side view with the ordinary installed map, use `--map Grundorf --place 0 -1 240 132 -96 --camera cab --parking 1`. The [fixture](../tests/assets/assets.cpp) checks weighting, stable choices, dedicated reduced meshes, separate wheels, fitted cargo and taxi variants, the geometry envelope, wheel contact, shared atlas and the material limit.
 
 ## Garage and petrol station service areas
 

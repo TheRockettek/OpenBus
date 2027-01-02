@@ -198,10 +198,42 @@ struct Scan {
         textures.insert(variants.begin(), variants.end());
     }
 
+    std::set<fs::path> parking_files(const fs::path& folder) {
+        std::istringstream list(read_text(content.require(folder,"parklist_p.txt")));
+        std::set<fs::path> files;
+        for (std::string line; std::getline(list,line);) {
+            if (!line.empty() && line.back()=='\r') line.pop_back();
+            if (key(line).ends_with(".sco")) files.insert(content.require(line));
+        }
+        check(!files.empty(),"parked models");
+        return files;
+    }
+
+    void hertfordshire_parking() {
+        const auto files=parking_files(content.require("maps/Hertfordshire LHD"));
+        for (const auto& file:files) {
+            const auto parts=library.model(file)->parking_instances();
+            for (const auto* name:{"jek.o3d","jhk.o3d","bek.o3d","bhk.o3d"}) {
+                const auto wheel=library.mesh(content.require(file.parent_path()/"model",name));
+                check(std::ranges::count(parts,wheel,&assets::Instance::mesh)==1,
+                      file.string()+" missing or duplicate "+name);
+            }
+        }
+        std::cout<<"Hertfordshire parked models="<<files.size()<<" wheels="<<4*files.size()<<'\n';
+    }
+
     void parking(std::string_view map) {
         const auto folder = fs::path("maps") / map;
         assets::ParkingLot lot(library,folder,true), ordinary(library,folder);
-        std::set<const Mesh*> original, combined;
+        std::set<const Mesh*> original, combined, reduced;
+        // Check the actual dedicated LOD. Even reduced meshes in some
+        // installations exceed the triangle budget for generated standins.
+        for (const auto& file:parking_files(folder)) {
+            for (const auto& part:library.model(file)->instances({},0,assets::View::Exterior)) {
+                reduced.insert(part.mesh.get());
+                std::cout<<file.filename().string()<<" distant triangles="<<part.mesh->indices.size()/3<<'\n';
+            }
+        }
         std::size_t count=0;
         for (int i=0; i<512; ++i) {
             for (const auto& part : ordinary.instances(1,i,1,"",1)) {
@@ -210,7 +242,10 @@ struct Scan {
             }
             for (const auto& part : lot.instances(1,i,1)) {
                 combined.insert(part.mesh.get());
-                check(part.mesh->indices.size()/3 < 1500,"parked car LOD");
+                if (part.material(0).name=="car_paint")
+                    check(part.mesh->indices.size()/3 < 1500,"parked standin budget");
+                else
+                    check(reduced.contains(part.mesh.get()),"parked car dedicated LOD");
                 add(part);
                 ++count;
             }
@@ -732,7 +767,7 @@ void streets(const Content& content) {
 
 int main(int argc, char** argv) try {
     if (argc != 2 && argc != 3)
-        throw std::runtime_error("usage: assets-installed GAME [--audit-x|--audit-o3d|--audit-berlin|"
+        throw std::runtime_error("usage: assets-installed GAME [--audit-x|--audit-o3d|--audit-berlin|--audit-hertfordshire|"
                                  "--audit-chrono|--audit-config|--audit-fonts|--audit-humans|--audit-streets|--audit-opacity]");
     const Content content(argv[1]);
     if (argc == 3) {
@@ -754,6 +789,7 @@ int main(int argc, char** argv) try {
             scan.scenery("Berlin-Spandau",true);
             scan.decode();
         }
+        else if (mode == "--audit-hertfordshire") Scan(content).hertfordshire_parking();
         else if (mode == "--audit-berlin") {
             Scan scan(content);
             scan.scenery("Berlin-Spandau");

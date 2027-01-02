@@ -26,6 +26,7 @@ Bound input sizes. Report missing and substituted resources separately. Keep ima
 
 - Cache installed seasonal and night texture variants and their directory lookups, including absent variants, for the life of the installation-scoped library. Concurrent model and image preparation uses the existing cache mutexes and per-model mutex. Return warning snapshots under the cache lock while speculative preparation is active.
 
+- Cache one parked layout per model. Prefer the complete exterior when the distant mesh list is a strict subset of the detailed list, retaining separate wheels. Keep dedicated reduced meshes lazy and preserve weighted selection and repaint seeds.
 - Cache conservative scenery bounds across every fixed-transform mesh, LOD, visibility state, flare and map light influence. Return unknown for animated transforms or missing geometry. Preserve the ICU400 script texture opacity when its unassigned alpha variable is absent. Support the Road-hog123 main and supplementary UK signal channels with deterministic flashing amber.
 - The explicit route-marker sampler may bypass the editor-only mesh filter for authored `[helparrow]` models. Keep ordinary model sampling unchanged.
 

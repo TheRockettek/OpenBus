@@ -1349,6 +1349,40 @@ fs::path bus_file(const Content &content, const std::string &name) {
   return content.require(fs::path("Vehicles") / platform::path(name));
 }
 
+fs::path local_hof(const Content &content, const fs::path &directory,
+                   const fs::path &map_folder) {
+  const auto map = key(platform::utf8(map_folder.filename()));
+  const auto file = map == "berlin-spandau"
+                        ? "Berlin.hof"
+                        : platform::utf8(map_folder.filename()) + ".hof";
+  if (auto exact = content.find(directory, platform::path(file));
+      !exact.empty() && fs::is_regular_file(exact))
+    return exact;
+
+  // Accept a separator-insensitive filename only when unambiguous.
+  const auto compact = [](std::string name) {
+    name = key(name);
+    std::erase_if(name,
+                  [](char c) { return c == ' ' || c == '_' || c == '-'; });
+    return name;
+  };
+  const auto wanted = compact(map);
+  fs::path match;
+  for (const auto &entry : fs::directory_iterator(directory)) {
+    const auto &candidate = entry.path();
+    if (key(platform::utf8(candidate.extension())) != ".hof" ||
+        compact(platform::utf8(candidate.stem())) != wanted)
+      continue;
+    auto path = content.find(candidate);
+    if (path.empty() || !fs::is_regular_file(path))
+      continue;
+    if (!match.empty())
+      return {};
+    match = path;
+  }
+  return match;
+}
+
 void load_project(const Content &content, Options &o, bool infer_map) {
   if (o.project_file.empty()) {
     o.project.reset();
@@ -1407,31 +1441,7 @@ Selection select(const Content &content, const Options &o) {
   v.selection = o.selection;
   v.fonts = content.find("Fonts");
   if (o.hof.empty()) {
-    const auto file = map == "berlin-spandau"
-                          ? "Berlin.hof"
-                          : platform::utf8(s.map.filename()) + ".hof";
-    v.depot = content.find(v.bus.parent_path(), platform::path(file));
-    if (v.depot.empty()) {
-      // Depot authors sometimes omit separators from the map's folder name.
-      // Accept only a unique local match, leaving explicit HOF choices first.
-      const auto compact = [](std::string name) {
-        name = key(name);
-        std::erase_if(name,
-                      [](char c) { return c == ' ' || c == '_' || c == '-'; });
-        return name;
-      };
-      for (const auto &entry : fs::directory_iterator(v.bus.parent_path())) {
-        const auto &candidate = entry.path();
-        if (key(platform::utf8(candidate.extension())) != ".hof" ||
-            compact(platform::utf8(candidate.stem())) != compact(map))
-          continue;
-        if (!v.depot.empty()) {
-          v.depot.clear();
-          break;
-        }
-        v.depot = content.find(candidate);
-      }
-    }
+    v.depot = local_hof(content, v.bus.parent_path(), s.map);
   } else if (o.hof != "none") {
     v.depot = content.find(v.bus.parent_path(), o.hof);
     if (v.depot.empty())

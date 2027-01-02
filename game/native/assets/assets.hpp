@@ -238,6 +238,8 @@ public:
     std::size_t failed_mesh_count() const;
     std::vector<Instance> instances(const Numbers& vars = {}, float screen_ratio = 1,
                                     View view = View::Exterior) const;
+    // Prefer complete parked bodies when the distant LOD drops separate parts.
+    std::vector<Instance> parking_instances() const;
     // Only authored help arrows may bypass the editor-only mesh filter.
     std::vector<Instance> route_marker_instances() const;
     // A missing result retains the caller's mesh/material set. An empty

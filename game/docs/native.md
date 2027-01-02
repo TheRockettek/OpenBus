@@ -49,7 +49,9 @@ All tour, trip, profile and spawn numbers are **zero based** and belong to the s
 
 ### Service chooser
 
-Press **F10** while driving. The alternative path is **Esc → New game → Choose bus and service**. **Up / Down** or **W / S** move between rows. **Left / Right** or **A / D** cycle the current value. **Tab** moves forward. **Enter** advances a value or applies the highlighted start action. With a mouse, use the wheel to move and click the label side to move back or the value side to move forward. Click **Start service** to load. **Esc** or **F10** returns to the current ride. The pad D-pad, south and east buttons provide the equivalent navigation.
+Press **F10** while driving. The alternative path is **Esc → New game → Choose bus and service**. **Up / Down** or **W / S** move between rows. **Left / Right** or **A / D** cycle the current value. **Tab** moves forward. Click a Service row or press **Enter** to open its dropdown. Browse with the wheel, arrow keys or **Page Up / Page Down**. Click an option or press **Enter** to apply it. **Esc**, **F10** or a click outside the list cancels the choice. With the dropdown closed, click **Start service** to load or press **Esc** or **F10** to return to the current ride. The pad D-pad, south and east buttons provide the equivalent navigation.
+
+A gold star beside a vehicle means its folder has a local HOF file that OpenBus can select for this map. Matching families appear first. All vehicles within a family share the same folder and star. Changing maps refreshes the stars and keeps your vehicle and paint selection. A star indicates a filename match, without checking individual route codes.
 
 | Selection | Effect |
 |---|---|

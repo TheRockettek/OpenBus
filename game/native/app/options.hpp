@@ -209,6 +209,7 @@ struct Selection {
 };
 fs::path map_folder(const Content&,const std::string&);
 fs::path bus_file(const Content&,const std::string&);
+fs::path local_hof(const Content&,const fs::path& directory,const fs::path& map_folder);
 void load_project(const Content&,Options&,bool infer_map);
 void prepare_timetable(const Content&,Options&);
 Selection select(const Content& content,const Options& settings);

@@ -210,6 +210,8 @@ struct Setup::Data {
   assets::Library assets;
   Options settings;
   std::vector<std::string> maps, groups, buses, paints;
+  Index matching_families = 0;
+  std::optional<Index> ranked_map;
   std::unique_ptr<StartScreen> start;
   bool home = false, service_loaded = false, changed_map = false;
   bool has_journey;
@@ -563,6 +565,34 @@ struct Setup::Data {
 
   ~Data() { preview_stop.request_stop(); }
 
+  void rank_families() {
+    if (ranked_map == map || inventory.empty())
+      return;
+    const auto previous = groups.empty() ? std::string{} : groups[group];
+    const auto vehicles = content.require("Vehicles");
+    const auto folder = platform::path(maps[map]);
+    groups.clear();
+    std::vector<std::string> other;
+    // All variants in a family launch from the same HOF directory.
+    for (const auto &[name, variants] : inventory) {
+      try {
+        const auto directory = content.find(vehicles, platform::path(name));
+        if (!directory.empty() &&
+            !local_hof(content, directory, folder).empty()) {
+          groups.push_back(name);
+          continue;
+        }
+      } catch (const std::exception &) {
+        // An unreadable family must not block selection of another bus.
+      }
+      other.push_back(name);
+    }
+    matching_families = groups.size();
+    groups.insert(groups.end(), other.begin(), other.end());
+    group = find_name(groups, previous);
+    ranked_map = map;
+  }
+
   void prepare_service() {
     if (service_loaded)
       return;
@@ -579,8 +609,7 @@ struct Setup::Data {
     if (current.empty())
       current = content.find(vehicles, requested);
     current = current.lexically_relative(vehicles);
-    for (auto &[category, list] : inventory)
-      groups.push_back(category);
+    rank_families();
     group = find_name(groups, platform::utf8(current.parent_path()));
     buses = inventory.at(groups[group]);
     bus = find_name(buses, platform::utf8(current));
@@ -683,6 +712,7 @@ struct Setup::Data {
            timetable->date == o.selection.service_date;
   }
   void select_map(bool initial = false) {
+    rank_families();
     preview_stop.request_stop();
     preview_job = {};
     preview_stop = std::stop_source{};
@@ -1128,7 +1158,129 @@ struct Setup::Data {
     return {};
   }
 
+  struct Choices {
+    Index current, count;
+  };
+  Choices choices(Index row) const {
+    switch (row) {
+    case 0:
+      return {map, maps.size()};
+    case 1:
+      return {group, groups.size()};
+    case 2:
+      return {bus, buses.size()};
+    case 3:
+      return {paint, paints.size() + 1};
+    case 4:
+      return {line, lines.size() + 1};
+    case 5:
+      return {tour, service() ? service()->tours.size() : 0};
+    case 6:
+      return {settings.trip_count - 1, run() ? remaining() : 0};
+    case 7:
+      return {trip, day() ? day()->trips.size() : 0};
+    case 8:
+      return {spawn, terrain ? terrain->spawns.size() + Index(platform()) : 0};
+    case 9:
+      return {static_cast<Index>(settings.time / 900) % 96, 96};
+    case 10:
+      return {Index(settings.autodrive), 2};
+    default:
+      return {};
+    }
+  }
+  std::string option(Index row, Index i) const {
+    const auto number = std::to_string(i) + "    ";
+    switch (row) {
+    case 0:
+      return i == map && terrain && !terrain->friendly_name.empty()
+                 ? terrain->friendly_name
+                 : maps.at(i);
+    case 1: {
+      auto name = groups.at(i);
+      std::replace(name.begin(), name.end(), '_', ' ');
+      return name;
+    }
+    case 2:
+      return label(platform::path(buses.at(i)));
+    case 3:
+      return i ? paints.at(i - 1) : "Standard";
+    case 4:
+      return i ? catalog->lines.at(lines.at(i - 1)).name : "Free drive";
+    case 5:
+      return number + service()->tours.at(i).name;
+    case 6:
+      return i ? std::to_string(i + 1) + "    Through trip " +
+                     std::to_string(trip + i)
+               : "1    Single trip";
+    case 7:
+      return number + day()->trips.at(i).description;
+    case 8:
+      return i < terrain->spawns.size() ? number + terrain->spawns.at(i).name
+                                        : "At first stop    " + run()->origin;
+    case 9:
+      return clock_string(
+          static_cast<float>(i) * 900 + std::fmod(settings.time, 900.f), false);
+    case 10:
+      return i ? "Automatic" : "Manual";
+    default:
+      return "Enter";
+    }
+  }
+  bool starred(Index row, Index i) const {
+    return (row == 1 && i < matching_families) ||
+           (row == 2 && group < matching_families);
+  }
+
+  static constexpr float list_left = 220, list_width = 400, item_height = 30;
+  struct Dropdown {
+    Index cursor, first_visible, visible, count;
+    float top;
+    std::optional<Index> hit(Point3 p) const {
+      const auto x = p.x + preview_left - list_left,
+                 y = p.z + preview_top - top;
+      if (x < 0 || x >= list_width || y < 0 ||
+          y >= item_height * static_cast<float>(visible))
+        return {};
+      return first_visible + static_cast<Index>(y / item_height);
+    }
+    void move(int offset) {
+      cursor = static_cast<Index>(std::clamp(static_cast<int>(cursor) + offset,
+                                             0, static_cast<int>(count) - 1));
+      if (cursor < first_visible)
+        first_visible = cursor;
+      if (cursor >= first_visible + visible)
+        first_visible = cursor + 1 - visible;
+    }
+  };
+  std::optional<Dropdown> dropdown;
+  void open_list() {
+    const auto [current, count] = choices(selected);
+    if (!count)
+      return;
+    const Index visible = std::min<Index>(7, count);
+    const auto top = first + step * static_cast<float>(selected);
+    dropdown = Dropdown{
+        current,
+        std::min(current > visible / 2 ? current - visible / 2 : 0,
+                 count - visible),
+        visible, count,
+        selected < 6 ? top + step
+                     : top - item_height * static_cast<float>(visible) - 3};
+    dragging = false;
+  }
+  void choose(Index i) {
+    dropdown.reset();
+    const auto current = choices(selected).current;
+    if (i != current)
+      change(static_cast<int>(i) - static_cast<int>(current));
+  }
+
   void move(int offset) {
+    if (dropdown) {
+      dropdown->move(offset);
+      return;
+    }
     if (page == SetupPage::Tutorials) {
       course = cycle(course, offset, lessons.size());
       feedback.clear();
@@ -1139,6 +1291,10 @@ struct Setup::Data {
       selected = cycle(selected, offset, row_count);
   }
   void change(int offset) {
+    if (dropdown) {
+      dropdown->move(offset);
+      return;
+    }
     feedback.clear();
     if (page == SetupPage::Tutorials) {
       try {
@@ -1299,8 +1455,15 @@ struct Setup::Data {
       return begin();
     if (page == SetupPage::Situations || page == SetupPage::Tutorials)
       return load_situation();
+    if (dropdown) {
+      choose(dropdown->cursor);
+      return {};
+    }
     if (selected + 1 != row_count) {
-      change(1);
+      if (page == SetupPage::Service)
+        open_list();
+      else
+        change(1);
       return {};
     }
     if (page == SetupPage::Conditions) {
@@ -1359,7 +1522,13 @@ void Setup::digit(int value) {
 }
 bool Setup::home() const { return data->home; }
 void Setup::wheel(int offset) {
-  if (home() && !data->daytime)
+  if (data->dropdown) {
+    auto &list = *data->dropdown;
+    list.first_visible = static_cast<Index>(std::clamp(
+        static_cast<int>(list.first_visible) + offset, 0,
+        static_cast<int>(list.count - list.visible)));
+    list.move(offset);
+  } else if (home() && !data->daytime)
     data->start->scroll(offset, data->feedback);
   else
     move(offset);
@@ -1391,7 +1560,7 @@ void Setup::zoom(float amount, float x, float y, int w, int h) {
     return;
   }
   const auto p = d.local(x, y, w, h);
-  if (!d.on_preview(p)) {
+  if (d.dropdown || !d.on_preview(p)) {
     if (amount != 0)
       wheel(amount > 0 ? -1 : 1);
     return;
@@ -1409,6 +1578,11 @@ void Setup::zoom(float amount, float x, float y, int w, int h) {
 void Setup::hover(float x, float y, int w, int h) {
   auto &d = *data;
   const auto p = d.local(x, y, w, h);
+  if (d.dropdown) {
+    if (auto hit = d.dropdown->hit(p))
+      d.dropdown->cursor = *hit;
+    return;
+  }
   if (d.dragging) {
     const float scale = d.preview_span / preview_size;
     d.preview_center.x -= (p.x - d.pointer.x) * scale;
@@ -1420,6 +1594,10 @@ void Setup::hover(float x, float y, int w, int h) {
     data->start->hover(x, y, w, h);
 }
 bool Setup::leave_page() {
+  if (data->dropdown) {
+    data->dropdown.reset();
+    return true;
+  }
   data->dragging = false;
   if (data->daytime) {
     data->daytime.reset();
@@ -1451,6 +1629,10 @@ void Setup::preferences(const Options &options) {
   data->settings.controls = options.controls;
 }
 void Setup::page(int offset) {
+  if (data->dropdown) {
+    data->dropdown->move(offset * static_cast<int>(data->dropdown->visible));
+    return;
+  }
   if (data->daytime)
     return;
   if (home()) {
@@ -1505,6 +1687,13 @@ bool Setup::click(float x, float y, int w, int h) {
   if (home())
     return data->start->click(x, y, w, h);
   const auto p = data->local(x, y, w, h);
+  if (data->dropdown) {
+    if (auto hit = data->dropdown->hit(p))
+      data->choose(*hit);
+    else
+      data->dropdown.reset();
+    return false;
+  }
   if (data->on_preview(p)) {
     data->pointer = p;
     data->dragging = data->preview.image != nullptr;
@@ -1562,7 +1751,10 @@ bool Setup::click(float x, float y, int w, int h) {
   data->selected = std::min(row_count - 1, static_cast<Index>(local_y / step));
   if (data->selected + 1 == row_count)
     return true;
-  change(local_x < 257 ? -1 : 1);
+  if (data->page == SetupPage::Service)
+    data->open_list();
+  else
+    change(local_x < 257 ? -1 : 1);
   return false;
 }
 
@@ -1716,29 +1908,26 @@ void Setup::draw(render::Frame &f) const {
     return;
   }
   const bool conditions = d.page == SetupPage::Conditions;
-  const auto *line = d.service();
-  const auto *tour = d.day();
-  const auto *trip = d.run();
-  std::array<std::string, row_count> values{
-      d.terrain ? d.terrain->friendly_name : d.maps.at(d.map),
-      label(platform::path(d.groups.at(d.group))),
-      label(platform::path(d.buses.at(d.bus))),
-      d.paint ? d.paints.at(d.paint - 1) : "Standard",
-      line ? line->name : "Free drive",
-      tour ? std::to_string(d.tour) + "    " + tour->name : "—",
-      trip
-          ? (d.settings.trip_count == 1
-                 ? "1    Single trip"
-                 : std::to_string(d.settings.trip_count) + "    Through trip " +
-                       std::to_string(d.trip + d.settings.trip_count - 1))
-          : "—",
-      trip ? std::to_string(d.trip) + "    " + trip->description : "—",
-      d.terrain && d.spawn < d.terrain->spawns.size()
-          ? std::to_string(d.spawn) + "    " + d.terrain->spawns[d.spawn].name
-          : (d.platform() ? "At first stop    " + trip->origin : "—"),
-      clock_string(d.settings.time, false),
-      d.settings.autodrive ? "Automatic" : "Manual",
-      "Enter"};
+  std::array<std::string, row_count> values;
+  // Keep stars visible even with fonts that lack the glyph.
+  const auto star = [&](float cx, float cy) {
+    const Point3 centre{cx * c.scale, 0, cy * c.scale};
+    const auto vertex = [&](int i) {
+      const float angle = static_cast<float>(i) * .62831853f;
+      const float radius = (i % 2 ? 3.8f : 8.5f) * c.scale;
+      return centre +
+             Point3{std::sin(angle) * radius, 0, -std::cos(angle) * radius};
+    };
+    for (int i = 0; i < 10; ++i)
+      c.out.triangle(centre, vertex(i), vertex(i + 1), theme::warning);
+  };
+  const auto left_edge = x + Data::list_left;
+  const auto draw_option = [&](Index row, Index i, float top, bool highlight) {
+    if (d.starred(row, i))
+      star(left_edge + 15, top + 15);
+    c.text(left_edge + 31, top + 6, 16, d.option(row, i),
+           highlight ? theme::accent : theme::text, Data::list_width - 63);
+  };
   if (conditions)
     values = d.condition_values();
   else
@@ -1753,11 +1942,71 @@ void Setup::draw(render::Frame &f) const {
             focus ? theme::accent : theme::control);
     c.text(x + 32, top + 7, 16, conditions ? condition_names[i] : labels[i],
            focus ? theme::surface : (go ? theme::accent : theme::muted), 182);
+    if (!conditions && !go) {
+      const auto [index, count] = d.choices(i);
+      c.box(left_edge, top + 1, Data::list_width, step - 5,
+            focus ? theme::active : theme::control, 4);
+      if (!count) {
+        c.text(left_edge + 14, top + 7, 16, "—", theme::disabled);
+        continue;
+      }
+      draw_option(i, index, top + 1, false);
+      const auto right = left_edge + Data::list_width - 18;
+      const float dy = focus && d.dropdown ? -2.f : 2.f;
+      for (float side : {-5.f, 5.f})
+        c.line(right + side, top + 16 - dy, right, top + 16 + dy, theme::accent,
+               2);
+      continue;
+    }
     if (!go && focus) {
       c.text(x + 224, top + 3, 22, "‹", theme::surface);
       c.text(x + controls - 45, top + 3, 22, "›", theme::surface);
     }
-    c.text(x + 255, top + 7, 16, values[i], color, controls - 300);
+    c.text(x + 255, top + 7, 16, conditions ? values[i] : "Enter", color,
+           controls - 300);
+  }
+  const bool vehicle_row = !conditions && (d.selected == 1 || d.selected == 2);
+  if (d.dropdown) {
+    const auto &list = *d.dropdown;
+    const float top = y + list.top;
+    const float size = Data::item_height * static_cast<float>(list.visible);
+    c.box(left_edge - 2, top - 2, Data::list_width + 4, size + 4, theme::line,
+          4);
+    c.box(left_edge, top, Data::list_width, size, theme::well);
+    for (Index j = 0; j < list.visible; ++j) {
+      const Index i = list.first_visible + j;
+      const float row = top + static_cast<float>(j) * Data::item_height;
+      if (i == list.cursor)
+        c.box(left_edge, row, Data::list_width, Data::item_height,
+              theme::hover);
+      if (i == d.choices(d.selected).current)
+        c.box(left_edge, row, 3, Data::item_height, theme::accent);
+      draw_option(d.selected, i, row, i == list.cursor);
+    }
+    if (list.visible < list.count) {
+      const auto thumb =
+          std::max(12.f, size * static_cast<float>(list.visible) /
+                             static_cast<float>(list.count));
+      const auto offset = (size - thumb) *
+                          static_cast<float>(list.first_visible) /
+                          static_cast<float>(list.count - list.visible);
+      c.box(left_edge + Data::list_width - 6, top + offset, 4, thumb,
+            theme::muted, 2);
+    }
+    c.text(x + 31, y + 548, 14,
+           std::to_string(list.cursor + 1) + " of " +
+               std::to_string(list.count),
+           theme::accent);
+    if (vehicle_row) {
+      star(x + 152, y + 556);
+      c.text(x + 168, y + 548, 14, "Matching HOF in this vehicle folder",
+             theme::text);
+    }
+    c.text(x + 31, y + 578, 14,
+           "Wheel / arrows   Browse      PgUp / PgDn   Page      Enter   "
+           "Choose      Esc   Cancel",
+           theme::muted, controls - 60);
+    return;
   }
   const auto note = conditions ? d.feedback : d.status();
   if (!note.empty())
@@ -1773,7 +2022,8 @@ void Setup::draw(render::Frame &f) const {
            "entry point.",
            theme::muted, controls - 65);
   c.text(x + 31, y + 578, 14,
-         "↑ ↓   Select      ← →   Change      Enter   Apply      F10   Close",
+         "↑ ↓   Select      ← →   Change      Enter   Open / apply      F10   "
+         "Close",
          theme::muted, controls - 65);
 }
 } // namespace openbus::app
